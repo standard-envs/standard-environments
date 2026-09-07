@@ -35,7 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
-from ge_api.settings import ApiSettings, get_api_settings
+from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import Services, build_services
 from ge_core.adapters.model_catalogs import (
     ModelCatalogService,
@@ -113,6 +113,7 @@ def get_model_catalogs(request: Request) -> ModelCatalogService:
             services.model_gateway,
             secret_store=services.secrets,
             catalog_refresh_seconds=api.catalog_refresh_days * 86400,
+            catalog_keys=resolved_catalog_keys(api),
         )
         request.app.state.model_catalogs = service
     return service

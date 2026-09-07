@@ -18,6 +18,7 @@ already has.
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
@@ -27,6 +28,20 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ge_core.config import default_mcp_catalog_root
 from ge_core.models.credential import CredentialKind, CredentialProvider
+
+#: `GE_CATALOG_KEY__ANTHROPIC`, `_OPENAI`, `_GOOGLE`: one env var per provider.
+CATALOG_KEY_ENV_PREFIX = "GE_CATALOG_KEY__"
+
+
+def _catalog_keys_from_env() -> dict[CredentialProvider, SecretStr]:
+    """191: the operator's platform-wide enumeration keys, never a launch
+    credential -- a new provider is a registry row plus one env var."""
+    keys: dict[CredentialProvider, SecretStr] = {}
+    for provider in CredentialProvider:
+        raw = os.environ.get(f"{CATALOG_KEY_ENV_PREFIX}{provider.value.upper()}")
+        if raw:
+            keys[provider] = SecretStr(raw)
+    return keys
 
 
 class CredentialModelCatalog(BaseModel):
@@ -100,6 +115,11 @@ class ApiSettings(BaseSettings):
         validation_alias="RESTLESS_KEY",
         exclude=True,
     )
+    #: `CATALOG_KEY_ENV_PREFIX` above; empty unless the operator set one.
+    catalog_keys: dict[CredentialProvider, SecretStr] = Field(
+        default_factory=_catalog_keys_from_env,
+        exclude=True,
+    )
     #: Where dataset images are built and pushed from (ticket 312): an ssh host
     #: with docker, the catalog and gcloud auth; None means this machine.
     image_build_host: str | None = None
@@ -114,9 +134,8 @@ class ApiSettings(BaseSettings):
     credential_model_catalogs: list[CredentialModelCatalog] = Field(
         default_factory=_default_credential_model_catalogs
     )
-    #: How often a direct-API-key provider catalog (anthropic, openai, google)
-    #: re-fetches from its provider; a stored key enumerates it, cached this
-    #: long (191). `GE_API_CATALOG_REFRESH_DAYS`.
+    #: `GE_API_CATALOG_REFRESH_DAYS` (191): how long a direct-API-key catalog
+    #: fetch is cached before the next read re-fetches it.
     catalog_refresh_days: int = Field(default=7, gt=0)
 
     @model_validator(mode="after")
@@ -147,6 +166,15 @@ class ApiSettings(BaseSettings):
     #: settings change, not another submission contract.
     job_estimated_tokens_per_trial: int = Field(default=100_000, gt=0)
     job_blended_usd_per_million_tokens: float = Field(default=15.0, gt=0)
+
+
+def resolved_catalog_keys(settings: ApiSettings) -> dict[CredentialProvider, str]:
+    """Unwrap `catalog_keys` for the one caller allowed to hold it in the
+    clear: the catalog fetcher itself (191)."""
+    return {
+        provider: secret.get_secret_value()
+        for provider, secret in settings.catalog_keys.items()
+    }
 
 
 @lru_cache(maxsize=1)

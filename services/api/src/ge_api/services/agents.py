@@ -157,10 +157,8 @@ async def list_agent_roster(
     catalog_by_credential_path = {
         (catalog.provider, catalog.kind): catalog for catalog in model_catalogs
     }
-    # A live-enumerated provider with no pinned harness of its own (191:
-    # `openai`, `google`) serves agents that reach it by credential path only
-    # (`qwen-coder`, `gemini-cli`); this outranks the static settings list the
-    # same way a harness row's served catalog already does below.
+    # A harness-less live provider (191: `openai`, `google`) serves agents by
+    # credential path (`qwen-coder`, `gemini-cli`) instead of a pinned harness.
     provider_by_credential_path = {
         (provider.credential_provider, kind): provider
         for provider in catalogs.providers.values()
