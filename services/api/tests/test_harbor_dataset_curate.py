@@ -1927,3 +1927,43 @@ def test_a_kind_conflict_from_a_cache_hit_still_refuses_after_falling_back(
         os.close(source_fd)
 
     assert caught.value.code == "object_kind_conflict"
+
+
+def test_a_within_run_blobs_entry_of_the_wrong_size_is_not_trusted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The within-run short-circuit checks the recorded size, not just
+    membership, so a stale or tampered entry can't skip real verification."""
+    import ge_api.services.harbor_dataset_curate as hdc
+
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    curate_dataset(source, tmp_path / "first")
+
+    digest = digest_bytes(b"w\n")
+    store = _ObjectStore(
+        tmp_path / "second",
+        pool_root=tmp_path / _POOL_DIRNAME,
+        cache=_DigestCache(tmp_path / _DIGEST_CACHE_FILENAME),
+    )
+    store.blobs[digest] = 999  # a wrong size, as if from a corrupted entry
+
+    verified: list[str] = []
+    original_verify = hdc._verify_object
+
+    def counting_verify(target: Path, verified_digest: str, size: int) -> None:
+        verified.append(verified_digest)
+        original_verify(target, verified_digest, size)
+
+    monkeypatch.setattr(hdc, "_verify_object", counting_verify)
+
+    environment = source / "tasks/alpha/environment"
+    source_fd = os.open(environment, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        path_stat = os.stat("world.bin", dir_fd=source_fd, follow_symlinks=False)
+        store._absorb_from_pool(path_stat)
+    finally:
+        os.close(source_fd)
+
+    # A size mismatch must not short-circuit past real verification.
+    assert digest in verified

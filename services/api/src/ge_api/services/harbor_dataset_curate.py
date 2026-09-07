@@ -746,7 +746,7 @@ class _ObjectStore:
         digest = self._cache.lookup(path_stat)
         if digest is None:
             return None
-        if digest in self.blobs:
+        if self.blobs.get(digest) == path_stat.st_size:
             #: Already proven earlier in this run; re-verifying the pool for
             #: every duplicate would cost the read this cache exists to avoid.
             return digest, path_stat.st_size
