@@ -1218,6 +1218,9 @@ class LocalHarborRunner:
                     f"durable handle uid={metadata.st_uid} is not the "
                     f"owner uid={os.geteuid()}"
                 )
+            if metadata.st_nlink == 0:
+                # Replaced between open and fstat: the old inode is unlinked.
+                raise _HandleReplaced("durable handle replaced before it was read")
             if metadata.st_nlink != 1:
                 raise ValueError(
                     f"durable handle has nlink={metadata.st_nlink}, want 1"

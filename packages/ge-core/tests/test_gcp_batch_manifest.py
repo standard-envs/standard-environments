@@ -72,3 +72,15 @@ def test_the_hash_moves_with_the_boundary_contract_version() -> None:
     baseline = manifest_schema_hash()
     with patch.object(manifest_module, "BOUNDARY_CONTRACT_VERSION", 999):
         assert manifest_schema_hash() != baseline
+
+
+def test_the_hash_covers_the_model_route_the_vm_validates_separately() -> None:
+    """`PhaseManifest.model_route` is an untyped dict; the VM validates it with
+    `TypeAdapter(ModelRoute)`, so that schema must be in the fingerprint too."""
+    import ge_core.gcp_batch.manifest as manifest_module
+
+    baseline = manifest_schema_hash()
+    with patch.object(
+        manifest_module, "_model_route_schema", return_value={"changed": True}
+    ):
+        assert manifest_schema_hash() != baseline

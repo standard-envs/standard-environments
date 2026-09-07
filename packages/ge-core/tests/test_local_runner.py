@@ -3453,9 +3453,8 @@ def test_platform_owned_hosts_declare_egress_kernel_support(tmp_path, monkeypatc
 def test_read_handle_retries_when_the_handle_is_replaced_mid_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """185: a concurrent atomic rewrite between stat and read is the flake's
-    real cause ('durable handle changed while it was read', PR 252 gate,
-    2026-09-07); one retry reads the new file instead of failing the resume."""
+    """185: a concurrent atomic rewrite between stat and read (the flake's real
+    cause, PR 252 gate) is retried once instead of failing the resume."""
     from types import SimpleNamespace
 
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin="/bin/true")
@@ -3483,3 +3482,36 @@ def test_read_handle_retries_when_the_handle_is_replaced_mid_read(
     persisted = runner.read_handle(handle.job_id)
     assert persisted is not None and persisted.job_id == handle.job_id
     assert calls["n"] >= 3
+
+
+def test_read_handle_retries_when_the_old_inode_was_unlinked_before_fstat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 252): a replace that lands between open and the first fstat
+    shows nlink=0 on the old descriptor; that is the same race, so retry it."""
+    from types import SimpleNamespace
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="/bin/true")
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING, external_ref="x")
+    runner.job_dir(handle.job_id).mkdir(parents=True)
+    runner._write_handle(handle)
+    real_fstat = os.fstat
+    calls = {"n": 0}
+
+    def unlinked_once(fd: int) -> Any:
+        result = real_fstat(fd)
+        calls["n"] += 1
+        if calls["n"] == 1:  # the first attempt's initial fstat
+            return SimpleNamespace(
+                st_dev=result.st_dev,
+                st_ino=result.st_ino,
+                st_nlink=0,
+                st_size=result.st_size,
+                st_mode=result.st_mode,
+                st_uid=result.st_uid,
+            )
+        return result
+
+    monkeypatch.setattr(os, "fstat", unlinked_once)
+    persisted = runner.read_handle(handle.job_id)
+    assert persisted is not None and persisted.job_id == handle.job_id

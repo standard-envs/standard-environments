@@ -15,10 +15,11 @@ from enum import StrEnum
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from ge_core.models.credential import CredentialMaterial
 from ge_core.ports.gateway_route import GatewayRuntime
+from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import RunStatus
 
 #: Placeholder scheme for a task bundle path inside a manifest's job config.
@@ -147,11 +148,17 @@ def manifest_schema_hash() -> str:
         {
             "contract_version": BOUNDARY_CONTRACT_VERSION,
             **{m.__name__: _order_insensitive(m.model_json_schema()) for m in boundary},
+            # `model_route` travels as a plain dict; the VM validates it typed.
+            "ModelRoute": _order_insensitive(_model_route_schema()),
         },
         sort_keys=True,
         separators=(",", ":"),
     )
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+
+def _model_route_schema() -> dict[str, Any]:
+    return TypeAdapter(ModelRoute).json_schema()
 
 
 def _order_insensitive(node: Any) -> Any:
