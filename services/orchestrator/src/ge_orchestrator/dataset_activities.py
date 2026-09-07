@@ -31,6 +31,8 @@ from ge_api.db.tables import (
 )
 from ge_api.services.dataset_admission import (
     AdmissionReport,
+    AdmissionReportCorrupt,
+    admission_report_from_document,
     parse_source_publication_date,
     validate_dataset_admission,
 )
@@ -161,6 +163,11 @@ def _retained_report_is_authoritative(
     )
 
 
+def _report_body_digest(report_bytes: bytes) -> str:
+    """The persisted row's own integrity check, independent of the receipt (255)."""
+    return f"sha256:{hashlib.sha256(report_bytes).hexdigest()}"
+
+
 def _write_admission_report(path: Path, report_bytes: bytes) -> None:
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
     report_fd = os.open(path, flags, 0o600)
@@ -225,11 +232,7 @@ def _prepare_attempt_root(attempt_root: Path) -> None:
 def _curation_relative_license_evidence(
     context: _Context, admission_report: AdmissionReport
 ) -> dict[str, str]:
-    """Rebase admission's `dataset_root`-relative paths onto curation's own root.
-
-    `curate_dataset` reads relative to `context.source_root`, already
-    `dataset_root`-joined -- the two path conventions must agree (ticket 134).
-    """
+    """Rebase admission's `dataset_root`-relative paths onto curation's own root."""
     dataset_root = context.definition.dataset_root
     return {
         PurePosixPath(path).relative_to(dataset_root).as_posix(): digest
@@ -474,6 +477,68 @@ class DatasetActivities:
             raise ApplicationError(code, type=code, non_retryable=True)
         return report
 
+    def _cached_admission_report(self, context: _Context) -> AdmissionReport | None:
+        """This run's persisted report (254-F), verified by two independent digests.
+        `None` when nothing is persisted, or when either digest check fails.
+        """
+        run = getattr(context, "run", None)
+        raw = getattr(run, "admission_report", None)
+        receipt_digest = getattr(run, "admission_report_digest", None)
+        body_digest = getattr(run, "admission_report_body_digest", None)
+        if raw is None or receipt_digest != context.definition.admission_digest:
+            return None
+        if body_digest != _report_body_digest(raw.encode("utf-8")):
+            return None
+        try:
+            report = admission_report_from_document(json.loads(raw))
+        except (AdmissionReportCorrupt, json.JSONDecodeError):
+            return None
+        # The body must be the report OF this receipt, not a self-consistent
+        # body copied from another: its embedded digest is the third check.
+        if report.receipt_digest != receipt_digest:
+            return None
+        if not self._report_paths_belong(context, report):
+            return None
+        return report
+
+    @staticmethod
+    def _report_paths_belong(context: _Context, report: AdmissionReport) -> bool:
+        """Every license-evidence path must sit under this definition's dataset root;
+        a stray one would raise later in curation instead of falling back."""
+        dataset_root = context.definition.dataset_root
+        for path, _ in report.license_evidence:
+            candidate = PurePosixPath(path)
+            if candidate.is_absolute() or ".." in candidate.parts:
+                return False
+            try:
+                candidate.relative_to(dataset_root)
+            except ValueError:
+                return False
+        return True
+
+    async def _persist_admission_report(
+        self, run_id: str, report: AdmissionReport
+    ) -> None:
+        await self._update(
+            run_id,
+            admission_report=report.report_bytes.decode("utf-8"),
+            admission_report_digest=report.receipt_digest,
+            admission_report_body_digest=_report_body_digest(report.report_bytes),
+        )
+
+    async def _load_admission_report(
+        self, context: _Context, run_id: str
+    ) -> AdmissionReport:
+        """This run's persisted report (254-F), reusing `prepare`'s validation.
+        Falls back to, and persists, a fresh full validation when needed.
+        """
+        cached = self._cached_admission_report(context)
+        if cached is not None:
+            return cached
+        report = await self._full_admission_report(context)
+        await self._persist_admission_report(run_id, report)
+        return report
+
     async def _require_retained_report(
         self,
         context: _Context,
@@ -493,7 +558,14 @@ class DatasetActivities:
     @activity.defn(name="dataset_prepare")
     async def prepare(self, request: DatasetWorkflowInput) -> int:
         context = await self._context(request)
-        await self._full_admission_report(context)
+        # The one full-mode validation for this run (254-F), persisted below;
+        # a retried attempt reuses it instead of hashing the tree again.
+        admission_report = self._cached_admission_report(context)
+        if admission_report is None:
+            admission_report = await self._full_admission_report(context)
+            # Persist at once: a worker lost between here and the stage update
+            # must not cost the retry another full-tree validation.
+            await self._persist_admission_report(request.run_id, admission_report)
         manifest = context.source_root / context.source_tasks_path / "dataset.toml"
         total = await asyncio.to_thread(_task_total, manifest)
         if total != context.definition.task_count:
@@ -513,6 +585,11 @@ class DatasetActivities:
             stage="prepare",
             started_at=datetime.now(UTC),
             source_published_at=source_metadata.published_at,
+            admission_report=admission_report.report_bytes.decode("utf-8"),
+            admission_report_digest=admission_report.receipt_digest,
+            admission_report_body_digest=_report_body_digest(
+                admission_report.report_bytes
+            ),
         )
         return total
 
@@ -525,7 +602,7 @@ class DatasetActivities:
     @activity.defn(name="dataset_curate")
     async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
         context = await self._context(request)
-        admission_report = await self._full_admission_report(context)
+        admission_report = await self._load_admission_report(context, request.run_id)
         manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
         if manifest_path.is_file():
             await self._require_retained_report(context, admission_report)
@@ -597,7 +674,7 @@ class DatasetActivities:
             failure_total=failures,
         )
 
-    async def _publish_once(self, context: _Context) -> PublishResult:
+    async def _publish_once(self, context: _Context, run_id: str) -> PublishResult:
         expected_digest = context.run.manifest_digest
         if expected_digest is None:
             raise ApplicationError(
@@ -605,7 +682,7 @@ class DatasetActivities:
                 type="pipeline_manifest_missing",
                 non_retryable=True,
             )
-        admission_report = await self._full_admission_report(context)
+        admission_report = await self._load_admission_report(context, run_id)
         await self._require_retained_report(context, admission_report)
         async with session_scope(self._settings) as session:
             user = await session.get(User, context.run.requested_by)
@@ -658,7 +735,7 @@ class DatasetActivities:
     async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
         context = await self._context(request)
         await self._update(request.run_id, stage="publish")
-        result = await self._publish_once(context)
+        result = await self._publish_once(context, request.run_id)
         await self._update(
             request.run_id, publication_dataset_id=UUID(result.dataset_id)
         )
@@ -700,7 +777,7 @@ class DatasetActivities:
     @activity.defn(name="dataset_replay")
     async def replay(self, request: DatasetWorkflowInput) -> None:
         context = await self._context(request)
-        replay = await self._publish_once(context)
+        replay = await self._publish_once(context, request.run_id)
         if replay.status != "duplicate" or replay.dataset_id != str(
             context.run.publication_dataset_id
         ):

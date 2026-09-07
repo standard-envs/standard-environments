@@ -17,6 +17,8 @@ from ge_api.services import dataset_admission as admission_module
 from ge_api.services.dataset_admission import (
     AdmissionFinding,
     AdmissionReceipt,
+    AdmissionReportCorrupt,
+    admission_report_from_document,
     build_admission_report,
     validate_dataset_admission,
 )
@@ -865,6 +867,71 @@ def test_full_admission_report_projects_approved_metadata_and_task_trees(
     assert document["product_metadata"]["domain"] is None
     assert document["source_manifest_digest"] == report.source_manifest_digest
     assert document["task_trees"][0]["identity"] == "enterpriseops/incident-1"
+
+
+def test_admission_report_from_document_round_trips_a_full_report(
+    tmp_path: Path,
+) -> None:
+    """The document `prepare` would persist reconstructs the identical report."""
+    definition, _ = _write_valid_catalog(tmp_path)
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    reconstructed = admission_report_from_document(json.loads(report.report_bytes))
+
+    assert reconstructed == report
+
+
+def test_admission_report_from_document_round_trips_a_minimal_blocked_report() -> None:
+    report = build_admission_report(
+        decision="blocked",
+        receipt_path=PurePosixPath("enterpriseops/admission.json"),
+        receipt_digest="sha256:" + "a" * 64,
+        findings=(AdmissionFinding(code="source_inventory:missing", detail="x"),),
+    )
+
+    reconstructed = admission_report_from_document(json.loads(report.report_bytes))
+
+    assert reconstructed == report
+    assert reconstructed.product_metadata is None
+    assert reconstructed.task_trees == ()
+    assert reconstructed.license_evidence == ()
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        None,
+        "not a document",
+        [],
+        {},
+        {"decision": "pass"},
+        {"decision": "maybe", "findings": []},
+        {"decision": "pass", "findings": "not a list"},
+        {"decision": "pass", "findings": [{"code": "x"}]},
+        {"decision": "pass", "findings": [], "product_metadata": {"title": "x"}},
+        {"decision": "pass", "findings": [], "task_trees": [{"identity": "x"}]},
+        {"decision": "pass", "findings": [], "license_evidence": [{"path": "x"}]},
+        # A contradiction build_admission_report refuses but nothing here
+        # re-checks structurally: a "pass" decision with real findings.
+        {"decision": "pass", "findings": [{"code": "x", "detail": "y"}]},
+        # A receipt digest that isn't `sha256:<64 hex>`, stored as opaque text.
+        {
+            "decision": "blocked",
+            "findings": [{"code": "x", "detail": "y"}],
+            "receipt_digest": "not-a-real-digest",
+        },
+        # A host path smuggled into a finding's evidence_path.
+        {
+            "decision": "blocked",
+            "findings": [{"code": "x", "detail": "y", "evidence_path": "/etc/passwd"}],
+        },
+    ],
+)
+def test_admission_report_from_document_refuses_malformed_shapes(
+    document: object,
+) -> None:
+    with pytest.raises(AdmissionReportCorrupt):
+        admission_report_from_document(document)
 
 
 def test_admission_report_rejects_host_evidence_paths() -> None:
@@ -3143,3 +3210,25 @@ def test_gate_evidence_missing_a_real_agent_task_is_incomplete() -> None:
 )
 def test_gate_evidence_shape_failures_are_incomplete(doc: dict[str, object]) -> None:
     assert not _gate_document_complete(doc, "nop", {"ds/t1", "ds/t2"}, {"ds/t1"})
+
+
+def test_admission_report_from_document_treats_a_nan_as_corrupt() -> None:
+    document = json.loads(
+        '{"decision": "pass", "receipt_path": null, "receipt_digest": null,'
+        ' "findings": [], "task_trees": [], "license_evidence": [],'
+        ' "source_manifest_digest": null, "product_metadata": null, "nan": NaN}'
+    )
+    with pytest.raises(AdmissionReportCorrupt):
+        admission_report_from_document(document)
+
+
+def test_admission_report_from_document_refuses_wrongly_typed_fields() -> None:
+    document = json.loads(
+        '{"decision": "pass", "receipt_path": null, "receipt_digest": null,'
+        ' "findings": [], "task_trees": [], "license_evidence": [],'
+        ' "source_manifest_digest": null, "product_metadata": {"title": "t",'
+        ' "summary": "s", "source_publication_date": 20260907, "domain": null,'
+        ' "category": null}}'
+    )
+    with pytest.raises(AdmissionReportCorrupt):
+        admission_report_from_document(document)

@@ -284,10 +284,8 @@ class ReceiptDecision(_ClosedModel):
 
 
 class LicenseArtifact(_ClosedModel):
-    """One README/LICENSE file pinned at admission (ticket 134 P2-a).
-
-    Not a `SourceArtifact`: these carry no conversion-coverage obligation.
-    """
+    """One README/LICENSE file pinned at admission (ticket 134 P2-a). Not a
+    `SourceArtifact`: these carry no conversion-coverage obligation."""
 
     path: RelativePath
     digest: Digest
@@ -461,16 +459,7 @@ def build_admission_report(
         document["license_evidence"] = [
             {"path": path, "digest": digest} for path, digest in license_evidence
         ]
-    report_bytes = (
-        json.dumps(
-            document,
-            ensure_ascii=False,
-            allow_nan=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode("utf-8")
-        + b"\n"
-    )
+    report_bytes = _canonical_report_bytes(document)
     return AdmissionReport(
         decision=decision,
         receipt_path=logical_path,
@@ -482,6 +471,122 @@ def build_admission_report(
         source_manifest_digest=source_manifest_digest,
         license_evidence=license_evidence,
     )
+
+
+def _canonical_report_bytes(document: dict[str, object]) -> bytes:
+    return (
+        json.dumps(
+            document,
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+        + b"\n"
+    )
+
+
+class AdmissionReportCorrupt(ValueError):
+    """A persisted admission-report document does not match its own shape."""
+
+
+def _report_str(value: object) -> str:
+    """A persisted report field that must be a string; anything else is a corrupt
+    document, never a later TypeError in a consumer."""
+    if isinstance(value, str):
+        return value
+    raise AdmissionReportCorrupt(
+        f"admission report field has type {type(value).__name__}"
+    )
+
+
+def _report_opt_str(value: object) -> str | None:
+    """`_report_str` that also admits null."""
+    return None if value is None else _report_str(value)
+
+
+def admission_report_from_document(document: object) -> AdmissionReport:
+    """The inverse of `build_admission_report`, for a persisted document (254-F).
+    Raises `AdmissionReportCorrupt` on any shape it cannot round-trip.
+    """
+    if not isinstance(document, dict):
+        raise AdmissionReportCorrupt("admission report document is not an object")
+    try:
+        decision = document["decision"]
+        if decision not in ("pass", "blocked"):
+            raise AdmissionReportCorrupt(f"unknown decision {decision!r}")
+        raw_receipt_path = _report_opt_str(document.get("receipt_path"))
+        receipt_path = (
+            None if raw_receipt_path is None else PurePosixPath(raw_receipt_path)
+        )
+        receipt_digest = _report_opt_str(document.get("receipt_digest"))
+        findings = tuple(
+            AdmissionFinding(
+                code=_report_str(item["code"]),
+                detail=_report_str(item["detail"]),
+                evidence_path=_report_opt_str(item.get("evidence_path")),
+            )
+            for item in document["findings"]
+        )
+        raw_metadata = document.get("product_metadata")
+        product_metadata = (
+            None
+            if raw_metadata is None
+            else ResolvedProductMetadata(
+                title=_report_str(raw_metadata["title"]),
+                summary=_report_str(raw_metadata["summary"]),
+                source_publication_date=_report_opt_str(
+                    raw_metadata["source_publication_date"]
+                ),
+                domain=_report_opt_str(raw_metadata["domain"]),
+                category=_report_opt_str(raw_metadata["category"]),
+            )
+        )
+        task_trees = tuple(
+            AdmissionTaskTree(
+                identity=_report_str(item["identity"]),
+                digest=_report_str(item["digest"]),
+            )
+            for item in document.get("task_trees", [])
+        )
+        source_manifest_digest = _report_opt_str(document.get("source_manifest_digest"))
+        license_evidence = tuple(
+            (_report_str(item["path"]), _report_str(item["digest"]))
+            for item in document.get("license_evidence", [])
+        )
+    except (KeyError, TypeError) as exc:
+        raise AdmissionReportCorrupt(
+            f"admission report shape is invalid: {exc}"
+        ) from exc
+    # A strict inverse: rebuild through the same builder that produced a genuine
+    # report, so every constraint it enforces is re-checked, not re-implemented.
+    try:
+        rebuilt = build_admission_report(
+            decision=decision,
+            receipt_path=receipt_path,
+            receipt_digest=receipt_digest,
+            findings=findings,
+            product_metadata=product_metadata,
+            task_trees=task_trees,
+            source_manifest_digest=source_manifest_digest,
+            license_evidence=license_evidence,
+        )
+    except (ValueError, TypeError, ValidationError) as exc:
+        raise AdmissionReportCorrupt(
+            f"admission report failed strict reconstruction: {exc}"
+        ) from exc
+    try:
+        canonical = _canonical_report_bytes(document)
+    except (ValueError, TypeError) as exc:
+        # e.g. a NaN the parser accepted but allow_nan=False refuses to re-emit
+        raise AdmissionReportCorrupt(
+            f"admission report document cannot be canonicalised: {exc}"
+        ) from exc
+    if rebuilt.report_bytes != canonical:
+        raise AdmissionReportCorrupt(
+            "admission report document is not its own builder's canonical form"
+        )
+    return rebuilt
 
 
 def _digest_bytes(value: bytes) -> str:
@@ -830,11 +935,7 @@ def _license_evidence(receipt: AdmissionReceipt) -> tuple[tuple[str, str], ...]:
 
 
 def _validate_license_evidence(context: _ValidationContext) -> list[AdmissionFinding]:
-    """Re-hash every declared README/LICENSE artifact (ticket 134 P2-a).
-
-    Separate from `_validate_source_inventory`: these files carry no
-    conversion-coverage obligation.
-    """
+    """Re-hash every declared README/LICENSE artifact (ticket 134 P2-a)."""
     findings: list[AdmissionFinding] = []
     evidence_bytes = 0
     for artifact in context.receipt.license_evidence:
@@ -2240,6 +2341,7 @@ __all__ = [
     "AdmissionIdentity",
     "AdmissionReceipt",
     "AdmissionReport",
+    "AdmissionReportCorrupt",
     "ConversionContract",
     "ConversionDisposition",
     "ConversionIndex",
@@ -2257,6 +2359,7 @@ __all__ = [
     "SourceArtifact",
     "SourceInventory",
     "TabularInventory",
+    "admission_report_from_document",
     "build_admission_report",
     "parse_source_publication_date",
     "validate_dataset_admission",
