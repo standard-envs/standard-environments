@@ -32,6 +32,7 @@ from ge_api.services.harbor_dataset_curate import (
     _ObjectStore,
     curate_dataset,
     digest_bytes,
+    prune_pool,
     write_manifest,
     write_object,
 )
@@ -1751,3 +1752,104 @@ def test_a_digest_shaped_string_with_a_trailing_newline_is_rejected(
 
     assert envelope.metrics.cache_hits == 0
     assert envelope.metrics.cache_misses == envelope.metrics.file_count
+
+
+def test_a_corrupt_pool_entry_self_heals_after_the_fallback_run(
+    tmp_path: Path,
+) -> None:
+    """A corrupted pool object is removed on the fallback it causes, so a
+    later run gets a real cache hit again instead of failing forever."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
+    curate_dataset(source, tmp_path / "first")
+
+    digest = digest_bytes(b"correct!\n")
+    hexdigest = digest.removeprefix("sha256:")
+    pool_object = tmp_path / _POOL_DIRNAME / hexdigest[:2] / hexdigest[2:4] / hexdigest
+    pool_object.write_bytes(b"corrupt!\n")
+
+    second = curate_dataset(source, tmp_path / "second")
+    assert second.metrics.cache_misses >= 1
+    assert pool_object.read_bytes() == b"correct!\n"  # repaired by the fallback
+
+    third = curate_dataset(source, tmp_path / "third")
+    assert third.metrics.cache_hits == third.metrics.file_count
+    assert third.metrics.cache_misses == 0
+
+
+def test_a_pool_entry_replaced_by_a_symlink_is_never_trusted(
+    tmp_path: Path,
+) -> None:
+    """`lstat`, not `stat`: a symlinked pool entry must fall back to a real
+    read rather than being hashed and hardlinked into the envelope."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
+    curate_dataset(source, tmp_path / "first")
+
+    digest = digest_bytes(b"correct!\n")
+    hexdigest = digest.removeprefix("sha256:")
+    pool_object = tmp_path / _POOL_DIRNAME / hexdigest[:2] / hexdigest[2:4] / hexdigest
+    decoy = tmp_path / "decoy.bin"
+    decoy.write_bytes(b"correct!\n")  # same bytes, same size, wrong inode
+    pool_object.unlink()
+    pool_object.symlink_to(decoy)
+
+    second = curate_dataset(source, tmp_path / "second")
+
+    assert second.metrics.cache_misses >= 1
+    world = tmp_path / "second/tasks/alpha/environment/world.bin"
+    assert world.read_bytes() == b"correct!\n"
+    assert not world.is_symlink()
+    # self-healed: the symlink is gone, replaced by the real, correct object
+    assert not pool_object.is_symlink()
+    assert pool_object.read_bytes() == b"correct!\n"
+
+
+def test_a_pool_object_that_vanishes_between_verify_and_link_falls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Routine pool maintenance racing a curation must not abort it: a pool
+    entry pruned after verification is a miss, not an uncaught FileNotFoundError."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    curate_dataset(source, tmp_path / "first")
+
+    original_place_from_pool = _ObjectStore._place_from_pool
+
+    def racing_place_from_pool(
+        self: _ObjectStore, digest: str, size: int, pool_path: Path
+    ) -> None:
+        pool_path.unlink()
+        original_place_from_pool(self, digest, size, pool_path)
+
+    monkeypatch.setattr(_ObjectStore, "_place_from_pool", racing_place_from_pool)
+
+    second = curate_dataset(source, tmp_path / "second")
+
+    assert second.metrics.cache_misses == second.metrics.file_count
+    world = tmp_path / "second/tasks/alpha/environment/world.bin"
+    assert world.read_bytes() == b"w\n"
+
+
+def test_prune_pool_never_follows_a_symlinked_shard_or_entry(
+    tmp_path: Path,
+) -> None:
+    """A tampered or malformed pool must not turn pruning into deleting
+    whatever a symlink happens to point at outside `.pool`."""
+    pool_root = tmp_path / _POOL_DIRNAME
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    victim = outside / "do-not-delete.bin"
+    victim.write_bytes(b"precious\n")
+
+    (pool_root / "aa").mkdir(parents=True)
+    (pool_root / "aa" / "bb-real").mkdir()
+    (pool_root / "aa" / "bb-real" / "keepme").write_bytes(b"referenced\n")
+    (pool_root / "aa" / "bb-link").symlink_to(outside, target_is_directory=True)
+    (pool_root / "cc-link").symlink_to(outside, target_is_directory=True)
+
+    removed = prune_pool(pool_root, referenced=set())
+
+    assert removed == 1
+    assert victim.exists() and victim.read_bytes() == b"precious\n"
+    assert not (pool_root / "aa" / "bb-real" / "keepme").exists()

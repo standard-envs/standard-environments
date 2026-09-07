@@ -444,18 +444,18 @@ class _DigestCache:
 
 def prune_pool(pool_root: Path, referenced: set[str]) -> int:
     """Remove every pool object whose digest is not in `referenced`.
-    Not wired into `curate_dataset`; wiring it in is an operator action."""
+    Never follows a symlink at any level; not wired into `curate_dataset`."""
     removed = 0
-    if not pool_root.is_dir():
+    if pool_root.is_symlink() or not pool_root.is_dir():
         return removed
     for prefix in pool_root.iterdir():
-        if not prefix.is_dir():
+        if prefix.is_symlink() or not prefix.is_dir():
             continue
         for shard in prefix.iterdir():
-            if not shard.is_dir():
+            if shard.is_symlink() or not shard.is_dir():
                 continue
             for entry in shard.iterdir():
-                if not entry.is_file():
+                if entry.is_symlink() or not entry.is_file():
                     continue
                 if f"sha256:{entry.name}" in referenced:
                     continue
@@ -740,24 +740,35 @@ class _ObjectStore:
 
     def _absorb_from_pool(self, path_stat: os.stat_result) -> tuple[str, int] | None:
         """Look up this file's digest without reading it, if it is proven.
-        A corrupt pool object is a cache failure too: it falls back to `_stage`."""
+        Corrupt, symlinked, or vanished pool entries fall back to `_stage`."""
         if self._cache is None or self._pool_root is None:
             return None
         digest = self._cache.lookup(path_stat)
         if digest is None:
             return None
+        pool_path = _pool_object_path(self._pool_root, digest)
         try:
-            pool_path = _pool_object_path(self._pool_root, digest)
-            pool_stat = pool_path.stat()
+            #: `lstat`, not `stat`: a pool entry replaced by a symlink must
+            #: never be trusted, hashed, or hardlinked as if it were the blob.
+            pool_stat = pool_path.lstat()
             if (
                 not stat.S_ISREG(pool_stat.st_mode)
                 or pool_stat.st_size != path_stat.st_size
             ):
-                return None
+                raise CurationRefused("pool_entry_invalid", str(pool_path))
             _verify_object(pool_path, digest, path_stat.st_size)
         except (OSError, CurationRefused):
+            #: Best-effort self-heal: this entry is confirmed bad, so the next
+            #: successful placement can repair it instead of failing forever.
+            with contextlib.suppress(OSError):
+                pool_path.unlink(missing_ok=True)
             return None
-        self._place_from_pool(digest, path_stat.st_size, pool_path)
+        try:
+            self._place_from_pool(digest, path_stat.st_size, pool_path)
+        except (OSError, CurationRefused):
+            #: `pool_path` just verified good; a failure here is unrelated to
+            #: it (a race, or this run's own target failing verification).
+            return None
         return digest, path_stat.st_size
 
     def _place_from_pool(self, digest: str, size: int, pool_path: Path) -> None:
