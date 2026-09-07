@@ -2740,7 +2740,11 @@ def _task_tree_manifest_line(row: dict[str, object]) -> bytes:
 def _write_task_tree_manifest(
     catalog_root: Path, rows: list[dict[str, object]]
 ) -> dict[str, str]:
-    """Writes the 254-D sidecar and returns {source_task_id: its own digest}."""
+    """Writes the 254-D sidecar and returns {harbor_name: its own digest}.
+
+    The declared digest covers the canonical line plus its trailing
+    newline, matching every other canonical-json digest the receipt uses.
+    """
     lines = [_task_tree_manifest_line(row) for row in rows]
     work_dir = catalog_root / "enterpriseops" / "_work"
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -2748,16 +2752,18 @@ def _write_task_tree_manifest(
         b"".join(line + b"\n" for line in lines)
     )
     return {
-        str(row["source_task_id"]): _digest(line)
+        str(row["harbor_name"]): _digest(line + b"\n")
         for row, line in zip(rows, lines, strict=True)
     }
 
 
-def _incident_1_manifest_files(task_root: Path) -> list[dict[str, object]]:
-    """The 254-D manifest file entries matching `_write_valid_catalog`'s tree."""
+def _task_manifest_files(task_root: Path, task_id: str) -> list[dict[str, object]]:
+    """The 254-D manifest file entries matching `_conversion_index_row`'s
+    own expected content for `task_id`, so the two stay reconcilable.
+    """
     files = {
-        "instruction.md": str(_harbor_task()["instruction"]).encode("utf-8"),
-        "task.toml": _task_toml(),
+        "instruction.md": str(_harbor_task(task_id)["instruction"]).encode("utf-8"),
+        "task.toml": _task_toml(task_id),
         "tests/test.sh": b"#!/bin/sh\nexit 0\n",
     }
     entries: list[dict[str, object]] = []
@@ -2775,9 +2781,14 @@ def _incident_1_manifest_files(task_root: Path) -> list[dict[str, object]]:
     return entries
 
 
+def _incident_1_manifest_files(task_root: Path) -> list[dict[str, object]]:
+    return _task_manifest_files(task_root, "incident-1")
+
+
 def _incident_1_manifest_row(task_root: Path) -> dict[str, object]:
     return {
         "source_task_id": "incident-1",
+        "harbor_name": "enterpriseops/incident-1",
         "files": _incident_1_manifest_files(task_root),
     }
 
@@ -2791,7 +2802,7 @@ def _admit_with_task_tree_manifest(
     row = _incident_1_manifest_row(task_root)
     digests = _write_task_tree_manifest(tmp_path, [row])
     conversion_row = _conversion_index_row()
-    conversion_row["task_tree_manifest_digest"] = digests["incident-1"]
+    conversion_row["task_tree_manifest_digest"] = digests["enterpriseops/incident-1"]
     definition = _rewrite_conversion_index(
         tmp_path, definition, receipt, [conversion_row]
     )
@@ -2811,6 +2822,122 @@ def test_full_validation_trusts_a_declared_manifest_without_rehashing(
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
     assert report.decision == "pass"
+
+
+def test_full_validation_keys_the_manifest_by_harbor_name_not_source_task_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A many-to-one bundle repeats one `source_task_id` across harbor tasks
+    (agentworldbench); the sidecar must join on `harbor_name` instead.
+    """
+    definition, receipt = _write_valid_catalog(tmp_path)
+    dataset_root = tmp_path / "enterpriseops"
+    second_root = dataset_root / "tasks" / "incident-2"
+    (second_root / "tests").mkdir(parents=True)
+    (second_root / "instruction.md").write_text(
+        str(_harbor_task("incident-2")["instruction"]), encoding="utf-8"
+    )
+    (second_root / "task.toml").write_bytes(_task_toml("incident-2"))
+    (second_root / "tests" / "test.sh").write_text(
+        "#!/bin/sh\nexit 0\n", encoding="utf-8"
+    )
+    source_rows = [_source_jsonl_row("incident-1"), _source_jsonl_row("incident-2")]
+    source_bytes = b"".join(_canonical_bytes(row) for row in source_rows)
+    (dataset_root / "source" / "tasks.jsonl").write_bytes(source_bytes)
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    artifact = artifacts[0]
+    assert isinstance(artifact, dict)
+    artifact["digest"] = _digest(source_bytes)
+    artifact["size_bytes"] = len(source_bytes)
+    tabular = artifact["tabular"]
+    assert isinstance(tabular, dict)
+    tabular["row_count"] = 2
+    manifest_bytes = _manifest_bytes("incident-1", "incident-2")
+    (dataset_root / "tasks" / "dataset.toml").write_bytes(manifest_bytes)
+    task_index_bytes = _canonical_bytes(
+        [_harbor_task("incident-1"), _harbor_task("incident-2")]
+    )
+    (dataset_root / "task-index.json").write_bytes(task_index_bytes)
+    output = receipt["output_inventory"]
+    assert isinstance(output, dict)
+    output["manifest_digest"] = _digest(manifest_bytes)
+    output["task_index_digest"] = _digest(task_index_bytes)
+    output["task_count"] = 2
+    output["task_identity_digest"] = _task_identity_digest(
+        "enterpriseops/incident-1", "enterpriseops/incident-2"
+    )
+    conversion = receipt["conversion_index"]
+    assert isinstance(conversion, dict)
+    conversion["source_identity_count"] = 2
+    conversion["task_identity_count"] = 2
+    for kind in ("nop", "oracle"):
+        summary = {
+            "kind": kind,
+            "status": "passed",
+            "task_ids": ["enterpriseops/incident-1", "enterpriseops/incident-2"],
+        }
+        summary_bytes = _canonical_bytes(summary)
+        (dataset_root / "evidence" / f"{kind}.json").write_bytes(summary_bytes)
+        execution = receipt["execution_evidence"]
+        assert isinstance(execution, dict)
+        reference = execution[kind]
+        assert isinstance(reference, dict)
+        reference["digest"] = _digest(summary_bytes)
+    definition = definition.model_copy(update={"task_count": 2})
+
+    first_row = _conversion_index_row("incident-1")
+    second_row = _conversion_index_row("incident-2")
+    # The collision this test exists to prove is handled: same source id.
+    first_row["source_task_id"] = "shared-source"
+    second_row["source_task_id"] = "shared-source"
+    manifest_rows = [
+        {
+            "source_task_id": "shared-source",
+            "harbor_name": "enterpriseops/incident-1",
+            "files": _task_manifest_files(
+                dataset_root / "tasks" / "incident-1", "incident-1"
+            ),
+        },
+        {
+            "source_task_id": "shared-source",
+            "harbor_name": "enterpriseops/incident-2",
+            "files": _task_manifest_files(second_root, "incident-2"),
+        },
+    ]
+    digests = _write_task_tree_manifest(tmp_path, manifest_rows)
+    first_row["task_tree_manifest_digest"] = digests["enterpriseops/incident-1"]
+    second_row["task_tree_manifest_digest"] = digests["enterpriseops/incident-2"]
+    definition = _rewrite_conversion_index(
+        tmp_path, definition, receipt, [first_row, second_row]
+    )
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("full re-hash ran despite a declared manifest")
+
+    monkeypatch.setattr(admission_module, "_directory_resources", forbidden)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    # This fixture is not a fully-passing receipt (identity/metadata gaps
+    # unrelated to 254-D); what matters is that neither task's *tree*
+    # verification failed despite sharing a source_task_id, and that the
+    # forbidden full re-hash above was never reached to compensate.
+    tree_failure_markers = (
+        "manifest is unavailable",
+        "manifest digest differs",
+        "disagrees with its own tree digest",
+        "changed since the receipt",
+        "disagrees with the tree's files",
+        "spot check failed",
+    )
+    assert not any(
+        marker in finding.detail
+        for finding in report.findings
+        for marker in tree_failure_markers
+    )
 
 
 def test_full_validation_refuses_a_file_changed_since_the_receipt(
@@ -2895,11 +3022,12 @@ def test_full_validation_spot_check_catches_a_declared_digest_stat_cannot_see(
             entry["digest"] = "sha256:" + "1" * 64
     tampered_row: dict[str, object] = {
         "source_task_id": "incident-1",
+        "harbor_name": "enterpriseops/incident-1",
         "files": tampered_files,
     }
     digests = _write_task_tree_manifest(tmp_path, [tampered_row])
     conversion_row = _conversion_index_row()
-    conversion_row["task_tree_manifest_digest"] = digests["incident-1"]
+    conversion_row["task_tree_manifest_digest"] = digests["enterpriseops/incident-1"]
     # Recomputed from the same (tampered) per-file digests, so the manifest
     # is internally consistent -- the spot check is the only thing left.
     inventory: list[dict[str, object]] = sorted(

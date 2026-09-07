@@ -282,6 +282,9 @@ class _TaskTreeManifestFile(_ClosedModel):
 
 class _TaskTreeManifestRow(_ClosedModel):
     source_task_id: NonEmpty
+    #: The join key (not source_task_id): a many-to-one bundle repeats one
+    #: source_task_id across several harbor tasks.
+    harbor_name: NonEmpty
     files: tuple[_TaskTreeManifestFile, ...]
 
 
@@ -1700,7 +1703,8 @@ _TASK_TREE_MANIFESTS_PATH = PurePosixPath("_work/task-tree-manifests.jsonl")
 def _read_task_tree_manifests(
     context: _ValidationContext,
 ) -> dict[str, tuple[bytes, _TaskTreeManifestRow]]:
-    """Sidecar rows keyed by `source_task_id`, one read for the whole tree.
+    """Sidecar rows keyed by `harbor_name` (not `source_task_id`, which a
+    many-to-one bundle repeats across several harbor tasks), one read total.
 
     An absent file or an unparseable row simply has no entry; its caller
     turns that into a finding rather than this function crashing.
@@ -1717,7 +1721,9 @@ def _read_task_tree_manifests(
             row = _TaskTreeManifestRow.model_validate_json(raw_line)
         except ValidationError:
             continue
-        rows[row.source_task_id] = (raw_line, row)
+        # The declared digest covers the canonical line plus its trailing
+        # newline (the same construction the receipt uses everywhere).
+        rows[row.harbor_name] = (raw_line + b"\n", row)
     return rows
 
 
@@ -1820,7 +1826,7 @@ def _task_tree_resources(
         return findings, (task_bytes, max_file_bytes)
     assert task_conversion_row is not None
     evidence_path = context.receipt.conversion_index.path.as_posix()
-    entry = task_tree_manifests.get(task_conversion_row.source_task_id)
+    entry = task_tree_manifests.get(task_conversion_row.harbor_name)
     if entry is None:
         return [
             _conversion_finding("task tree manifest is unavailable", evidence_path)
