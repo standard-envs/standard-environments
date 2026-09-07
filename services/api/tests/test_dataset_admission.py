@@ -3549,3 +3549,112 @@ def test_admission_report_from_document_refuses_wrongly_typed_fields() -> None:
     )
     with pytest.raises(AdmissionReportCorrupt):
         admission_report_from_document(document)
+def test_full_validation_refuses_duplicate_manifest_rows_for_one_task(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_root = tmp_path / "enterpriseops" / "tasks" / "incident-1"
+    row = _incident_1_manifest_row(task_root)
+    digests = _write_task_tree_manifest(tmp_path, [row, row])
+    conversion_row = _conversion_index_row()
+    conversion_row["task_tree_manifest_digest"] = digests["enterpriseops/incident-1"]
+    definition = _rewrite_conversion_index(
+        tmp_path, definition, receipt, [conversion_row]
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert any(
+        "duplicate rows" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_full_validation_refuses_a_manifest_row_that_repeats_a_path(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_root = tmp_path / "enterpriseops" / "tasks" / "incident-1"
+    row = _incident_1_manifest_row(task_root)
+    files = list(row["files"])  # type: ignore[arg-type]
+    row["files"] = [*files, files[0]]
+    digests = _write_task_tree_manifest(tmp_path, [row])
+    conversion_row = _conversion_index_row()
+    conversion_row["task_tree_manifest_digest"] = digests["enterpriseops/incident-1"]
+    definition = _rewrite_conversion_index(
+        tmp_path, definition, receipt, [conversion_row]
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert any(
+        "repeats a path" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_full_validation_hashes_only_a_file_whose_timestamps_moved(
+    tmp_path: Path,
+) -> None:
+    definition, task_root = _admit_with_task_tree_manifest(tmp_path)
+    moved = task_root / "task.toml"
+    later = moved.stat().st_mtime_ns + 5 * 10**9
+    os.utime(moved, ns=(later, later))
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "pass"
+
+
+def test_full_validation_refuses_a_manifest_file_whose_size_changed(
+    tmp_path: Path,
+) -> None:
+    definition, task_root = _admit_with_task_tree_manifest(tmp_path)
+    with (task_root / "task.toml").open("ab") as handle:
+        handle.write(b"\n# trailing edit\n")
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert any(
+        "changed since the receipt" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_full_validation_refuses_an_oversized_manifest_row_without_reading_it(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_root = tmp_path / "enterpriseops" / "tasks" / "incident-1"
+    row = _incident_1_manifest_row(task_root)
+    row["source_task_id"] = "x" * 4096
+    digests = _write_task_tree_manifest(tmp_path, [row])
+    conversion_row = _conversion_index_row()
+    conversion_row["task_tree_manifest_digest"] = digests["enterpriseops/incident-1"]
+    definition = _rewrite_conversion_index(
+        tmp_path, definition, receipt, [conversion_row]
+    )
+
+    report = validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="full",
+        limits=ImportLimits(max_task_tree_manifest_line_bytes=1024),
+    )
+
+    assert report.decision == "blocked"
+    details = _details(report, "conversion_index:coverage_mismatch")
+    assert any("max_task_tree_manifest_line_bytes" in d for d in details)
+    assert any("manifest is unavailable" in d for d in details)
+
+
+def test_import_limits_bound_the_spot_check_and_manifest_line() -> None:
+    with pytest.raises(ValueError):
+        ImportLimits(tree_content_spot_check_files=-1)
+    with pytest.raises(ValueError):
+        ImportLimits(tree_content_spot_check_files=4096)
+    with pytest.raises(ValueError):
+        ImportLimits(max_task_tree_manifest_line_bytes=10)
