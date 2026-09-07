@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-07T20:10:00Z"
+timestamp: "2026-09-07T21:16:27Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -19,9 +19,9 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "codex/benchmark-not-judged"
-  at: "2026-09-07T20:10:00Z"
-  method: "Outcome, backfill, dataset, artifact, and ingest tests; frontend suite; seven historical trees refused after Batch digest revalidation"
+  by: "codex/benchmark-cli-grades"
+  at: "2026-09-07T21:16:27Z"
+  method: "129 importer, dataset, and Runs API tests; read-only live query restores 158 CLI task jobs; labels unchanged"
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -175,11 +175,26 @@ no incomplete authoritative trials. The count of all persisted trials must also
 match Harbor's positive `n_total_trials`, so unreadable or quarantined results
 cannot disappear from the completeness check. Superseded trials count toward
 this inventory but are excluded from displayed grades. Each retained trial must have finished,
-carry `host_attested` or `batch_attested` evidence (the same accepted authority
-states used for run-group comparison), have no exception or failed/no-answer classification, and carry an explicit
+carry eligible grade provenance, have no exception or failed/no-answer
+classification, and carry an explicit
 scored primary `reward` with no errored reward dimensions. Filtering precedes
 pagination and composes with the existing caller visibility policy. Missing
 historical evidence is not inferred from a numeric zero or rewritten here.
+
+Eligible grade provenance includes host/batch-attested trials and
+`legacy_unverified` CLI task-run imports whose durable `CliJobImport` record
+matches the job, source trial, and canonical task. The principal clarified that
+completed CLI grades belong on benchmarks without requiring receipt re-import.
+This is a display eligibility rule: it does not upgrade their evidence authority
+or change the separate attestation requirements for run-group comparison.
+Unmatched legacy rows, missing evidence, and explicitly invalid/absent evidence
+remain excluded. Analysis projections stay attached to their source trial and
+are not counted as separate benchmark task grades.
+
+A read-only check on 2026-09-07 found 164 imported task attempts (158 succeeded,
+6 failed) and 164 attached analyses. The revised predicate admits all 158
+successful task imports, versus zero before the change, with no data rewrite.
+
 
 The dedicated Runs views keep their all-status activity and diagnostics. Their reward cells explicitly say `not graded` for missing grades and `error`
 for failed runs, including historical failures carrying a numeric reward. The
@@ -191,8 +206,8 @@ web tests exercise individual rows, zero grades, links, and paging.
 A read-only check of the ticket's Apex Agents task found three historical zero
 scores: one `batch_attested` result with seven criterion grades and two
 `invalid` results carrying `verifier_isolation_unproven`. The attested zero is
-eligible; the invalid results remain available through Runs. Missing or
-`legacy_unverified` authority is also excluded rather than assumed trustworthy.
+eligible; the invalid results remain available through Runs. Missing authority
+and legacy rows without matching CLI task-run provenance remain excluded.
 
 While the benchmark Tasks view is visible, membership grade counts and the open
 graded-results page refresh every 30 seconds, including initially empty results.

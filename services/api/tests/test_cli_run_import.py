@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialAnalysis,
+    TrialReward,
 )
 from ge_api.services import cli_run_import
 from ge_api.services.cli_run_artifacts import (
@@ -44,6 +45,7 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
 
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
 
@@ -667,3 +669,110 @@ async def test_executed_task_digest_must_match_the_pinned_membership(
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
     )
+
+
+async def test_cli_completed_grades_match_benchmark_counts_and_pagination(
+    client, session, users, tmp_path
+):
+    dataset_id, tasks = await _publication(session)
+    inventory = _inventory(tmp_path)
+    inventory.trials[0].trial_candidate.result["verifier_result"]["rewards"][
+        "reward"
+    ] = 0.0
+    await _apply(session, inventory, tmp_path)
+    expected = {
+        str(x)
+        for x in await session.scalars(
+            sa.select(CliJobImport.job_id).where(
+                CliJobImport.projection_kind == CLI_TASK_RUN
+            )
+        )
+    }
+    headers = as_user("dev-reviewer")
+    detail = (await client.get(f"/datasets/{dataset_id}", headers=headers)).json()
+    assert detail["scored_run_count"] == 3
+    catalog = (await client.get("/datasets", headers=headers)).json()
+    assert (
+        next(row for row in catalog["items"] if row["dataset_id"] == str(dataset_id))[
+            "scored_run_count"
+        ]
+        == 3
+    )
+    members = (
+        await client.get(f"/datasets/{dataset_id}/tasks", headers=headers)
+    ).json()
+    assert sum(row["run_count"] for row in members["items"]) == 3
+    seen = set()
+    scores = []
+    for offset in range(3):
+        page = (
+            await client.get(
+                f"/runs?dataset_id={dataset_id}&graded_only=true&limit=1&offset={offset}",
+                headers=headers,
+            )
+        ).json()
+        assert page["total"] == 3
+        assert len(page["items"]) == 1
+        seen.add(page["items"][0]["job_id"])
+        scores.append(page["items"][0]["best_reward"])
+    assert seen == expected
+    assert sorted(scores) == [0.0, 1.0, 1.0]
+    for artifact in inventory.trials:
+        trial = await session.get(Trial, artifact.source_trial_id)
+        assert trial.harbor_payload["_ge_evidence_authority"] == "legacy_unverified"
+        analysis = (
+            await client.get(f"/trials/{trial.trial_id}/analysis", headers=headers)
+        ).json()
+        assert analysis["status"] == "succeeded"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "no_answer",
+        "failed",
+        "invalid",
+        "missing",
+        "partial",
+        "no-provenance",
+        "wrong-trial",
+        "wrong-task",
+    ],
+)
+async def test_cli_grade_admission_preserves_grade_and_provenance_guards(
+    session, users, tmp_path, case
+):
+    dataset_id, tasks = await _publication(session)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
+    trial = await session.get(Trial, inventory.trials[0].source_trial_id)
+    record = await session.get(CliJobImport, trial.job_id)
+    job = await session.get(JobSubmission, trial.job_id)
+    if case == "no_answer":
+        trial.harbor_payload = dict(trial.harbor_payload, _ge_score_reason="no_answer")
+    elif case == "failed":
+        job.status = RunStatus.FAILED
+    elif case == "invalid":
+        trial.harbor_payload = dict(
+            trial.harbor_payload, _ge_evidence_authority="invalid"
+        )
+    elif case == "missing":
+        await session.execute(
+            sa.delete(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+        )
+    elif case == "partial":
+        stats = await session.get(Job, trial.job_id)
+        stats.n_total_trials = 2
+    elif case == "no-provenance":
+        await session.delete(record)
+    elif case == "wrong-trial":
+        record.source_trial_id = uuid4()
+    elif case == "wrong-task":
+        record.canonical_task_id = tasks[1].task_id
+        record.canonical_task_digest = tasks[1].digest
+    await session.flush()
+    rows, total = await list_runs(
+        session, ADMIN, dataset_id=dataset_id, graded_only=True, limit=50, offset=0
+    )
+    assert total == 2
+    assert trial.job_id not in {row.job.job_id for row in rows}

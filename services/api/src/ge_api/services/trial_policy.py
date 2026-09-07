@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
+from ge_api.db.tables import (
+    CLI_TASK_RUN,
+    CliJobImport,
+    Job,
+    JobSubmission,
+    Trial,
+    TrialReward,
+)
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
@@ -51,12 +58,24 @@ def completed_graded_run() -> sa.ColumnElement[bool]:
         )
         .correlate(Trial)
     )
+    imported_task_grade = (
+        sa.exists()
+        .where(
+            CliJobImport.job_id == Trial.job_id,
+            CliJobImport.source_trial_id == Trial.trial_id,
+            CliJobImport.canonical_task_id == Trial.task_id,
+            CliJobImport.projection_kind == CLI_TASK_RUN,
+        )
+        .correlate(Trial)
+    )
+    authority = Trial.harbor_payload["_ge_evidence_authority"].astext
     complete = sa.and_(
         Trial.finished_at.is_not(None),
         Trial.exception_type.is_(None),
         sa.func.coalesce(
-            Trial.harbor_payload["_ge_evidence_authority"].astext.in_(
-                ("host_attested", "batch_attested")
+            sa.or_(
+                authority.in_(("host_attested", "batch_attested")),
+                sa.and_(authority == "legacy_unverified", imported_task_grade),
             ),
             False,
         ),

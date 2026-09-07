@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-07T20:43:44.251279+00:00",
+    "extracted_at": "2026-09-07T21:16:28.261503+00:00",
     "root_path": ".",
     "node_count": 202,
     "edge_count": 600,
@@ -360,8 +360,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5cc2deee0ee3a0c57042208e9030d6bfc5f173439e6431e84412ca8e82276689",
-        "word_count": 2907,
+        "sha256": "164405f587187d842cfcf62fe6a890cb94c80396b548fbc402be269b7b7e962f",
+        "word_count": 3596,
         "verified_count": 1,
         "generated": {
           "by": "claude-fable/5.1",
@@ -525,13 +525,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-07T20:10:00Z",
+      "timestamp": "2026-09-07T21:16:27Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0d10efd137c8641e0c770763e93b7aacb1c35b48c55a58ed16944f3f74800f83",
-        "word_count": 1649,
+        "sha256": "905569c621849a844cb6219730cfc544c86882b45fbb93893faa5d8205ace7cb",
+        "word_count": 1763,
         "verified_count": 1
       }
     },
@@ -646,7 +646,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3f0cca9827d79c7f438771a7f8ec7a63949913dcf8037d03e14862ff615487a3",
+        "sha256": "e43fb3dd33b49db533ab181228f639ccbab5caedb2f0b104ab34391c10de87bd",
         "word_count": 257,
         "verified_count": 1
       }
@@ -6978,7 +6978,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "conversion-import-boundary.md",
-        "line_number": 184,
+        "line_number": 192,
         "raw_target": "conversion-import-boundary.md"
       }
     },
@@ -6992,7 +6992,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "temporal-orchestration.md",
-        "line_number": 184,
+        "line_number": 192,
         "raw_target": "temporal-orchestration.md"
       }
     },
@@ -7006,7 +7006,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-vm-gcp-batch.md",
-        "line_number": 199,
+        "line_number": 207,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -7020,7 +7020,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "content-addressed-storage.md",
-        "line_number": 199,
+        "line_number": 207,
         "raw_target": "content-addressed-storage.md"
       }
     },
@@ -7034,7 +7034,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 272,
+        "line_number": 280,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },
