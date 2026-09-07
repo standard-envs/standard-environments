@@ -2900,3 +2900,21 @@ def test_degraded_discovery_never_offers_an_openrouter_harness(monkeypatch) -> N
         routes_openrouter_model(item, "openrouter/stealth/ox-alpha")
         for item in fallback
     )
+
+
+async def test_shutdown_awaits_cancelled_warm_up_tasks() -> None:
+    """Codex, PR 262: cancel() alone left HTTP cleanup running past lifespan."""
+    import asyncio
+
+    from ge_api.services.model_catalogs import cancel_platform_catalog_warm
+
+    started = asyncio.Event()
+
+    async def hang() -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(hang())
+    await started.wait()
+    await cancel_platform_catalog_warm([task])
+    assert task.done() and task.cancelled()

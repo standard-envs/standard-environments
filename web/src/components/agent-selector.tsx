@@ -149,11 +149,19 @@ function harnessReason(
   return undefined;
 }
 
-function modelLabel(model: AgentCatalogModel): string {
+/** A null price means the subscription pays, unless the launch credential is a
+ * metered API key (191: direct-key catalogs publish no price). */
+function unpricedLabel(agent: AgentRosterEntry): string {
+  return agent.satisfyingCredentialSource === "byo_api_key"
+    ? "metered by the provider"
+    : "subscription";
+}
+
+function modelLabel(model: AgentCatalogModel, agent: AgentRosterEntry): string {
   const tier = model.isFree ? "Free" : "Paid";
   const price = model.price
     ? `$${model.price.inputUsdPerToken} input · $${model.price.outputUsdPerToken} output / ${model.price.tokenUnit}`
-    : "subscription";
+    : unpricedLabel(agent);
   const reason = model.available
     ? ""
     : ` — ${model.availabilityReason ?? "unavailable"}`;
@@ -480,7 +488,7 @@ export function AgentSelector({
                           disabled={!model.available}
                           title={model.availabilityReason}
                         >
-                          {modelLabel(model)}
+                          {modelLabel(model, agent)}
                         </option>
                       ))}
                       {gatewayModels?.map((model) => (
@@ -490,7 +498,7 @@ export function AgentSelector({
                           disabled={!model.available}
                           title={model.availabilityReason}
                         >
-                          {modelLabel(model)} — Platform LiteLLM
+                          {modelLabel(model, agent)} — Platform LiteLLM
                         </option>
                       ))}
                       {gatewayChoices?.map((choice) => (

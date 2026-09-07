@@ -238,13 +238,22 @@ describe("catalogUnavailableReasonLabel", () => {
     expect(
       catalogUnavailableReasonLabel("platform_key_missing", "anthropic"),
     ).toBe(
-      "The operator has not added a Anthropic API key; models cannot be enumerated.",
+      "The operator has not added an API key for Anthropic; models cannot be enumerated.",
     );
   });
 
   it("falls back to a generic sentence with no provider to name", () => {
     expect(catalogUnavailableReasonLabel("platform_key_missing")).toBe(
       "The operator has not added an API key; models cannot be enumerated.",
+    );
+  });
+
+  it("blames a rejected operator key on the operator, not the caller (PR 262)", () => {
+    expect(catalogUnavailableReasonLabel("platform_key_unusable", "google")).toBe(
+      "Google rejected the operator's enumeration key; only the operator can fix this.",
+    );
+    expect(catalogUnavailableReasonLabel("platform_key_unusable")).toBe(
+      "The provider rejected the operator's enumeration key; only the operator can fix this.",
     );
   });
 });

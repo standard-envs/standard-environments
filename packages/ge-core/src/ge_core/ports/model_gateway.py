@@ -42,6 +42,8 @@ class CatalogUnavailableReason(StrEnum):
     CACHE_EXPIRED = "cache_expired"
     #: No operator platform key and no caller credential either (191).
     PLATFORM_KEY_MISSING = "platform_key_missing"
+    #: The operator's platform key was rejected; only the operator can fix it.
+    PLATFORM_KEY_UNUSABLE = "platform_key_unusable"
 
 
 @dataclass(frozen=True, repr=False)

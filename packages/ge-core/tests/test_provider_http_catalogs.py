@@ -311,9 +311,11 @@ async def test_google_catalog_filters_to_generate_content_and_strips_prefix() ->
         }
     ).encode()
     seen_params: dict[str, str] = {}
+    seen_headers: dict[str, str] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen_params.update(dict(request.url.params))
+        seen_headers.update(request.headers)
         return httpx.Response(200, content=body)
 
     provider = MODEL_PROVIDERS["google"]
@@ -324,7 +326,8 @@ async def test_google_catalog_filters_to_generate_content_and_strips_prefix() ->
         _credential(CredentialProvider.GOOGLE), FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
 
-    assert seen_params["key"] == "goog-live-key"
+    assert "key" not in seen_params
+    assert seen_headers["x-goog-api-key"] == "goog-live-key"
     assert [m.provider_model_id for m in result.models] == ["gemini-3.1-pro"]
     assert result.models[0].harbor_model_name == "google/gemini-3.1-pro"
 
@@ -487,3 +490,24 @@ async def test_oversized_body_fails_closed_before_it_is_fully_buffered() -> None
     )
     assert result.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
     assert served < 8
+
+
+async def test_rejected_platform_key_is_attributed_to_the_operator() -> None:
+    """Codex: a 401 on the operator's key is not the caller's problem to fix."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, content=b"{}")
+
+    provider = MODEL_PROVIDERS["claude-code"]
+    catalog = AnthropicModelsCatalog(
+        provider, _SecretStore(), transport=_client(handler), platform_key="sk-bad"
+    )
+    result = await catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    assert result.reason is CatalogUnavailableReason.PLATFORM_KEY_UNUSABLE
+
+    own = AnthropicModelsCatalog(provider, _SecretStore(), transport=_client(handler))
+    result = await own.list_models(
+        _credential(CredentialProvider.ANTHROPIC),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE

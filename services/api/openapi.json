@@ -1982,7 +1982,8 @@
           "response_too_large",
           "connector_replaced",
           "cache_expired",
-          "platform_key_missing"
+          "platform_key_missing",
+          "platform_key_unusable"
         ],
         "title": "CatalogUnavailableReason",
         "type": "string"

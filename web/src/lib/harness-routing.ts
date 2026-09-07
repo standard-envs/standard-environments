@@ -260,9 +260,11 @@ const CATALOG_UNAVAILABLE_REASON_LABEL: Record<CatalogUnavailableReason, string>
   connector_replaced: "The relay connection changed mid-fetch.",
   cache_expired: "The cached catalog expired before it could refresh.",
   platform_key_missing: "The operator has not added an API key; models cannot be enumerated.",
+  platform_key_unusable:
+    "The provider rejected the operator's enumeration key; only the operator can fix this.",
 };
 
-/** `provider` names the provider in `platform_key_missing` (191); every
+/** `provider` names the provider in the two operator-key reasons (191); every
  * other reason ignores it. */
 export function catalogUnavailableReasonLabel(
   reason: CatalogUnavailableReason | undefined,
@@ -270,7 +272,10 @@ export function catalogUnavailableReasonLabel(
 ): string | undefined {
   if (!reason) return undefined;
   if (reason === "platform_key_missing" && provider) {
-    return `The operator has not added a ${providerLabel(provider)} API key; models cannot be enumerated.`;
+    return `The operator has not added an API key for ${providerLabel(provider)}; models cannot be enumerated.`;
+  }
+  if (reason === "platform_key_unusable" && provider) {
+    return `${providerLabel(provider)} rejected the operator's enumeration key; only the operator can fix this.`;
   }
   return CATALOG_UNAVAILABLE_REASON_LABEL[reason];
 }

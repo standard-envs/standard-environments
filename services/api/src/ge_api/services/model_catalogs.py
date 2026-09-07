@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "CredentialScope",
+    "cancel_platform_catalog_warm",
     "credential_ref",
     "credential_scope",
     "schedule_platform_catalog_warm",
@@ -221,6 +222,14 @@ def schedule_platform_catalog_warm(
         asyncio.create_task(_warm_one_platform_catalog(service, provider_id))
         for provider_id in service.platform_keyed_provider_ids()
     ]
+
+
+async def cancel_platform_catalog_warm(tasks: Sequence[asyncio.Task[None]]) -> None:
+    """Shutdown: cancel and await the warm-up tasks so no HTTP cleanup outlives
+    the loop (Codex, PR 262)."""
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _warm_one_platform_catalog(

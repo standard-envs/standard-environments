@@ -65,7 +65,10 @@ from ge_api.services.authoring import (
     AuthoringStorageUnavailable,
     AuthoringValidationError,
 )
-from ge_api.services.model_catalogs import schedule_platform_catalog_warm
+from ge_api.services.model_catalogs import (
+    cancel_platform_catalog_warm,
+    schedule_platform_catalog_warm,
+)
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
@@ -174,8 +177,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        for task in warm_tasks:
-            task.cancel()
+        await cancel_platform_catalog_warm(warm_tasks)
         try:
             await listener.close()
         finally:

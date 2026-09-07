@@ -149,7 +149,13 @@ class _CachedHttpCatalog:
         try:
             models = await self._fetch(secret)
         except _Failure as exc:
-            return self._unavailable(exc.reason)
+            reason = exc.reason
+            if (
+                credential_id is None
+                and reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+            ):
+                reason = CatalogUnavailableReason.PLATFORM_KEY_UNUSABLE
+            return self._unavailable(reason)
         except (TimeoutError, httpx.TimeoutException):
             return self._unavailable(CatalogUnavailableReason.PROVIDER_TIMEOUT)
         except httpx.HTTPError:
@@ -320,8 +326,8 @@ class OpenAIModelsCatalog(_CachedHttpCatalog):
 
 
 class GoogleModelsCatalog(_CachedHttpCatalog):
-    """`GET /v1beta/models` -- key as a query param, filtered to
-    `generateContent`-capable models (the agentic/chat capability)."""
+    """`GET /v1beta/models` -- key in the `x-goog-api-key` header (never the URL),
+    filtered to `generateContent`-capable models."""
 
     ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
 
@@ -329,10 +335,10 @@ class GoogleModelsCatalog(_CachedHttpCatalog):
         models: list[CatalogModel] = []
         token: str | None = None
         for _ in range(_MAX_PAGES):
-            params = {"key": secret, "pageSize": "1000"}
-            if token:
-                params["pageToken"] = token
-            body = await self._get(self.ENDPOINT, headers={}, params=params)
+            params = {"pageSize": "1000"} | ({"pageToken": token} if token else {})
+            body = await self._get(
+                self.ENDPOINT, headers={"x-goog-api-key": secret}, params=params
+            )
             document = _parse_json(body)
             if not isinstance(document, dict):
                 raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
