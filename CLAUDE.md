@@ -181,6 +181,13 @@ way these decide.
     both settings and exact direct pins. Existing young locks may use a fixed,
     past RFC 3339 package cutoff; rolling or disabled bypasses are forbidden.
 
+13. **Usability over speed-to-land (principal, 2026-09-07).** A change is not
+    done when it works for the cases in front of you but needs a code edit for
+    the next provider, subscription, or CLI. Ask what the next case costs; if
+    the answer is "edit this file", derive from data the system already carries
+    (roster, registry, descriptor row) instead. PR 249: a route label keyed by
+    CLI name became a label derived from the roster's provider and credential kind.
+
 ## Delegated agents run on Sonnet — repository rule (Dave, 2026-09-02)
 
 Every `Agent` spawn from a session in this repo MUST pass an explicit `model: "sonnet"`. Never omit the model field: an omitted field inherits the main session's pinned rung (Fable/Opus), which has twice now maxed out usage within minutes. This applies to every lane type — conversion, scout, docs, receipts, trials, acquisition. Escalating one specific task to Opus/Fable requires Dave's explicit OK in the conversation first; spawn on Sonnet with a "report the design before building" checkpoint instead. If you catch a lane running above Sonnet, stop it and respawn on Sonnet with the same brief (briefs must be idempotent: check existing state before acting).
