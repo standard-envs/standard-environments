@@ -520,10 +520,13 @@ class DatasetActivities:
     @staticmethod
     def _report_metadata_valid(report: AdmissionReport) -> bool:
         """A cached pass report must carry the metadata a live validation would have
-        insisted on; empty title or summary means the row is not trustworthy."""
-        metadata = report.product_metadata
-        if report.decision != "pass" or metadata is None:
+        insisted on: a pass with no metadata, or with an empty title or summary, is
+        not trustworthy and must be revalidated rather than reused."""
+        if report.decision != "pass":
             return True
+        metadata = report.product_metadata
+        if metadata is None:
+            return False
         return bool(metadata.title.strip()) and bool(metadata.summary.strip())
 
     async def _persist_admission_report(

@@ -2054,6 +2054,26 @@ async def test_curate_revalidates_when_a_cached_report_has_an_empty_title(
     assert await _curate_counting_validations(activities, context, monkeypatch) == 1
 
 
+async def test_curate_revalidates_when_a_cached_pass_report_has_no_metadata(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A self-consistent pass report that omits product_metadata loads as
+    metadata=None; reusing it would hand curation source-derived metadata."""
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+
+    def drop_metadata(document):
+        document.pop("product_metadata", None)
+
+    report = _edited_report(catalog_root, definition, drop_metadata)
+    context = _cached_run_context(tmp_path, definition, catalog_root, report)
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+    )
+
+    assert await _curate_counting_validations(activities, context, monkeypatch) == 1
+
+
 async def test_curate_revalidates_when_a_cached_license_path_is_nested(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
