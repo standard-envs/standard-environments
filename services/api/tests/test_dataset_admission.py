@@ -3549,6 +3549,8 @@ def test_admission_report_from_document_refuses_wrongly_typed_fields() -> None:
     )
     with pytest.raises(AdmissionReportCorrupt):
         admission_report_from_document(document)
+
+
 def test_full_validation_refuses_duplicate_manifest_rows_for_one_task(
     tmp_path: Path,
 ) -> None:
