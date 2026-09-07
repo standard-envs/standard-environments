@@ -208,7 +208,7 @@ describe("AgentSelector", () => {
     ).toBeTruthy();
     expect(route.closest('[data-launch-step="credential"]')).not.toBeNull();
     expect(
-      within(route).getByRole("option", { name: "Anthropic credential" }),
+      within(route).getByRole("option", { name: "Anthropic OAuth subscription" }),
     ).toBeVisible();
     expect(
       within(route).getByRole("option", { name: "Platform LiteLLM" }),
@@ -242,6 +242,49 @@ describe("AgentSelector", () => {
         .getByRole("combobox", { name: "claude-code route" })
         .closest('[data-launch-step="credential"]'),
     ).not.toBeNull();
+  });
+
+  it("labels the native route with the codex OAuth credential, not Anthropic", () => {
+    const codex: AgentRosterEntry = {
+      name: "codex",
+      state: "available",
+      credentialProvider: "openai",
+      credentialKinds: ["oauth_subscription", "api_key"],
+      satisfyingCredentialId: CREDENTIAL_ID,
+      satisfyingCredentialSource: "byo_oauth",
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["openai"],
+        modelNameSeparator: "/",
+        credentialChannel: "model_connection",
+        sourceSha256: "codex-proof",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/openai/gpt-5.4",
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "credential_derived", choices: ["openai/gpt-5.4"] },
+    };
+    renderSelector(
+      [codex],
+      [
+        {
+          harness: "codex",
+          providerModelId: "openai/gpt-5.4",
+          credentialId: CREDENTIAL_ID,
+          credentialSource: "byo_oauth",
+        },
+      ],
+      vi.fn(),
+    );
+
+    const route = screen.getByRole("combobox", { name: "codex route" });
+    expect(
+      within(route).getByRole("option", { name: "OpenAI OAuth subscription" }),
+    ).toBeVisible();
+    expect(
+      within(route).queryByRole("option", { name: "Anthropic credential" }),
+    ).toBeNull();
   });
 
   it("offers every live gateway model after one transport smoke", async () => {
