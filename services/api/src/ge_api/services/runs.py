@@ -55,7 +55,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import JobEnvSelectors, RunRead
 from ge_api.services.dataset_reads import dataset_membership_filter
-from ge_api.services.reward_policy import DISPLAY_REWARD_DIMENSIONS, pick_reward
+from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
@@ -135,33 +135,27 @@ def viewer_owns(job: JobSubmission, principal: Principal) -> bool:
 
 def _best_reward_summary() -> Subquery:
     """Aggregate `pick_reward` once for every job with authoritative rewards."""
-    trial_scores = (
+    return (
         sa.select(
             Trial.job_id.label("job_id"),
             sa.func.coalesce(
-                *(
-                    sa.func.max(
-                        sa.case((TrialReward.dimension == dimension, TrialReward.value))
+                sa.func.max(
+                    sa.case(
+                        (
+                            TrialReward.dimension == PREFERRED_REWARD_DIMENSION,
+                            TrialReward.value,
+                        )
                     )
-                    for dimension in DISPLAY_REWARD_DIMENSIONS
                 ),
                 sa.func.max(TrialReward.value),
-            ).label("score"),
+            ).label("best_reward"),
         )
         .select_from(TrialReward)
         .join(Trial, Trial.trial_id == TrialReward.trial_id)
         .where(
             authoritative_trial(Trial),
         )
-        .group_by(Trial.job_id, Trial.trial_id)
-        .subquery("trial_score")
-    )
-    return (
-        sa.select(
-            trial_scores.c.job_id,
-            sa.func.max(trial_scores.c.score).label("best_reward"),
-        )
-        .group_by(trial_scores.c.job_id)
+        .group_by(Trial.job_id)
         .subquery("run_reward")
     )
 

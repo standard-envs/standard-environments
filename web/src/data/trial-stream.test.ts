@@ -907,11 +907,10 @@ describe("trial traces", () => {
       "fetch",
       routed({
         [`/trials/${TRIAL}/rewards`]: [
-          { dimension: "reward", value: 0, status: "scored" },
-          { dimension: "mean_score", value: 0.7059, status: "scored" },
+          { dimension: "reward", value: 0.5, status: "scored" },
           { dimension: "broken", value: null, status: "errored" },
         ],
-        [`/trials/${TRIAL}`]: { exception_type: null, reward: 0.7059, reward_dimension: "mean_score" },
+        [`/trials/${TRIAL}`]: { exception_type: null },
         [`/trials/${TRIAL}/artifacts/verifier/reward-details.json`]: {
           name: "verifier/reward-details.json",
           kind: "reward-details",
@@ -919,7 +918,7 @@ describe("trial traces", () => {
           size_bytes: 40,
           modified_at: "2026-08-26T22:20:00Z",
           truncated: false,
-          text: JSON.stringify({ mean_score: { score: 0.7059, criteria: [] } }),
+          text: JSON.stringify({ reward: { score: 0.5, criteria: [] } }),
         },
       }),
     );
@@ -927,10 +926,9 @@ describe("trial traces", () => {
     const verifier = await fetchTrialVerifier(TRIAL, "dev-contributor");
 
     // An errored dimension is not a zero, so it never enters the reward map.
-    expect(verifier?.reward).toEqual({ reward: 0, mean_score: 0.7059 });
-    expect(verifier?.score).toEqual({ dimension: "mean_score", value: 0.7059 });
+    expect(verifier?.reward).toEqual({ reward: 0.5 });
     expect(verifier?.rewardDetails).toEqual({
-      mean_score: { score: 0.7059, criteria: [] },
+      reward: { score: 0.5, criteria: [] },
     });
     expect(verifier?.exceptionType).toBeNull();
   });

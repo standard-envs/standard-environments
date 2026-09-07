@@ -1472,8 +1472,11 @@ class TrialRead(ORMModel):
     #: no reward at all -- which is why the task page's reward column was empty
     #: and its status heuristic read finished rows as "running".
     #:
-    #: Display policy prefers recorded mean_score, then reward, then another
-    #: scored dimension. reward_dimension identifies the selected source.
+    #: `reward_dimension` names where the number came from: the dimension
+    #: literally called `reward` when the verifier produced one, the
+    #: highest-scoring dimension otherwise (`services.runs.pick_reward`). A
+    #: bare float under a column headed "reward" that actually came from
+    #: `accuracy` is a number that lies quietly.
     #:
     #: Both null when nothing scored. An errored reward row carries a null
     #: value and must not be read as a zero.
@@ -2136,8 +2139,10 @@ class RunRead(BaseModel):
     n_pending_trials: int | None = None
     n_cancelled_trials: int | None = None
 
-    #: Best displayed trial score, preferring each trial's mean_score then reward.
-    #: This display/sort summary does not change Harbor's metrics or raw rewards.
+    #: The best reward any of this run's trials scored -- the dimension named
+    #: `reward` when there is one, the highest scored value otherwise. A
+    #: display and sort aggregate over `trial_rewards`, not a Harbor metric:
+    #: nothing here recomputes pass@k (D11).
     best_reward: float | None = None
 
     #: Ingested trials, in start order. Ids only -- whether one of them opens

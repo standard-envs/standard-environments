@@ -955,8 +955,6 @@ const rewardRowSchema = z.object({
 const trialExceptionSchema = z
   .object({
     exception_type: z.string().nullable().optional(),
-    reward: z.number().nullable().optional(),
-    reward_dimension: z.string().nullable().optional(),
     score_reason: z.enum(["no_answer"]).nullable().optional(),
     attempt_failure: z
       .object({
@@ -1060,12 +1058,8 @@ export async function fetchTrialVerifier(
     "verifier/reward-details.json",
     devUserId,
   );
-  const trial = trialExceptionSchema.safeParse(detailPayload).data;
   return {
     trialId,
-    score: trial?.reward != null && trial.reward_dimension
-      ? { value: trial.reward, dimension: trial.reward_dimension }
-      : null,
     // `null`, not `{}`: an empty map is a graded trial whose every dimension
     // errored, and the panel prints "—" for one and a zero bar for the other.
     reward:
@@ -1077,11 +1071,11 @@ export async function fetchTrialVerifier(
         ? null
         : (safeJson(details.text) as RewardDetails | null),
     exceptionType:
-      trial?.exception_type ?? null,
+      trialExceptionSchema.safeParse(detailPayload).data?.exception_type ?? null,
     scoreReason:
-      trial?.score_reason ?? null,
+      trialExceptionSchema.safeParse(detailPayload).data?.score_reason ?? null,
     attemptFailure:
-      trial?.attempt_failure ?? null,
+      trialExceptionSchema.safeParse(detailPayload).data?.attempt_failure ?? null,
   };
 }
 

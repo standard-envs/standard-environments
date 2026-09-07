@@ -48,10 +48,6 @@ export default function VerifierPanel({ config, data, actions }: Props) {
       : data.verifier.scoreReason === "no_answer");
   const gate = presentGate(data.validityGate);
   const voided = data.verifier.reward === null && data.verifier.exceptionType !== null;
-  const score = data.verifier.score === undefined
-    ? verdict.reward
-    : data.verifier.score?.value ?? null;
-  const scoreDimension = data.verifier.score?.dimension ?? "reward";
 
   const gateRan = gate.outcome !== null && gate.outcome !== "not_run";
 
@@ -76,27 +72,24 @@ export default function VerifierPanel({ config, data, actions }: Props) {
       {/* The headline. A void trial gets a dash, never a zero (SPEC R9). */}
       <header className="flex items-start gap-4 border-b border-border-soft px-3.5 py-3.5">
         <div>
-          <div className="mb-2 text-[11px] text-muted">
-            {scoreDimension === "mean_score" ? "Rubric score" : "Score"}
-          </div>
           {/* Named, because "—" and "1.00" are otherwise indistinguishable from
               the rung scores below them to a screen reader and to a test. */}
           <div
-            aria-label="trial score"
+            aria-label="trial reward"
             className={cn(
               "font-mono text-[32px] font-semibold leading-none tracking-[-0.02em]",
               voided && "text-faint",
             )}
           >
-            {notJudged ? "not graded" : voided || score === null ? "—" : score.toFixed(2)}
+            {notJudged ? "not graded" : voided || verdict.reward === null ? "—" : verdict.reward.toFixed(2)}
           </div>
           <div className="mt-2.5 h-[3px] w-[150px] overflow-hidden rounded-[3px] bg-elev2">
             <i
               className={cn(
                 "block h-full transition-[width] duration-500 ease-out",
-                score !== null && score > 0 ? "bg-accent" : "bg-elev2",
+                verdict.reward !== null && verdict.reward > 0 ? "bg-accent" : "bg-elev2",
               )}
-              style={{ width: `${(score ?? 0) * 100}%` }}
+              style={{ width: `${(verdict.reward ?? 0) * 100}%` }}
             />
           </div>
         </div>
@@ -114,9 +107,6 @@ export default function VerifierPanel({ config, data, actions }: Props) {
               <br />
               {verdict.dimensions.length} reward dimension
               {verdict.dimensions.length === 1 ? "" : "s"}
-              {!notJudged && scoreDimension !== "reward" && verdict.reward !== null && (
-                <div className="mt-1 text-faint">Harbor reward {verdict.reward.toFixed(2)}</div>
-              )}
             </>
           ) : (
             <>reward.json only — no per-criterion detail was written</>

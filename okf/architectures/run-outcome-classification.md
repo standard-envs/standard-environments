@@ -21,7 +21,7 @@ sources:
 verified:
   by: "codex/benchmark-rubric-score"
   at: "2026-09-07T23:14:25Z"
-  method: "135 API and 78 web regressions; real trial browser shows 0.71 with raw reward 0; DB read-only"
+  method: "36 adapter tests; pinned HF source and beast generator chain; real Reward Kit partial-credit arithmetic"
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -128,9 +128,9 @@ by the execution's status, not by current/replaced.
 
 The API run service projects retained trial IDs and reward summaries. Shared
 `trial_policy.py` excludes a predecessor only after a successful retry has
-produced a replacement trial. `reward_policy.py` prefers the recorded `mean_score` for display, then
-`reward`, then the highest remaining scored dimension. Run summaries select
-each retained trial first and then take the best displayed score. This presentation policy does not recompute Harbor metrics.
+produced a replacement trial. `reward_policy.py` prefers the `reward` dimension,
+then the highest available dimension for display; run summaries aggregate those
+retained values. This presentation policy does not recompute Harbor metrics.
 
 Completed-trial analysis readiness, launch, and result lookups load the retained
 source job through one loader (`_load_job` in `trial_analysis.py`) that reloads the
@@ -259,47 +259,59 @@ still say the judge did not run, but the automated repair cannot establish
 attested provenance until that historical evidence is reconciled. No reward
 rows or other payload fields were changed by this rollback.
 
+## Preserve source scoring at conversion (principal decision, 2026-09-07)
 
-## Rubric score is the displayed score (principal decision, 2026-09-07)
+A task's numeric reward must preserve its source scoring contract. Binary rubric
+criteria do not imply a binary task score. Harbor reads numeric verifier outputs;
+it does not impose an all-or-nothing primary reward or require the range 0–1.
+Do not compensate for a broken producer by globally preferring mean_score over
+reward: a source-specific primary formula may include signed penalties or other
+aggregation that a diagnostic mean does not represent.
 
-The trial panel, trial API summaries, run lists, and benchmark result rows must
-surface recorded partial credit when Harbor provides `mean_score`. A binary
-primary reward can discard nearly all of the rubric information: the reported
-APEX Accounting trial `0a297cd6-7939-4d9a-9a41-8d0940b043c3` passed 11 of 16
-criteria, earning 12 of 17 weighted points (`mean_score = 0.7059`), but its
-`tests/reward.toml` applies a 1.0 threshold and emitted `reward = 0.0`.
-The headline should therefore display 0.71 as the rubric score. The raw Harbor
-reward remains supporting detail. This supersedes a headline that prioritized
-the binary result while relegating partial credit to the dimension breakdown.
+The reported APEX-Accounting trial `0a297cd6-7939-4d9a-9a41-8d0940b043c3`
+exposed two conversion defects. Its retained 16-criterion rubric gave the first
+criterion weight 2 and the rest weight 1, then applied a threshold of 1.0 to
+produce the primary reward. Eleven passing judgments became 12/17 = 0.7059 and
+then reward 0. The exact source task has unweighted criteria: with unchanged
+judgments, its source score is 11/16 = 0.6875. Merely displaying 0.7059 would
+preserve the invented weighting and would not repair scoring fidelity.
 
-`DISPLAY_REWARD_DIMENSIONS` in `reward_policy.py` owns the preference order.
-The verifier panel consumes the selected dimension/value from the trial API;
-it does not independently choose the largest score or recalculate the grade.
-Run sorting uses the same preference for each trial before taking the maximum
-for the job. A recorded mean_score of zero is selected, not treated as missing.
-Benchmarks without that dimension retain their existing primary reward fallback.
-No dimension is inferred or created for custom verifiers.
+The source is `mercor/apex-accounting`, revision
+`bf5e8c99117b7ee763d79ad2c64563ac844d77d2`, task
+`task_6140e09e1ce6482c8b4cfcdc007f758c`. All 16 ordered criterion IDs match.
+Beast's mirrored `.source.json` pins that revision. Its Accounting `generate.sh`
+calls the archipelago-to-harbor plugin's `convert_apex_accounting.py` followed
+by `generate_tasks.py`. The latter explicitly assigned double weight by list
+position. The shared apex, rubric-csv and reference-vqa templates imposed the
+threshold; verifier-design instructions recommended the same incorrect default.
 
-Display score, official primary reward, completed grading, execution attestation,
-and task validity are separate facts. The primary reward remains unchanged in
-Harbor payloads and reward rows, and Harbor metrics are not recomputed. The
-completed-grade predicate still requires an explicit scored primary reward and
-all existing completion, no-answer/error, inventory, CLI provenance, visibility,
-and supersession checks. A raw zero is neither proof of an ungradeable task nor
-proof that a judge did not run. In this threshold task the primary reward can
-only be 0 or 1; Harbor itself accepts numeric rewards without a universal 0–1
-restriction.
+The plugin correction removes that positional multiplier, preserves partial
+credit in those generic templates, and corrects the authoring instructions.
+GE's separately tracked APEX adapter template must follow the same policy. Its
+criteria already have unit weights; its primary reward now retains the rubric
+mean. Actual Reward Kit aggregation must return 15/17 for fifteen equal-weight
+passes, 11/16 for this trial's judgments, and retain the zero/full extremes.
+Nop and oracle extremes alone cannot catch either conversion defect.
 
-The retained reward file, trial result and DB rows agree on both numbers. A
-local probe reproduced 0.7059 and 0 using Harbor's aggregation function and
-confirmed 16 unique criteria with no criterion errors. This is presentation
-policy, not a repair of the historical scores or an audit of the reference answer.
+Existing artifacts, task digests and receipts retain their historical meaning.
+Updating a generator does not repair published bundles or stored rewards.
+Regenerate affected tasks from pinned sources, rebuild their verifier images,
+then regenerate indexes and validation evidence. A shared-files sync does not
+rewrite APEX criterion weights. A score-only recomputation from old judgments
+needs separate provenance and is not a new judge run. Never silently rewrite
+raw reward files or treat their old attestation as evidence for corrected scores.
 
+Display score, completed grading, execution attestation and task validity remain
+separate. Existing CLI provenance and no-answer/error exclusions still apply.
+The primary-score selector also feeds CLI/server validity gates; a threshold
+can conceal nop partial credit, so corrected tasks require fresh gate evidence.
+Thresholds explicitly required by a source benchmark and separately named strict
+metrics must be assessed by that contract, not removed by a global text replace.
 
-Upstream cross-check (2026-09-07): Mercor's APEX-Accounting paper, section 3.5,
-uses Mean Criteria@3 as its primary leaderboard metric specifically to preserve
-partial credit. Perfect-completion metrics are separate. This supports displaying
-the recorded rubric score; a single weighted trial score is not itself the
-multi-run leaderboard metric. No claim of exact upstream weighting equivalence
-is made by this display change.
-Source: https://arxiv.org/html/2607.27189v1#S3.SS5
+Investigation and beast handoff:
+`.notes/tickets/cleanup/benchmark-score-explanation.md`.
+
+Sources:
+- https://huggingface.co/datasets/mercor/apex-accounting/blob/bf5e8c99117b7ee763d79ad2c64563ac844d77d2/README.md
+- https://huggingface.co/datasets/mercor/apex-accounting/blob/bf5e8c99117b7ee763d79ad2c64563ac844d77d2/data/dev.jsonl
+- https://github.com/davidbzyk/plugins/blob/ad7bfb2/plugins/archipelago-to-harbor/scoring-fidelity.md
