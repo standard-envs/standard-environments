@@ -21,6 +21,7 @@ from ge_core.adapters.provider_http_catalogs import (
     DEFAULT_REFRESH_SECONDS,
     HTTP_CATALOG_ADAPTERS,
 )
+from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_providers import (
     MODEL_PROVIDERS,
     AccessMode,
@@ -450,6 +451,13 @@ class ModelCatalogService:
                 return provider
         return None
 
+    def has_platform_key(self, provider_id: str) -> bool:
+        return bool(getattr(self._sources.get(provider_id), "has_platform_key", False))
+
+    def platform_keyed_provider_ids(self) -> tuple[str, ...]:
+        """191: providers whose live catalog the operator's key enumerates."""
+        return tuple(pid for pid in self._sources if self.has_platform_key(pid))
+
     def clear_cache(self, provider_id: str | None = None) -> None:
         """The operator's "refresh now" action (191): drop a cached catalog
         so the next read re-fetches. Sources with no cache ignore this."""
@@ -513,11 +521,8 @@ class ModelCatalogService:
         }
 
 
-#: Live host-CLI enumerators, by provider id. A new live-enumerated CLI
-#: provider is one row in the table plus one entry here -- its adapter.
-#: `claude-code` is not here: its catalog is the direct Anthropic API-key
-#: fetch below, not the local CLI probe (ticket 191 -- the fetched list is
-#: platform-wide, not scoped to whichever CLI session happens to be logged in).
+#: Live host-CLI enumerators, by provider id. `claude-code` is not here --
+#: its catalog is a direct API-key fetch below (ticket 191).
 CLI_CATALOG_ADAPTERS: Mapping[str, Callable[[ModelProvider], ModelCatalogSource]] = (
     MappingProxyType({"codex": CodexCliCatalog})
 )
@@ -535,17 +540,24 @@ def build_model_catalog_service(
         HTTP_CATALOG_ADAPTERS
     ),
     catalog_refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
+    catalog_keys: Mapping[CredentialProvider, str] | None = None,
 ) -> ModelCatalogService:
     """One adapter per row: a direct provider-key fetch, gateway, live CLI, or
-    the frozen enumeration. Without a `secret_store` a row in `http_adapters`
-    gets no source at all -- an honest "unavailable", not a crash -- which is
-    what every test built before ticket 191 (no secret store) still gets."""
+    the frozen enumeration.
+
+    A row in `http_adapters` with no `secret_store` gets no source (honest
+    "unavailable"), which is what a pre-191 test with no store still gets.
+    """
+    keys = catalog_keys or {}
     sources: dict[str, ModelCatalogSource] = {}
     for provider in providers.values():
         http_adapter = http_adapters.get(provider.id)
         if http_adapter is not None and secret_store is not None:
             sources[provider.id] = http_adapter(
-                provider, secret_store, refresh_seconds=catalog_refresh_seconds
+                provider,
+                secret_store,
+                refresh_seconds=catalog_refresh_seconds,
+                platform_key=keys.get(provider.credential_provider),
             )
         elif provider.catalog_source is CatalogSource.FROZEN_PROBED:
             sources[provider.id] = FrozenProviderCatalog(provider)

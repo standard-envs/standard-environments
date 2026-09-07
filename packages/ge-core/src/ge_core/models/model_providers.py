@@ -237,9 +237,8 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 harbor_model_prefix="openai",
                 admits=is_self_hosted_judge_route,
             ),
-            # 191: direct-API-key catalogs for agents that authenticate to a
-            # provider by key rather than through a pinned CLI (`codex` and
-            # `claude-code` already enumerate live -- this is the rest).
+            # 191: direct-API-key catalogs -- codex/claude-code already
+            # enumerate live via a pinned CLI; these authenticate by key alone.
             ModelProvider(
                 id="openai",
                 label="openai — direct API key",

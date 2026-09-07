@@ -1,9 +1,7 @@
 """Live provider-key model catalogs: Anthropic, OpenAI, Google (ticket 191).
 
-No enums -- each fetches the provider's own model-listing endpoint with the
-resolved API-key credential, TTL-cached per credential like
-`ge_core.adapters.model_catalogs._CachedCliCatalog`. A missing or rejected key
-returns an empty, reasoned catalog; nothing here ever falls back to a literal.
+No enums: each fetches the provider's own listing endpoint with the operator's
+platform key, or else a caller's own runnable key, TTL-cached.
 """
 
 from __future__ import annotations
@@ -15,6 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import httpx
 
@@ -77,14 +76,14 @@ def _parse_json(body: bytes) -> Any:
 
 
 class _CachedHttpCatalog:
-    """One provider's HTTP catalog, single-flight and TTL-cached per credential.
+    """One provider's HTTP catalog, single-flight and TTL-cached.
 
-    Every user who can run this provider's agent shares the same fetch and the
-    same cached result once one operator's key has enumerated it (ticket 191:
-    "available to all... regardless of which credential they launch with").
+    The operator's platform key (191 scope ruling) enumerates once for every
+    caller; a caller's own runnable key is only the fallback.
     """
 
     ENDPOINT: str
+    _PLATFORM_CACHE_KEY = "platform"
 
     def __init__(
         self,
@@ -93,13 +92,19 @@ class _CachedHttpCatalog:
         *,
         refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
         transport: httpx.AsyncClient | None = None,
+        platform_key: str | None = None,
     ) -> None:
         self._provider = provider
         self._store = secret_store
         self._refresh_seconds = refresh_seconds
         self._transport = transport
+        self._platform_key = platform_key
         self._cache: dict[str, _Cached] = {}
         self._flight: asyncio.Lock | None = None
+
+    @property
+    def has_platform_key(self) -> bool:
+        return self._platform_key is not None
 
     def clear_cache(self) -> None:
         """The credentials page's "refresh now" action (ticket 191)."""
@@ -110,12 +115,23 @@ class _CachedHttpCatalog:
         credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
-        del freshness  # a weekly wholesale fetch carries no stale-but-usable tier
-        if credential is None:
-            return self._unavailable(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+        del freshness  # a weekly wholesale fetch has no stale-but-usable tier
+        if self._platform_key is not None:
+            key, secret, credential_id = (
+                self._PLATFORM_CACHE_KEY,
+                self._platform_key,
+                None,
+            )
+        elif credential is not None:
+            key, credential_id = str(credential.credential_id), credential.credential_id
+            try:
+                secret = await self._store.get(credential.secret_ref)
+            except SecretNotFound:
+                return self._unavailable(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+        else:
+            return self._unavailable(CatalogUnavailableReason.PLATFORM_KEY_MISSING)
         if self._flight is None:
             self._flight = asyncio.Lock()
-        key = str(credential.credential_id)
         async with self._flight:
             cached = self._cache.get(key)
             if cached is not None:
@@ -126,15 +142,11 @@ class _CachedHttpCatalog:
                 )
                 if time.monotonic() - cached.at < ttl:
                     return cached.catalog
-            catalog = await self._enumerate(credential)
+            catalog = await self._enumerate(secret, credential_id)
             self._cache[key] = _Cached(at=time.monotonic(), catalog=catalog)
             return catalog
 
-    async def _enumerate(self, credential: ModelCredentialRef) -> ModelCatalog:
-        try:
-            secret = await self._store.get(credential.secret_ref)
-        except SecretNotFound:
-            return self._unavailable(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+    async def _enumerate(self, secret: str, credential_id: UUID | None) -> ModelCatalog:
         try:
             models = await self._fetch(secret)
         except _Failure as exc:
@@ -146,7 +158,7 @@ class _CachedHttpCatalog:
         now = datetime.now(UTC)
         return ModelCatalog(
             provider=self._provider.credential_provider,
-            credential_id=credential.credential_id,
+            credential_id=credential_id,
             endpoint=self.ENDPOINT,
             freshness=CatalogFreshness.FRESH,
             models=models,
@@ -328,9 +340,8 @@ class GoogleModelsCatalog(_CachedHttpCatalog):
         return tuple(models)
 
 
-#: Provider id -> HTTP catalog class. A new direct-key provider is one row in
-#: `MODEL_PROVIDERS` plus one entry here (ticket 191, mirrors
-#: `ge_core.adapters.model_catalogs.CLI_CATALOG_ADAPTERS`).
+#: Provider id -> HTTP catalog class; a new direct-key provider is one row
+#: plus one entry here (191, mirrors `CLI_CATALOG_ADAPTERS`).
 HTTP_CATALOG_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = {
     "claude-code": AnthropicModelsCatalog,
     "openai": OpenAIModelsCatalog,
