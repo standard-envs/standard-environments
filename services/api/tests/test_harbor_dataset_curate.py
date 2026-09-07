@@ -1932,8 +1932,7 @@ def test_a_kind_conflict_from_a_cache_hit_still_refuses_after_falling_back(
 def test_a_within_run_blobs_entry_of_the_wrong_size_is_not_trusted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The within-run short-circuit checks the recorded size, not just
-    membership, so a stale or tampered entry can't skip real verification."""
+    """The within-run short-circuit checks recorded size, not just membership."""
     import ge_api.services.harbor_dataset_curate as hdc
 
     source = tmp_path / "source"
