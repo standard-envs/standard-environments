@@ -9,12 +9,13 @@ import {
 } from "@/data/run-setup";
 
 import {
-  agentOffersModel,
   agentOffersGatewayModel,
+  agentOffersModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
   harnessOptionLabel,
   modelDiscoveryOptions,
+  nativeRouteLabel,
 } from "./harness-routing";
 
 const ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b";
@@ -191,5 +192,32 @@ describe("a self-hosted judge", () => {
       ),
     ).toBeNull();
     expect(judgeRouteRefusal([SELF_HOSTED_JUDGE], "", [byo], [])).toBeNull();
+  });
+});
+
+describe("nativeRouteLabel", () => {
+  it("derives the label from the roster provider and credential source", () => {
+    expect(
+      nativeRouteLabel(
+        agent({
+          name: "codex",
+          credentialProvider: "openai",
+          satisfyingCredentialSource: "byo_oauth",
+        }),
+      ),
+    ).toBe("OpenAI OAuth subscription");
+  });
+
+  it("labels a provider the web has never heard of without a code change", () => {
+    expect(
+      nativeRouteLabel(
+        agent({
+          name: "future-cli",
+          credentialProvider: "mistral",
+          credentialKinds: ["api_key"],
+          satisfyingCredentialSource: "byo_api_key",
+        }),
+      ),
+    ).toBe("mistral API key");
   });
 });

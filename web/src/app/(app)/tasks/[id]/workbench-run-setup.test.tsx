@@ -292,7 +292,7 @@ describe("harness routing", () => {
 
     const route = screen.getByRole("combobox", { name: "route" });
     expect(
-      within(route).getByRole("option", { name: "Claude OAuth / Anthropic credential" }),
+      within(route).getByRole("option", { name: "Anthropic OAuth subscription" }),
     ).toBeVisible();
     expect(within(route).getByRole("option", { name: "Platform LiteLLM" })).toBeVisible();
 
@@ -336,7 +336,7 @@ describe("harness routing", () => {
 
     const route = screen.getByRole("combobox", { name: "route" });
     expect(
-      within(route).getByRole("option", { name: "Codex OAuth / OpenAI credential" }),
+      within(route).getByRole("option", { name: "OpenAI OAuth subscription" }),
     ).toBeVisible();
     expect(within(route).getByRole("option", { name: "Platform LiteLLM" })).toBeVisible();
     expect(within(route).queryByRole("option", { name: "Anthropic credential" })).toBeNull();

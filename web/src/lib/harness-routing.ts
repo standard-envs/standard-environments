@@ -1,4 +1,10 @@
-import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+import type {
+  AgentRosterEntry,
+  CredentialKind,
+  CredentialSource,
+  RunTargetSelection,
+} from "@/contracts";
+import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { isSelfHostedAlias } from "@/lib/self-hosted";
 
 // The server's list of self-hosted aliases is the admission decision; nothing
@@ -182,18 +188,19 @@ export function agentUsesGatewayRoute(
   );
 }
 
-const NATIVE_ROUTE_LABELS: Record<string, string> = {
-  codex: "Codex OAuth / OpenAI credential",
-  "claude-code": "Claude OAuth / Anthropic credential",
-  "antigravity-cli": "Antigravity OAuth",
+const SOURCE_KIND: Partial<Record<CredentialSource, CredentialKind>> = {
+  byo_oauth: "oauth_subscription",
+  byo_api_key: "api_key",
 };
 
+/** Derived from roster facts so a new provider or kind needs no web edit. */
 export function nativeRouteLabel(agent?: AgentRosterEntry): string {
-  if (!agent) return "Native credential";
-  const named = NATIVE_ROUTE_LABELS[agent.name];
-  if (named) return named;
-  if (agent.credentialProvider) return `${agent.credentialProvider} credential`;
-  return "Native credential";
+  if (!agent?.credentialProvider) return "Native credential";
+  const provider = providerLabel(agent.credentialProvider);
+  const kind =
+    SOURCE_KIND[agent.satisfyingCredentialSource ?? "unknown"] ??
+    agent.credentialKinds[0];
+  return kind ? `${provider} ${KIND_LABEL[kind]}` : `${provider} credential`;
 }
 
 function routingLabel(

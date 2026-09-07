@@ -208,7 +208,7 @@ describe("AgentSelector", () => {
     ).toBeTruthy();
     expect(route.closest('[data-launch-step="credential"]')).not.toBeNull();
     expect(
-      within(route).getByRole("option", { name: "Claude OAuth / Anthropic credential" }),
+      within(route).getByRole("option", { name: "Anthropic OAuth subscription" }),
     ).toBeVisible();
     expect(
       within(route).getByRole("option", { name: "Platform LiteLLM" }),
@@ -280,7 +280,7 @@ describe("AgentSelector", () => {
 
     const route = screen.getByRole("combobox", { name: "codex route" });
     expect(
-      within(route).getByRole("option", { name: "Codex OAuth / OpenAI credential" }),
+      within(route).getByRole("option", { name: "OpenAI OAuth subscription" }),
     ).toBeVisible();
     expect(
       within(route).queryByRole("option", { name: "Anthropic credential" }),
