@@ -151,13 +151,8 @@ DEFAULT_SOURCE_TASKS_PATH = PurePosixPath("tasks")
 _CHUNK = 1024 * 1024
 _STAGING = ".curate-staging"
 
-#: Sibling of every run's own `objects/`, one level up at `out_root.parent` --
-#: which is `dataset_envelope_root` for every real caller (`out_root` is
-#: always `dataset_envelope_root/<run_id>` or one of its `.curating` /
-#: `.revalidating` attempt siblings), and whichever directory holds a test's
-#: sibling `out_root`s otherwise. Deriving the location from `out_root` rather
-#: than adding a setting means every dataset curated beside another shares one
-#: pool with no configuration at all.
+#: Sibling of every run's own `objects/`: `out_root.parent`, which is
+#: `dataset_envelope_root` for every real caller. No setting needed.
 _POOL_DIRNAME = ".pool"
 _DIGEST_CACHE_FILENAME = ".digest-cache.jsonl"
 
@@ -236,8 +231,7 @@ class CurationMetrics:
     dedup_ratio: float
     largest_file_bytes: int
     walk_seconds: float
-    #: Files whose bytes were proven identical by the digest cache and shared
-    #: pool and therefore never read this run, and files that were read.
+    #: Files served from the digest cache/pool without a read, vs. files read.
     #: `cache_hits + cache_misses == file_count`.
     cache_hits: int
     cache_misses: int
@@ -279,11 +273,7 @@ def _object_path(root: Path, digest: str) -> Path:
 
 def _pool_object_path(pool_root: Path, digest: str) -> Path:
     """Where a blob would live in the cross-run pool at `pool_root`.
-
-    Same fanout `_object_path` uses, rooted directly at the pool rather than
-    under `objects/sha256` -- the pool is not an envelope `LocalManifestReader`
-    ever walks, so it carries none of that path's format meaning.
-    """
+    Same fanout `_object_path` uses, rooted directly at `pool_root`."""
     return _fanout_path(pool_root, digest.removeprefix("sha256:"))
 
 
@@ -375,13 +365,8 @@ def write_manifest(root: Path, document: dict[str, Any]) -> str:
     return digest_bytes(raw)
 
 
-#: A source file's stat identity: which inode, and which state of it. Two
-#: stats of the same untouched file agree on all five; a rewrite -- even one
-#: that lands the same bytes back -- bumps `mtime_ns`/`ctime_ns` and so misses,
-#: which is what makes this safe to use as a cache key instead of a content
-#: read. `st_dev` and `st_ino` alone are not enough: inode numbers get reused
-#: after a delete, and only the timestamps tell a reused inode apart from the
-#: file the cache actually saw.
+#: A source file's stat identity. `st_dev`/`st_ino` alone are not enough since
+#: inodes get reused; the timestamps catch a reused inode or an in-place edit.
 _CacheKey = tuple[int, int, int, int, int]
 
 
@@ -397,20 +382,7 @@ def _cache_key(path_stat: os.stat_result) -> _CacheKey:
 
 class _DigestCache:
     """Stat-identity -> content digest, persisted beside the envelope root.
-
-    Every curation of an unchanged file has already proved its digest once;
-    this is where that proof survives past the run that made it, so a
-    dataset republished three times reads its 169.50 GB corpus once. The key
-    is the source file's stat identity rather than its path or name, so the
-    same bytes moved to a new path still misses honestly (the source stat
-    changed) rather than lying, and content genuinely rewritten in place is
-    read again because its stat identity legitimately changed underneath the
-    same path.
-
-    A cache that cannot be read or written is not a reason to refuse
-    curation -- every failure here is swallowed and treated as a miss, and
-    `_ObjectStore._absorb_from_pool` falls back to a real read regardless.
-    """
+    Read/write failures here are swallowed and treated as a miss, never a refusal."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
@@ -444,13 +416,7 @@ class _DigestCache:
 
     def record(self, path_stat: os.stat_result, digest: str) -> None:
         """Append one proven (stat identity, digest) pair.
-
-        Append-only and never rewritten in place: two processes curating
-        different datasets beside each other both append to this file, and a
-        rewrite would race them. A stale duplicate key from an inode reused
-        long enough ago that a new file now sits at the same identity is
-        merely a second line the loader's last-write-wins dict handles.
-        """
+        Append-only, never rewritten in place, so concurrent writers never race."""
         key = _cache_key(path_stat)
         if self._entries.get(key) == digest:
             return
@@ -469,7 +435,7 @@ class _DigestCache:
         except OSError:
             return
         try:
-            os.write(fd, line)
+            _write_all(fd, line)
         except OSError:
             pass
         finally:
@@ -478,15 +444,7 @@ class _DigestCache:
 
 def prune_pool(pool_root: Path, referenced: set[str]) -> int:
     """Remove every pool object whose digest is not in `referenced`.
-
-    Not called by `curate_dataset`: the pool is shared across every dataset
-    under one `dataset_envelope_root`, so nothing that curates a single
-    dataset can know what the *other* live envelopes still reference. Wiring
-    this in is an operator action -- computing `referenced` as the union of
-    every retained envelope's `manifest.objects` -- that this helper is ready
-    for but does not perform on its own. Returns the number of objects
-    removed.
-    """
+    Not wired into `curate_dataset`; wiring it in is an operator action."""
     removed = 0
     if not pool_root.is_dir():
         return removed
@@ -523,16 +481,8 @@ class _ObjectStore:
         self._staging = root / _STAGING
         _make_directory(root, self._staging)
         self._sequence = 0
-        #: Unique per `_ObjectStore` instance, i.e. per `curate_dataset` call.
-        #: `_stage` mixes this into every staging name so that a retried
-        #: Temporal activity reusing the same `.curating` directory while an
-        #: earlier attempt has not actually terminated -- a heartbeat lapse
-        #: retries the activity, but nothing killed the process still running
-        #: the first one -- never collides on `incoming-<sequence>` between
-        #: the two (abstentionbench run 2b13578c, 2026-09-07: both attempts
-        #: reached sequence 0 in the same directory, the second's `O_EXCL`
-        #: create hit EEXIST, and the retry refused as `staging_unavailable`
-        #: instead of curating).
+        #: Unique per instance so two `_ObjectStore`s sharing `.curate-staging`
+        #: never collide on `incoming-<sequence>` (abstentionbench 2b13578c).
         self._invocation = uuid.uuid4().hex
         #: `(digest, mode)` -> an existing file to hardlink from. One inode
         #: carries one mode, so identical bytes at two modes need two inodes.
@@ -575,11 +525,7 @@ class _ObjectStore:
         limits: ImportLimits,
     ) -> LayerEntry:
         """Hash one source file once, store it if new, and link it into place.
-
-        "Once" now allows for zero: `_absorb_from_pool` may already hold
-        proof -- the digest cache plus a live pool object -- that this exact
-        file's bytes are known, in which case `_stage`'s read never happens.
-        """
+        "Once" now allows for zero: see `_absorb_from_pool`."""
         task.files += 1
         job.files += 1
         if (
@@ -595,6 +541,10 @@ class _ObjectStore:
         cached = self._absorb_from_pool(path_stat)
         if cached is not None:
             digest, size = cached
+            #: `_stage`'s post-read identity check, for the path that never reads.
+            after = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+            if not _same_stat(path_stat, after):
+                raise CurationRefused("member_replaced", display)
         else:
             digest, size, staging = self._stage(
                 parent_fd, name, display, path_stat, limits
@@ -776,16 +726,7 @@ class _ObjectStore:
 
     def _link_into_pool(self, digest: str, source: Path) -> None:
         """Best-effort: make this object available to every future run.
-
-        The pool is append-only and shared across every dataset under one
-        `dataset_envelope_root`, so two curations placing the same digest at
-        the same moment is ordinary, not a race worth resolving carefully --
-        an existing pool object at this digest is content-addressed, so it is
-        already this object, and `os.link` racing another process onto the
-        same path is exactly what `EEXIST` is for. Anything else here is
-        swallowed: the pool speeds up a *future* run, and a future run cannot
-        be allowed to depend on this one having succeeded at it.
-        """
+        Any failure, including a concurrent writer's EEXIST, is swallowed."""
         if self._pool_root is None:
             return
         pool_path = _pool_object_path(self._pool_root, digest)
@@ -799,16 +740,7 @@ class _ObjectStore:
 
     def _absorb_from_pool(self, path_stat: os.stat_result) -> tuple[str, int] | None:
         """Look up this file's digest without reading it, if it is proven.
-
-        Three things all have to hold: the digest cache knows this exact
-        source file by stat identity, the shared pool still holds an object
-        at that digest, and its size matches what the cache recorded for this
-        file. Any of the three failing -- an unseen file, a pool object the
-        cache outlived (pruned, or never populated by whichever process wrote
-        the cache entry), a size mismatch -- returns `None`, and `absorb`
-        falls back to `_stage`, which is the only place a digest is allowed
-        to become a claim about bytes nobody just read.
-        """
+        Any gap here returns `None`, and `absorb` falls back to `_stage`."""
         if self._cache is None or self._pool_root is None:
             return None
         digest = self._cache.lookup(path_stat)
@@ -829,22 +761,14 @@ class _ObjectStore:
 
     def _place_from_pool(self, digest: str, size: int, pool_path: Path) -> None:
         """`_place`'s bookkeeping, sourcing the object from the shared pool.
-
-        Reached only from the fast path, so there is no staging file --
-        nothing was read. `target.exists()` can still be true even though
-        `digest` is not yet in `self.blobs`: a retried curation reusing a
-        partially-written `out_root` (see `_ObjectStore._invocation`) can
-        leave a prior attempt's objects on disk under a fresh, empty
-        in-memory store. That case is still verified by hash rather than
-        trusted, exactly as `_place` verifies it -- the one read this path
-        can still cost is the one no cache entry has ever excused.
-        """
+        The pool object is hash-verified here: a cache hit proves nothing on its own."""
         target = _object_path(self.root, digest)
         if digest in self.blobs:
             return
         if target.exists():
             _verify_object(target, digest, size)
         else:
+            _verify_object(pool_path, digest, size)
             _make_directory(self.root, target.parent)
             os.link(pool_path, target)
             target.chmod(REGULAR_MODE)

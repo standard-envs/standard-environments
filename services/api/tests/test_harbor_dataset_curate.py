@@ -1673,3 +1673,61 @@ def test_two_curators_sharing_a_staging_root_do_not_collide_at_sequence_zero(
         assert staging_second.exists()
     finally:
         os.close(source_fd)
+
+
+def test_a_cache_hit_racing_a_source_mutation_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_stage`'s before/after guard, reproduced for the read-free fast path.
+
+    A source file mutated in the window between the walk's stat and the
+    cache hit being trusted must refuse, exactly like a mutation during a
+    real read does -- the fast path is not exempt from `member_replaced`.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    curate_dataset(source, tmp_path / "first")
+
+    victim = source / "tasks/alpha/environment/world.bin"
+    original_place_from_pool = _ObjectStore._place_from_pool
+
+    def racing_place_from_pool(
+        self: _ObjectStore, digest: str, size: int, pool_path: Path
+    ) -> None:
+        original_place_from_pool(self, digest, size, pool_path)
+        if digest == digest_bytes(b"w\n"):
+            victim.write_bytes(b"mutated during the fast path\n")
+
+    monkeypatch.setattr(_ObjectStore, "_place_from_pool", racing_place_from_pool)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, tmp_path / "second")
+
+    assert caught.value.code == "member_replaced"
+
+
+def test_a_pool_object_whose_bytes_do_not_match_its_digest_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The pool is untrusted storage: a cache hit still gets hash-verified.
+
+    A pool object corrupted (or replaced by different same-size bytes)
+    after it was written must be caught before it is hardlinked into a new
+    envelope and certified under a digest it no longer has.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
+
+    first = curate_dataset(source, tmp_path / "first")
+
+    digest = digest_bytes(b"correct!\n")
+    hexdigest = digest.removeprefix("sha256:")
+    pool_object = tmp_path / _POOL_DIRNAME / hexdigest[:2] / hexdigest[2:4] / hexdigest
+    assert pool_object.read_bytes() == b"correct!\n"
+    pool_object.write_bytes(b"corrupt!\n")  # same length, different bytes
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, tmp_path / "second")
+
+    assert caught.value.code == "object_corrupt"
+    assert first.manifest.tasks  # sanity: the first run actually converted
