@@ -494,9 +494,7 @@ class AdmissionReportCorrupt(ValueError):
 
 def admission_report_from_document(document: object) -> AdmissionReport:
     """The inverse of `build_admission_report`, for a persisted document (254-F).
-
-    Any shape this cannot round-trip raises `AdmissionReportCorrupt`, so a
-    caller falls back to a real validation rather than trusting a partial one.
+    Raises `AdmissionReportCorrupt` on any shape it cannot round-trip.
     """
     if not isinstance(document, dict):
         raise AdmissionReportCorrupt("admission report document is not an object")

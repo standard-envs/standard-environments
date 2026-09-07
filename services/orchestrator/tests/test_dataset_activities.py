@@ -575,6 +575,7 @@ async def test_prepare_force_add_preserves_findings_and_continues(
             "source_published_at": published_at,
             "admission_report": updates[0]["admission_report"],
             "admission_report_digest": updates[0]["admission_report_digest"],
+            "admission_report_body_digest": updates[0]["admission_report_body_digest"],
         }
     ]
     # The findings this fixture triggers (a tampered evidence file) survive
@@ -585,6 +586,7 @@ async def test_prepare_force_add_preserves_findings_and_continues(
     assert persisted_report["decision"] == "blocked"
     assert persisted_report["findings"]
     assert updates[0]["admission_report_digest"] == persisted_report["receipt_digest"]
+    assert updates[0]["admission_report_body_digest"] == _digest(raw_report.encode())
 
 
 async def test_prepare_force_add_does_not_bypass_receipt_tampering(
@@ -753,9 +755,7 @@ async def test_curate_reuses_a_complete_envelope_with_authoritative_report(
 async def test_curate_reuses_prepares_persisted_report_without_revalidating(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """254-F end to end: one full-mode validation for prepare and curate
-    together, not one each -- curate picks up what prepare persisted.
-    """
+    """254-F: one full-mode validation shared by prepare and curate, not one each."""
     catalog_root = tmp_path / "catalog"
     definition, _ = _write_valid_catalog(catalog_root)
     persisted_definition = SimpleNamespace(**definition.model_dump(mode="json"))
@@ -805,6 +805,7 @@ async def test_curate_reuses_prepares_persisted_report_without_revalidating(
     assert validations == 1
     persisted_report = prepare_updates[0]["admission_report"]
     persisted_digest = prepare_updates[0]["admission_report_digest"]
+    persisted_body_digest = prepare_updates[0]["admission_report_body_digest"]
 
     envelope = tmp_path / "envelope"
     envelope.mkdir()
@@ -822,6 +823,7 @@ async def test_curate_reuses_prepares_persisted_report_without_revalidating(
             source_published_at=None,
             admission_report=persisted_report,
             admission_report_digest=persisted_digest,
+            admission_report_body_digest=persisted_body_digest,
         ),
     )
 
@@ -851,6 +853,212 @@ async def test_curate_reuses_prepares_persisted_report_without_revalidating(
     assert validations == 1
 
 
+async def test_curate_revalidates_when_the_persisted_report_body_is_tampered(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """255: a persisted report whose bytes disagree with its own body digest
+    is never trusted, even though the (untouched) receipt digest still matches.
+    """
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    authoritative = validate_dataset_admission(
+        catalog_root, definition, mode="full", limits=ImportLimits()
+    )
+    tampered_document = json.loads(authoritative.report_bytes)
+    tampered_document["decision"] = "blocked"
+    tampered_report = (
+        json.dumps(tampered_document, separators=(",", ":"), sort_keys=True).encode()
+        + b"\n"
+    )
+    context = SimpleNamespace(
+        envelope_root=tmp_path / "envelopes" / "run-id",
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(
+            source_published_at=None,
+            admission_report=tampered_report.decode("utf-8"),
+            # Only the row's own bytes were altered -- the receipt digest is
+            # untouched, so only a body-digest check can catch this.
+            admission_report_digest=authoritative.receipt_digest,
+            admission_report_body_digest=_digest(authoritative.report_bytes),
+        ),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+    )
+    validations = 0
+    real_validate = validate_dataset_admission
+
+    def counting_validate(*args: object, **kwargs: object):
+        nonlocal validations
+        validations += 1
+        return real_validate(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.validate_dataset_admission",
+        counting_validate,
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    updates: list[dict[str, object]] = []
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        return _curated_fixture(Path(out_root))
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+
+    await activities.curate(
+        _workflow_input(run_id="run-id", definition_id="definition-id")
+    )
+
+    # A live full-mode validation ran despite the stale digest match, and it
+    # persisted the correct ("pass") report in place of the tampered one.
+    assert validations == 1
+    fresh_report = json.loads(updates[0]["admission_report"])
+    assert fresh_report["decision"] == "pass"
+    assert updates[0]["admission_report_digest"] == authoritative.receipt_digest
+    assert updates[0]["admission_report_body_digest"] == _digest(
+        updates[0]["admission_report"].encode()
+    )
+
+
+async def test_prepare_reuses_a_persisted_report_on_a_retried_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """255: a retried `prepare` (Temporal re-invoking the same activity after
+    a lost completion) reuses what a prior attempt already persisted.
+    """
+    definition, _ = _write_valid_catalog(tmp_path)
+    authoritative = validate_dataset_admission(
+        tmp_path, definition, mode="full", limits=ImportLimits()
+    )
+    context = SimpleNamespace(
+        source_root=tmp_path / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        # As if a prior attempt's database write committed but Temporal
+        # never received that attempt's completion, forcing a retry.
+        run=SimpleNamespace(
+            admission_report=authoritative.report_bytes.decode("utf-8"),
+            admission_report_digest=authoritative.receipt_digest,
+            admission_report_body_digest=_digest(authoritative.report_bytes),
+        ),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+    )
+    validations = 0
+    real_validate = validate_dataset_admission
+
+    def counting_validate(*args: object, **kwargs: object):
+        nonlocal validations
+        validations += 1
+        return real_validate(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.validate_dataset_admission",
+        counting_validate,
+    )
+    updates: list[dict[str, object]] = []
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
+
+    async def resolve_metadata(source_id: str, revision: str):
+        return SimpleNamespace(published_at=None)
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.resolve_source_metadata",
+        resolve_metadata,
+    )
+
+    total = await activities.prepare(
+        _workflow_input(run_id="run", definition_id="definition")
+    )
+
+    assert total == definition.task_count
+    # The retry reused the persisted report; it never re-hashed the tree.
+    assert validations == 0
+    assert updates[0]["admission_report_digest"] == authoritative.receipt_digest
+
+
+async def test_curate_persists_a_fallback_validation_for_publish_to_reuse(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """255: a run with nothing cached (e.g. a pre-migration row) persists
+    curate's fallback validation, so a later stage does not re-hash it too.
+    """
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+    )
+    validations = 0
+    real_validate = validate_dataset_admission
+
+    def counting_validate(*args: object, **kwargs: object):
+        nonlocal validations
+        validations += 1
+        return real_validate(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.validate_dataset_admission",
+        counting_validate,
+    )
+    run = SimpleNamespace(
+        source_published_at=None,
+        admission_report=None,
+        admission_report_digest=None,
+        admission_report_body_digest=None,
+    )
+    context = SimpleNamespace(
+        envelope_root=tmp_path / "envelope",
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=run,
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        for name, value in values.items():
+            setattr(run, name, value)
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        return _curated_fixture(Path(out_root))
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+
+    await activities.curate(_workflow_input(run_id="run", definition_id="definition"))
+
+    assert validations == 1
+    assert run.admission_report is not None
+
+    # A later stage's own `_load_admission_report` reuses what curate just
+    # persisted, instead of validating the tree a second time.
+    await activities._load_admission_report(context, "run")
+    assert validations == 1
+
+
 async def test_curate_rejects_replaced_complete_envelope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -868,7 +1076,14 @@ async def test_curate_rejects_replaced_complete_envelope(
         source_root=catalog_root / "enterpriseops",
         source_tasks_path=PurePosixPath("tasks"),
         definition=SimpleNamespace(**definition.model_dump(mode="json")),
-        run=SimpleNamespace(source_published_at=None),
+        # Pre-cached, as `prepare` would leave it, so curate never needs to
+        # persist a fallback validation and `forbidden_update` stays exact.
+        run=SimpleNamespace(
+            source_published_at=None,
+            admission_report=report.report_bytes.decode("utf-8"),
+            admission_report_digest=report.receipt_digest,
+            admission_report_body_digest=_digest(report.report_bytes),
+        ),
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
@@ -1203,6 +1418,14 @@ async def test_curate_refuses_untrusted_retained_admission_report(
         source_root=catalog_root / "enterpriseops",
         source_tasks_path=PurePosixPath("tasks"),
         definition=persisted,
+        # Pre-cached, as `prepare` would leave it, so this untrusted-retained-
+        # report failure never reaches a fallback validation's own persist.
+        run=SimpleNamespace(
+            source_published_at=None,
+            admission_report=authoritative.report_bytes.decode("utf-8"),
+            admission_report_digest=authoritative.receipt_digest,
+            admission_report_body_digest=_digest(authoritative.report_bytes),
+        ),
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
@@ -1283,7 +1506,14 @@ async def test_curate_reconciles_manifest_identity_when_resuming_an_envelope(
         source_root=catalog_root / "enterpriseops",
         source_tasks_path=PurePosixPath("tasks"),
         definition=SimpleNamespace(**definition.model_dump(mode="json")),
-        run=SimpleNamespace(source_published_at=None),
+        # Pre-cached, as `prepare` would leave it, so this exact-updates
+        # assertion isn't disturbed by a fallback validation's own persist.
+        run=SimpleNamespace(
+            source_published_at=None,
+            admission_report=report.report_bytes.decode("utf-8"),
+            admission_report_digest=report.receipt_digest,
+            admission_report_body_digest=_digest(report.report_bytes),
+        ),
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(  # type: ignore[arg-type]
@@ -1465,7 +1695,7 @@ async def test_publish_refuses_a_run_without_a_curated_manifest() -> None:
     context = SimpleNamespace(run=SimpleNamespace(manifest_digest=None))
 
     with pytest.raises(ApplicationError) as caught:
-        await activities._publish_once(context)  # type: ignore[arg-type]
+        await activities._publish_once(context, "run")  # type: ignore[arg-type]
 
     assert caught.value.type == "pipeline_manifest_missing"
 

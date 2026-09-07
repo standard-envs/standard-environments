@@ -872,11 +872,7 @@ def test_full_admission_report_projects_approved_metadata_and_task_trees(
 def test_admission_report_from_document_round_trips_a_full_report(
     tmp_path: Path,
 ) -> None:
-    """The document `prepare` would persist reconstructs the identical report.
-
-    254-F rests on this: a reconstruction drifting by even one field would
-    silently feed curate/publish/replay wrong data.
-    """
+    """The document `prepare` would persist reconstructs the identical report (254-F)."""
     definition, _ = _write_valid_catalog(tmp_path)
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
