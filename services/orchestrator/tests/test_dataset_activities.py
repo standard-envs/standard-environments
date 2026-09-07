@@ -578,9 +578,6 @@ async def test_prepare_force_add_preserves_findings_and_continues(
         "stage": "prepare",
         "started_at": updates[1]["started_at"],
         "source_published_at": published_at,
-        "admission_report": updates[0]["admission_report"],
-        "admission_report_digest": updates[0]["admission_report_digest"],
-        "admission_report_body_digest": updates[0]["admission_report_body_digest"],
     }
     # The findings this fixture triggers (a tampered evidence file) survive
     # into the persisted report -- force_add bypassed the gate, not the record.
@@ -998,7 +995,8 @@ async def test_prepare_reuses_a_persisted_report_on_a_retried_attempt(
     assert total == definition.task_count
     # The retry reused the persisted report; it never re-hashed the tree.
     assert validations == 0
-    assert updates[0]["admission_report_digest"] == authoritative.receipt_digest
+    # A cached retry neither re-validates nor re-sends the report.
+    assert all("admission_report" not in values for values in updates)
 
 
 async def test_curate_persists_a_fallback_validation_for_publish_to_reuse(
@@ -1973,3 +1971,104 @@ async def test_prepare_persists_a_fresh_report_before_anything_else(
         "admission_report_body_digest",
     }
     assert "stage" in updates[1]
+    # The stage update no longer re-sends the (possibly multi-megabyte) report.
+    assert "admission_report" not in updates[1]
+
+
+def _cached_run_context(tmp_path, definition, catalog_root, report_bytes: bytes):
+    """A curate context whose run row caches `report_bytes` consistently."""
+    from ge_api.services.dataset_admission import validate_dataset_admission as _v
+
+    authoritative = _v(catalog_root, definition, mode="full", limits=ImportLimits())
+    return SimpleNamespace(
+        envelope_root=tmp_path / "envelopes" / "run-id",
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(
+            source_published_at=None,
+            admission_report=report_bytes.decode("utf-8"),
+            admission_report_digest=authoritative.receipt_digest,
+            admission_report_body_digest=_digest(report_bytes),
+        ),
+    )
+
+
+async def _curate_counting_validations(activities, context, monkeypatch) -> int:
+    validations = 0
+    real_validate = validate_dataset_admission
+
+    def counting_validate(*args: object, **kwargs: object):
+        nonlocal validations
+        validations += 1
+        return real_validate(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.validate_dataset_admission",
+        counting_validate,
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        pass
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        return _curated_fixture(Path(out_root))
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+    await activities.curate(
+        _workflow_input(run_id="run-id", definition_id="definition-id")
+    )
+    return validations
+
+
+def _edited_report(catalog_root, definition, edit) -> bytes:
+    authoritative = validate_dataset_admission(
+        catalog_root, definition, mode="full", limits=ImportLimits()
+    )
+    document = json.loads(authoritative.report_bytes)
+    edit(document)
+    return json.dumps(document, separators=(",", ":"), sort_keys=True).encode() + b"\n"
+
+
+async def test_curate_revalidates_when_a_cached_report_has_an_empty_title(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+
+    def blank_title(document):
+        document["product_metadata"]["title"] = "   "
+
+    report = _edited_report(catalog_root, definition, blank_title)
+    context = _cached_run_context(tmp_path, definition, catalog_root, report)
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+    )
+
+    assert await _curate_counting_validations(activities, context, monkeypatch) == 1
+
+
+async def test_curate_revalidates_when_a_cached_license_path_is_nested(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+
+    def nest_license(document):
+        document["license_evidence"] = [
+            {"path": "enterpriseops/nested/LICENSE", "digest": "sha256:" + "a" * 64}
+        ]
+
+    report = _edited_report(catalog_root, definition, nest_license)
+    context = _cached_run_context(tmp_path, definition, catalog_root, report)
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+    )
+
+    assert await _curate_counting_validations(activities, context, monkeypatch) == 1
