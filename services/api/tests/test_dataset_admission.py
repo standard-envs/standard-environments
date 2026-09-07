@@ -3658,3 +3658,70 @@ def test_import_limits_bound_the_spot_check_and_manifest_line() -> None:
         ImportLimits(tree_content_spot_check_files=4096)
     with pytest.raises(ValueError):
         ImportLimits(max_task_tree_manifest_line_bytes=10)
+
+
+def test_full_validation_ignores_the_sidecar_when_no_row_declares_a_manifest(
+    tmp_path: Path,
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path)
+    work_dir = tmp_path / "enterpriseops" / "_work"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    (work_dir / "task-tree-manifests.jsonl").write_bytes(b"{" + b"x" * 5000 + b"\n")
+
+    report = validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="full",
+        limits=ImportLimits(max_task_tree_manifest_line_bytes=1024),
+    )
+
+    assert report.decision == "pass"
+
+
+def test_full_validation_refuses_a_manifest_row_naming_another_task(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_root = tmp_path / "enterpriseops" / "tasks" / "incident-1"
+    row = _incident_1_manifest_row(task_root)
+    row["source_task_id"] = "incident-2"
+    digests = _write_task_tree_manifest(tmp_path, [row])
+    conversion_row = _conversion_index_row()
+    conversion_row["task_tree_manifest_digest"] = digests["enterpriseops/incident-1"]
+    definition = _rewrite_conversion_index(
+        tmp_path, definition, receipt, [conversion_row]
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert any(
+        "names a different task" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_full_validation_stats_each_file_at_comparison_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    definition, task_root = _admit_with_task_tree_manifest(tmp_path)
+    original_walk = admission_module._task_tree_stat_index
+    calls = {"n": 0}
+
+    def walk_then_edit(root_fd: int, logical: PurePosixPath) -> object:
+        index = original_walk(root_fd, logical)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            with (task_root / "task.toml").open("ab") as handle:
+                handle.write(b"\n# edited after the walk\n")
+        return index
+
+    monkeypatch.setattr(admission_module, "_task_tree_stat_index", walk_then_edit)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert any(
+        "changed since the receipt" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )

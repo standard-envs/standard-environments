@@ -1713,15 +1713,18 @@ class _TaskTreeManifestIndex:
     duplicates: set[str]
     oversized: int
     unreadable: bool
+    wanted: frozenset[str]
 
 
 def _index_task_tree_manifests(
-    context: _ValidationContext,
+    context: _ValidationContext, wanted: frozenset[str]
 ) -> _TaskTreeManifestIndex:
-    """One chunked pass over the sidecar recording (offset, length) per harbor_name;
-    a row over `max_task_tree_manifest_line_bytes` is counted and skipped."""
+    """One chunked pass recording (offset, length) for `wanted` harbor_names only,
+    bounding memory by the receipt's task count; an empty `wanted` opens nothing."""
     logical = context.definition.dataset_root / _TASK_TREE_MANIFESTS_PATH
-    index = _TaskTreeManifestIndex(logical, None, {}, set(), 0, False)
+    index = _TaskTreeManifestIndex(logical, None, {}, set(), 0, False, wanted)
+    if not wanted:
+        return index
     opened = _open_regular_at(context.root_fd, logical)
     if opened is None:
         return index
@@ -1772,7 +1775,7 @@ def _record_manifest_row(
         name = json.loads(match.group(1).decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return
-    if not isinstance(name, str):
+    if not isinstance(name, str) or name not in index.wanted:
         return
     if name in index.offsets:
         index.duplicates.add(name)
@@ -1798,6 +1801,16 @@ def _task_tree_manifest_line(
     finally:
         unchanged = _close_regular(opened)
     return raw if unchanged and len(raw) == length else None
+
+
+def _stat_regular_at(root_fd: int, logical: PurePosixPath) -> os.stat_result | None:
+    """A regular file's current lstat via the safe per-component open; None for a
+    missing path, a symlink, or anything that is not a regular file."""
+    opened = _open_regular_at(root_fd, logical)
+    if opened is None:
+        return None
+    _close_regular(opened)
+    return opened.initial
 
 
 def _digest_regular_streaming(
@@ -1942,6 +1955,15 @@ def _task_tree_resources(
         return [
             _conversion_finding("task tree manifest row is malformed", evidence_path)
         ], None
+    if (
+        row.harbor_name != task_conversion_row.harbor_name
+        or row.source_task_id != task_conversion_row.source_task_id
+    ):
+        return [
+            _conversion_finding(
+                "task tree manifest names a different task", evidence_path
+            )
+        ], None
     declared_paths = {f.path.as_posix() for f in row.files}
     if len(declared_paths) != len(row.files):
         return [
@@ -1968,13 +1990,16 @@ def _task_tree_resources(
             )
         ], None
     max_file_bytes = context.limits.max_file_bytes
+    hashed: set[str] = set()
     for f in row.files:
-        member = stat_index[f.path.as_posix()]
         changed = _conversion_finding(
             f"task tree file changed since the receipt: {f.path.as_posix()}",
             evidence_path,
         )
-        if not stat.S_ISREG(member.st_mode) or member.st_size != f.size:
+        # Fresh stat at comparison time, never the walk's snapshot: an edit
+        # between the walk and this check is caught here.
+        member = _stat_regular_at(context.root_fd, task_logical / f.path)
+        if member is None or member.st_size != f.size:
             return [changed], None
         if member.st_mtime_ns != f.mtime_ns or member.st_ctime_ns != f.ctime_ns:
             # A copied or restored checkout carries new timestamps for identical
@@ -1984,12 +2009,15 @@ def _task_tree_resources(
             )
             if actual != f.digest:
                 return [changed], None
+            hashed.add(f.path.as_posix())
     sample = _spot_check_sample(
         row.files,
         context.limits.tree_content_spot_check_files,
         task_conversion_row.task_tree_digest,
     )
     for f in sample:
+        if f.path.as_posix() in hashed:
+            continue
         actual = _digest_regular_streaming(
             context.root_fd, task_logical / f.path, max_file_bytes
         )
@@ -1999,6 +2027,13 @@ def _task_tree_resources(
                     f"spot check failed for {f.path.as_posix()}", evidence_path
                 )
             ], None
+    final_index = _task_tree_stat_index(context.root_fd, task_logical)
+    if final_index is None or set(final_index) != declared_paths:
+        return [
+            _conversion_finding(
+                "task tree membership changed during validation", evidence_path
+            )
+        ], None
     task_bytes = sum(f.size for f in row.files)
     largest = max((f.size for f in row.files), default=0)
     return [], (task_bytes, largest)
@@ -2171,7 +2206,12 @@ def _validate_output_inventory(
                 is not None
             )
     conversion_by_name = {row.harbor_name: row for row in context.conversion_rows}
-    task_tree_manifests = _index_task_tree_manifests(context)
+    manifest_names = frozenset(
+        row.harbor_name
+        for row in context.conversion_rows
+        if row.task_tree_manifest_digest is not None
+    )
+    task_tree_manifests = _index_task_tree_manifests(context, manifest_names)
     if task_tree_manifests.unreadable:
         findings.append(
             _conversion_finding(
