@@ -284,10 +284,8 @@ class ReceiptDecision(_ClosedModel):
 
 
 class LicenseArtifact(_ClosedModel):
-    """One README/LICENSE file pinned at admission (ticket 134 P2-a).
-
-    Not a `SourceArtifact`: these carry no conversion-coverage obligation.
-    """
+    """One README/LICENSE file pinned at admission (ticket 134 P2-a). Not a
+    `SourceArtifact`: these carry no conversion-coverage obligation."""
 
     path: RelativePath
     digest: Digest
@@ -937,11 +935,7 @@ def _license_evidence(receipt: AdmissionReceipt) -> tuple[tuple[str, str], ...]:
 
 
 def _validate_license_evidence(context: _ValidationContext) -> list[AdmissionFinding]:
-    """Re-hash every declared README/LICENSE artifact (ticket 134 P2-a).
-
-    Separate from `_validate_source_inventory`: these files carry no
-    conversion-coverage obligation.
-    """
+    """Re-hash every declared README/LICENSE artifact (ticket 134 P2-a)."""
     findings: list[AdmissionFinding] = []
     evidence_bytes = 0
     for artifact in context.receipt.license_evidence:

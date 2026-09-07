@@ -232,11 +232,7 @@ def _prepare_attempt_root(attempt_root: Path) -> None:
 def _curation_relative_license_evidence(
     context: _Context, admission_report: AdmissionReport
 ) -> dict[str, str]:
-    """Rebase admission's `dataset_root`-relative paths onto curation's own root.
-
-    `curate_dataset` reads relative to `context.source_root`, already
-    `dataset_root`-joined -- the two path conventions must agree (ticket 134).
-    """
+    """Rebase admission's `dataset_root`-relative paths onto curation's own root."""
     dataset_root = context.definition.dataset_root
     return {
         PurePosixPath(path).relative_to(dataset_root).as_posix(): digest
