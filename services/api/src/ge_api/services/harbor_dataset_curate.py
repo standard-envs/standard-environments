@@ -277,6 +277,19 @@ def _pool_object_path(pool_root: Path, digest: str) -> Path:
     return _fanout_path(pool_root, digest.removeprefix("sha256:"))
 
 
+def _pool_path_is_trustworthy(pool_root: Path, pool_path: Path) -> bool:
+    """False if `pool_root` or any directory between it and `pool_path`'s
+    parent is a symlink -- the leaf itself is checked separately, by `lstat`."""
+    current = pool_root
+    if current.is_symlink():
+        return False
+    for part in pool_path.relative_to(pool_root).parts[:-1]:
+        current = current / part
+        if current.is_symlink():
+            return False
+    return True
+
+
 def _make_directory(root: Path, target: Path) -> None:
     """Create `target` under `root` at the envelope's fixed directory mode.
 
@@ -388,7 +401,16 @@ class _DigestCache:
         self._path = path
         self._entries: dict[_CacheKey, str] = {}
         try:
-            raw = path.read_bytes()
+            #: `O_NOFOLLOW`: a symlinked cache file must never be read from or
+            #: (in `record`) written to wherever it actually points.
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            try:
+                chunks: list[bytes] = []
+                while chunk := os.read(fd, _CHUNK):
+                    chunks.append(chunk)
+                raw = b"".join(chunks)
+            finally:
+                os.close(fd)
         except OSError:
             return
         for line in raw.splitlines():
@@ -431,7 +453,11 @@ class _DigestCache:
         }
         line = (json.dumps(row, sort_keys=True) + "\n").encode("utf-8")
         try:
-            fd = os.open(self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+            fd = os.open(
+                self._path,
+                os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW,
+                0o644,
+            )
         except OSError:
             return
         try:
@@ -730,6 +756,8 @@ class _ObjectStore:
         if self._pool_root is None:
             return
         pool_path = _pool_object_path(self._pool_root, digest)
+        if not _pool_path_is_trustworthy(self._pool_root, pool_path):
+            return
         if pool_path.exists():
             return
         try:
@@ -751,6 +779,10 @@ class _ObjectStore:
             #: every duplicate would cost the read this cache exists to avoid.
             return digest, path_stat.st_size
         pool_path = _pool_object_path(self._pool_root, digest)
+        if not _pool_path_is_trustworthy(self._pool_root, pool_path):
+            #: A symlinked ancestor means the leaf could resolve anywhere; do
+            #: not stat, hash, or unlink it -- just fall back, untouched.
+            return None
         try:
             #: `lstat`, not `stat`: a pool entry replaced by a symlink must
             #: never be trusted, hashed, or hardlinked as if it were the blob.

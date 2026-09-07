@@ -1966,3 +1966,51 @@ def test_a_within_run_blobs_entry_of_the_wrong_size_is_not_trusted(
 
     # A size mismatch must not short-circuit past real verification.
     assert digest in verified
+
+
+def test_a_symlinked_pool_shard_is_never_trusted_or_touched(tmp_path: Path) -> None:
+    """A symlinked fanout directory must not be descended into: the leaf's
+    own lstat can't protect against an ancestor resolving somewhere else."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
+    curate_dataset(source, tmp_path / "first")
+
+    digest = digest_bytes(b"correct!\n")
+    hexdigest = digest.removeprefix("sha256:")
+    prefix_dir = tmp_path / _POOL_DIRNAME / hexdigest[:2]
+
+    outside = tmp_path / "outside"
+    decoy_shard = outside / hexdigest[2:4]
+    decoy_shard.mkdir(parents=True)
+    decoy_object = decoy_shard / hexdigest
+    decoy_object.write_bytes(b"correct!\n")  # would pass size + hash if trusted
+
+    shutil.rmtree(prefix_dir)
+    prefix_dir.symlink_to(outside, target_is_directory=True)
+
+    second = curate_dataset(source, tmp_path / "second")
+
+    assert second.metrics.cache_misses >= 1  # world.bin's digest fell back
+    world = tmp_path / "second/tasks/alpha/environment/world.bin"
+    assert world.read_bytes() == b"correct!\n"
+    # the symlinked shard and the file behind it must survive untouched
+    assert prefix_dir.is_symlink()
+    assert decoy_object.read_bytes() == b"correct!\n"
+
+
+def test_the_digest_cache_refuses_to_write_through_a_symlink(tmp_path: Path) -> None:
+    """A symlinked cache file must not become a write primitive into
+    whatever it points at outside the envelope root."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+
+    outside_target = tmp_path / "outside-cache-target"
+    outside_target.write_bytes(b"do not touch\n")
+    cache_path = tmp_path / _DIGEST_CACHE_FILENAME
+    cache_path.symlink_to(outside_target)
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.manifest.tasks  # curation still succeeds
+    assert outside_target.read_bytes() == b"do not touch\n"
+    assert cache_path.is_symlink()
