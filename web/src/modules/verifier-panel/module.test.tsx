@@ -96,6 +96,18 @@ describe("the headline score", () => {
     expect(screen.getByText("0.86")).toBeInTheDocument();
   });
 
+  it.each(["legacy-note", "structured"])("keeps a void trial's dash despite %s no-answer evidence", (source) => {
+    renderPanel({
+      trialId: "void-no-answer", reward: null, exceptionType: "RewardFileNotFoundError",
+      scoreReason: source === "structured" ? "no_answer" : null,
+      rewardDetails: source === "legacy-note" ? {
+        mean_score: { score: 0, criteria: [], note: "judge not invoked" },
+      } : null,
+    }, NO_GATE);
+    expect(screen.getByLabelText("trial reward")).toHaveTextContent("—");
+    expect(screen.getByText(/Excluded from metrics/)).toBeInTheDocument();
+  });
+
   it("renders a void trial as a dash, never a zero", () => {
     // SPEC R9: a void produced no reward file and must not be drawn as 0.00,
     // because a zero is a *score* and a void is the absence of one.

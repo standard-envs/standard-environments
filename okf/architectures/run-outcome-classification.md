@@ -228,7 +228,8 @@ its dry-run report lists that separately from no-answer labels.
 The verifier panel displays **not graded** as the headline for structured or
 legacy-note no-answer evidence, retaining the verifier's raw dimension detail.
 Legitimate zero grades continue to display 0.00; mixed judged/unjudged dimensions
-and nonzero aggregates keep their headline score. The opt-in scan preserves the
+and nonzero aggregates keep their headline score. Exception-bearing void trials
+retain their dash even if stale structured or legacy no-answer evidence exists. The opt-in scan preserves the
 existing agent-failure candidate set; use `--job-id`, `--limit`, and `--after`
 to bound operator work. Known classifications and unattested trials skip file reads.
 
