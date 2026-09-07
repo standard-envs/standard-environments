@@ -568,3 +568,28 @@ async def test_google_models_without_a_methods_list_are_not_offered() -> None:
         _credential(CredentialProvider.GOOGLE), FreshnessRequirement.DISPLAY_ALLOW_STALE
     )
     assert [m.provider_model_id for m in result.models] == ["gemini-3.1-pro"]
+
+
+async def test_a_subscription_credential_never_enumerates() -> None:
+    """Codex P1: an OAuth blob must not travel as x-api-key; only an API key may."""
+    from dataclasses import replace
+
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(401, content=b"{}")
+
+    provider = MODEL_PROVIDERS["claude-code"]
+    catalog = AnthropicModelsCatalog(
+        provider, _SecretStore(), transport=_client(handler)
+    )
+    oauth = replace(
+        _credential(CredentialProvider.ANTHROPIC),
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        source=CredentialSource.BYO_OAUTH,
+    )
+    result = await catalog.list_models(oauth, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    assert result.reason is CatalogUnavailableReason.PLATFORM_KEY_MISSING
+    assert calls == 0

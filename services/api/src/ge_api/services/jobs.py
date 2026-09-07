@@ -83,7 +83,7 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
-from ge_api.services.model_catalogs import credential_ref
+from ge_api.services.model_catalogs import credential_scope
 from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
@@ -556,6 +556,7 @@ async def retry_agent_job(
         except (CredentialSelectionAmbiguous, CredentialUnusable) as exc:
             raise JobSubmissionRefused(str(exc)) from exc
         await _validate_models_for_selected_credential(
+            session,
             models=models,
             selected=selected_credentials,
             catalogs=model_catalogs,
@@ -1061,6 +1062,7 @@ def _model_route_row(route: ModelRoute) -> JobModelRoute:
 
 
 async def _validate_models_for_selected_credential(
+    session: AsyncSession,
     *,
     models: Sequence[str] | None,
     selected: Mapping[CredentialRole, UserCredential],
@@ -1090,6 +1092,16 @@ async def _validate_models_for_selected_credential(
     # must admit all of them; a union across agents let one agent's catalog
     # vouch for another's (Devin, PR 262).
     served_cache: dict[str, ModelCatalog] = {}
+    # The enumeration credential is the roster's choice (an API key, never the
+    # launch subscription), so submit and roster read the same list (PR 262).
+    scope = (
+        credential_scope(
+            service.providers,
+            await list_credentials(session, user_id=credential.user_id),
+        )
+        if service is not None
+        else None
+    )
     for agent in agents or ("",):
         rows = _catalog_rows_for(service, agent, credential) if service else ()
         # The live catalog is authoritative; the static list is only a fallback
@@ -1101,8 +1113,9 @@ async def _validate_models_for_selected_credential(
         for row in rows:
             assert service is not None
             if row.id not in served_cache:
+                assert scope is not None
                 served_cache[row.id] = await service.catalog(
-                    row.id, credential=credential_ref(credential)
+                    row.id, credential=scope.refs.get(row.id)
                 )
             served = served_cache[row.id]
             if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:
@@ -1591,6 +1604,7 @@ async def submit_task_job(
             await credential_preflight(list(bindings.values()))
     if gateway_model is None:
         await _validate_models_for_selected_credential(
+            session,
             models=models,
             selected=selected,
             catalogs=model_catalogs,

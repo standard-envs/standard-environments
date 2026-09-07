@@ -317,6 +317,7 @@ async def delete_user_credential(
     "/credentials/catalogs/refresh",
     response_model=CatalogRefreshRead,
     summary="Refresh a live provider model catalog now, ahead of its TTL",
+    responses={409: {"description": "The named provider has no refreshable catalog."}},
 )
 async def refresh_credential_catalog(
     principal: Admin,

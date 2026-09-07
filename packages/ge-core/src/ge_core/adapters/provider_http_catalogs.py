@@ -14,6 +14,7 @@ from uuid import UUID
 
 import httpx
 
+from ge_core.models.credential import CredentialKind
 from ge_core.models.model_providers import ModelProvider
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -71,7 +72,7 @@ def _parse_json(body: bytes) -> Any:
         raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
     try:
         return json.loads(body)
-    except (ValueError, UnicodeDecodeError) as exc:
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE) from exc
 
 
@@ -121,7 +122,7 @@ class _CachedHttpCatalog:
                 self._platform_key,
                 None,
             )
-        elif credential is not None:
+        elif credential is not None and credential.kind is CredentialKind.API_KEY:
             key, credential_id = str(credential.credential_id), credential.credential_id
             try:
                 secret = await self._store.get(credential.secret_ref)

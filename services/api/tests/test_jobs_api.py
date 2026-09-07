@@ -3966,3 +3966,80 @@ async def test_a_static_list_cannot_readmit_a_model_the_live_catalog_dropped(
 
     with pytest.raises(JobSubmissionRefused, match="not allowed"):
         await submit_task_job(session, task, models=["openai/gpt-5.4"], **submit)
+
+
+async def test_oauth_launch_enumerates_with_the_users_api_key_not_the_oauth_blob(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Codex P1, PR 262: with no platform key, an explicit-model claude-code
+    launch on an OAuth subscription enumerates with the user's API key."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    api_key = "sk-ant-api03-" + "Q4mZ7pLx" * 8
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("x-api-key"))
+        if request.headers.get("x-api-key") != api_key:
+            return httpx.Response(401, content=b"{}")
+        return httpx.Response(
+            200,
+            content=json.dumps(
+                {
+                    "data": [{"id": "claude-sonnet-5", "type": "model"}],
+                    "has_more": False,
+                }
+            ).encode(),
+        )
+
+    def claude(provider, secret_store, *, refresh_seconds, platform_key):
+        return AnthropicModelsCatalog(
+            provider,
+            secret_store,
+            refresh_seconds=refresh_seconds,
+            transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            platform_key=platform_key,
+        )
+
+    service = build_model_catalog_service(
+        object(),
+        secret_store=api_app.state.services.secrets,
+        http_adapters={"claude-code": claude},
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        for kind, secret, label in (
+            ("api_key", api_key, "claude api"),
+            ("oauth_subscription", "sk-ant-oat01-" + "A9x_Kd3" * 8, "claude sub"),
+        ):
+            created = await client.post(
+                "/settings/credentials",
+                json={
+                    "provider": "anthropic",
+                    "kind": kind,
+                    "label": label,
+                    "secret": secret,
+                },
+                headers=as_user("dev-contributor"),
+            )
+            assert created.status_code == 201, created.text
+            credential_id = created.json()["credential_id"]
+
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["claude-code"],
+                "credential_id": credential_id,
+                "models": ["anthropic/claude-sonnet-5"],
+            },
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 202, response.text
+    assert seen == [api_key]
