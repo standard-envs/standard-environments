@@ -351,6 +351,11 @@ class GcpBatchRunner:
             "ge-core for worker and image, e.g. rebuild the image from this checkout: "
             f"GE_BATCH_REGISTRY={_registry_hint(reference)} "
             "DOCKER_HOST=ssh://beast make build-batch-runner"
+            + (
+                "; then point GE_GCPBATCH__RUNNER_IMAGE at the newly pushed image"
+                if "@sha256:" in reference
+                else ""
+            )
         )
 
     async def _platform_images(self) -> dict[str, str]:

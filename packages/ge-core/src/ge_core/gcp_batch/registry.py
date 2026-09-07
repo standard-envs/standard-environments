@@ -200,11 +200,16 @@ class RegistryImageResolver:
     ) -> dict[str, Any] | None:
         """`GET /v2/<path>/<kind>/<ref>`; `None` on any transport/parse fault."""
         url = f"https://{host}/v2/{path}/{kind}/{ref}"
-        headers = {"Accept": accept, "Authorization": f"Bearer {await self._token()}"}
         owned = self._http is None
         http = self._http or httpx.AsyncClient(timeout=20.0)
         body = bytearray()
         try:
+            # The token refresh is part of the guarded read: its failure is
+            # "unreadable", never an exception out of submit or a status poll.
+            headers = {
+                "Accept": accept,
+                "Authorization": f"Bearer {await self._token()}",
+            }
             # Artifact Registry serves blobs via a 302 to a same-host download path.
             async with http.stream(
                 "GET", url, headers=headers, follow_redirects=True
@@ -215,7 +220,7 @@ class RegistryImageResolver:
                     body.extend(chunk)
                     if len(body) > MAX_METADATA_BYTES:
                         return None  # a repointed tag must not exhaust the worker
-        except httpx.HTTPError:
+        except Exception:  # noqa: BLE001 -- token, transport: all read as unreadable
             return None
         finally:
             if owned:

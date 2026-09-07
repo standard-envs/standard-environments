@@ -4869,3 +4869,18 @@ async def test_an_unresolved_tag_skips_the_schema_check_and_launches_the_tag(
     handle = await h.launch(spec)
     assert handle.status is RunStatus.RUNNING
     assert h.batch.requests[0].image == tag
+
+
+async def test_a_digest_pinned_runner_image_hint_says_to_repoint_the_setting(
+    tmp_path: Path,
+) -> None:
+    """Codex (PR 252): rebuilding pushes a tag; a pinned digest stays stale until
+    the operator updates GE_GCPBATCH__RUNNER_IMAGE, so the hint must say so."""
+    pinned = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
+    h = Harness(tmp_path, settings=_settings(runner_image=pinned))
+    h.images = FakeImages("sha256:" + "e" * 64, schema_hash="stale-hash")
+
+    with pytest.raises(GcpBatchRefused, match="different manifest schema") as excinfo:
+        await h.runner.submit(h.spec())
+
+    assert "GE_GCPBATCH__RUNNER_IMAGE" in str(excinfo.value)

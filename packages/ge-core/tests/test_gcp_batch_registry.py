@@ -256,3 +256,16 @@ async def test_an_oversized_image_config_is_unreadable_not_buffered() -> None:
 
     with pytest.raises(ImageResolveError, match="labels unreadable"):
         await _resolver(handler).manifest_schema_hash_for(REF)
+
+
+async def test_a_token_refresh_failure_reads_as_unreadable_not_a_crash() -> None:
+    """Codex (PR 252): the token provider runs inside the guarded read, so a
+    refresh error becomes ImageResolveError instead of aborting the submit."""
+
+    async def broken_token() -> str:
+        raise RuntimeError("refresh failed")
+
+    digest_ref = f"us-east1-docker.pkg.dev/proj/ge/batch-runner@{DIGEST}"
+    resolver = RegistryImageResolver(token=broken_token)
+    with pytest.raises(ImageResolveError, match="labels unreadable"):
+        await resolver.manifest_schema_hash_for(digest_ref)
