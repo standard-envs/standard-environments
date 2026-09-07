@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-06T03:20:25Z"
+timestamp: "2026-09-07T17:57:46Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -19,9 +19,9 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "claude/ticket-180-quota-aware-wave-placement"
-  at: "2026-09-06T03:20:25Z"
-  method: "automated-schema-check; re-attested for ticket 180/183 (stage-tone.ts and runs-client.ts gained the quota-paced / acquiring-capacity stages; classification contract otherwise unchanged)"
+  by: "codex/benchmark-graded-results"
+  at: "2026-09-07T17:57:46Z"
+  method: "87 dataset/runs API tests; 154 focused web tests; production-build Playwright benchmark result test; benchmark result eligibility added, ingest and retry policy unchanged"
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -34,6 +34,10 @@ covers:
   - "services/api/src/ge_api/services/trial_analysis.py"
   - "services/api/src/ge_api/services/runs.py"
   - "services/api/src/ge_api/services/trial_policy.py"
+  - "services/api/src/ge_api/services/dataset_reads.py"
+  - "services/api/src/ge_api/routers/runs.py"
+  - "web/src/data/dataset-client.ts"
+  - "web/src/app/(app)/benchmarks/[[]id]/benchmark-detail.tsx"
   - "services/api/src/ge_api/services/reward_policy.py"
   - "packages/ge-core/src/ge_core/harbor/attempt_outcome.py"
   - "services/api/src/ge_api/services/results.py"
@@ -146,3 +150,35 @@ every historical row has been reclassified. Backfill scope and retained evidence
 remain explicit. Gateway attribution across trials/phases and harnesses that
 under-report usage remain follow-up work in private Tickets 174 and 177. A
 schema-check verification label does not prove a new live run.
+
+
+## Benchmark completed-grade results (2026-09-07)
+
+The benchmark Tasks view shows one row per completed graded job, with date,
+model, harness, best primary grade, retained trial count, recorded cost, and
+links to each retained trial. It no longer mixes recent activity into results
+or combines jobs into a model/harness leaderboard. A real graded zero remains
+visible; a no-answer zero does not establish a completed grade.
+
+`completed_graded_run()` in `trial_policy.py` is shared by dataset
+`scored_run_count`, membership `run_count`, and opt-in `/runs?graded_only=true`.
+It requires a succeeded Harbor job with at least one authoritative trial and
+no incomplete authoritative trials. Each retained trial must have finished,
+carry `host_attested` or `batch_attested` evidence (the same accepted authority
+states used for run-group comparison), have no exception or failed/no-answer classification, and carry an explicit
+scored primary `reward` with no errored reward dimensions. Filtering precedes
+pagination and composes with the existing caller visibility policy. Missing
+historical evidence is not inferred from a numeric zero or rewritten here.
+
+The dedicated Runs views keep their all-status activity and diagnostics. Their reward cells explicitly say `not graded` for missing grades and `error`
+for failed runs, including historical failures carrying a numeric reward. The
+new filter defaults off, and no launch, retry, ingest, or stored result behavior
+changes. Python integration tests exercise the shared predicate and counts;
+web tests exercise individual rows, zero grades, links, and paging.
+
+
+A read-only check of the ticket's Apex Agents task found three historical zero
+scores: one `batch_attested` result with seven criterion grades and two
+`invalid` results carrying `verifier_isolation_unproven`. The attested zero is
+eligible; the invalid results remain available through Runs. Missing or
+`legacy_unverified` authority is also excluded rather than assumed trustworthy.

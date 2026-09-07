@@ -22,7 +22,6 @@ import {
   useDataset,
 } from "@/data/hooks";
 import { useRuns } from "@/data/runs-hooks";
-import type { Run } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
@@ -31,7 +30,6 @@ import {
   BenchmarkRunLauncher,
   MAX_SUBSET_TASKS,
 } from "../../runs/benchmark-run-launcher";
-import { runHref } from "../../runs/run-link";
 
 /* Match the server's 500-row cap so the selector never promises a larger window. */
 const PAGE_SIZES = [50, 100, 200, 500] as const;
@@ -480,7 +478,7 @@ function BenchmarkDetailForDataset({
           >
             <thead>
               <tr className="border-b border-border-soft text-left">
-                {["Task", "Domain", "Category", "Runs", "Difficulty", "Apps", "Digest", ""].map(
+                {["Task", "Domain", "Category", "Graded runs", "Difficulty", "Apps", "Digest", ""].map(
                   (heading, index) => (
                     <th
                       key={heading || `actions-${index}`}
@@ -564,7 +562,7 @@ function BenchmarkDetailForDataset({
                         return <span className="text-faint">—</span>;
                       }
                       if (count === 0) {
-                        return <span className="text-faint">0 runs</span>;
+                        return <span className="text-faint">0 graded runs</span>;
                       }
                       return (
                         <button
@@ -577,7 +575,7 @@ function BenchmarkDetailForDataset({
                             )
                           }
                         >
-                          {count} runs
+                          {count} graded {count === 1 ? "run" : "runs"}
                         </button>
                       );
                     })()}
@@ -617,6 +615,7 @@ function BenchmarkDetailForDataset({
                   <tr className="border-b border-border-soft bg-elev/50">
                     <td colSpan={8} className="px-3.5 py-2">
                       <TaskRunExpansion
+                            key={identity.userId}
                         taskId={task.id}
                         devUserId={identity.userId}
                       />
@@ -689,120 +688,74 @@ function BenchmarkDetailForDataset({
   );
 }
 
-interface LeaderboardRow {
-  readonly key: string;
-  readonly agent: string;
-  readonly model: string;
-  readonly reward: number;
-  readonly attempts: number;
-  readonly latest: string;
-}
+const GRADED_RUN_PAGE_SIZE = 20;
 
-function liveLeaderboard(runs: readonly Run[]): readonly LeaderboardRow[] {
-  const groups = new Map<
-    string,
-    { agent: string; model: string; rewards: number[]; attempts: number; latest: string }
-  >();
-  for (const run of runs) {
-    const agent = run.agent ?? "—";
-    const model = run.model ?? "runtime default";
-    const key = `${agent}\u0000${model}`;
-    const current = groups.get(key) ?? {
-      agent,
-      model,
-      rewards: [],
-      attempts: 0,
-      latest: "",
-    };
-    current.attempts += 1;
-    if (run.reward !== null) current.rewards.push(run.reward);
-    if (run.submittedAt > current.latest) current.latest = run.submittedAt;
-    groups.set(key, current);
-  }
-  return [...groups.entries()]
-    .filter(([, group]) => group.rewards.length > 0)
-    .map(([key, group]) => ({
-      key,
-      agent: group.agent,
-      model: group.model,
-      reward: Math.max(...group.rewards),
-      attempts: group.attempts,
-      latest: group.latest,
-    }))
-    .sort((left, right) =>
-      right.reward - left.reward || left.key.localeCompare(right.key),
-    );
-}
-
-function TaskRunExpansion({
-  taskId,
-  devUserId,
-}: {
-  taskId: string;
-  devUserId: string;
-}) {
+function TaskRunExpansion({ taskId, devUserId }: { taskId: string; devUserId: string }) {
+  const [offset, setOffset] = useState(0);
   const runs = useRuns(devUserId, {
     taskId,
+    gradedOnly: true,
     sort: "submitted_at",
     order: "desc",
-    limit: 200,
+    limit: GRADED_RUN_PAGE_SIZE,
+    offset,
   });
-  if (runs.error) {
-    return <p role="alert" className="text-err">{runs.error.message}</p>;
-  }
+  if (runs.error) return <p role="alert" className="text-err">{runs.error.message}</p>;
   if (runs.data === undefined) return <p className="text-faint">loading…</p>;
-  if (runs.data === null) return <p className="text-faint">Live runs unavailable.</p>;
+  if (runs.data === null) return <p className="text-faint">Graded runs unavailable.</p>;
 
-  const recent = runs.data.items.slice(0, 10);
-  const leaderboard = liveLeaderboard(runs.data.items);
+  const page = runs.data;
   return (
-    <div className="grid gap-3 font-mono text-[11.5px]">
-      <section>
-        <h3 className="section-label mb-1">recent activity</h3>
-        <div className="grid gap-1">
-          {recent.map((run) => {
-            const href = runHref(run, devUserId);
-            const content = (
-              <>
-                <span className="text-muted">{run.model ?? "runtime default"}</span>
-                <span className="text-faint">{run.agent ?? "—"}</span>
-                <span className="text-faint">{run.status}</span>
-                <span className="text-faint">{run.submittedAt.slice(0, 10)}</span>
-              </>
-            );
-            return href ? (
-              <Link
-                key={run.jobId}
-                href={href}
-                className="flex items-center gap-3 hover:underline"
-              >
-                {content}
-              </Link>
-            ) : (
-              <div key={run.jobId} className="flex items-center gap-3">
-                {content}
-              </div>
-            );
-          })}
+    <section className="grid gap-3 font-mono text-[11.5px]" aria-busy={runs.isFetching}>
+      <h3 className="section-label">completed graded runs</h3>
+      {page.items.length === 0 ? (
+        <p className="text-faint">No completed graded runs on this page.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table aria-label="Completed graded runs" className="w-full text-left">
+            <thead>
+              <tr className="border-b border-border-soft text-faint">
+                {["Date ran (UTC)", "Model", "Harness", "Best grade", "Trials", "Cost", "Details"].map((heading) => (
+                  <th key={heading} scope="col" className="px-3 py-2 font-normal">{heading}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {page.items.map((run) => {
+                const date = run.startedAt ?? run.submittedAt;
+                return (
+                  <tr key={run.jobId} className="border-b border-border-soft align-top">
+                    <td className="whitespace-nowrap px-3 py-2">
+                      <time dateTime={date}>{new Date(date).toISOString().slice(0, 16).replace("T", " ")}</time>
+                    </td>
+                    <td className="px-3 py-2 text-muted">{run.model ?? "runtime default"}</td>
+                    <td className="px-3 py-2 text-muted">{run.agent ?? "—"}</td>
+                    <td className="px-3 py-2 text-ok">{run.reward?.toFixed(2) ?? "—"}</td>
+                    <td className="px-3 py-2">{run.trialIds.length}</td>
+                    <td className="px-3 py-2">{run.costUsd === null ? "—" : `$${run.costUsd.toFixed(2)}`}</td>
+                    <td className="px-3 py-2">
+                      <div className="flex flex-wrap gap-2">
+                        {run.trialIds.map((trialId, index) => (
+                          <Link key={trialId} href={`/trials/${trialId}`} className="whitespace-nowrap underline">
+                            {run.trialIds.length === 1 ? "View run" : `Trial ${index + 1}`}
+                          </Link>
+                        ))}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
-      </section>
-
-      {leaderboard.length > 0 ? (
-        <section>
-          <h3 className="section-label mb-1">leaderboard</h3>
-          <div className="grid gap-1">
-            {leaderboard.map((row) => (
-              <div key={row.key} className="flex items-center gap-3">
-                <span className="text-muted">{row.model}</span>
-                <span className="text-faint">{row.agent}</span>
-                <span className="text-ok">{row.reward.toFixed(2)}</span>
-                <span className="text-faint">{row.attempts} attempts</span>
-                <span className="text-faint">latest {row.latest.slice(0, 10)}</span>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
-    </div>
+      )}
+      <div className="flex items-center gap-3 text-faint">
+        <span>{page.items.length === 0 ? `0 of ${page.total}` : `${page.offset + 1}–${page.offset + page.items.length} of ${page.total}`} graded runs</span>
+        <Button size="sm" aria-label="Previous graded runs" disabled={offset === 0 || runs.isFetching}
+          onClick={() => setOffset(Math.max(0, offset - GRADED_RUN_PAGE_SIZE))}>Previous</Button>
+        <Button size="sm" aria-label="Next graded runs" disabled={page.offset + page.limit >= page.total || runs.isFetching}
+          onClick={() => setOffset(offset + GRADED_RUN_PAGE_SIZE)}>Next</Button>
+      </div>
+    </section>
   );
 }

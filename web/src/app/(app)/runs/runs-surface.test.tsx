@@ -429,8 +429,20 @@ describe("RunsSurface table", () => {
         "worker: image pull failed for ghcr.io/ge/verifier",
       ),
     ).toBeInTheDocument();
-    // An ungraded run is a dash, never a failing zero.
+    // An error is explicit, never a failing zero.
+    expect(screen.getByRole("cell", { name: "error" })).toBeInTheDocument();
     expect(screen.queryByText("0.00")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { status: "succeeded" as const, reward: null, label: "not graded" },
+    { status: "cancelled" as const, reward: null, label: "not graded" },
+    { status: "failed" as const, reward: 0, label: "error" },
+    { status: "succeeded" as const, reward: 0, label: "0.00" },
+  ])("labels $status with reward $reward as $label", async ({ status, reward, label }) => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({ status, reward })]));
+    renderRuns();
+    expect(await screen.findByRole("cell", { name: label })).toBeInTheDocument();
   });
 
   it("routes a finished run to its ingested trial", async () => {

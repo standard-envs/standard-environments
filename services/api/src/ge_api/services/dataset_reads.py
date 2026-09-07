@@ -39,16 +39,11 @@ from ge_api.db.tables import (
     Dataset,
     JobSubmission,
     Task,
-    Trial,
-    TrialReward,
 )
-from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
-from ge_api.services.trial_policy import authoritative_trial
+from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.visibility import visible_to
-from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal
-from ge_core.ports.runner import RunStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,7 +188,7 @@ async def get_publication(
 
 
 def _scored_run_count(principal: Principal) -> sa.ScalarSelect[int]:
-    """Successful runs with an explicit primary score, stricter than run display."""
+    """The same completed-grade eligibility used by benchmark task results."""
     exact_member = (
         sa.exists()
         .where(
@@ -205,24 +200,12 @@ def _scored_run_count(principal: Principal) -> sa.ScalarSelect[int]:
         )
         .correlate(CanonicalDatasetPublication, JobSubmission)
     )
-    scored_result = (
-        sa.exists()
-        .where(
-            Trial.job_id == JobSubmission.job_id,
-            TrialReward.trial_id == Trial.trial_id,
-            TrialReward.dimension == PREFERRED_REWARD_DIMENSION,
-            TrialReward.status == RewardStatus.SCORED,
-            authoritative_trial(Trial),
-        )
-        .correlate(JobSubmission)
-    )
     return (
         sa.select(sa.func.count(JobSubmission.job_id))
         .where(
             JobSubmission.kind == HARBOR_RUN_KIND,
-            JobSubmission.status == RunStatus.SUCCEEDED,
             exact_member,
-            scored_result,
+            completed_graded_run(),
             job_visible_to(principal),
         )
         .correlate(CanonicalDatasetPublication)
@@ -288,6 +271,7 @@ async def list_publication_tasks(
         .where(
             JobSubmission.kind == HARBOR_RUN_KIND,
             JobSubmission.task_id == Task.task_id,
+            completed_graded_run(),
             job_visible_to(principal),
         )
         .correlate(Task)

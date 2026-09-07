@@ -58,7 +58,7 @@ from ge_api.services.dataset_reads import dataset_membership_filter
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION, pick_reward
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_api.services.sandbox_stage import sandbox_stage
-from ge_api.services.trial_policy import authoritative_trial
+from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
     safe_job_env_selectors,
@@ -413,6 +413,7 @@ async def list_runs(
     task_id: UUID | None = None,
     dataset_id: UUID | None = None,
     grouped: bool | None = None,
+    graded_only: bool = False,
     agent: str | None = None,
     submitted_by: str | None = None,
     q: str | None = None,
@@ -441,6 +442,8 @@ async def list_runs(
         JobSubmission.kind == HARBOR_RUN_KIND,
         job_visible_to(principal),
     ]
+    if graded_only:
+        conditions.append(completed_graded_run())
     if statuses:
         conditions.append(JobSubmission.status.in_(list(statuses)))
     if task_id is not None:

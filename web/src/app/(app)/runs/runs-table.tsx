@@ -437,15 +437,20 @@ function RunRow({
         <td
           className={cn(
             "px-3.5 py-2.5 font-mono text-[12px]",
-            run.reward === null
-              ? "text-faint"
-              : run.reward >= 1
-                ? "text-ok"
-                : "text-warn",
+            run.status === "failed"
+              ? "text-err"
+              : run.reward === null
+                ? "text-faint"
+                : run.reward >= 1
+                  ? "text-ok"
+                  : "text-warn",
           )}
         >
-          {/* An ungraded run gets a dash, never a zero. */}
-          {run.reward === null ? "—" : run.reward.toFixed(2)}
+          {run.status === "failed"
+            ? "error"
+            : run.reward === null
+              ? "not graded"
+              : run.reward.toFixed(2)}
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
           {run.costUsd === null ? "—" : formatUsd(run.costUsd)}
