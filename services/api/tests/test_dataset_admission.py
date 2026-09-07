@@ -2731,6 +2731,195 @@ def test_full_validation_applies_max_job_bytes_across_multiple_tasks(
     )
 
 
+def _task_tree_manifest_line(row: dict[str, object]) -> bytes:
+    return json.dumps(
+        row, ensure_ascii=False, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
+
+
+def _write_task_tree_manifest(
+    catalog_root: Path, rows: list[dict[str, object]]
+) -> dict[str, str]:
+    """Writes the 254-D sidecar and returns {source_task_id: its own digest}."""
+    lines = [_task_tree_manifest_line(row) for row in rows]
+    work_dir = catalog_root / "enterpriseops" / "_work"
+    work_dir.mkdir(parents=True, exist_ok=True)
+    (work_dir / "task-tree-manifests.jsonl").write_bytes(
+        b"".join(line + b"\n" for line in lines)
+    )
+    return {
+        str(row["source_task_id"]): _digest(line)
+        for row, line in zip(rows, lines, strict=True)
+    }
+
+
+def _incident_1_manifest_files(task_root: Path) -> list[dict[str, object]]:
+    """The 254-D manifest file entries matching `_write_valid_catalog`'s tree."""
+    files = {
+        "instruction.md": str(_harbor_task()["instruction"]).encode("utf-8"),
+        "task.toml": _task_toml(),
+        "tests/test.sh": b"#!/bin/sh\nexit 0\n",
+    }
+    entries: list[dict[str, object]] = []
+    for path, content in sorted(files.items()):
+        stat_result = (task_root / path).stat()
+        entries.append(
+            {
+                "path": path,
+                "size": stat_result.st_size,
+                "digest": _digest(content),
+                "mtime_ns": stat_result.st_mtime_ns,
+                "ctime_ns": stat_result.st_ctime_ns,
+            }
+        )
+    return entries
+
+
+def _incident_1_manifest_row(task_root: Path) -> dict[str, object]:
+    return {
+        "source_task_id": "incident-1",
+        "files": _incident_1_manifest_files(task_root),
+    }
+
+
+def _admit_with_task_tree_manifest(
+    tmp_path: Path,
+) -> tuple[DatasetPipelineDefinition, Path]:
+    """A valid catalog whose sole task carries a declared 254-D manifest."""
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_root = tmp_path / "enterpriseops" / "tasks" / "incident-1"
+    row = _incident_1_manifest_row(task_root)
+    digests = _write_task_tree_manifest(tmp_path, [row])
+    conversion_row = _conversion_index_row()
+    conversion_row["task_tree_manifest_digest"] = digests["incident-1"]
+    definition = _rewrite_conversion_index(
+        tmp_path, definition, receipt, [conversion_row]
+    )
+    return definition, task_root
+
+
+def test_full_validation_trusts_a_declared_manifest_without_rehashing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    definition, _ = _admit_with_task_tree_manifest(tmp_path)
+
+    def forbidden(*args: object, **kwargs: object) -> None:
+        raise AssertionError("full re-hash ran despite a declared manifest")
+
+    monkeypatch.setattr(admission_module, "_directory_resources", forbidden)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "pass"
+
+
+def test_full_validation_refuses_a_file_changed_since_the_receipt(
+    tmp_path: Path,
+) -> None:
+    definition, task_root = _admit_with_task_tree_manifest(tmp_path)
+    (task_root / "tests" / "test.sh").write_text(
+        "#!/bin/sh\nexit 0\n# a harmless-looking extra line\n", encoding="utf-8"
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert any(
+        "changed since the receipt" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_full_validation_refuses_an_undeclared_extra_file(tmp_path: Path) -> None:
+    definition, task_root = _admit_with_task_tree_manifest(tmp_path)
+    (task_root / "extra.txt").write_text("not in the manifest", encoding="utf-8")
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert any(
+        "disagrees with the tree's files" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_full_validation_refuses_a_manifest_that_disagrees_with_the_receipt(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_root = tmp_path / "enterpriseops" / "tasks" / "incident-1"
+    row = _incident_1_manifest_row(task_root)
+    _write_task_tree_manifest(tmp_path, [row])
+    conversion_row = _conversion_index_row()
+    # A digest that does not match the sidecar row actually on disk.
+    conversion_row["task_tree_manifest_digest"] = "sha256:" + "0" * 64
+    definition = _rewrite_conversion_index(
+        tmp_path, definition, receipt, [conversion_row]
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert any(
+        "task tree manifest digest differs" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
+def test_full_validation_falls_back_to_a_full_hash_when_no_manifest_is_declared(
+    tmp_path: Path,
+) -> None:
+    """`_conversion_index_row` (unmodified) has no `task_tree_manifest_digest`.
+
+    An older receipt must validate exactly as it did before 254-D.
+    """
+    definition, _ = _write_valid_catalog(tmp_path)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "pass"
+
+
+def test_full_validation_spot_check_catches_a_declared_digest_stat_cannot_see(
+    tmp_path: Path,
+) -> None:
+    """Only content, not stat, can catch a declared digest that lies.
+
+    The manifest agrees with itself and with disk; only its bytes don't.
+    """
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_root = tmp_path / "enterpriseops" / "tasks" / "incident-1"
+    tampered_files = _incident_1_manifest_files(task_root)
+    for entry in tampered_files:
+        if entry["path"] == "tests/test.sh":
+            entry["digest"] = "sha256:" + "1" * 64
+    tampered_row: dict[str, object] = {
+        "source_task_id": "incident-1",
+        "files": tampered_files,
+    }
+    digests = _write_task_tree_manifest(tmp_path, [tampered_row])
+    conversion_row = _conversion_index_row()
+    conversion_row["task_tree_manifest_digest"] = digests["incident-1"]
+    # Recomputed from the same (tampered) per-file digests, so the manifest
+    # is internally consistent -- the spot check is the only thing left.
+    inventory: list[dict[str, object]] = sorted(
+        ({"digest": e["digest"], "path": e["path"]} for e in tampered_files),
+        key=lambda item: str(item["path"]),
+    )
+    conversion_row["task_tree_digest"] = _digest(_canonical_bytes(inventory))
+    definition = _rewrite_conversion_index(
+        tmp_path, definition, receipt, [conversion_row]
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert any(
+        "spot check failed" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
+
+
 @pytest.mark.parametrize(
     "field,code",
     [

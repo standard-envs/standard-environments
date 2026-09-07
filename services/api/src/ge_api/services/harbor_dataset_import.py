@@ -99,6 +99,9 @@ class ImportLimits:
     manifest_timeout_seconds: float = 60.0
     file_timeout_seconds: float = 30 * 60.0
     job_timeout_seconds: float = 24 * 60 * 60.0
+    #: Files actually read+hashed per task when a declared tree manifest is
+    #: trusted by stat identity alone (254-D); 0 disables the spot check.
+    tree_content_spot_check_files: int = 8
 
 
 @dataclass(frozen=True, slots=True)
