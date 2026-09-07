@@ -99,6 +99,23 @@ class ImportLimits:
     manifest_timeout_seconds: float = 60.0
     file_timeout_seconds: float = 30 * 60.0
     job_timeout_seconds: float = 24 * 60 * 60.0
+    #: Files actually read+hashed per task when a declared tree manifest is
+    #: trusted by stat identity alone (254-D); 0 disables the spot check.
+    tree_content_spot_check_files: int = 8
+    #: Longest sidecar row `_index_task_tree_manifests` will parse; a longer
+    #: row is a finding, never a multi-gigabyte allocation.
+    max_task_tree_manifest_line_bytes: int = 64 * 1024 * 1024
+    #: Aggregate ceiling on the sidecar scan (254-D): past it admission fails
+    #: fast instead of indexing millions of appended rows.
+    max_task_tree_manifest_bytes: int = 4 * 1024**3
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.tree_content_spot_check_files <= 1024:
+            raise ValueError("tree_content_spot_check_files must be within 0..1024")
+        if self.max_task_tree_manifest_line_bytes < 1024:
+            raise ValueError("max_task_tree_manifest_line_bytes must be at least 1024")
+        if self.max_task_tree_manifest_bytes < self.max_task_tree_manifest_line_bytes:
+            raise ValueError("max_task_tree_manifest_bytes must cover one full row")
 
 
 @dataclass(frozen=True, slots=True)

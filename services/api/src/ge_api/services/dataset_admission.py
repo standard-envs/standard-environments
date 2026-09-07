@@ -262,6 +262,28 @@ class _ConversionIndexRow(_ClosedModel):
     task_tree_digest: Digest
     task_files: tuple[_ConversionOutputReference, ...]
     grader_only: tuple[_ConversionOutputReference, ...]
+    #: Digest of this task's own line in the sidecar `task-tree-manifests.jsonl`
+    #: (254-D). Absent on an older receipt -- callers fall back to a full hash.
+    task_tree_manifest_digest: Digest | None = None
+
+
+class _TaskTreeManifestFile(_ClosedModel):
+    """One declared file in a sidecar row; task-relative, unlike every
+    other `RelativePath` in this module."""
+
+    path: RelativePath
+    size: NonNegative
+    digest: Digest
+    mtime_ns: NonNegative
+    ctime_ns: NonNegative
+
+
+class _TaskTreeManifestRow(_ClosedModel):
+    source_task_id: NonEmpty
+    #: The join key (not source_task_id): a many-to-one bundle repeats one
+    #: source_task_id across several harbor tasks.
+    harbor_name: NonEmpty
+    files: tuple[_TaskTreeManifestFile, ...]
 
 
 class ExecutionEvidence(_ClosedModel):
@@ -1651,6 +1673,13 @@ def _directory_resources(
     finally:
         for directory_fd, _ in pending:
             os.close(directory_fd)
+    return _tree_digest_from_file_digests(file_digests), logical_bytes, max_file_bytes
+
+
+def _tree_digest_from_file_digests(file_digests: list[dict[str, str]]) -> str:
+    """`tree_digest()`'s aggregate, from a `{"digest", "path"}` list already
+    in hand -- the exact construction `bin/build-admission-receipt` uses.
+    """
     tree_bytes = (
         json.dumps(
             sorted(file_digests, key=lambda item: item["path"]),
@@ -1661,7 +1690,375 @@ def _directory_resources(
         ).encode("utf-8")
         + b"\n"
     )
-    return _digest_bytes(tree_bytes), logical_bytes, max_file_bytes
+    return _digest_bytes(tree_bytes)
+
+
+#: Sidecar `bin/build-admission-receipt` writes beside `admission.json` (254-D):
+#: one JSONL row per task, fixed by convention, not receipt-declared.
+_TASK_TREE_MANIFESTS_PATH = PurePosixPath("_work/task-tree-manifests.jsonl")
+
+#: Canonical JSON sorts keys, so `harbor_name` sits after `files`; a bounded line
+#: is scanned for it without materialising the whole row.
+_MANIFEST_HARBOR_NAME = re.compile(rb'"harbor_name":("(?:[^"\\]|\\.)*")')
+
+
+@dataclass(slots=True)
+class _TaskTreeManifestIndex:
+    """Where each task's sidecar row lives: O(tasks) offsets, never the file's bytes.
+    `identity` pins the file so a row read later is refused if the sidecar changed."""
+
+    logical: PurePosixPath
+    identity: tuple[int, ...] | None
+    offsets: dict[str, tuple[int, int]]
+    duplicates: set[str]
+    oversized: int
+    unreadable: bool
+    wanted: frozenset[str]
+    over_budget: bool = False
+
+
+def _index_task_tree_manifests(
+    context: _ValidationContext, wanted: frozenset[str]
+) -> _TaskTreeManifestIndex:
+    """One chunked pass recording (offset, length) for `wanted` harbor_names only,
+    bounding memory by the receipt's task count; an empty `wanted` opens nothing."""
+    logical = context.definition.dataset_root / _TASK_TREE_MANIFESTS_PATH
+    index = _TaskTreeManifestIndex(logical, None, {}, set(), 0, False, wanted)
+    if not wanted:
+        return index
+    opened = _open_regular_at(context.root_fd, logical)
+    if opened is None:
+        return index
+    limit = context.limits.max_task_tree_manifest_line_bytes
+    budget = context.limits.max_task_tree_manifest_bytes
+    pending = bytearray()
+    line_start = 0
+    scanned = 0
+    skipping = False
+    try:
+        os.lseek(opened.fd, 0, os.SEEK_SET)
+        while chunk := os.read(opened.fd, 1024 * 1024):
+            scanned += len(chunk)
+            if scanned > budget:
+                # Aggregate ceiling: millions of short rows must fail fast, not
+                # grow the index or read to EOF.
+                index.over_budget = True
+                pending.clear()
+                break
+            pending += chunk
+            while True:
+                newline = pending.find(b"\n")
+                if newline < 0:
+                    if len(pending) > limit and not skipping:
+                        skipping = True
+                        index.oversized += 1
+                    if skipping:
+                        line_start += len(pending)
+                        pending.clear()
+                    break
+                line = bytes(pending[:newline])
+                del pending[: newline + 1]
+                if skipping:
+                    skipping = False
+                elif line and len(line) <= limit:
+                    _record_manifest_row(index, line, line_start)
+                elif line:
+                    index.oversized += 1
+                line_start += newline + 1
+    except OSError:
+        index.unreadable = True
+    if pending and not skipping and len(pending) <= limit:
+        _record_manifest_row(index, bytes(pending), line_start)
+    if not _close_regular(opened):
+        index.unreadable = True
+    index.identity = _stat_identity(opened.initial)
+    return index
+
+
+def _record_manifest_row(
+    index: _TaskTreeManifestIndex, line: bytes, start: int
+) -> None:
+    match = _MANIFEST_HARBOR_NAME.search(line)
+    if match is None:
+        return
+    try:
+        name = json.loads(match.group(1).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return
+    if not isinstance(name, str) or name not in index.wanted:
+        return
+    if name in index.offsets:
+        index.duplicates.add(name)
+        return
+    index.offsets[name] = (start, len(line) + 1)
+
+
+def _task_tree_manifest_line(
+    context: _ValidationContext, index: _TaskTreeManifestIndex, name: str
+) -> bytes | None:
+    """That task's raw sidecar line plus its newline, re-read by offset from the
+    same unchanged file; None when the sidecar moved, shrank, or changed under us."""
+    offset, length = index.offsets[name]
+    opened = _open_regular_at(context.root_fd, index.logical)
+    if opened is None:
+        return None
+    try:
+        if _stat_identity(opened.initial) != index.identity:
+            return None
+        raw = os.pread(opened.fd, length, offset)
+    except OSError:
+        return None
+    finally:
+        unchanged = _close_regular(opened)
+    return raw if unchanged and len(raw) == length else None
+
+
+def _stat_regular_at(root_fd: int, logical: PurePosixPath) -> os.stat_result | None:
+    """A regular file's current lstat via the safe per-component open; None for a
+    missing path, a symlink, or anything that is not a regular file."""
+    opened = _open_regular_at(root_fd, logical)
+    if opened is None:
+        return None
+    # A file replaced or written between the open and this close is not the
+    # file whose stat we would return: refuse it.
+    return opened.initial if _close_regular(opened) else None
+
+
+def _digest_regular_streaming(
+    root_fd: int, logical: PurePosixPath, max_bytes: int
+) -> str | None:
+    """sha256 of a regular file hashed in 1 MiB chunks -- never the whole file in
+    memory; None on a symlink, an oversized file, or a file that changed mid-read."""
+    opened = _open_regular_at(root_fd, logical)
+    if opened is None:
+        return None
+    if opened.initial.st_size > max_bytes:
+        _close_regular(opened)
+        return None
+    hasher = hashlib.sha256()
+    try:
+        os.lseek(opened.fd, 0, os.SEEK_SET)
+        while chunk := os.read(opened.fd, 1024 * 1024):
+            hasher.update(chunk)
+    except OSError:
+        _close_regular(opened)
+        return None
+    if not _close_regular(opened):
+        return None
+    return f"sha256:{hasher.hexdigest()}"
+
+
+def _task_tree_stat_index(
+    root_fd: int, logical: PurePosixPath
+) -> dict[str, os.stat_result] | None:
+    """Every regular file's stat under a task tree by task-relative path, no
+    content; None on any symlink or special member (same refusal as a full hash)."""
+    initial_fd = _open_directory_at(root_fd, logical)
+    if initial_fd is None:
+        return None
+    index: dict[str, os.stat_result] = {}
+    pending = [(initial_fd, PurePosixPath())]
+    try:
+        while pending:
+            directory_fd, relative_directory = pending.pop()
+            try:
+                for name in os.listdir(directory_fd):
+                    entry = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                    if stat.S_ISLNK(entry.st_mode):
+                        return None
+                    if stat.S_ISDIR(entry.st_mode):
+                        child_fd = os.open(name, _DIRECTORY_FLAGS, dir_fd=directory_fd)
+                        try:
+                            child_stat = os.fstat(child_fd)
+                        except OSError:
+                            os.close(child_fd)
+                            raise
+                        if _stat_identity(entry) != _stat_identity(child_stat):
+                            os.close(child_fd)
+                            return None
+                        pending.append((child_fd, relative_directory / name))
+                    elif stat.S_ISREG(entry.st_mode):
+                        index[(relative_directory / name).as_posix()] = entry
+                    else:
+                        return None
+            finally:
+                os.close(directory_fd)
+    except OSError:
+        return None
+    finally:
+        for directory_fd, _ in pending:
+            os.close(directory_fd)
+    return index
+
+
+def _spot_check_sample(
+    files: tuple[_TaskTreeManifestFile, ...], count: int, seed: str
+) -> list[_TaskTreeManifestFile]:
+    """Up to `count` files, deterministic for one `seed` (the task's declared tree
+    digest): a real content change resamples rather than repeating one pick."""
+    if count <= 0 or not files:
+        return []
+    ranked = sorted(
+        files,
+        key=lambda f: hashlib.sha256(f"{seed}:{f.path.as_posix()}".encode()).digest(),
+    )
+    return ranked[:count]
+
+
+def _task_tree_resources(
+    context: _ValidationContext,
+    task_logical: PurePosixPath,
+    task_conversion_row: _ConversionIndexRow | None,
+    manifests: _TaskTreeManifestIndex,
+    task_index_path: str,
+) -> tuple[list[AdmissionFinding], tuple[int, int] | None]:
+    """A task's findings and `(logical_bytes, max_file_bytes)`: by declared manifest
+    plus stat identity (254-D) when the receipt names one, else a full re-hash."""
+    manifest_digest = (
+        None
+        if task_conversion_row is None
+        else task_conversion_row.task_tree_manifest_digest
+    )
+    if manifest_digest is None:
+        resources = _directory_resources(context.root_fd, task_logical)
+        if resources is None:
+            return [
+                _output_finding("task directory is not a regular tree", task_index_path)
+            ], None
+        tree_digest, task_bytes, max_file_bytes = resources
+        findings: list[AdmissionFinding] = []
+        if (
+            task_conversion_row is not None
+            and tree_digest != task_conversion_row.task_tree_digest
+        ):
+            findings.append(
+                _conversion_finding(
+                    "task tree digest differs",
+                    context.receipt.conversion_index.path.as_posix(),
+                )
+            )
+        return findings, (task_bytes, max_file_bytes)
+    assert task_conversion_row is not None
+    evidence_path = context.receipt.conversion_index.path.as_posix()
+    name = task_conversion_row.harbor_name
+    if name in manifests.duplicates:
+        return [
+            _conversion_finding("task tree manifest has duplicate rows", evidence_path)
+        ], None
+    if name not in manifests.offsets:
+        return [
+            _conversion_finding("task tree manifest is unavailable", evidence_path)
+        ], None
+    raw_line = _task_tree_manifest_line(context, manifests, name)
+    if raw_line is None:
+        return [
+            _conversion_finding(
+                "task tree manifest changed during validation", evidence_path
+            )
+        ], None
+    if _digest_bytes(raw_line) != manifest_digest:
+        return [
+            _conversion_finding("task tree manifest digest differs", evidence_path)
+        ], None
+    try:
+        row = _TaskTreeManifestRow.model_validate_json(raw_line)
+    except ValidationError:
+        return [
+            _conversion_finding("task tree manifest row is malformed", evidence_path)
+        ], None
+    if (
+        row.harbor_name != task_conversion_row.harbor_name
+        or row.source_task_id != task_conversion_row.source_task_id
+    ):
+        return [
+            _conversion_finding(
+                "task tree manifest names a different task", evidence_path
+            )
+        ], None
+    declared_paths = {f.path.as_posix() for f in row.files}
+    if len(declared_paths) != len(row.files):
+        return [
+            _conversion_finding("task tree manifest repeats a path", evidence_path)
+        ], None
+    reconstructed = _tree_digest_from_file_digests(
+        [{"digest": f.digest, "path": f.path.as_posix()} for f in row.files]
+    )
+    if reconstructed != task_conversion_row.task_tree_digest:
+        return [
+            _conversion_finding(
+                "task tree manifest disagrees with its own tree digest", evidence_path
+            )
+        ], None
+    stat_index = _task_tree_stat_index(context.root_fd, task_logical)
+    if stat_index is None:
+        return [
+            _output_finding("task directory is not a regular tree", task_index_path)
+        ], None
+    if set(stat_index) != declared_paths:
+        return [
+            _conversion_finding(
+                "task tree manifest disagrees with the tree's files", evidence_path
+            )
+        ], None
+    max_file_bytes = context.limits.max_file_bytes
+    hashed: set[str] = set()
+    checked: dict[str, tuple[int, ...]] = {}
+    for f in row.files:
+        changed = _conversion_finding(
+            f"task tree file changed since the receipt: {f.path.as_posix()}",
+            evidence_path,
+        )
+        # Fresh stat at comparison time, never the walk's snapshot: an edit
+        # between the walk and this check is caught here.
+        member = _stat_regular_at(context.root_fd, task_logical / f.path)
+        if member is None or member.st_size != f.size:
+            return [changed], None
+        checked[f.path.as_posix()] = _stat_identity(member)
+        if member.st_mtime_ns != f.mtime_ns or member.st_ctime_ns != f.ctime_ns:
+            # A copied or restored checkout carries new timestamps for identical
+            # bytes: hash just that file instead of refusing the whole task.
+            actual = _digest_regular_streaming(
+                context.root_fd, task_logical / f.path, max_file_bytes
+            )
+            if actual != f.digest:
+                return [changed], None
+            hashed.add(f.path.as_posix())
+    sample = _spot_check_sample(
+        row.files,
+        context.limits.tree_content_spot_check_files,
+        task_conversion_row.task_tree_digest,
+    )
+    for f in sample:
+        if f.path.as_posix() in hashed:
+            continue
+        actual = _digest_regular_streaming(
+            context.root_fd, task_logical / f.path, max_file_bytes
+        )
+        if actual != f.digest:
+            return [
+                _conversion_finding(
+                    f"spot check failed for {f.path.as_posix()}", evidence_path
+                )
+            ], None
+    final_index = _task_tree_stat_index(context.root_fd, task_logical)
+    if final_index is None or set(final_index) != declared_paths:
+        return [
+            _conversion_finding(
+                "task tree membership changed during validation", evidence_path
+            )
+        ], None
+    # Every file must still be the exact inode/size/timestamps it was when it was
+    # checked: an edit after a file's own check, before this walk, is refused.
+    for path, final_stat in final_index.items():
+        if _stat_identity(final_stat) != checked.get(path):
+            return [
+                _conversion_finding(
+                    f"task tree file changed during validation: {path}", evidence_path
+                )
+            ], None
+    task_bytes = sum(f.size for f in row.files)
+    largest = max((f.size for f in row.files), default=0)
+    return [], (task_bytes, largest)
 
 
 def _validate_output_inventory(
@@ -1831,6 +2228,33 @@ def _validate_output_inventory(
                 is not None
             )
     conversion_by_name = {row.harbor_name: row for row in context.conversion_rows}
+    manifest_names = frozenset(
+        row.harbor_name
+        for row in context.conversion_rows
+        if row.task_tree_manifest_digest is not None
+    )
+    task_tree_manifests = _index_task_tree_manifests(context, manifest_names)
+    if task_tree_manifests.unreadable:
+        findings.append(
+            _conversion_finding(
+                "task tree manifest is unreadable or changed during validation",
+                context.receipt.conversion_index.path.as_posix(),
+            )
+        )
+    if task_tree_manifests.over_budget:
+        findings.append(
+            _conversion_finding(
+                "task tree manifest exceeds max_task_tree_manifest_bytes",
+                context.receipt.conversion_index.path.as_posix(),
+            )
+        )
+    if task_tree_manifests.oversized:
+        findings.append(
+            _conversion_finding(
+                "task tree manifest has a row over max_task_tree_manifest_line_bytes",
+                context.receipt.conversion_index.path.as_posix(),
+            )
+        )
     job_bytes = 0
     verifier_modes: set[str] = set()
     verifier_inventory_valid = True
@@ -1871,27 +2295,18 @@ def _validate_output_inventory(
                 verifier_inventory_valid = False
             else:
                 verifier_modes.add(verifier_environment_mode(task_document))
-        resources = _directory_resources(context.root_fd, task_logical)
-        if resources is None:
-            findings.append(
-                _output_finding(
-                    "task directory is not a regular tree",
-                    task_index_path,
-                )
-            )
-            continue
-        tree_digest, task_bytes, max_file_bytes = resources
         task_conversion_row = conversion_by_name.get(task_identity)
-        if (
-            task_conversion_row is not None
-            and tree_digest != task_conversion_row.task_tree_digest
-        ):
-            findings.append(
-                _conversion_finding(
-                    "task tree digest differs",
-                    context.receipt.conversion_index.path.as_posix(),
-                )
-            )
+        tree_findings, resources = _task_tree_resources(
+            context,
+            task_logical,
+            task_conversion_row,
+            task_tree_manifests,
+            task_index_path,
+        )
+        findings.extend(tree_findings)
+        if resources is None:
+            continue
+        task_bytes, max_file_bytes = resources
         job_bytes += task_bytes
         if max_file_bytes > context.limits.max_file_bytes:
             findings.append(
