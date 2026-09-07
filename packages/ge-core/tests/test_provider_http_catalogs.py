@@ -166,14 +166,68 @@ async def test_anthropic_catalog_401_is_credential_unusable() -> None:
     assert result.models == ()
 
 
-async def test_no_credential_lists_nothing_and_says_why() -> None:
-    """191 acceptance: "with no key, it lists nothing and says why"."""
+async def test_no_platform_key_and_no_credential_lists_nothing_and_says_why() -> None:
+    """191 acceptance: "with no key, it lists nothing and says why"; round-1
+    finding 1 distinguishes this from the caller's own credential failing."""
     provider = MODEL_PROVIDERS["claude-code"]
     catalog = AnthropicModelsCatalog(provider, _SecretStore())
     result = await catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
 
     assert result.models == ()
-    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert result.reason is CatalogUnavailableReason.PLATFORM_KEY_MISSING
+
+
+async def test_platform_key_serves_even_a_credential_less_caller() -> None:
+    """191 scope ruling: the operator's key enumerates once for everyone."""
+    seen: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("x-api-key"))
+        return httpx.Response(
+            200,
+            content=_anthropic_page(["claude-sonnet-5"], has_more=False, last_id=None),
+        )
+
+    provider = MODEL_PROVIDERS["claude-code"]
+    catalog = AnthropicModelsCatalog(
+        provider,
+        _SecretStore(),
+        transport=_client(handler),
+        platform_key="sk-ant-operator",
+    )
+    result = await catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert seen == ["sk-ant-operator"]
+    assert result.credential_id is None
+    assert [m.provider_model_id for m in result.models] == ["claude-sonnet-5"]
+
+
+async def test_platform_key_is_cached_once_regardless_of_caller() -> None:
+    """191: two different users' reads trigger exactly one HTTP fetch."""
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            200,
+            content=_anthropic_page(["claude-sonnet-5"], has_more=False, last_id=None),
+        )
+
+    provider = MODEL_PROVIDERS["claude-code"]
+    catalog = AnthropicModelsCatalog(
+        provider,
+        _SecretStore(),
+        transport=_client(handler),
+        platform_key="sk-ant-operator",
+    )
+    first_user = _credential(CredentialProvider.ANTHROPIC)
+    second_user = _credential(CredentialProvider.ANTHROPIC)
+
+    await catalog.list_models(first_user, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    await catalog.list_models(second_user, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert calls == 1
 
 
 async def test_anthropic_catalog_caches_until_ttl_and_refresh_now_clears_it() -> None:

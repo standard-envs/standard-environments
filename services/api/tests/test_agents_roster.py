@@ -1992,6 +1992,156 @@ async def test_agy_is_never_offered_under_an_api_key(
     )
 
 
+def _platform_claude_service(handler):
+    """191 round-2 finding 1: the real Anthropic adapter over a fake
+    transport, wired with an operator platform key -- so caching and the
+    HTTP call count are the production path's, not a stand-in's."""
+    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
+
+    def platform_claude(provider, secret_store, *, refresh_seconds, platform_key):
+        del secret_store
+        return AnthropicModelsCatalog(
+            provider,
+            _FakeSecretStore(),
+            refresh_seconds=refresh_seconds,
+            transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            platform_key=platform_key,
+        )
+
+    return build_model_catalog_service(
+        object(),
+        secret_store=_FakeSecretStore(),
+        http_adapters={"claude-code": platform_claude},
+        catalog_keys={CredentialProvider.ANTHROPIC: "sk-ant-operator"},
+    )
+
+
+async def test_oauth_subscription_only_user_sees_the_platform_fetched_list(
+    api_app,
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """191 round-2 finding 1(a): a caller with only an Anthropic OAuth
+    subscription credential still sees the operator's fetched list."""
+    from ge_api.deps import get_model_catalogs
+
+    await _register(
+        client,
+        users,
+        provider="anthropic",
+        kind="oauth_subscription",
+        label="claude subscription",
+        secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=json.dumps(
+                {
+                    "data": [{"id": "claude-sonnet-5", "type": "model"}],
+                    "has_more": False,
+                }
+            ).encode(),
+        )
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: _platform_claude_service(
+        handler
+    )
+    try:
+        response = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    assert by_name["claude-code"]["state"] == "available"
+    assert by_name["claude-code"]["model_catalog"]["choices"] == [
+        "anthropic/claude-sonnet-5"
+    ]
+
+
+async def test_two_users_roster_reads_trigger_exactly_one_fetch(
+    api_app,
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """191 round-2 finding 1(b): the operator's key enumerates once, not once
+    per caller -- counted on the fake transport, not asserted on a mock."""
+    from ge_api.deps import get_model_catalogs
+
+    await _register(
+        client,
+        users,
+        provider="anthropic",
+        kind="oauth_subscription",
+        label="claude subscription (contributor)",
+        secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
+    )
+    # `_register` always posts as `users["contributor"]`; the second holder
+    # needs its own caller identity, so this one posts directly.
+    reviewer_registration = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "oauth_subscription",
+            "label": "claude subscription (reviewer)",
+            "secret": "sk-ant-oat01-" + "B7y_Le4" * 8,
+        },
+        headers=as_user(users["reviewer"]),
+    )
+    assert reviewer_registration.status_code == 201, reviewer_registration.text
+
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            200,
+            content=json.dumps(
+                {
+                    "data": [{"id": "claude-sonnet-5", "type": "model"}],
+                    "has_more": False,
+                }
+            ).encode(),
+        )
+
+    service = _platform_claude_service(handler)
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        first = await client.get("/agents", headers=as_user(users["contributor"]))
+        second = await client.get("/agents", headers=as_user(users["reviewer"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert calls == 1
+
+
+async def test_startup_schedules_one_warm_fetch_per_platform_keyed_provider() -> None:
+    """191 item 3: eager fetch on API start, one task per keyed provider."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps({"data": [], "has_more": False}).encode()
+        )
+
+    keyed = _platform_claude_service(handler)
+    tasks = catalogs_service.schedule_platform_catalog_warm(keyed)
+    try:
+        assert len(tasks) == 1
+        await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:
+            task.cancel()
+
+    unkeyed = build_model_catalog_service(
+        object(), secret_store=_FakeSecretStore(), catalog_keys={}
+    )
+    assert catalogs_service.schedule_platform_catalog_warm(unkeyed) == []
+
+
 async def test_qwen_coder_reads_the_live_openai_catalog_not_a_literal(
     api_app,
     client: httpx.AsyncClient,

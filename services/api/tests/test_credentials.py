@@ -3353,6 +3353,65 @@ async def test_refresh_now_clears_a_named_live_catalog(
     assert calls == ["claude-code"]
 
 
+async def test_refresh_now_clears_the_platform_cache_entry(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
+) -> None:
+    """191 round-2 finding 1(d): refresh-now must drop the ONE platform-wide
+    entry, not just a per-credential one -- proven against the real cache."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
+    from ge_core.models.credential import CredentialProvider
+
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            200, content=json.dumps({"data": [], "has_more": False}).encode()
+        )
+
+    def platform_claude(provider, secret_store, *, refresh_seconds, platform_key):
+        del secret_store
+        return AnthropicModelsCatalog(
+            provider,
+            _FakeSecretStore(),
+            refresh_seconds=refresh_seconds,
+            transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            platform_key=platform_key,
+        )
+
+    service = build_model_catalog_service(
+        object(),
+        secret_store=_FakeSecretStore(),
+        http_adapters={"claude-code": platform_claude},
+        catalog_keys={CredentialProvider.ANTHROPIC: "sk-ant-operator"},
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        await service.catalog("claude-code")
+        assert calls == 1
+
+        response = await client.post(
+            "/settings/credentials/catalogs/refresh",
+            params={"provider": "claude-code"},
+            headers=as_user(users["contributor"]),
+        )
+        assert response.status_code == 200, response.text
+
+        await service.catalog("claude-code")
+        assert calls == 2
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+
+class _FakeSecretStore:
+    async def get(self, ref: str) -> str:
+        del ref
+        return "fake-key"
+
+
 async def test_refresh_now_refuses_an_unknown_provider(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
