@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import JobSubmission, Trial, TrialReward
+from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
@@ -65,7 +65,27 @@ def completed_graded_run() -> sa.ColumnElement[bool]:
         primary_score,
         ~errored_grade,
     )
+    persisted_count = (
+        sa.select(sa.func.count(Trial.trial_id))
+        .where(Trial.job_id == JobSubmission.job_id)
+        .correlate(JobSubmission)
+        .scalar_subquery()
+    )
+    full_inventory = (
+        sa.exists()
+        .where(
+            Job.job_id == JobSubmission.job_id,
+            Job.n_total_trials > 0,
+            Job.n_total_trials == persisted_count,
+        )
+        .correlate(JobSubmission)
+    )
     retained = (Trial.job_id == JobSubmission.job_id, authoritative_trial(Trial))
     has_trial = sa.exists().where(*retained).correlate(JobSubmission)
     incomplete = sa.exists().where(*retained, ~complete).correlate(JobSubmission)
-    return sa.and_(JobSubmission.status == RunStatus.SUCCEEDED, has_trial, ~incomplete)
+    return sa.and_(
+        JobSubmission.status == RunStatus.SUCCEEDED,
+        full_inventory,
+        has_trial,
+        ~incomplete,
+    )

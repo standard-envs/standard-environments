@@ -166,7 +166,10 @@ visible; a no-answer zero does not establish a completed grade.
 The generated OpenAPI contract exposes this optional filter with a default of
 `false`, preserving the all-status Runs API for existing callers.
 It requires a succeeded Harbor job with at least one authoritative trial and
-no incomplete authoritative trials. Each retained trial must have finished,
+no incomplete authoritative trials. The count of all persisted trials must also
+match Harbor's positive `n_total_trials`, so unreadable or quarantined results
+cannot disappear from the completeness check. Superseded trials count toward
+this inventory but are excluded from displayed grades. Each retained trial must have finished,
 carry `host_attested` or `batch_attested` evidence (the same accepted authority
 states used for run-group comparison), have no exception or failed/no-answer classification, and carry an explicit
 scored primary `reward` with no errored reward dimensions. Filtering precedes

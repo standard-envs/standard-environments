@@ -1227,3 +1227,86 @@ async def test_completed_grades_agree_across_results_counts_and_pagination(
     assert [row["run_count"] for row in membership.json()["items"]] == [2, 0, 0]
     summary = await client.get(f"/datasets/{dataset_id}", headers=as_user(READER))
     assert summary.json()["scored_run_count"] == 2
+
+
+@pytest.mark.parametrize("reported_trials", [0, 2])
+async def test_completed_grade_excludes_unknown_or_missing_trial_inventory(
+    client, session, two_publications, reported_trials
+) -> None:
+    dataset_id = two_publications["alpha"]
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == dataset_id)
+        .order_by(CanonicalDatasetTask.ordinal)
+        .limit(1)
+    )
+    job = await _scored_run(session, task, seed="incomplete-inventory")
+    stats = await session.get(Job, job.job_id)
+    stats.n_total_trials = reported_trials
+    await session.flush()
+
+    runs = await client.get(
+        f"/runs?task_id={task.task_id}&graded_only=true", headers=as_user(READER)
+    )
+    assert runs.json()["total"] == 0
+    membership = await client.get(
+        f"/datasets/{dataset_id}/tasks", headers=as_user(READER)
+    )
+    assert membership.json()["items"][0]["run_count"] == 0
+    summary = await client.get(f"/datasets/{dataset_id}", headers=as_user(READER))
+    assert summary.json()["scored_run_count"] == 0
+
+
+async def test_inventory_counts_superseded_trials_but_grades_only_retained_trials(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    source = await _scored_run(session, task, seed="source-multi")
+    source_trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == source.job_id)
+    )
+    source_trial.harbor_payload = {"_ge_attempt_outcome": "failed"}
+    stats = await session.get(Job, source.job_id)
+    stats.n_total_trials = 2
+    stats.n_errored_trials = 1
+    retained_id = uuid4()
+    session.add(
+        Trial(
+            trial_id=retained_id,
+            job_id=source.job_id,
+            trial_name="retained",
+            task_id=task.task_id,
+            task_name=task.name,
+            agent_name="codex",
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={"_ge_evidence_authority": "batch_attested"},
+            finished_at=datetime(2026, 9, 7, tzinfo=UTC),
+        )
+    )
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=retained_id,
+            dimension="reward",
+            value=0.0,
+            status=RewardStatus.SCORED,
+        )
+    )
+    replacement = await _scored_run(session, task, seed="replacement-multi")
+    replacement.retry_of_trial_id = source_trial.trial_id
+    await session.flush()
+
+    response = await client.get(
+        f"/runs?task_id={task.task_id}&graded_only=true", headers=as_user(READER)
+    )
+    assert response.json()["total"] == 2
+    rows = {row["job_id"]: row for row in response.json()["items"]}
+    assert rows[str(source.job_id)]["trial_ids"] == [str(retained_id)]
+    assert rows[str(source.job_id)]["best_reward"] == 0.0
+    assert str(replacement.job_id) in rows
