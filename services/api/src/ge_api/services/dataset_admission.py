@@ -1943,13 +1943,8 @@ def _gate_document_complete(
     task_identities: set[str],
     covered: set[str],
 ) -> bool:
-    """A nop/oracle evidence document is complete when it passed on a non-empty, unique set
-    of admitted tasks that covers every task the real-agent evidence ran on.
-
-    The datasets recipe (2026-09-03) is 3 nop + 3 oracle + 3 real-agent trials on the SAME
-    3 tasks per bundle; full-corpus nop/oracle coverage is not required and was never the
-    rule. A document may declare ``scope: full | sampled``; either is accepted.
-    """
+    """Passed on a non-empty, unique set of admitted tasks that covers every task the
+    real-agent evidence ran on; ``scope: full | sampled`` are both accepted."""
     task_ids = document.get("task_ids")
     if not (
         document.get("kind") == kind
@@ -1991,22 +1986,22 @@ def _validate_execution_evidence(
 ) -> list[AdmissionFinding]:
     evidence = context.receipt.execution_evidence
     findings: list[AdmissionFinding] = []
-    # the tasks the real-agent evidence ran on: nop and oracle must cover these (the recipe
-    # runs all three on the same tasks), not the whole admitted inventory
+    # nop and oracle must cover the tasks the real-agent evidence ran on, not the
+    # whole admitted inventory (the recipe runs all three on the same tasks).
     real_task_ids: set[str] = set()
     for reference in evidence.real_agents:
         document, digest_matches = _read_evidence(context, reference)
         if document is not None and digest_matches:
             real_task_ids |= _real_agent_task_ids(document) or set()
-    for kind, reference, code in (
+    for kind, gate_reference, code in (
         ("nop", evidence.nop, "execution_evidence:nop_incomplete"),
         ("oracle", evidence.oracle, "execution_evidence:oracle_incomplete"),
     ):
-        if not _gate_evidence_complete(context, reference, kind, real_task_ids):
+        if not _gate_evidence_complete(context, gate_reference, kind, real_task_ids):
             findings.append(
                 _execution_finding(
                     code,
-                    reference.path.as_posix(),
+                    gate_reference.path.as_posix(),
                     f"{kind} evidence does not cover the real-agent tasks",
                 )
             )
