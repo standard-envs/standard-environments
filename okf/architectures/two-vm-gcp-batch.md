@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-09-05T22:00:00Z"
+timestamp: "2026-09-07T17:05:19Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
@@ -21,9 +21,9 @@ sources:
   - resource: "services/api/src/ge_api/services/sandbox.py"
   - resource: "services/api/src/ge_api/services/task_runtime_backfill.py"
 verified:
-  by: "claude/ticket-182-infra-failure-retry-policy"
-  at: "2026-09-05T22:00:00Z"
-  method: "source-inspection; runtime not re-executed"
+  by: "claude/ticket-187-runner-preflight"
+  at: "2026-09-07T17:04:45Z"
+  method: "source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
   status: pass
 stale_after: "2027-08-29"
 related:

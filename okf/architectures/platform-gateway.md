@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-05T22:00:00Z"
+timestamp: "2026-09-07T16:01:19Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -22,9 +22,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
-  by: "claude/ticket-182-infra-failure-retry-policy"
-  at: "2026-09-05T22:00:00Z"
-  method: "source-inspection; runtime not re-executed; re-attested for ticket 182, which narrowed service.py's terminalization retryability decision and touched none of this page's gateway-reachability subject matter"
+  by: "claude/ticket-187-runner-preflight"
+  at: "2026-09-07T16:01:19Z"
+  method: "source-inspection; re-attested for ticket 187, which added manifest_schema_hash() and two OCI label constants to manifest.py for the runner-image preflight and touched none of this page's gateway-reachability subject matter"
   status: pass
 stale_after: "2027-09-03"
 related:

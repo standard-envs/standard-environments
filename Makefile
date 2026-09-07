@@ -118,7 +118,15 @@ tf-plan:
 tf-apply:
 	terraform -chdir=infra/gcpbatch apply -input=false
 
+# 187: defaults from .env's own `GE_GCPBATCH__RUNNER_IMAGE` (host/project/ge),
+# stripping the `/batch-runner:<tag>` suffix, so the one-liner below is copy-pasteable.
+GE_BATCH_REGISTRY ?= $(shell grep -m1 '^GE_GCPBATCH__RUNNER_IMAGE=' .env 2>/dev/null | cut -d= -f2- | sed -E "s/^['\"]//; s/['\"]$$//; s|/batch-runner[:@].*$$||")
+
 build-batch-runner:
+	@test -n "$(GE_BATCH_REGISTRY)" || { \
+		echo "GE_BATCH_REGISTRY is unset and .env has no GE_GCPBATCH__RUNNER_IMAGE to derive it from" >&2; \
+		exit 1; \
+	}
 	uv run python scripts/build_batch_runner_image.py --registry $(GE_BATCH_REGISTRY)
 
 # Rebake after every image push; then `make tf-apply` rolls the template.

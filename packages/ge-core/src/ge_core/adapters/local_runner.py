@@ -223,6 +223,10 @@ class EvidenceCleanupIncomplete(RuntimeError):
         self.cleanup = cleanup
 
 
+class _HandleReplaced(ValueError):
+    """The durable handle was atomically replaced between stat and read."""
+
+
 class LocalHarborRunner:
     """`JobRunner` backed by a local `harbor` CLI."""
 
@@ -1177,6 +1181,17 @@ class LocalHarborRunner:
 
     def read_handle(self, job_id: UUID) -> RunHandle | None:
         """Rehydrate a handle from disk. This is the resume path."""
+        # 185: a writer may atomically replace the file between our stat and
+        # read; that is a race to retry, not a corrupt handle to refuse.
+        for attempt in range(3):
+            try:
+                return self._read_handle_once(job_id)
+            except _HandleReplaced:
+                if attempt == 2:
+                    raise
+        return None  # unreachable; keeps mypy's return analysis simple
+
+    def _read_handle_once(self, job_id: UUID) -> RunHandle | None:
         path = self._handle_path(job_id)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         try:
@@ -1192,14 +1207,33 @@ class LocalHarborRunner:
         try:
             metadata = os.fstat(fd)
             mode = stat.S_IMODE(metadata.st_mode)
-            if (
-                not stat.S_ISREG(metadata.st_mode)
-                or metadata.st_uid != os.geteuid()
-                or metadata.st_nlink != 1
-                or mode not in (0o600, 0o644)
-                or metadata.st_size > _MAX_HANDLE_BYTES
-            ):
-                raise ValueError("durable handle is not an owner-only regular file")
+            # 185: name the failing predicate and the observed state -- a bare
+            # "not owner-only" message gave no way to diagnose the xdist flake.
+            if not stat.S_ISREG(metadata.st_mode):
+                raise ValueError(
+                    f"durable handle is not a regular file: mode={oct(mode)}"
+                )
+            if metadata.st_uid != os.geteuid():
+                raise ValueError(
+                    f"durable handle uid={metadata.st_uid} is not the "
+                    f"owner uid={os.geteuid()}"
+                )
+            if metadata.st_nlink == 0:
+                # Replaced between open and fstat: the old inode is unlinked.
+                raise _HandleReplaced("durable handle replaced before it was read")
+            if metadata.st_nlink != 1:
+                raise ValueError(
+                    f"durable handle has nlink={metadata.st_nlink}, want 1"
+                )
+            if mode not in (0o600, 0o644):
+                raise ValueError(
+                    f"durable handle has mode={oct(mode)}, want 0o600 or 0o644"
+                )
+            if metadata.st_size > _MAX_HANDLE_BYTES:
+                raise ValueError(
+                    f"durable handle size={metadata.st_size} exceeds "
+                    f"{_MAX_HANDLE_BYTES}"
+                )
             if mode == 0o644:
                 # `_write_handle` before the durable handoff protocol used the
                 # process umask and commonly produced 0644. Tighten only that
@@ -1218,7 +1252,7 @@ class LocalHarborRunner:
                 or after_read.st_nlink != 1
                 or after_read.st_size != metadata.st_size
             ):
-                raise ValueError("durable handle changed while it was read")
+                raise _HandleReplaced("durable handle changed while it was read")
             return RunHandle.model_validate_json(payload)
         finally:
             if fd >= 0:

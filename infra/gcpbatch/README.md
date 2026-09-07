@@ -30,11 +30,18 @@ The runner sets `allocationPolicy.serviceAccount` to the runner SA. The worker
 key in the vault is POC-grade: Workload Identity Federation replaces it once
 the worker itself runs in GCP.
 
-**Version skew is refused, not tolerated.** The manifest the worker writes and
-the runner image parse share `ge_core.gcp_batch.manifest` with
-`extra="forbid"`; a worker newer than the runner image fails the agent phase
-at manifest load (`extra_forbidden`). Rebuild the runner image on beast
-(`DOCKER_HOST=ssh://beast make build-batch-runner`) whenever `ge_core` changes;
+**Version skew is refused at submit, not tolerated mid-trial (187).** The
+runner image bakes its `PhaseManifest` schema hash into an OCI label at
+build; `GcpBatchRunner.submit` compares it to the worker's own hash before
+writing a manifest, refusing a stale image with a rebuild hint instead of
+failing the agent phase at manifest load. Rebuild on beast whenever
+`ge_core` changes -- `GE_BATCH_REGISTRY` defaults from `.env`'s own
+`GE_GCPBATCH__RUNNER_IMAGE`, or name it explicitly:
+
+    DOCKER_HOST=ssh://beast make build-batch-runner
+    # or, without a populated .env:
+    GE_BATCH_REGISTRY=us-east1-docker.pkg.dev/<project>/ge DOCKER_HOST=ssh://beast make build-batch-runner
+
 the `:main` tag is picked up at the next launch, nothing to re-pin.
 
 See also `docs/benchmark-onboarding.md` for the per-dataset checklist.
