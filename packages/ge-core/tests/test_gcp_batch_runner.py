@@ -4560,7 +4560,8 @@ async def test_a_tagged_runner_image_is_resolved_to_its_digest_at_launch(
     expected = "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64
     assert request.image == expected
     assert request.plain_env["GE_RUNNER_IMAGE"] == expected
-    assert h.images.asked == [tag]
+    # 187: submit preflights the tag once more before the phase resolves it.
+    assert h.images.asked and set(h.images.asked) == {tag}
 
 
 async def test_a_matching_manifest_schema_label_proceeds(tmp_path: Path) -> None:
@@ -4610,6 +4611,31 @@ async def test_a_stale_manifest_schema_label_refuses_the_submit(
     assert h.batch.requests == []
     for phase in (BatchPhase.AGENT, BatchPhase.GRADER):
         assert not await h.named.exists(manifest_object(spec.job_id, phase))
+
+
+async def test_a_stale_manifest_schema_label_fails_the_grader_phase(
+    tmp_path: Path,
+) -> None:
+    """187: the tag can move between phases; a stale image is refused at every
+    phase's image resolution, not only at submit."""
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64, schema_hash=manifest_schema_hash())
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(agent, SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    created_before = len(h.batch.requests)
+
+    h.images.schema_hash = "stale-hash"
+    handle = await h.runner.status(handle)
+
+    assert handle.status is RunStatus.FAILED
+    assert handle.error is not None and "older manifest schema" in handle.error
+    assert len(h.batch.requests) == created_before
+    grader = _typed(handle).grader
+    assert grader is None or grader.job_name is None
 
 
 async def test_the_egress_sidecar_is_staged_under_harbors_name(tmp_path: Path) -> None:

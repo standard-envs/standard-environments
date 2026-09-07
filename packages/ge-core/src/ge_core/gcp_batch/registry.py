@@ -153,19 +153,22 @@ class RegistryImageResolver:
             cached = self._label_cache.get(resolved)
         if cached is None:
             host, path, digest = _split_digest_reference(resolved)
-            cached = await self._labels(host, path, digest)
+            labels = await self._labels(host, path, digest)
+            if labels is None:
+                raise ImageResolveError(f"{resolved}: image labels unreadable")
+            cached = labels
             async with self._lock:
                 self._label_cache[resolved] = cached
         return cached.get(MANIFEST_SCHEMA_LABEL)
 
-    async def _labels(self, host: str, path: str, digest: str) -> dict[str, str]:
-        """OCI image config `Labels` for one manifest digest; `{}` if
-        unreadable -- a registry hiccup here must fail open, not refuse."""
+    async def _labels(self, host: str, path: str, digest: str) -> dict[str, str] | None:
+        """OCI image config `Labels` for one manifest digest: `{}` when the config
+        has none, `None` when the registry could not be read (never cached)."""
         manifest = await self._get_json(
             host, path, "manifests", digest, MANIFEST_ACCEPT
         )
         if manifest is None:
-            return {}
+            return None
         entries = manifest.get("manifests")
         if isinstance(entries, list) and entries:
             platform_digest = _select_platform(entries)
@@ -175,12 +178,14 @@ class RegistryImageResolver:
                 host, path, "manifests", platform_digest, MANIFEST_ACCEPT
             )
             if manifest is None:
-                return {}
+                return None
         config = manifest.get("config") if isinstance(manifest, dict) else None
         config_digest = config.get("digest") if isinstance(config, dict) else None
         if not isinstance(config_digest, str):
             return {}
         blob = await self._get_json(host, path, "blobs", config_digest, CONFIG_ACCEPT)
+        if blob is None:
+            return None
         blob_config = blob.get("config") if isinstance(blob, dict) else None
         labels = blob_config.get("Labels") if isinstance(blob_config, dict) else None
         return labels if isinstance(labels, dict) else {}

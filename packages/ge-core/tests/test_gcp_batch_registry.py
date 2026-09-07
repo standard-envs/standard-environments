@@ -204,7 +204,25 @@ async def test_manifest_schema_hash_for_fails_open_on_an_unreadable_registry() -
             return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
         return httpx.Response(500)
 
-    assert await _resolver(broken).manifest_schema_hash_for(REF) is None
+    with pytest.raises(ImageResolveError, match="labels unreadable"):
+        await _resolver(broken).manifest_schema_hash_for(REF)
+
+
+async def test_an_unreadable_registry_is_not_cached_as_an_unlabeled_image() -> None:
+    """A transient blob failure must not disable the preflight for that digest."""
+    healthy = _label_handler({MANIFEST_SCHEMA_LABEL: "abc123"})
+    failures = {"left": 1}
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(f"/blobs/{CONFIG_DIGEST}") and failures["left"]:
+            failures["left"] -= 1
+            return httpx.Response(500)
+        return healthy(request)
+
+    resolver = _resolver(flaky)
+    with pytest.raises(ImageResolveError):
+        await resolver.manifest_schema_hash_for(REF)
+    assert await resolver.manifest_schema_hash_for(REF) == "abc123"
 
 
 async def test_manifest_schema_hash_for_is_cached_per_digest() -> None:

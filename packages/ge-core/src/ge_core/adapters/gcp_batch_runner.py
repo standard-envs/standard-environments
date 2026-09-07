@@ -309,23 +309,23 @@ class GcpBatchRunner:
             return reference
 
     async def _runner_image(self) -> str:
+        """187: the digest every phase launches, refused when its baked schema
+        label disagrees with this worker's `PhaseManifest`."""
         reference = self._settings.runner_image
         assert reference
-        return await self._resolve_image(reference)
+        digest = await self._resolve_image(reference)
+        await self._check_manifest_schema(reference, digest)
+        return digest
 
-    async def _check_manifest_schema(self) -> None:
-        """187: refuse before a manifest is written when the resolved runner
-        image was built for a different `PhaseManifest` schema."""
+    async def _check_manifest_schema(self, reference: str, digest: str) -> None:
         clients = await self._c()
         if clients.images is None:
             return
-        reference = self._settings.runner_image
-        assert reference
         check = getattr(clients.images, "manifest_schema_hash_for", None)
         if check is None:
             return  # an older ImageResolver implementation: nothing to compare
         try:
-            remote_hash = await check(reference)
+            remote_hash = await check(digest)
         except (ImageResolveError, ValueError) as exc:
             logger.warning("runner image schema not checked: %s", exc)
             return
@@ -340,7 +340,6 @@ class GcpBatchRunner:
             return
         if remote_hash == manifest_schema_hash():
             return
-        digest = await self._resolve_image(reference)
         raise GcpBatchRefused(
             f"runner image {digest} was built for an older manifest schema; "
             f"rebuild it: GE_BATCH_REGISTRY={_registry_hint(reference)} "
@@ -1339,10 +1338,16 @@ class GcpBatchRunner:
         hold: ReservationHold | None,
         skip_quota_check: bool = False,
     ) -> RunHandle:
+        try:
+            runner_image = await self._runner_image()
+        except GcpBatchRefused as exc:
+            if hold is not None:
+                await self._release_reservation(hold.name, zone=hold.zone)
+            return await self._terminal(typed, RunStatus.FAILED, str(exc))
         request = self._job_request(
             typed.job_id,
             typed.phase,
-            runner_image=await self._runner_image(),
+            runner_image=runner_image,
             secret_version=await self._secret_version(typed),
             machine_type=hold.machine_type if hold else position.machine_type,
             boot_image=self._boot_image_of(typed),
@@ -1543,8 +1548,8 @@ class GcpBatchRunner:
             return self._run_handle(existing, RunStatus.RUNNING)
 
         # 187: refused before any manifest is written or Batch job created;
-        # covers `_submit_grading_only` too, since it is only reached from here.
-        await self._check_manifest_schema()
+        # `_create` repeats the check for every later phase's own resolution.
+        await self._runner_image()
 
         regrade = _foreign_regrade_reference(spec.harbor_job_config)
         if regrade is not None:
