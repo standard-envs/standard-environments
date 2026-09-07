@@ -85,13 +85,23 @@ async def backfill_attempt_outcomes(
             payload, gateway_requests=_gateway_requests(payload)
         )
         if failure is None:
-            if include_score_reasons and await _retained_no_answer(session, trial):
-                if not dry_run:
+            dimensions = (
+                await _retained_no_answer(session, trial)
+                if include_score_reasons
+                else None
+            )
+            if dimensions is not None:
+                reward_clause = _stored_no_answer_clause(trial.trial_id, dimensions)
+                if dry_run:
+                    if not await session.scalar(sa.select(reward_clause)):
+                        continue
+                else:
                     updated = await session.scalar(
                         sa.update(Trial)
                         .where(
                             Trial.trial_id == trial.trial_id,
                             Trial.harbor_payload == payload,
+                            reward_clause,
                         )
                         .values(
                             harbor_payload=Trial.harbor_payload.op("||")(
@@ -147,23 +157,43 @@ async def backfill_attempt_outcomes(
     )
 
 
-async def _retained_no_answer(session: AsyncSession, trial: Trial) -> bool:
+def _stored_no_answer_clause(
+    trial_id: UUID, dimensions: set[str]
+) -> sa.ColumnElement[bool]:
+    """Require matching zeros; the root reward may aggregate named details."""
+    rewards = sa.select(TrialReward.trial_id).where(TrialReward.trial_id == trial_id)
+    valid = sa.and_(
+        TrialReward.status == RewardStatus.SCORED.value,
+        TrialReward.value == 0,
+        TrialReward.dimension.in_(sorted(dimensions | {"reward"})),
+    )
+    criteria = sa.select(TrialCriterionResult.trial_id).where(
+        TrialCriterionResult.trial_id == trial_id
+    )
+    return sa.and_(
+        sa.exists(rewards),
+        ~sa.exists(rewards.where(valid.is_not(True))),
+        ~sa.exists(criteria),
+    )
+
+
+async def _retained_no_answer(session: AsyncSession, trial: Trial) -> set[str] | None:
     """Classify unlabelled legacy rows only from retained attested verifier evidence."""
     payload = trial.harbor_payload or {}
     if payload.get(SCORE_REASON_KEY) is not None or payload.get(
         "_ge_evidence_authority"
     ) not in {"host_attested", "batch_attested"}:
-        return False
+        return None
     resolved = await resolve_trial_artifacts(
         session,
         Principal(user_id="attempt-outcome-backfill", role=Role.ADMIN),
         trial.trial_id,
     )
     if resolved is None:
-        return False
+        return None
     job = await session.get(Job, trial.job_id)
     if job is None:
-        return False
+        return None
     job_id, harbor_job_id, trial_id = trial.job_id, job.harbor_job_id, trial.trial_id
     authority = payload["_ge_evidence_authority"]
 
@@ -185,4 +215,8 @@ async def _retained_no_answer(session: AsyncSession, trial: Trial) -> bool:
     details = await asyncio.to_thread(
         read_retained_reward_details, resolved, validate=revalidate
     )
-    return classify_score_reason(details) == NO_ANSWER
+    return (
+        set(details)
+        if details and classify_score_reason(details) == NO_ANSWER
+        else None
+    )

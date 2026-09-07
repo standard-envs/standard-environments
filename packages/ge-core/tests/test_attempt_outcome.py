@@ -306,3 +306,17 @@ def test_a_mixed_grade_is_not_a_trial_level_no_answer(scored) -> None:
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "note", [{"error": "judge not invoked"}, ["judge not invoked"], None, False, 0]
+)
+def test_no_answer_requires_a_string_note(note):
+    from ge_core.harbor.attempt_outcome import classify_score_reason
+
+    assert (
+        classify_score_reason(
+            {"mean_score": {"score": 0, "criteria": [], "note": note}}
+        )
+        is None
+    )

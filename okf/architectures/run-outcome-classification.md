@@ -74,7 +74,7 @@ list, the run-group panel, the trial page and the persisted rows all agree.
 | Outcome | Meaning | Where it shows |
 | --- | --- | --- |
 | scored | the verifier produced reward dimensions | reward rows `scored` |
-| scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer` | `score_reason = no_answer`; "no answer" chip |
+| scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a string note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer` | `score_reason = no_answer`; "no answer" chip |
 | failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), or an image could not be pulled (`environment_image_unavailable`) | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
 | failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, `judge_credential_unusable`) | same, phase `verifier` |
 | void | Harbor raised and no reward exists | `exception_type` set, reward null |
@@ -222,6 +222,10 @@ completed-grade filter excludes the new `no_answer` label. The existing host END
 revalidate the retained tree, and file identities are rechecked afterwards so
 changed bytes cannot supply the classification. A conditional JSONB update
 adds only the score-reason key and skips payloads changed during evidence reads.
+That same update checks stored rewards: at least one scored zero, all dimensions
+represented by the details (plus Harbor's root `reward` aggregate alias), no
+nonzero/errored rewards, and no persisted criterion rows. Dry runs use the same
+predicate. A grade changed during evidence reads therefore prevents repair.
 A second pass makes no further changes. The command's existing agent-failure backfill still runs;
 its dry-run report lists that separately from no-answer labels.
 

@@ -236,8 +236,10 @@ def classify_score_reason(reward_details: Mapping[str, Any] | None) -> str | Non
                 or not math.isfinite(score)
             ):
                 return None
-            note = str(item.get("note") or "").lower()
-            if not any(mark in note for mark in _NOT_JUDGED_MARKS):
+            note = item.get("note")
+            if not isinstance(note, str) or not any(
+                mark in note.lower() for mark in _NOT_JUDGED_MARKS
+            ):
                 return None
             found = True
     return NO_ANSWER if found else None

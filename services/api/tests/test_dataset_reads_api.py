@@ -1349,6 +1349,14 @@ async def test_legacy_no_answer_backfill_reconciles_counts_without_erasing_zero_
         (verifier_dir / "reward-details.json").write_text(
             json.dumps({"mean_score": {"score": 0, "criteria": [], "note": note}})
         )
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension="mean_score" if location == "root" else "step-1/mean_score",
+                value=0.0,
+                status=RewardStatus.SCORED,
+            )
+        )
         _attest_backfill_job(job, trial, tmp_path / seed / "batch")
         trials.append(trial)
         jobs.append(job)
@@ -1400,6 +1408,13 @@ async def test_legacy_no_answer_backfill_reconciles_counts_without_erasing_zero_
         "mixed-grade",
         "missing-receipt",
         "mutated",
+        "invalid-note",
+        "nonzero-primary",
+        "unmatched-zero",
+        "unmatched-nonzero",
+        "missing-rewards",
+        "judged-criteria",
+        "errored-reward",
     ],
 )
 async def test_no_answer_backfill_preserves_unproven_or_classified_trials(
@@ -1417,6 +1432,43 @@ async def test_no_answer_backfill_preserves_unproven_or_classified_trials(
     if evidence == "classified":
         payload["_ge_score_reason"] = "existing-reason"
     trial.harbor_payload = payload
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    reward.value = 1.0 if evidence == "nonzero-primary" else 0.0
+    if evidence == "errored-reward":
+        reward.status, reward.value, reward.error, reward.kind = (
+            "errored",
+            None,
+            "judge failed",
+            "verifier",
+        )
+    if evidence.startswith("unmatched-"):
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension="other",
+                value=1.0 if evidence == "unmatched-nonzero" else 0.0,
+                status=RewardStatus.SCORED,
+            )
+        )
+    if evidence == "missing-rewards":
+        await session.delete(reward)
+    if evidence == "judged-criteria":
+        from ge_api.db.tables import TrialCriterionResult
+
+        session.add(
+            TrialCriterionResult(
+                trial_id=trial.trial_id,
+                dimension="reward",
+                criterion_id="c1",
+                criterion_name="judged",
+                score=0.0,
+                weight=1.0,
+                passed=False,
+                status="scored",
+            )
+        )
     verifier_dir = tmp_path / trial.trial_name / "verifier"
     verifier_dir.mkdir(parents=True)
     document = json.dumps(
@@ -1428,6 +1480,16 @@ async def test_no_answer_backfill_preserves_unproven_or_classified_trials(
             }
         }
     )
+    if evidence == "invalid-note":
+        document = json.dumps(
+            {
+                "mean_score": {
+                    "score": 0,
+                    "criteria": [],
+                    "note": {"error": "judge not invoked"},
+                }
+            }
+        )
     if evidence == "missing-score":
         document = json.dumps(
             {"mean_score": {"criteria": [], "note": "judge not invoked"}}
@@ -1551,7 +1613,7 @@ async def test_no_answer_backfill_preserves_payload_changed_during_evidence_read
             .values(harbor_payload=newer)
             .execution_options(synchronize_session=False)
         )
-        return True
+        return {"mean_score"}
 
     monkeypatch.setattr(backfill, "_retained_no_answer", concurrent_update)
     report = await backfill.backfill_attempt_outcomes(
@@ -1560,3 +1622,37 @@ async def test_no_answer_backfill_preserves_payload_changed_during_evidence_read
     assert report.score_reasons_backfilled == 0
     await session.refresh(trial)
     assert trial.harbor_payload == newer
+
+
+async def test_no_answer_backfill_rechecks_rewards_changed_during_evidence_read(
+    session, two_publications, monkeypatch
+):
+    from ge_api.services import attempt_outcome_backfill as backfill
+
+    task = await session.scalar(sa.select(Task).limit(1))
+    job = await _scored_run(session, task, seed="concurrent-reward")
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    reward.value = 0.0
+    await session.flush()
+
+    async def concurrent_update(_session, _trial):
+        await session.execute(
+            sa.update(TrialReward)
+            .where(TrialReward.trial_id == trial.trial_id)
+            .values(value=1.0)
+            .execution_options(synchronize_session=False)
+        )
+        return {"mean_score"}
+
+    monkeypatch.setattr(backfill, "_retained_no_answer", concurrent_update)
+    report = await backfill.backfill_attempt_outcomes(
+        session, job_id=job.job_id, include_score_reasons=True
+    )
+    assert report.score_reasons_backfilled == 0
+    await session.refresh(trial)
+    await session.refresh(reward)
+    assert "_ge_score_reason" not in trial.harbor_payload
+    assert reward.value == 1.0
