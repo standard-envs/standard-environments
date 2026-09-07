@@ -492,16 +492,19 @@ class AdmissionReportCorrupt(ValueError):
     """A persisted admission-report document does not match its own shape."""
 
 
-def _report_text(value: object, *, optional: bool = False) -> str | None:
-    """A persisted report field that must be a string (or null when `optional`);
-    anything else is a corrupt document, never a later TypeError in a consumer."""
-    if value is None and optional:
-        return None
+def _report_str(value: object) -> str:
+    """A persisted report field that must be a string; anything else is a corrupt
+    document, never a later TypeError in a consumer."""
     if isinstance(value, str):
         return value
     raise AdmissionReportCorrupt(
         f"admission report field has type {type(value).__name__}"
     )
+
+
+def _report_opt_str(value: object) -> str | None:
+    """`_report_str` that also admits null."""
+    return None if value is None else _report_str(value)
 
 
 def admission_report_from_document(document: object) -> AdmissionReport:
@@ -514,16 +517,16 @@ def admission_report_from_document(document: object) -> AdmissionReport:
         decision = document["decision"]
         if decision not in ("pass", "blocked"):
             raise AdmissionReportCorrupt(f"unknown decision {decision!r}")
-        raw_receipt_path = _report_text(document.get("receipt_path"), optional=True)
+        raw_receipt_path = _report_opt_str(document.get("receipt_path"))
         receipt_path = (
             None if raw_receipt_path is None else PurePosixPath(raw_receipt_path)
         )
-        receipt_digest = _report_text(document.get("receipt_digest"), optional=True)
+        receipt_digest = _report_opt_str(document.get("receipt_digest"))
         findings = tuple(
             AdmissionFinding(
-                code=_report_text(item["code"]),
-                detail=_report_text(item["detail"]),
-                evidence_path=_report_text(item.get("evidence_path"), optional=True),
+                code=_report_str(item["code"]),
+                detail=_report_str(item["detail"]),
+                evidence_path=_report_opt_str(item.get("evidence_path")),
             )
             for item in document["findings"]
         )
@@ -532,27 +535,25 @@ def admission_report_from_document(document: object) -> AdmissionReport:
             None
             if raw_metadata is None
             else ResolvedProductMetadata(
-                title=_report_text(raw_metadata["title"]),
-                summary=_report_text(raw_metadata["summary"]),
-                source_publication_date=_report_text(
-                    raw_metadata["source_publication_date"], optional=True
+                title=_report_str(raw_metadata["title"]),
+                summary=_report_str(raw_metadata["summary"]),
+                source_publication_date=_report_opt_str(
+                    raw_metadata["source_publication_date"]
                 ),
-                domain=_report_text(raw_metadata["domain"], optional=True),
-                category=_report_text(raw_metadata["category"], optional=True),
+                domain=_report_opt_str(raw_metadata["domain"]),
+                category=_report_opt_str(raw_metadata["category"]),
             )
         )
         task_trees = tuple(
             AdmissionTaskTree(
-                identity=_report_text(item["identity"]),
-                digest=_report_text(item["digest"]),
+                identity=_report_str(item["identity"]),
+                digest=_report_str(item["digest"]),
             )
             for item in document.get("task_trees", [])
         )
-        source_manifest_digest = _report_text(
-            document.get("source_manifest_digest"), optional=True
-        )
+        source_manifest_digest = _report_opt_str(document.get("source_manifest_digest"))
         license_evidence = tuple(
-            (_report_text(item["path"]), _report_text(item["digest"]))
+            (_report_str(item["path"]), _report_str(item["digest"]))
             for item in document.get("license_evidence", [])
         )
     except (KeyError, TypeError) as exc:

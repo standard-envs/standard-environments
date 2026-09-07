@@ -566,22 +566,25 @@ async def test_prepare_force_add_preserves_findings_and_continues(
         )
         == 1
     )
-    assert updates == [
-        {
-            "preserve_cancel_requested": True,
-            "status": "running",
-            "stage": "prepare",
-            "started_at": updates[0]["started_at"],
-            "source_published_at": published_at,
-            "admission_report": updates[0]["admission_report"],
-            "admission_report_digest": updates[0]["admission_report_digest"],
-            "admission_report_body_digest": updates[0]["admission_report_body_digest"],
-        }
-    ]
+    # The fresh report is persisted first, on its own; the stage update follows.
+    assert set(updates[0]) == {
+        "admission_report",
+        "admission_report_digest",
+        "admission_report_body_digest",
+    }
+    assert updates[1] == {
+        "preserve_cancel_requested": True,
+        "status": "running",
+        "stage": "prepare",
+        "started_at": updates[1]["started_at"],
+        "source_published_at": published_at,
+        "admission_report": updates[0]["admission_report"],
+        "admission_report_digest": updates[0]["admission_report_digest"],
+        "admission_report_body_digest": updates[0]["admission_report_body_digest"],
+    }
     # The findings this fixture triggers (a tampered evidence file) survive
     # into the persisted report -- force_add bypassed the gate, not the record.
     raw_report = updates[0]["admission_report"]
-    assert isinstance(raw_report, str)
     assert isinstance(raw_report, str)
     persisted_report = json.loads(raw_report)
     assert persisted_report["decision"] == "blocked"
@@ -692,9 +695,9 @@ async def test_prepare_preserves_a_persisted_cancel_intent(
         )
         == 1
     )
-    assert updates[0][0] is True
-    assert updates[0][1]["status"] == "running"
-    assert updates[0][1]["source_published_at"] == published_at
+    assert updates[-1][0] is True
+    assert updates[-1][1]["status"] == "running"
+    assert updates[-1][1]["source_published_at"] == published_at
 
 
 async def test_curate_reuses_a_complete_envelope_with_authoritative_report(
@@ -1849,3 +1852,124 @@ async def test_curate_revalidates_when_the_persisted_report_is_another_receipts(
     stored = updates[0]["admission_report"]
     assert isinstance(stored, str)
     assert json.loads(stored)["receipt_digest"] == authoritative.receipt_digest
+
+
+async def test_curate_revalidates_when_a_cached_license_path_is_foreign(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """255: a cached report whose license path is outside this dataset root is
+    corrupt for this definition, so curate re-validates instead of crashing later.
+    """
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    authoritative = validate_dataset_admission(
+        catalog_root, definition, mode="full", limits=ImportLimits()
+    )
+    foreign_document = json.loads(authoritative.report_bytes)
+    foreign_document["license_evidence"] = [
+        {"path": "other/LICENSE", "digest": "sha256:" + "a" * 64}
+    ]
+    foreign_report = (
+        json.dumps(foreign_document, separators=(",", ":"), sort_keys=True).encode()
+        + b"\n"
+    )
+    context = SimpleNamespace(
+        envelope_root=tmp_path / "envelopes" / "run-id",
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(
+            source_published_at=None,
+            admission_report=foreign_report.decode("utf-8"),
+            admission_report_digest=authoritative.receipt_digest,
+            admission_report_body_digest=_digest(foreign_report),
+        ),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+    )
+    validations = 0
+    real_validate = validate_dataset_admission
+
+    def counting_validate(*args: object, **kwargs: object):
+        nonlocal validations
+        validations += 1
+        return real_validate(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.validate_dataset_admission",
+        counting_validate,
+    )
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    updates: list[dict[str, object]] = []
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
+
+    def curate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        return _curated_fixture(Path(out_root))
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", curate)
+
+    await activities.curate(
+        _workflow_input(run_id="run-id", definition_id="definition-id")
+    )
+
+    assert validations == 1
+
+
+async def test_prepare_persists_a_fresh_report_before_anything_else(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """255: the report is persisted the moment validation returns, so a worker
+    lost before the stage update never costs the retry a second full validation.
+    """
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    context = SimpleNamespace(
+        envelope_root=tmp_path / "envelopes" / "run",
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(
+            source_published_at=None,
+            admission_report=None,
+            admission_report_digest=None,
+            admission_report_body_digest=None,
+        ),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=catalog_root)  # type: ignore[arg-type]
+    )
+    updates: list[dict[str, object]] = []
+
+    async def load_context(request: DatasetWorkflowInput):
+        return context
+
+    async def record_update(run_id: str, **values: object) -> None:
+        updates.append(values)
+
+    async def resolve_metadata(source_id: str, revision: str):
+        return SimpleNamespace(published_at=None)
+
+    monkeypatch.setattr(activities, "_context", load_context)
+    monkeypatch.setattr(activities, "_update", record_update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.resolve_source_metadata",
+        resolve_metadata,
+    )
+
+    await activities.prepare(_workflow_input(run_id="run", definition_id="definition"))
+
+    assert set(updates[0]) == {
+        "admission_report",
+        "admission_report_digest",
+        "admission_report_body_digest",
+    }
+    assert "stage" in updates[1]

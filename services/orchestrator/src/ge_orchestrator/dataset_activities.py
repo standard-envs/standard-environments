@@ -501,7 +501,24 @@ class DatasetActivities:
         # body copied from another: its embedded digest is the third check.
         if report.receipt_digest != receipt_digest:
             return None
+        if not self._report_paths_belong(context, report):
+            return None
         return report
+
+    @staticmethod
+    def _report_paths_belong(context: _Context, report: AdmissionReport) -> bool:
+        """Every license-evidence path must sit under this definition's dataset root;
+        a stray one would raise later in curation instead of falling back."""
+        dataset_root = context.definition.dataset_root
+        for path, _ in report.license_evidence:
+            candidate = PurePosixPath(path)
+            if candidate.is_absolute() or ".." in candidate.parts:
+                return False
+            try:
+                candidate.relative_to(dataset_root)
+            except ValueError:
+                return False
+        return True
 
     async def _persist_admission_report(
         self, run_id: str, report: AdmissionReport
@@ -547,9 +564,12 @@ class DatasetActivities:
         context = await self._context(request)
         # The one full-mode validation for this run (254-F), persisted below;
         # a retried attempt reuses it instead of hashing the tree again.
-        admission_report = self._cached_admission_report(
-            context
-        ) or await self._full_admission_report(context)
+        admission_report = self._cached_admission_report(context)
+        if admission_report is None:
+            admission_report = await self._full_admission_report(context)
+            # Persist at once: a worker lost between here and the stage update
+            # must not cost the retry another full-tree validation.
+            await self._persist_admission_report(request.run_id, admission_report)
         manifest = context.source_root / context.source_tasks_path / "dataset.toml"
         total = await asyncio.to_thread(_task_total, manifest)
         if total != context.definition.task_count:
