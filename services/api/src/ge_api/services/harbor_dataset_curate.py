@@ -408,7 +408,7 @@ class _DigestCache:
                 # One bad line -- a partial append from a crashed process, a
                 # hand-edited file -- must not cost every entry beside it.
                 continue
-            if isinstance(digest, str) and _DECLARED_DIGEST.match(digest):
+            if isinstance(digest, str) and _DECLARED_DIGEST.fullmatch(digest):
                 self._entries[key] = digest
 
     def lookup(self, path_stat: os.stat_result) -> str | None:

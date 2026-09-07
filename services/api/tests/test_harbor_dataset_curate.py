@@ -1556,14 +1556,8 @@ def test_a_resource_limit_names_the_same_file_in_any_directory_order(
 def test_a_second_curation_of_the_same_tree_never_reads_a_task_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The read-once-cache's whole reason to exist.
-
-    169.50 GB read once rather than once per publish. The first run proves
-    every file's digest and populates the shared pool and the persisted
-    cache; the second run is asked to do it again over the same bytes, and
-    `_stage` -- the only place a task file is actually read -- must not be
-    called at all.
-    """
+    """The read-once-cache's whole reason to exist: `_stage` -- the only
+    place a task file is actually read -- must not be called on a second run."""
     source = tmp_path / "source"
     write_strict_harbor_tree(
         source, tasks=("alpha", "beta"), shared_payload=b"world bytes\n"
@@ -1588,12 +1582,8 @@ def test_a_second_curation_of_the_same_tree_never_reads_a_task_file(
 def test_a_file_modified_in_place_since_the_last_curation_is_re_read(
     tmp_path: Path,
 ) -> None:
-    """The cache is keyed on stat identity, not on having seen the path before.
-
-    A file rewritten in place gets a new mtime/ctime on the same inode, which
-    is a cache miss by construction -- the alternative is a curator that
-    ships a stale digest for content that changed.
-    """
+    """The cache is keyed on stat identity: a rewrite bumps mtime/ctime on the
+    same inode, which is a cache miss by construction."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"original\n")
 
@@ -1619,12 +1609,8 @@ def test_a_file_modified_in_place_since_the_last_curation_is_re_read(
 def test_a_cache_entry_whose_pool_object_is_missing_falls_back_to_a_real_read(
     tmp_path: Path,
 ) -> None:
-    """The cache alone is never enough to skip a read.
-
-    A stat-identity hit whose pool object has since been pruned (or never
-    made it into the pool at all) has to fall back to `_stage`, not refuse
-    and not fabricate a digest it did not just prove.
-    """
+    """A stat-identity hit whose pool object has since been pruned falls back
+    to `_stage` rather than refusing or fabricating an unproven digest."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
 
@@ -1642,15 +1628,8 @@ def test_a_cache_entry_whose_pool_object_is_missing_falls_back_to_a_real_read(
 def test_two_curators_sharing_a_staging_root_do_not_collide_at_sequence_zero(
     tmp_path: Path,
 ) -> None:
-    """The abstentionbench bug (run 2b13578c, 2026-09-07), reproduced directly.
-
-    A retried Temporal activity reusing the same `.curating` directory while
-    an earlier, not-yet-terminated attempt is still writing into it is two
-    `_ObjectStore` instances sharing one `.curate-staging` directory. Before
-    the fix both reached `incoming-0` and the second's `O_EXCL` create
-    refused with `staging_unavailable`; each store now mixes in its own
-    invocation token, so the two names never collide.
-    """
+    """The abstentionbench bug (run 2b13578c, 2026-09-07): two stores sharing
+    `.curate-staging` used to collide on `incoming-0`; each now mixes in a token."""
     root = tmp_path / "envelope"
     source = tmp_path / "source"
     source.mkdir()
@@ -1679,12 +1658,8 @@ def test_two_curators_sharing_a_staging_root_do_not_collide_at_sequence_zero(
 def test_a_cache_hit_racing_a_source_mutation_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`_stage`'s before/after guard, reproduced for the read-free fast path.
-
-    A source file mutated in the window between the walk's stat and the
-    cache hit being trusted must refuse, exactly like a mutation during a
-    real read does -- the fast path is not exempt from `member_replaced`.
-    """
+    """`_stage`'s before/after guard, reproduced for the read-free fast path:
+    a source mutated in the trust window must refuse, not ship stale bytes."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
     curate_dataset(source, tmp_path / "first")
@@ -1710,12 +1685,8 @@ def test_a_cache_hit_racing_a_source_mutation_is_refused(
 def test_a_pool_object_whose_bytes_do_not_match_its_digest_is_refused(
     tmp_path: Path,
 ) -> None:
-    """The pool is untrusted storage: a cache hit still gets hash-verified.
-
-    A pool object corrupted (or replaced by different same-size bytes)
-    after it was written must be caught before it is hardlinked into a new
-    envelope and certified under a digest it no longer has.
-    """
+    """The pool is untrusted storage: a same-size corrupted pool object must be
+    caught before it is hardlinked in and certified under a digest it lacks."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
 
@@ -1735,11 +1706,8 @@ def test_a_pool_object_whose_bytes_do_not_match_its_digest_is_refused(
 
 
 def test_a_malformed_cached_digest_is_never_looked_up(tmp_path: Path) -> None:
-    """A hand-edited or corrupt cache line must never crash curation.
-
-    An unvalidated digest could reach `Path.stat()` with an embedded NUL
-    byte and raise `ValueError` instead of falling back to a real read.
-    """
+    """A hand-edited or corrupt cache line must never crash curation: an
+    unvalidated digest could reach `Path.stat()` as an embedded-NUL `ValueError`."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
     victim_stat = (source / "tasks/alpha/environment/world.bin").stat()
@@ -1750,6 +1718,31 @@ def test_a_malformed_cached_digest_is_never_looked_up(tmp_path: Path) -> None:
         "mtime_ns": victim_stat.st_mtime_ns,
         "ctime_ns": victim_stat.st_ctime_ns,
         "digest": "sha256:not-a-real-digest\x00",
+    }
+    (tmp_path / _DIGEST_CACHE_FILENAME).write_text(json.dumps(bad_row) + "\n")
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.metrics.cache_hits == 0
+    assert envelope.metrics.cache_misses == envelope.metrics.file_count
+
+
+def test_a_digest_shaped_string_with_a_trailing_newline_is_rejected(
+    tmp_path: Path,
+) -> None:
+    """`$` matches just before a trailing newline, so `match` alone would
+    accept this; the shape check must use `fullmatch` (Devin review, #250)."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    victim_stat = (source / "tasks/alpha/environment/world.bin").stat()
+    hexdigest = digest_bytes(b"w\n").removeprefix("sha256:")
+    bad_row = {
+        "dev": victim_stat.st_dev,
+        "ino": victim_stat.st_ino,
+        "size": victim_stat.st_size,
+        "mtime_ns": victim_stat.st_mtime_ns,
+        "ctime_ns": victim_stat.st_ctime_ns,
+        "digest": f"sha256:{hexdigest}\n",
     }
     (tmp_path / _DIGEST_CACHE_FILENAME).write_text(json.dumps(bad_row) + "\n")
 
