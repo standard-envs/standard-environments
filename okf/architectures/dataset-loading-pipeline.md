@@ -36,11 +36,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "claude-fable/5.1"
-  at: "2026-09-07T16:06:58Z"
+  at: "2026-09-07T16:31:40Z"
 verified:
-  by: "claude/fix-main-lint"
-  at: "2026-09-07T16:06:58Z"
-  method: "source-inspection; runtime not re-executed; re-attested for PR 251, which wrapped six over-long lines in dataset_admission.py and renamed the nop/oracle gate loop variable for mypy, changing no behaviour this page describes"
+  by: "claude/ticket-187-runner-preflight"
+  at: "2026-09-07T16:31:40Z"
+  method: "source-inspection; runtime not re-executed; re-attested for ticket 187, which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py; dataset-loading subject matter unchanged"
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:

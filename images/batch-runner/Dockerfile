@@ -20,6 +20,8 @@ ARG GE_CORE_WHEEL
 ARG HARBOR_WHEEL
 ARG REWARDKIT_WHEEL
 ARG HARBOR_COMMIT
+ARG GE_MANIFEST_SCHEMA
+ARG GE_CORE_VERSION
 
 RUN apt-get update \
     && apt-get install --no-install-recommends -y ca-certificates curl git \
@@ -53,7 +55,9 @@ RUN set -eux; \
     python -c "import ge_core.gcp_batch.runner, harbor; print('runner import ok')"
 
 LABEL org.opencontainers.image.title="ge-batch-runner" \
-      ge.harbor.commit="${HARBOR_COMMIT}"
+      ge.harbor.commit="${HARBOR_COMMIT}" \
+      ge.manifest_schema="${GE_MANIFEST_SCHEMA}" \
+      ge.core_version="${GE_CORE_VERSION}"
 
 RUN mkdir -p /work
 WORKDIR /work
