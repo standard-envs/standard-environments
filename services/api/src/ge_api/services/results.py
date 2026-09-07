@@ -216,6 +216,8 @@ class _TrialEvidence:
     reward_details_present: bool = False
     reward_errors: Mapping[str, Any] | None = None
     atif_final_metrics: Mapping[str, Any] | None = None
+    #: The CLI's own resolved model name from `trajectory.json` (191).
+    resolved_model_name: str | None = None
     #: Last trajectory step text, bounded; detail for a failed attempt (166).
     agent_final_message: str | None = None
     #: Tail of the verifier's stdout; names a judge that could not grade (166).
@@ -376,6 +378,7 @@ def _read_trial_results(
         reward_errors = None
         reward_details = None
         atif_final_metrics = None
+        resolved_model_name = None
         agent_final_message = None
         verifier_stdout = None
         agent_record = agent_phase_result(result_path.parent) if batch_tree else None
@@ -390,6 +393,7 @@ def _read_trial_results(
             # even when no details file exists, so replay clears stale rows.
             reward_details = collected_details or {}
             atif_final_metrics = collect_atif_final_metrics(result_path.parent)
+            resolved_model_name = collect_resolved_model_name(result_path.parent)
             agent_final_message = collect_agent_final_message(result_path.parent)
             verifier_stdout = collect_verifier_stdout(result_path.parent)
         candidates.append(
@@ -402,6 +406,7 @@ def _read_trial_results(
                     reward_details_present=evidence.sidecars_allowed,
                     reward_errors=reward_errors,
                     atif_final_metrics=atif_final_metrics,
+                    resolved_model_name=resolved_model_name,
                     agent_final_message=agent_final_message,
                     verifier_stdout=verifier_stdout,
                     agent_record=agent_record,
@@ -458,6 +463,25 @@ def collect_atif_final_metrics(trial_dir: Path) -> dict[str, Any] | None:
         return None
     metrics = document.get("final_metrics")
     return dict(metrics) if isinstance(metrics, Mapping) else None
+
+
+def collect_resolved_model_name(trial_dir: Path) -> str | None:
+    """The CLI's own ``agent.model_name`` from `trajectory.json` (191): the
+    model it actually ran, distinct from the requested alias in `ModelInfo`."""
+    path = trial_dir / "agent" / "trajectory.json"
+    try:
+        if not path.is_file() or path.stat().st_size > _MAX_ATIF_BYTES:
+            return None
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, RecursionError):
+        return None
+    if not isinstance(document, Mapping):
+        return None
+    agent = document.get("agent")
+    if not isinstance(agent, Mapping):
+        return None
+    name = agent.get("model_name")
+    return name if isinstance(name, str) and name else None
 
 
 def _read_lock_digest(lock_path: Path) -> str | None:
@@ -1043,6 +1067,7 @@ async def ingest_trial_result(
         "model_id": model_id,
         "model_name": model_info.get("name"),
         "model_provider": model_info.get("provider"),
+        "resolved_model_name": evidence.resolved_model_name,
         "verifier_environment_mode": scrubbed_trial.get("verifier_environment_mode"),
         "exception_type": exception_info.get("exception_type"),
         "started_at": _timestamp(scrubbed_trial.get("started_at")),

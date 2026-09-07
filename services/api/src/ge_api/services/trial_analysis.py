@@ -274,7 +274,9 @@ async def trial_analysis_readiness(
     `enqueue_trial_analysis` re-checks everything fresh under its own lock.
     """
     agent = trial.agent_name
-    model = trial.model_name or ""
+    # The resolved model (191) is what the CLI actually ran; inherit it over
+    # the requested alias so a re-analysis launches the same concrete model.
+    model = trial.resolved_model_name or trial.model_name or ""
     source_job = await _source_job(session, trial)
     if not _artifact_available(trial, source_job):
         return AnalysisReadiness(
