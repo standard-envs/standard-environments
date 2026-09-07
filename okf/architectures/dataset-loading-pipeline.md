@@ -36,11 +36,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "claude-fable/5.1"
-  at: "2026-09-05T23:49:18Z"
+  at: "2026-09-07T16:06:58Z"
 verified:
-  by: "claude/ticket-182-infra-failure-retry-policy"
-  at: "2026-09-05T22:00:00Z"
-  method: "source-inspection; runtime not re-executed; re-attested for ticket 182, which added an optional retained_output_ref field to ports/runner.py's RunHandle (populated by gcp_batch_runner.py) and touched none of this page's dataset-loading subject matter"
+  by: "claude/fix-main-lint"
+  at: "2026-09-07T16:06:58Z"
+  method: "source-inspection; runtime not re-executed; re-attested for PR 251, which wrapped six over-long lines in dataset_admission.py and renamed the nop/oracle gate loop variable for mypy, changing no behaviour this page describes"
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:

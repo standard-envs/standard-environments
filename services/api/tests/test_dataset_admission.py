@@ -3101,12 +3101,13 @@ def test_full_validation_accepts_complete_digest_pinned_inventory(
     assert report.findings == ()
 
 
-
-# --- sampled gate evidence: the recipe is 3 nop + 3 oracle + 3 real on the SAME tasks -----
+# --- sampled gate evidence: 3 nop + 3 oracle + 3 real trials on the SAME tasks ---
 from ge_api.services.dataset_admission import _gate_document_complete  # noqa: E402
 
 
-def _gate_doc(kind: str, task_ids: list[str], status: str = "passed", **extra: object) -> dict[str, object]:
+def _gate_doc(
+    kind: str, task_ids: list[str], status: str = "passed", **extra: object
+) -> dict[str, object]:
     return {"kind": kind, "status": status, "task_ids": task_ids, **extra}
 
 
