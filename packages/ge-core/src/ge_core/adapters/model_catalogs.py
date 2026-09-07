@@ -17,6 +17,10 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+from ge_core.adapters.provider_http_catalogs import (
+    DEFAULT_REFRESH_SECONDS,
+    HTTP_CATALOG_ADAPTERS,
+)
 from ge_core.models.model_providers import (
     MODEL_PROVIDERS,
     AccessMode,
@@ -34,6 +38,7 @@ from ge_core.ports.model_gateway import (
     ModelCredentialRef,
     ModelGateway,
 )
+from ge_core.ports.secrets import SecretStore
 
 __all__ = [
     "CLI_CATALOG_ADAPTERS",
@@ -445,6 +450,20 @@ class ModelCatalogService:
                 return provider
         return None
 
+    def clear_cache(self, provider_id: str | None = None) -> None:
+        """The operator's "refresh now" action (191): drop a cached catalog
+        so the next read re-fetches. Sources with no cache ignore this."""
+        if provider_id is None:
+            sources = list(self._sources.values())
+        elif provider_id in self._sources:
+            sources = [self._sources[provider_id]]
+        else:
+            sources = []
+        for source in sources:
+            clear = getattr(source, "clear_cache", None)
+            if callable(clear):
+                clear()
+
     async def catalog(
         self,
         provider_id: str,
@@ -496,8 +515,11 @@ class ModelCatalogService:
 
 #: Live host-CLI enumerators, by provider id. A new live-enumerated CLI
 #: provider is one row in the table plus one entry here -- its adapter.
+#: `claude-code` is not here: its catalog is the direct Anthropic API-key
+#: fetch below, not the local CLI probe (ticket 191 -- the fetched list is
+#: platform-wide, not scoped to whichever CLI session happens to be logged in).
 CLI_CATALOG_ADAPTERS: Mapping[str, Callable[[ModelProvider], ModelCatalogSource]] = (
-    MappingProxyType({"codex": CodexCliCatalog, "claude-code": ClaudeCliCatalog})
+    MappingProxyType({"codex": CodexCliCatalog})
 )
 
 
@@ -507,11 +529,25 @@ def build_model_catalog_service(
     cli_adapters: Mapping[str, Callable[[ModelProvider], ModelCatalogSource]] = (
         CLI_CATALOG_ADAPTERS
     ),
+    *,
+    secret_store: SecretStore | None = None,
+    http_adapters: Mapping[str, Callable[..., ModelCatalogSource]] = (
+        HTTP_CATALOG_ADAPTERS
+    ),
+    catalog_refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
 ) -> ModelCatalogService:
-    """One adapter per row: gateway, live CLI, or the frozen enumeration."""
+    """One adapter per row: a direct provider-key fetch, gateway, live CLI, or
+    the frozen enumeration. Without a `secret_store` a row in `http_adapters`
+    gets no source at all -- an honest "unavailable", not a crash -- which is
+    what every test built before ticket 191 (no secret store) still gets."""
     sources: dict[str, ModelCatalogSource] = {}
     for provider in providers.values():
-        if provider.catalog_source is CatalogSource.FROZEN_PROBED:
+        http_adapter = http_adapters.get(provider.id)
+        if http_adapter is not None and secret_store is not None:
+            sources[provider.id] = http_adapter(
+                provider, secret_store, refresh_seconds=catalog_refresh_seconds
+            )
+        elif provider.catalog_source is CatalogSource.FROZEN_PROBED:
             sources[provider.id] = FrozenProviderCatalog(provider)
         elif provider.access_mode is AccessMode.API_KEY:
             sources[provider.id] = GatewayCatalogSource(provider, model_gateway)

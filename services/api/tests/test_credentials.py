@@ -3322,3 +3322,44 @@ async def test_the_preflight_gate_probes_the_credential_selection_picked(
     assert response.status_code == 409, response.text
     assert "rejected by anthropic" in response.json()["detail"]
     assert probed == ["anthropic"]
+
+
+async def test_refresh_now_clears_a_named_live_catalog(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
+) -> None:
+    """191: the credentials page's "refresh now" action."""
+    from ge_api.deps import get_model_catalogs
+
+    calls: list[str | None] = []
+
+    class _RecordingCatalogs:
+        providers = {"claude-code": object()}
+
+        def clear_cache(self, provider_id: str | None = None) -> None:
+            calls.append(provider_id)
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: _RecordingCatalogs()
+    try:
+        response = await client.post(
+            "/settings/credentials/catalogs/refresh",
+            params={"provider": "claude-code"},
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"cleared": ["claude-code"]}
+    assert calls == ["claude-code"]
+
+
+async def test_refresh_now_refuses_an_unknown_provider(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    response = await client.post(
+        "/settings/credentials/catalogs/refresh",
+        params={"provider": "not-a-real-provider"},
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 404, response.text

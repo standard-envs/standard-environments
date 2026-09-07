@@ -18,7 +18,12 @@ from ge_api.services.credentials import (
     preferred_credential,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
-from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
+from ge_core.adapters.provider_http_catalogs import HTTP_CATALOG_ADAPTERS
+from ge_core.models.credential import (
+    RUNNABLE_HEALTH,
+    CredentialKind,
+    credential_source_for,
+)
 from ge_core.models.model_providers import (
     AccessMode,
     CatalogSource,
@@ -79,6 +84,24 @@ def credential_scope(
                 for credential in credentials
             ):
                 cli_ready.add(provider.id)
+            if provider.id in HTTP_CATALOG_ADAPTERS and (
+                CredentialKind.API_KEY in provider.credential_kinds
+            ):
+                # A subscription-CLI provider whose catalog is a direct HTTP
+                # fetch (191, e.g. `claude-code`) needs its own API-key
+                # credential for that fetch, never the CLI's subscription
+                # auth -- and only providers wired to that fetcher, so a
+                # codex-only credential churn cannot zero codex's catalog.
+                runnable_api_key = [
+                    credential
+                    for credential in credentials
+                    if credential.provider is provider.credential_provider
+                    and credential.kind is CredentialKind.API_KEY
+                    and credential_health(credential) in RUNNABLE_HEALTH
+                ]
+                selected = preferred_credential(runnable_api_key)
+                if selected is not None:
+                    held[provider.id] = selected
             continue
         runnable = [
             credential

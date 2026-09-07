@@ -157,6 +157,16 @@ async def list_agent_roster(
     catalog_by_credential_path = {
         (catalog.provider, catalog.kind): catalog for catalog in model_catalogs
     }
+    # A live-enumerated provider with no pinned harness of its own (191:
+    # `openai`, `google`) serves agents that reach it by credential path only
+    # (`qwen-coder`, `gemini-cli`); this outranks the static settings list the
+    # same way a harness row's served catalog already does below.
+    provider_by_credential_path = {
+        (provider.credential_provider, kind): provider
+        for provider in catalogs.providers.values()
+        if provider.harness is None
+        for kind in provider.credential_kinds
+    }
     scope = credential_scope(catalogs.providers, credentials)
     served, revoked = await surface_catalogs(
         session, catalogs, ModelSurface.RUN, scope=scope
@@ -364,6 +374,11 @@ async def list_agent_roster(
             satisfying_source = credential_source_for(selected.kind)
             row = catalogs.provider_for_harness(definition.name)
             served_row = served.get(row.id) if row is not None else None
+            if served_row is None:
+                cred_row = provider_by_credential_path.get(
+                    (selected.provider, selected.kind)
+                )
+                served_row = served.get(cred_row.id) if cred_row is not None else None
             catalog = catalog_by_credential_path.get((selected.provider, selected.kind))
             if served_row is not None:
                 # The provider's own catalog outranks the credential-path

@@ -28,8 +28,9 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Query, status
 
 from ge_api.db.tables import UserCredential
-from ge_api.deps import CoreServices, CurrentUser, DbSession
+from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs
 from ge_api.schemas import (
+    CatalogRefreshRead,
     UserCredentialCreate,
     UserCredentialRead,
     UserCredentialRename,
@@ -310,3 +311,31 @@ async def delete_user_credential(
             ),
         ) from exc
     return _read(credential)
+
+
+@router.post(
+    "/credentials/catalogs/refresh",
+    response_model=CatalogRefreshRead,
+    summary="Refresh a live provider model catalog now, ahead of its TTL",
+)
+async def refresh_credential_catalog(
+    principal: CurrentUser,
+    catalogs: ModelCatalogs,
+    provider: str | None = Query(
+        None,
+        description="A live-enumerated provider id, e.g. `claude-code`, "
+        "`openai`, `google`; omitted clears every cached catalog.",
+    ),
+) -> CatalogRefreshRead:
+    """Drop the in-process cache; the next roster or submit read re-fetches.
+
+    Scoped to no credential in particular -- the fetched list is
+    platform-wide (191), so any caller may ask for a fresher one.
+    """
+    del principal
+    if provider is not None and provider not in catalogs.providers:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    catalogs.clear_cache(provider)
+    return CatalogRefreshRead(
+        cleared=[provider] if provider is not None else list(catalogs.providers)
+    )

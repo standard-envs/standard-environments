@@ -107,7 +107,13 @@ def get_model_catalogs(request: Request) -> ModelCatalogService:
     """
     service = getattr(request.app.state, "model_catalogs", None)
     if service is None:
-        service = build_model_catalog_service(get_services(request).model_gateway)
+        services = get_services(request)
+        api = getattr(request.app.state, "api_settings", None) or get_api_settings()
+        service = build_model_catalog_service(
+            services.model_gateway,
+            secret_store=services.secrets,
+            catalog_refresh_seconds=api.catalog_refresh_days * 86400,
+        )
         request.app.state.model_catalogs = service
     return service
 

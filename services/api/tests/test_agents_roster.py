@@ -122,6 +122,69 @@ def _service_with_fake_claude(slugs: list[str]):
     )
 
 
+class _FakeSecretStore:
+    async def get(self, ref: str) -> str:
+        del ref
+        return "fake-key"
+
+
+def _service_with_fake_http_provider(provider_id: str, slugs: list[str]):
+    """191: a direct-API-key provider (`openai`, `google`) served by a
+    hermetic fake, exercising the real `http_adapters` production dispatch."""
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        CatalogUnavailableReason,
+        ModelCatalog,
+    )
+
+    row = MODEL_PROVIDERS[provider_id]
+
+    class _FakeHttp:
+        def __init__(self, provider, secret_store, **kwargs) -> None:
+            del provider, secret_store, kwargs
+
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del freshness
+            if credential is None:
+                return ModelCatalog(
+                    provider=row.credential_provider,
+                    credential_id=None,
+                    endpoint="fake",
+                    freshness=CatalogFreshness.UNAVAILABLE,
+                    models=(),
+                    observed_at=None,
+                    fresh_until=None,
+                    stale_until=None,
+                    reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+                )
+            return ModelCatalog(
+                provider=row.credential_provider,
+                credential_id=credential.credential_id,
+                endpoint="fake",
+                freshness=CatalogFreshness.FRESH,
+                models=tuple(
+                    CatalogModel(
+                        provider_model_id=slug,
+                        harbor_model_name=row.harbor_model_name(slug),
+                        display_name=slug,
+                    )
+                    for slug in slugs
+                ),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=len(slugs),
+            )
+
+    return build_model_catalog_service(
+        object(),
+        secret_store=_FakeSecretStore(),
+        http_adapters={provider_id: _FakeHttp},
+    )
+
+
 async def test_initial_harness_registry_failure_keeps_the_exact_error(
     api_app, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1927,6 +1990,83 @@ async def test_agy_is_never_offered_under_an_api_key(
         CredentialProvider.ANTIGRAVITY,
         frozenset({CredentialKind.OAUTH_SUBSCRIPTION}),
     )
+
+
+async def test_qwen_coder_reads_the_live_openai_catalog_not_a_literal(
+    api_app,
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """191: no enums -- `qwen-coder`'s choices come from the `openai` provider
+    row's live fetch, not `settings.credential_model_catalogs` (now empty)."""
+    from ge_api.deps import get_model_catalogs
+
+    await _register(
+        client,
+        users,
+        provider="openai",
+        kind="api_key",
+        label="openai api",
+        secret="sk-proj-" + "Nq2Fz8w" * 7,
+    )
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_fake_http_provider("openai", ["gpt-5.4-mini"])
+    )
+    try:
+        response = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    assert by_name["qwen-coder"]["state"] == "available"
+    assert by_name["qwen-coder"]["model_catalog"]["choices"] == ["openai/gpt-5.4-mini"]
+    assert by_name["qwen-coder"]["model_catalog"]["state"] == "credential_derived"
+
+
+async def test_gemini_cli_with_no_stored_google_key_says_why(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """191 acceptance: a provider with no key on file shows why, not a list."""
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    assert by_name["gemini-cli"]["state"] == "unavailable"
+    assert by_name["gemini-cli"]["model_catalog"]["choices"] == []
+    assert "google" in by_name["gemini-cli"]["reason"]
+
+
+async def test_gemini_cli_reports_the_live_catalogs_unavailable_reason(
+    api_app,
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """A registered key that the fetch itself cannot use still says why."""
+    from ge_api.deps import get_model_catalogs
+
+    await _register(
+        client,
+        users,
+        provider="google",
+        kind="api_key",
+        label="gemini api",
+        secret="AIza" + "Yb3Kx9m" * 5,
+    )
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_fake_http_provider("google", [])
+    )
+    try:
+        response = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    assert by_name["gemini-cli"]["state"] == "available"
+    assert by_name["gemini-cli"]["model_catalog"]["choices"] == []
+    # `credential_derived` (not `runtime_default`) proves the live `google`
+    # provider row served this, not the absence of any catalog at all.
+    assert by_name["gemini-cli"]["model_catalog"]["state"] == "credential_derived"
 
 
 async def test_api_keys_only_satisfy_matching_declared_providers(

@@ -44,34 +44,14 @@ class CredentialModelCatalog(BaseModel):
 
 
 def _default_credential_model_catalogs() -> list[CredentialModelCatalog]:
-    """Credential paths with NO enumerable catalog (ticket 138.A).
+    """No credential path defaults to a literal catalog (ticket 191).
 
-    Providers with a row in ``ge_core.models.model_providers`` serve their own
-    catalog for their own harness; only the rest are configured here.
+    Every provider that can enumerate a catalog now has a row in
+    ``ge_core.models.model_providers`` and serves it live; a provider with no
+    row and no stored key shows why, never a hard-coded list. The type stays
+    for a deployment that must pin an unreviewed path's choices explicitly.
     """
-    anthropic = ["anthropic/claude-sonnet-4-6"]
-    return [
-        CredentialModelCatalog(
-            provider=CredentialProvider.OPENAI,
-            kind=CredentialKind.API_KEY,
-            choices=["openai/gpt-5.4-mini", "openai/gpt-5.4"],
-        ),
-        CredentialModelCatalog(
-            provider=CredentialProvider.ANTHROPIC,
-            kind=CredentialKind.OAUTH_SUBSCRIPTION,
-            choices=list(anthropic),
-        ),
-        CredentialModelCatalog(
-            provider=CredentialProvider.ANTHROPIC,
-            kind=CredentialKind.API_KEY,
-            choices=list(anthropic),
-        ),
-        CredentialModelCatalog(
-            provider=CredentialProvider.GOOGLE,
-            kind=CredentialKind.API_KEY,
-            choices=["google/gemini-2.5-pro"],
-        ),
-    ]
+    return []
 
 
 class ApiSettings(BaseSettings):
@@ -134,6 +114,10 @@ class ApiSettings(BaseSettings):
     credential_model_catalogs: list[CredentialModelCatalog] = Field(
         default_factory=_default_credential_model_catalogs
     )
+    #: How often a direct-API-key provider catalog (anthropic, openai, google)
+    #: re-fetches from its provider; a stored key enumerates it, cached this
+    #: long (191). `GE_API_CATALOG_REFRESH_DAYS`.
+    catalog_refresh_days: int = Field(default=7, gt=0)
 
     @model_validator(mode="after")
     def credential_model_catalog_keys_are_unique(self) -> ApiSettings:

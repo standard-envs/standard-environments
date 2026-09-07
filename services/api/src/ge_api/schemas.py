@@ -1966,6 +1966,12 @@ class AgentCatalogModelRead(BaseModel):
     availability_reason: CatalogUnavailableReason | None = None
 
 
+class CatalogRefreshRead(BaseModel):
+    """Acknowledges an operator "refresh now" request (191)."""
+
+    cleared: list[str]
+
+
 class AgentModelCatalogRead(BaseModel):
     """Static legacy choices or a bounded caller-private live snapshot."""
 

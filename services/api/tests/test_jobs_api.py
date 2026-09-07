@@ -2793,6 +2793,43 @@ async def test_submission_rejects_model_outside_exact_credential_catalog(
     )
 
 
+def _fake_codex_catalog_service(slugs: list[str]):
+    """A hermetic live codex catalog (191: no static credential-path list left
+    to validate against; mirrors `test_agents_roster._service_with_fake_codex`)."""
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+
+    row = MODEL_PROVIDERS["codex"]
+
+    class _FakeCodex:
+        def __init__(self, provider) -> None:
+            del provider
+
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del credential, freshness
+            return ModelCatalog(
+                provider=row.credential_provider,
+                credential_id=None,
+                endpoint="fake codex",
+                freshness=CatalogFreshness.FRESH,
+                models=tuple(
+                    CatalogModel(
+                        provider_model_id=slug,
+                        harbor_model_name=row.harbor_model_name(slug),
+                        display_name=slug,
+                    )
+                    for slug in slugs
+                ),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=len(slugs),
+            )
+
+    return build_model_catalog_service(object(), cli_adapters={"codex": _FakeCodex})
+
+
 async def test_shared_submission_service_requires_exact_credential_model_catalog(
     client, api_app, session, task, tmp_path
 ) -> None:
@@ -2814,6 +2851,7 @@ async def test_shared_submission_service_requires_exact_credential_model_catalog
         "meter": api_app.state.services.meter,
         "bundle_root": api_app.state.services.settings.bundle_root,
         "model_catalogs": ApiSettings().credential_model_catalogs,
+        "catalogs": _fake_codex_catalog_service(["gpt-5.4-mini"]),
         "agents": ["codex"],
         "credential_id": credential_id,
         "submitted_by": "dev-contributor",

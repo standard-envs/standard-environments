@@ -17,6 +17,8 @@ from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
     is_claude_judge_model,
     is_codex_judge_model,
+    is_google_model_id,
+    is_openai_model_id,
     is_openrouter_judge_route,
     is_self_hosted_judge_route,
 )
@@ -146,6 +148,8 @@ class ModelProvider:
 
 
 _ALL_SURFACES = frozenset({ModelSurface.RUN, ModelSurface.JUDGE})
+#: A provider whose catalog is not (yet) reviewed as a judge route -- run only.
+_RUN_ONLY = frozenset({ModelSurface.RUN})
 
 #: Every provider, keyed by the id both surfaces use for it.
 MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
@@ -232,6 +236,33 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 # gateway's OpenAI-compatible route under a slash-free alias.
                 harbor_model_prefix="openai",
                 admits=is_self_hosted_judge_route,
+            ),
+            # 191: direct-API-key catalogs for agents that authenticate to a
+            # provider by key rather than through a pinned CLI (`codex` and
+            # `claude-code` already enumerate live -- this is the rest).
+            ModelProvider(
+                id="openai",
+                label="openai — direct API key",
+                access_mode=AccessMode.API_KEY,
+                credential_provider=CredentialProvider.OPENAI,
+                credential_kinds=(CredentialKind.API_KEY,),
+                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                surfaces=_RUN_ONLY,
+                judge_selector=JudgeSelector.PROVIDER_ROUTE,
+                harbor_model_prefix=CredentialProvider.OPENAI.value,
+                admits=is_openai_model_id,
+            ),
+            ModelProvider(
+                id="google",
+                label="google — direct API key",
+                access_mode=AccessMode.API_KEY,
+                credential_provider=CredentialProvider.GOOGLE,
+                credential_kinds=(CredentialKind.API_KEY,),
+                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                surfaces=_RUN_ONLY,
+                judge_selector=JudgeSelector.PROVIDER_ROUTE,
+                harbor_model_prefix=CredentialProvider.GOOGLE.value,
+                admits=is_google_model_id,
             ),
         )
     }
