@@ -67,6 +67,7 @@ from ge_core.gcp_batch.manifest import (
     done_object,
     error_object,
     manifest_object,
+    manifest_schema_hash,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.gcp_batch.placement import (
@@ -86,7 +87,7 @@ from ge_core.gcp_batch.placement import (
     quota_metric_for,
     try_list,
 )
-from ge_core.gcp_batch.registry import ImageResolveError, ImageResolver
+from ge_core.gcp_batch.registry import ImageResolveError, ImageResolver, split_reference
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
@@ -279,6 +280,8 @@ class GcpBatchRunner:
         self._retry_sleep = retry_sleep
         self._retry_delay = retry_delay
         self._waiting_logged: set[tuple[UUID, str, int]] = set()
+        #: 187: the absent-label fail-open warning is logged once, not per submit.
+        self._schema_warning_logged = False
 
     # -- plumbing --------------------------------------------------------
 
@@ -309,6 +312,40 @@ class GcpBatchRunner:
         reference = self._settings.runner_image
         assert reference
         return await self._resolve_image(reference)
+
+    async def _check_manifest_schema(self) -> None:
+        """187: refuse before a manifest is written when the resolved runner
+        image was built for a different `PhaseManifest` schema."""
+        clients = await self._c()
+        if clients.images is None:
+            return
+        reference = self._settings.runner_image
+        assert reference
+        check = getattr(clients.images, "manifest_schema_hash_for", None)
+        if check is None:
+            return  # an older ImageResolver implementation: nothing to compare
+        try:
+            remote_hash = await check(reference)
+        except (ImageResolveError, ValueError) as exc:
+            logger.warning("runner image schema not checked: %s", exc)
+            return
+        if remote_hash is None:
+            if not self._schema_warning_logged:
+                self._schema_warning_logged = True
+                logger.warning(
+                    "runner image %s has no ge.manifest_schema label; "
+                    "assuming a pre-187 image and proceeding",
+                    reference,
+                )
+            return
+        if remote_hash == manifest_schema_hash():
+            return
+        digest = await self._resolve_image(reference)
+        raise GcpBatchRefused(
+            f"runner image {digest} was built for an older manifest schema; "
+            f"rebuild it: GE_BATCH_REGISTRY={_registry_hint(reference)} "
+            "DOCKER_HOST=ssh://beast make build-batch-runner"
+        )
 
     async def _platform_images(self) -> dict[str, str]:
         """Images every VM stages regardless of task: Harbor's egress sidecar under
@@ -1505,6 +1542,10 @@ class GcpBatchRunner:
         if existing is not None:
             return self._run_handle(existing, RunStatus.RUNNING)
 
+        # 187: refused before any manifest is written or Batch job created;
+        # covers `_submit_grading_only` too, since it is only reached from here.
+        await self._check_manifest_schema()
+
         regrade = _foreign_regrade_reference(spec.harbor_job_config)
         if regrade is not None:
             return await self._submit_grading_only(
@@ -2576,6 +2617,17 @@ async def _notify_ended(
         next_candidate_index=next_candidate_index,
     )
     return _settled_or_none(chosen)
+
+
+def _registry_hint(reference: str) -> str:
+    """`host/project/repo` prefix for the 187 rebuild hint -- what `--registry`
+    takes, mirroring the Makefile's own derivation from the runner image tag."""
+    try:
+        host, path, _ = split_reference(reference)
+    except ValueError:
+        return reference
+    prefix = "/".join(path.split("/")[:-1])
+    return f"{host}/{prefix}" if prefix else host
 
 
 def _network_path(name: str | None) -> str | None:

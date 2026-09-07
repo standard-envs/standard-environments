@@ -60,6 +60,7 @@ from ge_core.gcp_batch.manifest import (
     SecretPayload,
     done_object,
     manifest_object,
+    manifest_schema_hash,
 )
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.gcp_batch.placement import (
@@ -477,15 +478,20 @@ class RecordingObserver:
 class FakeImages:
     """Answers a tag with a digest and counts how often it was asked."""
 
-    def __init__(self, digest: str) -> None:
+    def __init__(self, digest: str, *, schema_hash: str | None = None) -> None:
         self.digest = digest
         self.asked: list[str] = []
+        #: 187: `None` mimics a pre-187 image (no label); the runner fails open.
+        self.schema_hash = schema_hash
 
     async def digest_for(self, reference: str) -> str:
         self.asked.append(reference)
         if "@sha256:" in reference:
             return reference
         return f"{reference.rsplit(':', 1)[0]}@{self.digest}"
+
+    async def manifest_schema_hash_for(self, reference: str) -> str | None:
+        return self.schema_hash
 
 
 class Harness:
@@ -4555,6 +4561,55 @@ async def test_a_tagged_runner_image_is_resolved_to_its_digest_at_launch(
     assert request.image == expected
     assert request.plain_env["GE_RUNNER_IMAGE"] == expected
     assert h.images.asked == [tag]
+
+
+async def test_a_matching_manifest_schema_label_proceeds(tmp_path: Path) -> None:
+    """187: the common case -- a freshly built runner image -- launches clean."""
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64, schema_hash=manifest_schema_hash())
+
+    handle = await h.launch(h.spec())
+
+    assert handle.status is RunStatus.RUNNING
+    assert len(h.batch.requests) == 1
+
+
+async def test_an_absent_manifest_schema_label_proceeds_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """187: a pre-187 image carries no label; the launch fails open, once."""
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64, schema_hash=None)
+
+    with caplog.at_level("WARNING"):
+        handle = await h.launch(h.spec())
+
+    assert handle.status is RunStatus.RUNNING
+    assert len(h.batch.requests) == 1
+    assert any("no ge.manifest_schema label" in r.message for r in caplog.records)
+
+
+async def test_a_stale_manifest_schema_label_refuses_the_submit(
+    tmp_path: Path,
+) -> None:
+    """187: an older image is refused before a manifest or Batch job exists."""
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64, schema_hash="stale-hash")
+    spec = h.spec()
+
+    with pytest.raises(GcpBatchRefused, match="older manifest schema") as excinfo:
+        await h.runner.submit(spec)
+
+    message = str(excinfo.value)
+    assert "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64 in message
+    assert "GE_BATCH_REGISTRY=us-east1-docker.pkg.dev/proj/ge" in message
+    assert "DOCKER_HOST=ssh://beast make build-batch-runner" in message
+    assert h.batch.requests == []
+    for phase in (BatchPhase.AGENT, BatchPhase.GRADER):
+        assert not await h.named.exists(manifest_object(spec.job_id, phase))
 
 
 async def test_the_egress_sidecar_is_staged_under_harbors_name(tmp_path: Path) -> None:

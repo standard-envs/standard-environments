@@ -8,6 +8,8 @@ GCP credential and the worker never sees the VM's filesystem.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
@@ -26,6 +28,11 @@ TASK_PATH_SCHEME = "cas:"
 SOURCE_PATH_PLACEHOLDER = "batch:agent"
 #: Env var Batch injects from Secret Manager; carries a `SecretPayload` JSON.
 SECRET_ENV_NAME = "GE_BATCH_SECRET_PAYLOAD"
+#: OCI label baked into the runner image at build (187): `manifest_schema_hash()`
+#: of the `ge_core` it ships.
+MANIFEST_SCHEMA_LABEL = "ge.manifest_schema"
+#: OCI label baked alongside it: the `ge_core` version, informational only.
+CORE_VERSION_LABEL = "ge.core_version"
 
 
 class BatchPhase(StrEnum):
@@ -125,6 +132,14 @@ class PhaseDone(BaseModel):
     runner_image: str | None = None
     #: `image reference -> sha256 digest` for images the phase pulled/built.
     image_digests: dict[str, str] = Field(default_factory=dict)
+
+
+def manifest_schema_hash() -> str:
+    """187: stable across runs, changes iff a `PhaseManifest` field does."""
+    canonical = json.dumps(
+        PhaseManifest.model_json_schema(), sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
 def manifest_object(job_id: UUID, phase: BatchPhase) -> str:

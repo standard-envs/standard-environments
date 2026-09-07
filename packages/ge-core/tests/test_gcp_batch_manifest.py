@@ -1,0 +1,36 @@
+"""`manifest_schema_hash()`: the OCI label the runner image bakes at build (187)."""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+
+from ge_core.gcp_batch.manifest import PhaseManifest, manifest_schema_hash
+
+
+def test_the_hash_is_stable_across_calls() -> None:
+    assert manifest_schema_hash() == manifest_schema_hash()
+
+
+def test_the_hash_is_a_short_hex_digest() -> None:
+    value = manifest_schema_hash()
+    assert len(value) == 16
+    int(value, 16)  # raises ValueError if not hex
+
+
+def test_the_hash_changes_when_a_field_is_added() -> None:
+    baseline = manifest_schema_hash()
+    schema = PhaseManifest.model_json_schema()
+    schema["properties"]["a_new_field_187"] = {"type": "string"}
+    with patch.object(PhaseManifest, "model_json_schema", return_value=schema):
+        assert manifest_schema_hash() != baseline
+
+
+def test_the_hash_is_insensitive_to_key_order() -> None:
+    """`json.dumps(..., sort_keys=True)` -- dict ordering is not schema drift."""
+    forward = PhaseManifest.model_json_schema()
+    reversed_schema = dict(reversed(list(forward.items())))
+    with patch.object(PhaseManifest, "model_json_schema", return_value=forward):
+        forward_hash = manifest_schema_hash()
+    with patch.object(PhaseManifest, "model_json_schema", return_value=reversed_schema):
+        reversed_hash = manifest_schema_hash()
+    assert forward_hash == reversed_hash
