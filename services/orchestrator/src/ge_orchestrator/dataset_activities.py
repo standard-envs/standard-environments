@@ -36,6 +36,7 @@ from ge_api.services.dataset_admission import (
     parse_source_publication_date,
     validate_dataset_admission,
 )
+from ge_api.services.dataset_license import LICENSE_EVIDENCE_FILENAMES
 from ge_api.services.dataset_source_metadata import (
     resolve_source_metadata,
     source_upstream_url,
@@ -499,22 +500,33 @@ class DatasetActivities:
             return None
         if not self._report_paths_belong(context, report):
             return None
+        if not self._report_metadata_valid(report):
+            return None
         return report
 
     @staticmethod
     def _report_paths_belong(context: _Context, report: AdmissionReport) -> bool:
-        """Every license-evidence path must sit under this definition's dataset root;
-        a stray one would raise later in curation instead of falling back."""
-        dataset_root = context.definition.dataset_root
-        for path, _ in report.license_evidence:
-            candidate = PurePosixPath(path)
-            if candidate.is_absolute() or ".." in candidate.parts:
-                return False
-            try:
-                candidate.relative_to(dataset_root)
-            except ValueError:
-                return False
-        return True
+        """License-evidence paths must be exactly where live validation allows them:
+        a known filename directly under the dataset root or the tasks path."""
+        dataset_root = PurePosixPath(context.definition.dataset_root)
+        tasks_path = PurePosixPath(context.definition.tasks_path)
+        allowed = {
+            (root / name).as_posix()
+            for root in (dataset_root, tasks_path)
+            for name in LICENSE_EVIDENCE_FILENAMES
+        }
+        return all(path in allowed for path, _ in report.license_evidence)
+
+    @staticmethod
+    def _report_metadata_valid(report: AdmissionReport) -> bool:
+        """A cached pass report must carry the metadata live validation insists on;
+        a pass with no metadata or an empty title or summary is revalidated instead."""
+        if report.decision != "pass":
+            return True
+        metadata = report.product_metadata
+        if metadata is None:
+            return False
+        return bool(metadata.title.strip()) and bool(metadata.summary.strip())
 
     async def _persist_admission_report(
         self, run_id: str, report: AdmissionReport
@@ -585,11 +597,6 @@ class DatasetActivities:
             stage="prepare",
             started_at=datetime.now(UTC),
             source_published_at=source_metadata.published_at,
-            admission_report=admission_report.report_bytes.decode("utf-8"),
-            admission_report_digest=admission_report.receipt_digest,
-            admission_report_body_digest=_report_body_digest(
-                admission_report.report_bytes
-            ),
         )
         return total
 

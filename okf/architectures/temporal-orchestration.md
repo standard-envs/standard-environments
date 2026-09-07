@@ -20,7 +20,7 @@ sources:
 verified:
   by: "claude/single-admission-validation"
   at: "2026-09-07T18:20:00Z"
-  method: "source-inspection; runtime not re-executed; re-attested for PR 255 (254-F), which changed dataset_activities.py's prepare/curate/publish internals (the admission report is now validated once and persisted for reuse) but registered no new workflow, changed no queue semantics, and changed no retry authority -- none of this page's subject matter; full detail in dataset-loading-pipeline.md's prepare row; re-attested for ticket 182 and 180/183 prior to this"
+  method: "source-inspection; runtime not re-executed; re-attested for PR 259 (dataset_activities.py cached-report reuse now refuses a pass report with no product metadata; no workflow or queue change) and for PR 255 (254-F), which changed dataset_activities.py's prepare/curate/publish internals (the admission report is now validated once and persisted for reuse) but registered no new workflow, changed no queue semantics, and changed no retry authority -- none of this page's subject matter; full detail in dataset-loading-pipeline.md's prepare row; re-attested for ticket 182 and 180/183 prior to this"
   status: pass
 stale_after: "2027-08-29"
 related:
