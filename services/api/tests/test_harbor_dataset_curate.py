@@ -1853,3 +1853,33 @@ def test_prune_pool_never_follows_a_symlinked_shard_or_entry(
     assert removed == 1
     assert victim.exists() and victim.read_bytes() == b"precious\n"
     assert not (pool_root / "aa" / "bb-real" / "keepme").exists()
+
+
+def test_a_second_curation_verifies_each_shared_digest_at_most_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Duplicate files sharing a digest must not each re-verify the pool
+    object: within a run, the first cache hit proves it for every one after."""
+    import ge_api.services.harbor_dataset_curate as hdc
+
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha", "beta", "gamma"),
+        shared_payload=b"shared across every task\n",
+    )
+    curate_dataset(source, tmp_path / "first")
+
+    calls: list[str] = []
+    original_verify = hdc._verify_object
+
+    def counting_verify(target: Path, digest: str, size: int) -> None:
+        calls.append(digest)
+        original_verify(target, digest, size)
+
+    monkeypatch.setattr(hdc, "_verify_object", counting_verify)
+
+    curate_dataset(source, tmp_path / "second")
+
+    shared_digest = digest_bytes(b"shared across every task\n")
+    assert calls.count(shared_digest) == 1

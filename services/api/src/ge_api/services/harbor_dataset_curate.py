@@ -746,6 +746,10 @@ class _ObjectStore:
         digest = self._cache.lookup(path_stat)
         if digest is None:
             return None
+        if digest in self.blobs:
+            #: Already proven earlier in this run; re-verifying the pool for
+            #: every duplicate would cost the read this cache exists to avoid.
+            return digest, path_stat.st_size
         pool_path = _pool_object_path(self._pool_root, digest)
         try:
             #: `lstat`, not `stat`: a pool entry replaced by a symlink must
