@@ -461,7 +461,22 @@ def build_admission_report(
         document["license_evidence"] = [
             {"path": path, "digest": digest} for path, digest in license_evidence
         ]
-    report_bytes = (
+    report_bytes = _canonical_report_bytes(document)
+    return AdmissionReport(
+        decision=decision,
+        receipt_path=logical_path,
+        receipt_digest=receipt_digest,
+        findings=ordered,
+        report_bytes=report_bytes,
+        product_metadata=product_metadata,
+        task_trees=task_trees,
+        source_manifest_digest=source_manifest_digest,
+        license_evidence=license_evidence,
+    )
+
+
+def _canonical_report_bytes(document: dict[str, object]) -> bytes:
+    return (
         json.dumps(
             document,
             ensure_ascii=False,
@@ -471,12 +486,65 @@ def build_admission_report(
         ).encode("utf-8")
         + b"\n"
     )
+
+
+class AdmissionReportCorrupt(ValueError):
+    """A persisted admission-report document does not match its own shape."""
+
+
+def admission_report_from_document(document: object) -> AdmissionReport:
+    """The inverse of `build_admission_report`, for a persisted document (254-F).
+
+    Any shape this cannot round-trip raises `AdmissionReportCorrupt`, so a
+    caller falls back to a real validation rather than trusting a partial one.
+    """
+    if not isinstance(document, dict):
+        raise AdmissionReportCorrupt("admission report document is not an object")
+    try:
+        decision = document["decision"]
+        if decision not in ("pass", "blocked"):
+            raise AdmissionReportCorrupt(f"unknown decision {decision!r}")
+        receipt_path = document.get("receipt_path")
+        receipt_digest = document.get("receipt_digest")
+        findings = tuple(
+            AdmissionFinding(
+                code=item["code"],
+                detail=item["detail"],
+                evidence_path=item.get("evidence_path"),
+            )
+            for item in document["findings"]
+        )
+        raw_metadata = document.get("product_metadata")
+        product_metadata = (
+            None
+            if raw_metadata is None
+            else ResolvedProductMetadata(
+                title=raw_metadata["title"],
+                summary=raw_metadata["summary"],
+                source_publication_date=raw_metadata["source_publication_date"],
+                domain=raw_metadata["domain"],
+                category=raw_metadata["category"],
+            )
+        )
+        task_trees = tuple(
+            AdmissionTaskTree(identity=item["identity"], digest=item["digest"])
+            for item in document.get("task_trees", [])
+        )
+        source_manifest_digest = document.get("source_manifest_digest")
+        license_evidence = tuple(
+            (item["path"], item["digest"])
+            for item in document.get("license_evidence", [])
+        )
+    except (KeyError, TypeError) as exc:
+        raise AdmissionReportCorrupt(
+            f"admission report shape is invalid: {exc}"
+        ) from exc
     return AdmissionReport(
         decision=decision,
-        receipt_path=logical_path,
+        receipt_path=receipt_path,
         receipt_digest=receipt_digest,
-        findings=ordered,
-        report_bytes=report_bytes,
+        findings=findings,
+        report_bytes=_canonical_report_bytes(document),
         product_metadata=product_metadata,
         task_trees=task_trees,
         source_manifest_digest=source_manifest_digest,
@@ -2240,6 +2308,7 @@ __all__ = [
     "AdmissionIdentity",
     "AdmissionReceipt",
     "AdmissionReport",
+    "AdmissionReportCorrupt",
     "ConversionContract",
     "ConversionDisposition",
     "ConversionIndex",
@@ -2257,6 +2326,7 @@ __all__ = [
     "SourceArtifact",
     "SourceInventory",
     "TabularInventory",
+    "admission_report_from_document",
     "build_admission_report",
     "parse_source_publication_date",
     "validate_dataset_admission",

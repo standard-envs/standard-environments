@@ -31,6 +31,8 @@ from ge_api.db.tables import (
 )
 from ge_api.services.dataset_admission import (
     AdmissionReport,
+    AdmissionReportCorrupt,
+    admission_report_from_document,
     parse_source_publication_date,
     validate_dataset_admission,
 )
@@ -474,6 +476,22 @@ class DatasetActivities:
             raise ApplicationError(code, type=code, non_retryable=True)
         return report
 
+    async def _load_admission_report(self, context: _Context) -> AdmissionReport:
+        """`prepare`'s persisted report for this run (254-F), loaded instead
+        of re-running full-tree validation a second, third, or fourth time.
+
+        Falls back to a real validation when nothing usable is persisted.
+        """
+        run = getattr(context, "run", None)
+        raw = getattr(run, "admission_report", None)
+        digest = getattr(run, "admission_report_digest", None)
+        if raw is None or digest != context.definition.admission_digest:
+            return await self._full_admission_report(context)
+        try:
+            return admission_report_from_document(json.loads(raw))
+        except (AdmissionReportCorrupt, json.JSONDecodeError):
+            return await self._full_admission_report(context)
+
     async def _require_retained_report(
         self,
         context: _Context,
@@ -493,7 +511,9 @@ class DatasetActivities:
     @activity.defn(name="dataset_prepare")
     async def prepare(self, request: DatasetWorkflowInput) -> int:
         context = await self._context(request)
-        await self._full_admission_report(context)
+        # The one full-mode validation for this run (254-F); persisted below
+        # so curate/publish/replay load it instead of re-deriving it.
+        admission_report = await self._full_admission_report(context)
         manifest = context.source_root / context.source_tasks_path / "dataset.toml"
         total = await asyncio.to_thread(_task_total, manifest)
         if total != context.definition.task_count:
@@ -513,6 +533,8 @@ class DatasetActivities:
             stage="prepare",
             started_at=datetime.now(UTC),
             source_published_at=source_metadata.published_at,
+            admission_report=admission_report.report_bytes.decode("utf-8"),
+            admission_report_digest=admission_report.receipt_digest,
         )
         return total
 
@@ -525,7 +547,7 @@ class DatasetActivities:
     @activity.defn(name="dataset_curate")
     async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
         context = await self._context(request)
-        admission_report = await self._full_admission_report(context)
+        admission_report = await self._load_admission_report(context)
         manifest_path = context.envelope_root / "harbor-dataset-manifest.v1.json"
         if manifest_path.is_file():
             await self._require_retained_report(context, admission_report)
@@ -605,7 +627,7 @@ class DatasetActivities:
                 type="pipeline_manifest_missing",
                 non_retryable=True,
             )
-        admission_report = await self._full_admission_report(context)
+        admission_report = await self._load_admission_report(context)
         await self._require_retained_report(context, admission_report)
         async with session_scope(self._settings) as session:
             user = await session.get(User, context.run.requested_by)

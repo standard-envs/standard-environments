@@ -14,7 +14,10 @@ from uuid import uuid4
 import pytest
 from temporalio.exceptions import ApplicationError
 
-from ge_api.services.dataset_admission import validate_dataset_admission
+from ge_api.services.dataset_admission import (
+    admission_report_from_document,
+    validate_dataset_admission,
+)
 from ge_api.services.harbor_dataset_curate import CurationRefused
 from ge_api.services.harbor_dataset_import import ImportLimits
 from ge_core.dataset_pipeline import DatasetPipelineDefinition as PipelineContract
@@ -570,8 +573,18 @@ async def test_prepare_force_add_preserves_findings_and_continues(
             "stage": "prepare",
             "started_at": updates[0]["started_at"],
             "source_published_at": published_at,
+            "admission_report": updates[0]["admission_report"],
+            "admission_report_digest": updates[0]["admission_report_digest"],
         }
     ]
+    # The findings this fixture triggers (a tampered evidence file) survive
+    # into the persisted report -- force_add bypassed the gate, not the record.
+    raw_report = updates[0]["admission_report"]
+    assert isinstance(raw_report, str)
+    persisted_report = json.loads(raw_report)
+    assert persisted_report["decision"] == "blocked"
+    assert persisted_report["findings"]
+    assert updates[0]["admission_report_digest"] == persisted_report["receipt_digest"]
 
 
 async def test_prepare_force_add_does_not_bypass_receipt_tampering(
@@ -735,6 +748,107 @@ async def test_curate_reuses_a_complete_envelope_with_authoritative_report(
 
     assert result.manifest_digest == f"sha256:{hashlib.sha256(raw).hexdigest()}"
     assert updates[-1]["stage"] == "curate"
+
+
+async def test_curate_reuses_prepares_persisted_report_without_revalidating(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """254-F end to end: one full-mode validation for prepare and curate
+    together, not one each -- curate picks up what prepare persisted.
+    """
+    catalog_root = tmp_path / "catalog"
+    definition, _ = _write_valid_catalog(catalog_root)
+    persisted_definition = SimpleNamespace(**definition.model_dump(mode="json"))
+    activities = DatasetActivities(
+        settings=SimpleNamespace(  # type: ignore[arg-type]
+            dataset_catalog_root=catalog_root
+        )
+    )
+    validations = 0
+    real_validate = validate_dataset_admission
+
+    def counting_validate(*args: object, **kwargs: object):
+        nonlocal validations
+        validations += 1
+        return real_validate(*args, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.validate_dataset_admission",
+        counting_validate,
+    )
+
+    prepare_context = SimpleNamespace(
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=persisted_definition,
+    )
+    prepare_updates: list[dict[str, object]] = []
+
+    async def load_prepare_context(request: DatasetWorkflowInput):
+        return prepare_context
+
+    async def record_prepare_update(run_id: str, **values: object) -> None:
+        prepare_updates.append(values)
+
+    async def resolve_metadata(source_id: str, revision: str):
+        return SimpleNamespace(published_at=None)
+
+    monkeypatch.setattr(activities, "_context", load_prepare_context)
+    monkeypatch.setattr(activities, "_update", record_prepare_update)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.resolve_source_metadata",
+        resolve_metadata,
+    )
+
+    await activities.prepare(_workflow_input(run_id="run", definition_id="definition"))
+
+    assert validations == 1
+    persisted_report = prepare_updates[0]["admission_report"]
+    persisted_digest = prepare_updates[0]["admission_report_digest"]
+
+    envelope = tmp_path / "envelope"
+    envelope.mkdir()
+    raw = json.dumps({"tasks": [], "conversion_failures": []}).encode()
+    (envelope / "harbor-dataset-manifest.v1.json").write_bytes(raw)
+    (envelope / "admission-report.v1.json").write_bytes(
+        admission_report_from_document(json.loads(persisted_report)).report_bytes
+    )
+    curate_context = SimpleNamespace(
+        envelope_root=envelope,
+        source_root=catalog_root / "enterpriseops",
+        source_tasks_path=PurePosixPath("tasks"),
+        definition=persisted_definition,
+        run=SimpleNamespace(
+            source_published_at=None,
+            admission_report=persisted_report,
+            admission_report_digest=persisted_digest,
+        ),
+    )
+
+    async def load_curate_context(request: DatasetWorkflowInput):
+        return curate_context
+
+    async def record_curate_update(run_id: str, **values: object) -> None:
+        pass
+
+    def recurate(source_root, out_root, **kwargs):
+        del source_root, kwargs
+        candidate = _curated_fixture(Path(out_root))
+        candidate.manifest_digest = _digest(raw)
+        Path(out_root, "harbor-dataset-manifest.v1.json").write_bytes(raw)
+        return candidate
+
+    monkeypatch.setattr(activities, "_context", load_curate_context)
+    monkeypatch.setattr(activities, "_update", record_curate_update)
+    monkeypatch.setattr("ge_orchestrator.dataset_activities.curate_dataset", recurate)
+
+    result = await activities.curate(
+        _workflow_input(run_id="run", definition_id="definition")
+    )
+
+    assert result.manifest_digest == f"sha256:{hashlib.sha256(raw).hexdigest()}"
+    # The whole point: curate did not run a second full-mode validation.
+    assert validations == 1
 
 
 async def test_curate_rejects_replaced_complete_envelope(
