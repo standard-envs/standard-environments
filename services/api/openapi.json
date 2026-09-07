@@ -17467,6 +17467,18 @@
             }
           },
           {
+            "description": "Only successful runs with complete authoritative grades",
+            "in": "query",
+            "name": "graded_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only successful runs with complete authoritative grades",
+              "title": "Graded Only",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Harness name, as the run was configured",
             "in": "query",
             "name": "agent",

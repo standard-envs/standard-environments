@@ -637,7 +637,7 @@ export function qualifiedTaskName(task: CorpusTask): string {
 export interface BenchmarkTaskNames {
   readonly ids: ReadonlySet<string>;
   readonly names: ReadonlySet<string>;
-  /** Caller-visible live platform-run count, keyed by qualified task name. */
+  /** Caller-visible completed-grade run count, keyed by qualified task name. */
   readonly runCounts: ReadonlyMap<string, number>;
   /** The walk hit `MAX_DERIVED_PAGES`, so membership may be incomplete. */
   readonly truncated: boolean;
