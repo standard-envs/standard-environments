@@ -15,12 +15,22 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 import httpx
+from google.auth.exceptions import GoogleAuthError
 
 from .credentials import service_account_credentials
 from .manifest import MANIFEST_SCHEMA_LABEL
 
 #: Largest OCI manifest/config we will buffer; real configs are a few KB.
 MAX_METADATA_BYTES = 1_048_576
+
+#: What a token provider raises: google-auth refresh/transport faults, HTTP and
+#: socket errors from the metadata server, and a provider that gave up (RuntimeError).
+TOKEN_FAILURES: tuple[type[BaseException], ...] = (
+    GoogleAuthError,
+    httpx.HTTPError,
+    OSError,
+    RuntimeError,
+)
 
 MANIFEST_ACCEPT = ", ".join(
     (
@@ -121,11 +131,21 @@ class RegistryImageResolver:
             self._cache[reference] = (self._clock() + self._ttl, resolved)
         return resolved
 
+    async def _bearer(self, what: str) -> str:
+        """The registry token, or ImageResolveError: a refresh failure is a
+        registry fault (unreadable), never an exception out of submit or status."""
+        try:
+            return await self._token()
+        except TOKEN_FAILURES as exc:
+            raise ImageResolveError(
+                f"{what}: registry token unavailable ({type(exc).__name__})"
+            ) from exc
+
     async def _head(self, host: str, path: str, tag: str) -> str:
         url = f"https://{host}/v2/{path}/manifests/{tag}"
         headers = {
             "Accept": MANIFEST_ACCEPT,
-            "Authorization": f"Bearer {await self._token()}",
+            "Authorization": f"Bearer {await self._bearer(f'{host}/{path}:{tag}')}",
         }
         owned = self._http is None
         http = self._http or httpx.AsyncClient(timeout=20.0)
@@ -204,12 +224,8 @@ class RegistryImageResolver:
         http = self._http or httpx.AsyncClient(timeout=20.0)
         body = bytearray()
         try:
-            # The token refresh is part of the guarded read: its failure is
-            # "unreadable", never an exception out of submit or a status poll.
-            headers = {
-                "Accept": accept,
-                "Authorization": f"Bearer {await self._token()}",
-            }
+            token = await self._bearer(f"{host}/{path}@{ref}")
+            headers = {"Accept": accept, "Authorization": f"Bearer {token}"}
             # Artifact Registry serves blobs via a 302 to a same-host download path.
             async with http.stream(
                 "GET", url, headers=headers, follow_redirects=True
@@ -220,7 +236,7 @@ class RegistryImageResolver:
                     body.extend(chunk)
                     if len(body) > MAX_METADATA_BYTES:
                         return None  # a repointed tag must not exhaust the worker
-        except Exception:  # noqa: BLE001 -- token, transport: all read as unreadable
+        except (ImageResolveError, httpx.HTTPError):
             return None
         finally:
             if owned:

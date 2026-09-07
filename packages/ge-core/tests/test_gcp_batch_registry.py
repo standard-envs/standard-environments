@@ -269,3 +269,16 @@ async def test_a_token_refresh_failure_reads_as_unreadable_not_a_crash() -> None
     resolver = RegistryImageResolver(token=broken_token)
     with pytest.raises(ImageResolveError, match="labels unreadable"):
         await resolver.manifest_schema_hash_for(digest_ref)
+
+
+async def test_a_token_failure_during_tag_resolution_is_an_image_resolve_error() -> (
+    None
+):
+    """Devin (PR 252): the HEAD path refreshes the token too; its failure must be
+    ImageResolveError so the runner falls back to launching the tag."""
+
+    async def broken_token() -> str:
+        raise RuntimeError("refresh failed")
+
+    with pytest.raises(ImageResolveError, match="token"):
+        await RegistryImageResolver(token=broken_token).digest_for(REF)
