@@ -740,7 +740,7 @@ class _ObjectStore:
 
     def _absorb_from_pool(self, path_stat: os.stat_result) -> tuple[str, int] | None:
         """Look up this file's digest without reading it, if it is proven.
-        Any gap here returns `None`, and `absorb` falls back to `_stage`."""
+        A corrupt pool object is a cache failure too: it falls back to `_stage`."""
         if self._cache is None or self._pool_root is None:
             return None
         digest = self._cache.lookup(path_stat)
@@ -754,21 +754,21 @@ class _ObjectStore:
                 or pool_stat.st_size != path_stat.st_size
             ):
                 return None
-            self._place_from_pool(digest, path_stat.st_size, pool_path)
-        except OSError:
+            _verify_object(pool_path, digest, path_stat.st_size)
+        except (OSError, CurationRefused):
             return None
+        self._place_from_pool(digest, path_stat.st_size, pool_path)
         return digest, path_stat.st_size
 
     def _place_from_pool(self, digest: str, size: int, pool_path: Path) -> None:
-        """`_place`'s bookkeeping, sourcing the object from the shared pool.
-        The pool object is hash-verified here: a cache hit proves nothing on its own."""
+        """`_place`'s bookkeeping for an already hash-verified pool object.
+        `target.exists()` is this envelope's own state; that case still hard-refuses."""
         target = _object_path(self.root, digest)
         if digest in self.blobs:
             return
         if target.exists():
             _verify_object(target, digest, size)
         else:
-            _verify_object(pool_path, digest, size)
             _make_directory(self.root, target.parent)
             os.link(pool_path, target)
             target.chmod(REGULAR_MODE)
@@ -1296,9 +1296,8 @@ def curate_dataset(
     source = Path(source_root)
     root = Path(out_root)
     _make_directory(root, root)
-    #: `root.parent` is `dataset_envelope_root` for every real caller -- see
-    #: `_POOL_DIRNAME` -- so the pool and cache need no setting of their own
-    #: to be shared across every run curated beside this one.
+    #: `root.parent` is `dataset_envelope_root` for every real caller, so the
+    #: pool and cache need no setting of their own to be shared here.
     pool_root = root.parent / _POOL_DIRNAME
     digest_cache = _DigestCache(root.parent / _DIGEST_CACHE_FILENAME)
 

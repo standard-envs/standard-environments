@@ -1682,11 +1682,11 @@ def test_a_cache_hit_racing_a_source_mutation_is_refused(
     assert caught.value.code == "member_replaced"
 
 
-def test_a_pool_object_whose_bytes_do_not_match_its_digest_is_refused(
+def test_a_pool_object_whose_bytes_do_not_match_its_digest_falls_back(
     tmp_path: Path,
 ) -> None:
-    """The pool is untrusted storage: a same-size corrupted pool object must be
-    caught before it is hardlinked in and certified under a digest it lacks."""
+    """The pool is untrusted storage, and a corrupt pool object is a cache
+    failure, not a source problem: it must fall back to a real read, not refuse."""
     source = tmp_path / "source"
     write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
 
@@ -1698,11 +1698,12 @@ def test_a_pool_object_whose_bytes_do_not_match_its_digest_is_refused(
     assert pool_object.read_bytes() == b"correct!\n"
     pool_object.write_bytes(b"corrupt!\n")  # same length, different bytes
 
-    with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, tmp_path / "second")
+    second = curate_dataset(source, tmp_path / "second")
 
-    assert caught.value.code == "object_corrupt"
-    assert first.manifest.tasks  # sanity: the first run actually converted
+    assert second.manifest_digest == first.manifest_digest
+    assert second.metrics.cache_misses >= 1
+    world = tmp_path / "second/tasks/alpha/environment/world.bin"
+    assert world.read_bytes() == b"correct!\n"
 
 
 def test_a_malformed_cached_digest_is_never_looked_up(tmp_path: Path) -> None:
