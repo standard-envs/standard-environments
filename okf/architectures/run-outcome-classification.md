@@ -31,6 +31,7 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "services/api/openapi.json"
   - "services/api/src/ge_api/services/trial_analysis.py"
   - "services/api/src/ge_api/services/runs.py"
   - "services/api/src/ge_api/services/trial_policy.py"
@@ -162,6 +163,8 @@ visible; a no-answer zero does not establish a completed grade.
 
 `completed_graded_run()` in `trial_policy.py` is shared by dataset
 `scored_run_count`, membership `run_count`, and opt-in `/runs?graded_only=true`.
+The generated OpenAPI contract exposes this optional filter with a default of
+`false`, preserving the all-status Runs API for existing callers.
 It requires a succeeded Harbor job with at least one authoritative trial and
 no incomplete authoritative trials. Each retained trial must have finished,
 carry `host_attested` or `batch_attested` evidence (the same accepted authority
