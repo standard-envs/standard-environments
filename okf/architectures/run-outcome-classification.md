@@ -12,8 +12,8 @@ tags:
 timestamp: "2026-09-06T03:20:25Z"
 status: stable
 sources:
-  - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
-  - ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
+  - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
+  - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
   - resource: "services/api/src/ge_api/services/results.py"
   - resource: "services/api/src/ge_api/services/run_groups.py"
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
