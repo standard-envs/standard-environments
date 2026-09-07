@@ -18,7 +18,6 @@ already has.
 
 from __future__ import annotations
 
-import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
@@ -28,20 +27,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ge_core.config import default_mcp_catalog_root
 from ge_core.models.credential import CredentialKind, CredentialProvider
-
-#: `GE_CATALOG_KEY__ANTHROPIC`, `_OPENAI`, `_GOOGLE`: one env var per provider.
-CATALOG_KEY_ENV_PREFIX = "GE_CATALOG_KEY__"
-
-
-def _catalog_keys_from_env() -> dict[CredentialProvider, SecretStr]:
-    """191: the operator's platform-wide enumeration keys, never a launch
-    credential -- a new provider is a registry row plus one env var."""
-    keys: dict[CredentialProvider, SecretStr] = {}
-    for provider in CredentialProvider:
-        raw = os.environ.get(f"{CATALOG_KEY_ENV_PREFIX}{provider.value.upper()}")
-        if raw:
-            keys[provider] = SecretStr(raw)
-    return keys
 
 
 class CredentialModelCatalog(BaseModel):
@@ -115,9 +100,10 @@ class ApiSettings(BaseSettings):
         validation_alias="RESTLESS_KEY",
         exclude=True,
     )
-    #: `CATALOG_KEY_ENV_PREFIX` above; empty unless the operator set one.
+    #: `GE_API_CATALOG_KEYS__ANTHROPIC`, `_OPENAI`, `_GOOGLE` (191): the
+    #: operator's platform-wide enumeration keys, never a launch credential.
     catalog_keys: dict[CredentialProvider, SecretStr] = Field(
-        default_factory=_catalog_keys_from_env,
+        default_factory=dict,
         exclude=True,
     )
     #: Where dataset images are built and pushed from (ticket 312): an ssh host
