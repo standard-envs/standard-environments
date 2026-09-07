@@ -13,6 +13,7 @@ import {
   agentOffersModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
+  catalogUnavailableReasonLabel,
   harnessOptionLabel,
   modelDiscoveryOptions,
   nativeRouteLabel,
@@ -219,5 +220,17 @@ describe("nativeRouteLabel", () => {
         }),
       ),
     ).toBe("mistral API key");
+  });
+});
+
+describe("catalogUnavailableReasonLabel", () => {
+  it("says why a direct-API-key provider (191) has no key on file", () => {
+    expect(catalogUnavailableReasonLabel("credential_unusable")).toBe(
+      "Add an API key to enumerate models.",
+    );
+  });
+
+  it("returns undefined for no reason at all", () => {
+    expect(catalogUnavailableReasonLabel(undefined)).toBeUndefined();
   });
 });

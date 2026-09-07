@@ -1,5 +1,6 @@
 import type {
   AgentRosterEntry,
+  CatalogUnavailableReason,
   CredentialKind,
   CredentialSource,
   RunTargetSelection,
@@ -243,4 +244,24 @@ export function harnessOptionLabel(
     ? ` · gateway blocked: ${agent.routing.gatewayBlocker}`
     : "";
   return `${agent.name} — ${providers} · ${route}${mechanism ? ` · ${mechanism}` : ""}${blocker}${evidence}${reason ? ` — ${reason}` : ""}`;
+}
+
+/** Friendly text for a catalog's `reason` (191): the direct-API-key providers
+ * (`claude-code`, `openai`, `google`) show this instead of the raw enum. */
+const CATALOG_UNAVAILABLE_REASON_LABEL: Record<CatalogUnavailableReason, string> = {
+  credential_unusable: "Add an API key to enumerate models.",
+  harbor_unavailable: "Harbor is unavailable.",
+  provider_timeout: "The provider timed out.",
+  provider_rate_limited: "The provider is rate-limited; try again shortly.",
+  provider_unavailable: "The provider is unavailable.",
+  invalid_response: "The provider returned an unreadable response.",
+  response_too_large: "The provider's response was too large to read.",
+  connector_replaced: "The relay connection changed mid-fetch.",
+  cache_expired: "The cached catalog expired before it could refresh.",
+};
+
+export function catalogUnavailableReasonLabel(
+  reason: CatalogUnavailableReason | undefined,
+): string | undefined {
+  return reason ? CATALOG_UNAVAILABLE_REASON_LABEL[reason] : undefined;
 }

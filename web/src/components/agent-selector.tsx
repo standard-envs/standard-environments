@@ -13,6 +13,7 @@ import {
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
+  catalogUnavailableReasonLabel,
   gatewayModelId,
   harnessOptionLabel,
   nativeRouteLabel,
@@ -138,7 +139,10 @@ function harnessReason(
     return "different satisfying credential";
   }
   if (agent.modelCatalog.models && !firstSelectableModel(agent)) {
-    return agent.modelCatalog.reason ?? "no fresh available model";
+    return (
+      catalogUnavailableReasonLabel(agent.modelCatalog.reason) ??
+      "no fresh available model"
+    );
   }
   return undefined;
 }
@@ -375,7 +379,8 @@ export function AgentSelector({
               ? selectedModel.availabilityReason
               : agent.modelCatalog.freshness &&
                   agent.modelCatalog.freshness !== "fresh"
-                ? agent.modelCatalog.reason
+                ? (catalogUnavailableReasonLabel(agent.modelCatalog.reason) ??
+                  agent.modelCatalog.reason)
                 : undefined;
           // Embedded staleness must never disable the live picker itself
           // (CodeRabbit major, PR 236) -- a fresh search can still resolve it.
