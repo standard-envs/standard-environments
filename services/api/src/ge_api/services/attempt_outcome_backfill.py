@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from dataclasses import dataclass, field
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
-from ge_api.services.trial_artifacts import read_artifact, resolve_trial_artifacts
+from ge_api.db.tables import Job, Trial, TrialCriterionResult, TrialReward
+from ge_api.services.trial_artifacts import (
+    read_retained_reward_details,
+    resolve_trial_artifacts,
+)
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
@@ -20,6 +22,8 @@ from ge_core.harbor.attempt_outcome import (
     classify_agent_phase,
     classify_score_reason,
 )
+from ge_core.harbor.batch_evidence import inspect_batch_runs
+from ge_core.harbor.evidence import inspect_completed_runs
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
 
@@ -82,10 +86,25 @@ async def backfill_attempt_outcomes(
         )
         if failure is None:
             if include_score_reasons and await _retained_no_answer(session, trial):
-                no_answers.append(trial.trial_id)
                 if not dry_run:
-                    payload[SCORE_REASON_KEY] = NO_ANSWER
-                    trial.harbor_payload = payload
+                    updated = await session.scalar(
+                        sa.update(Trial)
+                        .where(
+                            Trial.trial_id == trial.trial_id,
+                            Trial.harbor_payload == payload,
+                        )
+                        .values(
+                            harbor_payload=Trial.harbor_payload.op("||")(
+                                {SCORE_REASON_KEY: NO_ANSWER}
+                            )
+                        )
+                        .returning(Trial.trial_id)
+                        .execution_options(synchronize_session=False)
+                    )
+                    if updated is None:
+                        continue
+                    await session.refresh(trial, ["harbor_payload"])
+                no_answers.append(trial.trial_id)
             continue
         reclassified.append(trial.trial_id)
         if dry_run:
@@ -142,13 +161,28 @@ async def _retained_no_answer(session: AsyncSession, trial: Trial) -> bool:
     )
     if resolved is None:
         return False
-    artifact = await asyncio.to_thread(
-        read_artifact, resolved, "verifier/reward-details.json"
+    job = await session.get(Job, trial.job_id)
+    if job is None:
+        return False
+    job_id, harbor_job_id, trial_id = trial.job_id, job.harbor_job_id, trial.trial_id
+    authority = payload["_ge_evidence_authority"]
+
+    def revalidate() -> bool:
+        output = resolved.trial_dir.parent
+        if authority == "batch_attested":
+            evidence = inspect_batch_runs(
+                output, expected_platform_job_id=job_id, trial_ids=(trial_id,)
+            )[trial_id]
+        else:
+            evidence = inspect_completed_runs(
+                output,
+                expected_platform_job_id=job_id,
+                expected_harbor_job_id=harbor_job_id,
+                trial_ids=(trial_id,),
+            )[trial_id]
+        return evidence.sidecars_allowed and evidence.authority == authority
+
+    details = await asyncio.to_thread(
+        read_retained_reward_details, resolved, validate=revalidate
     )
-    if artifact is None or artifact.truncated:
-        return False
-    try:
-        details = json.loads(artifact.text)
-    except (ValueError, RecursionError):
-        return False
-    return isinstance(details, dict) and classify_score_reason(details) == NO_ANSWER
+    return classify_score_reason(details) == NO_ANSWER

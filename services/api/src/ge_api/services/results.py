@@ -98,7 +98,11 @@ from ge_core.harbor.evidence import (
     reconcile_completed_runs,
     strip_reserved_fields,
 )
-from ge_core.harbor.reward_details import InvalidRewardDetails, parse_reward_details
+from ge_core.harbor.reward_details import (
+    InvalidRewardDetails,
+    merge_reward_detail_document,
+    parse_reward_details,
+)
 from ge_core.harbor.reward_errors import (
     collect_reward_errors,
     invalid_reward_errors,
@@ -433,15 +437,11 @@ def _collect_reward_details(trial_dir: Path) -> dict[str, Any] | None:
             logger.warning("non-object reward details at %s", path)
             return {}
         prefix = None if path == root else path.parent.parent.name
-        for dimension, detail in document.items():
-            if not isinstance(dimension, str):
-                logger.warning("non-string reward dimension at %s", path)
-                return {}
-            namespaced = f"{prefix}/{dimension}" if prefix else dimension
-            if namespaced in collected:
-                logger.warning("duplicate reward dimension at %s", path)
-                return {}
-            collected[namespaced] = detail
+        try:
+            merge_reward_detail_document(collected, document, prefix)
+        except InvalidRewardDetails:
+            logger.warning("invalid reward dimensions at %s", path)
+            return {}
     return collected if found else None
 
 

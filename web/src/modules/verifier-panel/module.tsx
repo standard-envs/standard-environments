@@ -41,8 +41,10 @@ export default function VerifierPanel({ config, data, actions }: Props) {
     data.verifier.rewardDetails,
     data.verifier.scoreReason ?? null,
   );
-  const notJudged = data.verifier.scoreReason === "no_answer" ||
-    verdict.dimensions.some((dimension) => dimension.notJudged);
+  const notJudged = (verdict.reward === null || verdict.reward === 0) &&
+    (verdict.dimensions.length > 0
+      ? verdict.dimensions.every((dimension) => dimension.notJudged)
+      : data.verifier.scoreReason === "no_answer");
   const gate = presentGate(data.validityGate);
   const voided = data.verifier.reward === null && data.verifier.exceptionType !== null;
 

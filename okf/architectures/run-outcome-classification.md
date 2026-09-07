@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-07T19:16:00Z"
+timestamp: "2026-09-07T20:10:00Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "codex/benchmark-not-judged"
-  at: "2026-09-07T19:16:00Z"
-  method: "41 dataset and attempt-backfill API tests plus 6 targeted guard/regression tests; 39 verifier frontend tests; exact legacy trial dry run and live API exclusion verified"
+  at: "2026-09-07T20:10:00Z"
+  method: "Outcome, backfill, dataset, artifact, and ingest tests; frontend suite; seven historical trees refused after Batch digest revalidation"
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -45,6 +45,8 @@ covers:
   - "packages/ge-core/src/ge_core/harbor/attempt_outcome.py"
   - "services/api/src/ge_api/services/results.py"
   - "services/api/src/ge_api/services/attempt_outcome_backfill.py"
+  - "services/api/src/ge_api/services/trial_artifacts.py"
+  - "packages/ge-core/src/ge_core/harbor/reward_details.py"
   - "services/worker/src/ge_worker/ingest.py"
   - "web/src/data/runs-client.ts"
   - "web/src/data/runs-hooks.ts"
@@ -72,7 +74,7 @@ list, the run-group panel, the trial page and the persisted rows all agree.
 | Outcome | Meaning | Where it shows |
 | --- | --- | --- |
 | scored | the verifier produced reward dimensions | reward rows `scored` |
-| scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (a criteria-less dimension whose score is 0 and whose note says "judge not invoked"); a nonzero dimension is never `no_answer` | `score_reason = no_answer`; "no answer" chip |
+| scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer` | `score_reason = no_answer`; "no answer" chip |
 | failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), or an image could not be pulled (`environment_image_unavailable`) | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
 | failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, `judge_credential_unusable`) | same, phase `verifier` |
 | void | Harbor raised and no reward exists | `exception_type` set, reward null |
@@ -210,13 +212,29 @@ Use `ge-ingest attempt-outcome-backfill --include-score-reasons --job-id <id>
 --dry-run` to inspect a specific job, then omit `--dry-run` to apply. This opt-in
 repair uses the shared score-reason classifier and the bounded, scrubbed retained
 artifact reader. It only labels unclassified host/batch-attested trials from a
-complete readable verifier details artifact. Missing, malformed, truncated, or
+complete readable collection of root and step verifier details. Step dimensions
+use the same namespace and duplicate rejection as ingest. Descriptor-relative
+reads refuse symlinks, unsafe files, collections over 4 MiB or 1,000 steps, and
+steps with missing details. Missing, malformed, truncated, or
 unattested evidence cannot establish no-answer status. Existing score reasons
 are preserved. Original reward rows and trial history remain unchanged; the
-completed-grade filter excludes the new `no_answer` label. A second pass makes
-no further changes. The command's existing agent-failure backfill still runs;
+completed-grade filter excludes the new `no_answer` label. The existing host END-observation/HMAC or Batch phase digest inspector must
+revalidate the retained tree, and file identities are rechecked afterwards so
+changed bytes cannot supply the classification. A conditional JSONB update
+adds only the score-reason key and skips payloads changed during evidence reads.
+A second pass makes no further changes. The command's existing agent-failure backfill still runs;
 its dry-run report lists that separately from no-answer labels.
 
 The verifier panel displays **not graded** as the headline for structured or
 legacy-note no-answer evidence, retaining the verifier's raw dimension detail.
-Legitimate zero grades continue to display 0.00.
+Legitimate zero grades continue to display 0.00; mixed judged/unjudged dimensions
+and nonzero aggregates keep their headline score. The opt-in scan preserves the
+existing agent-failure candidate set; use `--job-id`, `--limit`, and `--after`
+to bound operator work. Known classifications and unattested trials skip file reads.
+
+
+The seven initial manual labels were removed after review found that their
+retained Batch phase trees no longer match the recorded digests. Their notes
+still say the judge did not run, but the automated repair cannot establish
+attested provenance until that historical evidence is reconciled. No reward
+rows or other payload fields were changed by this rollback.
