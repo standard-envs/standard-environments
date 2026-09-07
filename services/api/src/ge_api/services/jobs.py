@@ -117,6 +117,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
+    ModelCatalog,
     ModelCredentialRef,
     ModelGateway,
     ModelRoute,
@@ -1077,33 +1078,7 @@ async def _validate_models_for_selected_credential(
     credential = selected.get(CredentialRole.AGENT)
     if credential is None:
         raise JobSubmissionRefused("models require one exact runnable agent credential")
-    allowed: set[str] = set()
-    sources = 0
-    unavailable: list[str] = []
-    rows: dict[str, ModelProvider] = {}
-    for agent in agents if service is not None else ():
-        assert service is not None
-        row = service.provider_for_harness(agent)
-        if row is not None and row.credential_provider is credential.provider:
-            rows[row.id] = row
-            continue
-        # 191: a harness-less direct-key row (`openai`, `google`) serves agents
-        # reached by credential path alone (`qwen-coder`, `gemini-cli`).
-        for candidate in service.providers_for(ModelSurface.RUN):
-            if (
-                candidate.harness is None
-                and candidate.credential_provider is credential.provider
-                and credential.kind in candidate.credential_kinds
-            ):
-                rows[candidate.id] = candidate
-    for row in rows.values():
-        assert service is not None
-        served = await service.catalog(row.id, credential=credential_ref(credential))
-        if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:
-            unavailable.append(f"{row.id} catalog {served.reason.value}")
-        allowed |= {model.harbor_model_name for model in served.models}
-        sources += 1
-    catalog = next(
+    static = next(
         (
             item
             for item in catalogs
@@ -1111,25 +1086,61 @@ async def _validate_models_for_selected_credential(
         ),
         None,
     )
-    if catalog is not None:
-        allowed |= set(catalog.choices)
-        sources += 1
-    if sources == 0:
-        raise JobSubmissionRefused(
-            "no model catalog is configured for credential "
-            f"{credential.credential_id} ({credential.provider.value}/"
-            f"{credential.kind.value})"
-        )
-    disallowed = sorted(set(models) - allowed)
-    if disallowed:
-        # A dead catalog is the actual story, not "models not allowed"
-        # (Devin, PR 103) — name it so the caller retries, not re-picks.
-        detail = f" ({'; '.join(unavailable)})" if unavailable else ""
-        raise JobSubmissionRefused(
-            "models not allowed for credential "
-            f"{credential.credential_id} ({credential.provider.value}/"
-            f"{credential.kind.value}): " + ", ".join(disallowed) + detail
-        )
+    # Every model is assigned to every agent (`task_job_config`), so each agent
+    # must admit all of them; a union across agents let one agent's catalog
+    # vouch for another's (Devin, PR 262).
+    served_cache: dict[str, ModelCatalog] = {}
+    for agent in agents or ("",):
+        rows = _catalog_rows_for(service, agent, credential) if service else ()
+        allowed: set[str] = set(static.choices) if static is not None else set()
+        unavailable: list[str] = []
+        for row in rows:
+            assert service is not None
+            if row.id not in served_cache:
+                served_cache[row.id] = await service.catalog(
+                    row.id, credential=credential_ref(credential)
+                )
+            served = served_cache[row.id]
+            if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:
+                unavailable.append(f"{row.id} catalog {served.reason.value}")
+            allowed |= {model.harbor_model_name for model in served.models}
+        if not rows and static is None:
+            raise JobSubmissionRefused(
+                "no model catalog is configured for credential "
+                f"{credential.credential_id} ({credential.provider.value}/"
+                f"{credential.kind.value})" + (f" and agent {agent}" if agent else "")
+            )
+        disallowed = sorted(set(models) - allowed)
+        if disallowed:
+            # A dead catalog is the actual story, not "models not allowed"
+            # (Devin, PR 103) — name it so the caller retries, not re-picks.
+            detail = f" ({'; '.join(unavailable)})" if unavailable else ""
+            raise JobSubmissionRefused(
+                "models not allowed for credential "
+                f"{credential.credential_id} ({credential.provider.value}/"
+                f"{credential.kind.value})"
+                + (f" with agent {agent}" if agent else "")
+                + ": "
+                + ", ".join(disallowed)
+                + detail
+            )
+
+
+def _catalog_rows_for(
+    service: ModelCatalogService, agent: str, credential: UserCredential
+) -> tuple[ModelProvider, ...]:
+    """The provider rows whose catalogs vouch for `agent` under this credential:
+    its harness row, else the harness-less credential-path rows (191)."""
+    row = service.provider_for_harness(agent)
+    if row is not None and row.credential_provider is credential.provider:
+        return (row,)
+    return tuple(
+        candidate
+        for candidate in service.providers_for(ModelSurface.RUN)
+        if candidate.harness is None
+        and candidate.credential_provider is credential.provider
+        and credential.kind in candidate.credential_kinds
+    )
 
 
 async def active_task_job(

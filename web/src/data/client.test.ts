@@ -748,6 +748,57 @@ describe("fetchAgentRoster", () => {
     });
   });
 
+  it("still loads the roster when the operator's key was rejected (PR 262)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                name: "claude-code",
+                state: "available",
+                credential_provider: "anthropic",
+                credential_kinds: ["oauth_subscription", "api_key"],
+                satisfying_credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+                satisfying_credential_source: "byo_oauth",
+                reason: null,
+                routing: {
+                  classification: "subscription-cli",
+                  routing_mechanism: "external_cli",
+                  accepted_providers: ["anthropic"],
+                  model_name_separator: "/",
+                  credential_channel: "model_connection",
+                  source_sha256: "claude-proof",
+                  gateway_blocker: null,
+                  gateway_smoke_proven: false,
+                  gateway_smoke_model: null,
+                  evidence_freshness: "fresh",
+                  evidence_error: null,
+                },
+                model_catalog: {
+                  state: "credential_derived",
+                  choices: [],
+                  freshness: "unavailable",
+                  reason: "platform_key_unusable",
+                  models: [],
+                },
+              },
+            ],
+            total: 1,
+            limit: 50,
+            offset: 0,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    const page = await client.fetchAgentRoster("dev-contributor");
+
+    expect(page.items[0]?.modelCatalog.reason).toBe("platform_key_unusable");
+  });
+
   it("parses the complete server-authoritative live model metadata", async () => {
     const serverOnlyModel = `server-only/${crypto.randomUUID()}`;
     vi.stubGlobal(

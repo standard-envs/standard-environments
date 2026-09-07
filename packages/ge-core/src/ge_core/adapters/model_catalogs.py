@@ -164,8 +164,11 @@ class _CachedCliCatalog:
         # asyncio.Lock binds to its first event loop (Devin, PR 103).
         self._cache: _CachedCatalog | None = None
         self._flight: asyncio.Lock | None = None
+        self._generation = 0
 
     def clear_cache(self) -> None:
+        """Drop the cache and outdate any enumeration in flight (Devin, PR 262)."""
+        self._generation += 1
         self._cache = None
 
     async def list_models(
@@ -186,10 +189,12 @@ class _CachedCliCatalog:
                 )
                 if time.monotonic() - cached.at < ttl:
                     return cached.catalog
+            generation = self._generation
             catalog = await self._enumerate()
             # Stamp AFTER the query so the TTL measures result age, not age
             # plus however long the CLI took to answer.
-            self._cache = _CachedCatalog(at=time.monotonic(), catalog=catalog)
+            if generation == self._generation:
+                self._cache = _CachedCatalog(at=time.monotonic(), catalog=catalog)
             return catalog
 
     async def _enumerate(self) -> ModelCatalog:

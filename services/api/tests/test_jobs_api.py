@@ -3888,3 +3888,41 @@ async def test_qwen_coder_submission_validates_against_the_live_openai_catalog(
     )
     assert refused.status_code == 409, refused.text
     assert "openai/gpt-5.4-mini" in refused.json()["detail"]
+
+
+async def test_every_agent_in_a_run_must_admit_every_requested_model(
+    client, api_app, session, task, tmp_path, fake_catalogs
+) -> None:
+    """Devin, PR 262: a union across agents let codex's catalog vouch for
+    qwen-coder's model and vice versa; each agent is checked on its own."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    fake_catalogs(codex=["gpt-5.4-mini"], openai=["gpt-5.4"])
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "mixed run",
+            "secret": "sk-proj-" + "Q4mZ7pL" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    credential_id = created.json()["credential_id"]
+
+    for model, blamed in (
+        ("openai/gpt-5.4", "codex"),
+        ("openai/gpt-5.4-mini", "qwen-coder"),
+    ):
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["codex", "qwen-coder"],
+                "credential_id": credential_id,
+                "models": [model],
+            },
+            headers=as_user("dev-contributor"),
+        )
+        assert response.status_code == 409, response.text
+        assert f"with agent {blamed}" in response.json()["detail"]
