@@ -140,8 +140,10 @@ function harnessReason(
   }
   if (agent.modelCatalog.models && !firstSelectableModel(agent)) {
     return (
-      catalogUnavailableReasonLabel(agent.modelCatalog.reason) ??
-      "no fresh available model"
+      catalogUnavailableReasonLabel(
+        agent.modelCatalog.reason,
+        agent.credentialProvider,
+      ) ?? "no fresh available model"
     );
   }
   return undefined;
@@ -379,8 +381,10 @@ export function AgentSelector({
               ? selectedModel.availabilityReason
               : agent.modelCatalog.freshness &&
                   agent.modelCatalog.freshness !== "fresh"
-                ? (catalogUnavailableReasonLabel(agent.modelCatalog.reason) ??
-                  agent.modelCatalog.reason)
+                ? (catalogUnavailableReasonLabel(
+                    agent.modelCatalog.reason,
+                    agent.credentialProvider,
+                  ) ?? agent.modelCatalog.reason)
                 : undefined;
           // Embedded staleness must never disable the live picker itself
           // (CodeRabbit major, PR 236) -- a fresh search can still resolve it.

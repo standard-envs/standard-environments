@@ -2,6 +2,7 @@ import type {
   AgentRosterEntry,
   CatalogUnavailableReason,
   CredentialKind,
+  CredentialProvider,
   CredentialSource,
   RunTargetSelection,
 } from "@/contracts";
@@ -258,10 +259,18 @@ const CATALOG_UNAVAILABLE_REASON_LABEL: Record<CatalogUnavailableReason, string>
   response_too_large: "The provider's response was too large to read.",
   connector_replaced: "The relay connection changed mid-fetch.",
   cache_expired: "The cached catalog expired before it could refresh.",
+  platform_key_missing: "The operator has not added an API key; models cannot be enumerated.",
 };
 
+/** `provider` names the provider in `platform_key_missing` (191); every
+ * other reason ignores it. */
 export function catalogUnavailableReasonLabel(
   reason: CatalogUnavailableReason | undefined,
+  provider?: CredentialProvider,
 ): string | undefined {
-  return reason ? CATALOG_UNAVAILABLE_REASON_LABEL[reason] : undefined;
+  if (!reason) return undefined;
+  if (reason === "platform_key_missing" && provider) {
+    return `The operator has not added a ${providerLabel(provider)} API key; models cannot be enumerated.`;
+  }
+  return CATALOG_UNAVAILABLE_REASON_LABEL[reason];
 }

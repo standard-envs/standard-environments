@@ -233,4 +233,18 @@ describe("catalogUnavailableReasonLabel", () => {
   it("returns undefined for no reason at all", () => {
     expect(catalogUnavailableReasonLabel(undefined)).toBeUndefined();
   });
+
+  it("names the provider when the operator has no platform key at all (191)", () => {
+    expect(
+      catalogUnavailableReasonLabel("platform_key_missing", "anthropic"),
+    ).toBe(
+      "The operator has not added a Anthropic API key; models cannot be enumerated.",
+    );
+  });
+
+  it("falls back to a generic sentence with no provider to name", () => {
+    expect(catalogUnavailableReasonLabel("platform_key_missing")).toBe(
+      "The operator has not added an API key; models cannot be enumerated.",
+    );
+  });
 });

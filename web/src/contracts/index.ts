@@ -277,7 +277,8 @@ export type CatalogUnavailableReason =
   | "invalid_response"
   | "response_too_large"
   | "connector_replaced"
-  | "cache_expired";
+  | "cache_expired"
+  | "platform_key_missing";
 
 export interface AgentModelPrice {
   readonly inputUsdPerToken: string;

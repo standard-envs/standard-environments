@@ -222,6 +222,7 @@ const catalogReasonWireSchema = z.enum([
   "response_too_large",
   "connector_replaced",
   "cache_expired",
+  "platform_key_missing",
 ]);
 const nullableDecimal = z.string().nullable();
 const agentModelPriceWireSchema = z.object({
