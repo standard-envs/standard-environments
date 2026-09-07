@@ -2002,6 +2002,7 @@ def _task_tree_resources(
         ], None
     max_file_bytes = context.limits.max_file_bytes
     hashed: set[str] = set()
+    checked: dict[str, tuple[int, ...]] = {}
     for f in row.files:
         changed = _conversion_finding(
             f"task tree file changed since the receipt: {f.path.as_posix()}",
@@ -2012,6 +2013,7 @@ def _task_tree_resources(
         member = _stat_regular_at(context.root_fd, task_logical / f.path)
         if member is None or member.st_size != f.size:
             return [changed], None
+        checked[f.path.as_posix()] = _stat_identity(member)
         if member.st_mtime_ns != f.mtime_ns or member.st_ctime_ns != f.ctime_ns:
             # A copied or restored checkout carries new timestamps for identical
             # bytes: hash just that file instead of refusing the whole task.
@@ -2045,6 +2047,15 @@ def _task_tree_resources(
                 "task tree membership changed during validation", evidence_path
             )
         ], None
+    # Every file must still be the exact inode/size/timestamps it was when it was
+    # checked: an edit after a file's own check, before this walk, is refused.
+    for path, final_stat in final_index.items():
+        if _stat_identity(final_stat) != checked.get(path):
+            return [
+                _conversion_finding(
+                    f"task tree file changed during validation: {path}", evidence_path
+                )
+            ], None
     task_bytes = sum(f.size for f in row.files)
     largest = max((f.size for f in row.files), default=0)
     return [], (task_bytes, largest)

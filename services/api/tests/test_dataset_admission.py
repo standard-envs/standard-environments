@@ -3773,3 +3773,31 @@ def test_stat_regular_at_refuses_a_file_that_changes_under_the_open(
         assert admission_module._stat_regular_at(root_fd, PurePosixPath("f")) is None
     finally:
         os.close(root_fd)
+
+
+def test_full_validation_refuses_a_file_edited_after_its_own_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    definition, task_root = _admit_with_task_tree_manifest(tmp_path)
+    original_walk = admission_module._task_tree_stat_index
+    calls = {"n": 0}
+
+    def edit_before_final_walk(root_fd: int, logical: PurePosixPath) -> object:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            target = task_root / "task.toml"
+            content = target.read_bytes()
+            target.write_bytes(content[:-1] + b"#")  # same size, new bytes
+        return original_walk(root_fd, logical)
+
+    monkeypatch.setattr(
+        admission_module, "_task_tree_stat_index", edit_before_final_walk
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "blocked"
+    assert any(
+        "changed during validation" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )
