@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-07T16:31:41.161574+00:00",
+    "extracted_at": "2026-09-07T17:05:20.063090+00:00",
     "root_path": ".",
-    "node_count": 205,
-    "edge_count": 604,
-    "density": 0.014443,
+    "node_count": 202,
+    "edge_count": 600,
+    "density": 0.014778,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -156,12 +156,12 @@
       ],
       "description": "Architectural Decision Record mandating separate agent and grader virtual machines for secure, untrusted benchmark evaluation on GCP Batch.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-07T16:01:19Z",
+      "timestamp": "2026-09-07T17:05:19Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9c2277f52a391504750180f541b4a325f19a9b782cca19874c8279bc93273d3d",
+        "sha256": "3649990046ef8e7c3ac33969be5c1fe92c050291f1164a5c396097bc28fcfeb6",
         "word_count": 389,
         "verified_count": 1
       }
@@ -188,7 +188,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4a82acbdfec5f1eda135635ffce88306d65f05ef04381a40ee06c72c94a1f416",
+        "sha256": "4f61b212c02ce11fd92f308e41a1091a28ee3c9482f44f42ea155105838b770f",
         "word_count": 315,
         "verified_count": 1
       }
@@ -246,7 +246,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b2868fa3b5c5170ae2ae07cb7fd0d0e22ab14ca072390b7fb884c7ccf94b4b61",
+        "sha256": "da817e9b08ed04716ca609da480f702eb2523c23f6d21711a347c6fd5fa4a04f",
         "word_count": 760,
         "verified_count": 1
       }
@@ -275,7 +275,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3989153d9cebb0182d43f14036a101923746da81f1fadc0d42a9a0c46124c802",
+        "sha256": "423fe090695cbd6e1e58a93ce12c93a8fc1c398652bb09de41f3efb6374e3f95",
         "word_count": 667,
         "verified_count": 1
       }
@@ -530,7 +530,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f48063d988822c56869b7a6c4d4c1d7d1d2acd6007a0491ca25d030133229301",
+        "sha256": "188e9d944747e48f804dbf459d7977960a9d203e4727a767176684650befe5bb",
         "word_count": 854,
         "verified_count": 1
       }
@@ -646,7 +646,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "caccc8b7b536e71495681c729074776635b66f68358db0959ce42184d0e4a6b9",
+        "sha256": "3f0cca9827d79c7f438771a7f8ec7a63949913dcf8037d03e14862ff615487a3",
         "word_count": 257,
         "verified_count": 1
       }
@@ -669,12 +669,12 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-07T16:01:19Z",
+      "timestamp": "2026-09-07T17:05:19Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6987aa541ba61290e28e250d39c59b10e03e32e0f3375fba6c49f374be0a75b5",
+        "sha256": "59fb6f03cd9aa18be99e7088943970c6abb20d1ea5dd3cce4eb4b4cb87906ced",
         "word_count": 1205,
         "verified_count": 1
       }
@@ -1392,12 +1392,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-07T16:01:19Z",
+      "timestamp": "2026-09-07T17:05:19Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "70cfb9d66c4cab1c4e0ef4b81a4ced4ede4302229a74859afa6ea72037b474a1",
+        "sha256": "16dd2e7d2d7af1794ce86d45e426394fcd240b9f50a23ffc85cd5488dd27eebd",
         "word_count": 981,
         "verified_count": 1
       }
@@ -1844,36 +1844,17 @@
       "metadata": {}
     },
     {
-      "id": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
+      "id": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "label": "182 Infrastructure Failure Retry Policy",
       "concept_type": "LegacyDoc",
       "file_type": "legacy_doc",
       "domain": "legacy",
-      "source_file": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
+      "source_file": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "status": "unverified",
       "tags": [
         "legacy"
       ],
-      "description": "Referenced target: .notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": ".notes/tickets/functional/187-runner-image-schema-preflight.md",
-      "label": "187 Runner Image Schema Preflight",
-      "concept_type": "LegacyDoc",
-      "file_type": "legacy_doc",
-      "domain": "legacy",
-      "source_file": ".notes/tickets/functional/187-runner-image-schema-preflight.md",
-      "status": "unverified",
-      "tags": [
-        "legacy"
-      ],
-      "description": "Referenced target: .notes/tickets/functional/187-runner-image-schema-preflight.md",
+      "description": "Referenced target: .notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -1939,17 +1920,17 @@
       "metadata": {}
     },
     {
-      "id": ".notes/tickets/functional/154-multi-task-run-groups.md",
+      "id": ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md",
       "label": "154 Multi Task Run Groups",
       "concept_type": "LegacyDoc",
       "file_type": "legacy_doc",
       "domain": "legacy",
-      "source_file": ".notes/tickets/functional/154-multi-task-run-groups.md",
+      "source_file": ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md",
       "status": "unverified",
       "tags": [
         "legacy"
       ],
-      "description": "Referenced target: .notes/tickets/functional/154-multi-task-run-groups.md",
+      "description": "Referenced target: .notes/tickets/functional/cancelled/154-multi-task-run-groups.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2186,17 +2167,17 @@
       "metadata": {}
     },
     {
-      "id": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "id": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md",
       "label": "166 Run Group Outcome Truth And Drilldown",
       "concept_type": "LegacyDoc",
       "file_type": "legacy_doc",
       "domain": "legacy",
-      "source_file": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "source_file": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md",
       "status": "unverified",
       "tags": [
         "legacy"
       ],
-      "description": "Referenced target: .notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "description": "Referenced target: .notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -3440,25 +3421,6 @@
       "metadata": {}
     },
     {
-      "id": "packages/ge-core/src/ge_core/gcp_batch/registry.py",
-      "label": "Registry",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "packages/ge-core/src/ge_core/gcp_batch/registry.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: packages/ge-core/src/ge_core/gcp_batch/registry.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
       "id": ".notes/planning/131-authoring-ui-spec.md",
       "label": "131 Authoring Ui Spec",
       "concept_type": "LegacyDoc",
@@ -4249,25 +4211,6 @@
         "legacy"
       ],
       "description": "Referenced target: .notes/running/note.md",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": ".notes/tickets/functional/185-flaky-grader-regrade-handle-test.md",
-      "label": "185 Flaky Grader Regrade Handle Test",
-      "concept_type": "LegacyDoc",
-      "file_type": "legacy_doc",
-      "domain": "legacy",
-      "source_file": ".notes/tickets/functional/185-flaky-grader-regrade-handle-test.md",
-      "status": "unverified",
-      "tags": [
-        "legacy"
-      ],
-      "description": "Referenced target: .notes/tickets/functional/185-flaky-grader-regrade-handle-test.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -5782,26 +5725,14 @@
     },
     {
       "source": "okf/adrs/adr-0004-two-vm-isolated-execution.md",
-      "target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
+      "target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
-      }
-    },
-    {
-      "source": "okf/adrs/adr-0004-two-vm-isolated-execution.md",
-      "target": ".notes/tickets/functional/187-runner-image-schema-preflight.md",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": ".notes/tickets/functional/187-runner-image-schema-preflight.md"
+        "raw_target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
       }
     },
     {
@@ -5850,7 +5781,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Two-VM GCP Batch Execution Architecture",
-        "line_number": 79,
+        "line_number": 78,
         "raw_target": "../architectures/two-vm-gcp-batch.md#grader-only-regrade-of-a-foreign-jobs-output-ticket-182",
         "anchor": "grader-only-regrade-of-a-foreign-jobs-output-ticket-182"
       }
@@ -5893,14 +5824,14 @@
     },
     {
       "source": "okf/adrs/adr-0005-temporal-workflow-orchestration.md",
-      "target": ".notes/tickets/functional/154-multi-task-run-groups.md",
+      "target": ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/154-multi-task-run-groups.md"
+        "raw_target": ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
       }
     },
     {
@@ -6195,14 +6126,14 @@
     },
     {
       "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
-      "target": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "target": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
+        "raw_target": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
       }
     },
     {
@@ -6327,14 +6258,14 @@
     },
     {
       "source": "okf/adrs/adr-0008-platform-owned-subscription-refresh.md",
-      "target": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "target": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
+        "raw_target": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
       }
     },
     {
@@ -7815,26 +7746,26 @@
     },
     {
       "source": "okf/architectures/run-outcome-classification.md",
-      "target": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md",
+      "target": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
+        "raw_target": ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
       }
     },
     {
       "source": "okf/architectures/run-outcome-classification.md",
-      "target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
+      "target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
+        "raw_target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
       }
     },
     {
@@ -8725,14 +8656,14 @@
     },
     {
       "source": "okf/architectures/temporal-orchestration.md",
-      "target": ".notes/tickets/functional/154-multi-task-run-groups.md",
+      "target": ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/154-multi-task-run-groups.md"
+        "raw_target": ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
       }
     },
     {
@@ -8927,26 +8858,14 @@
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
-      "target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
+      "target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
-      }
-    },
-    {
-      "source": "okf/architectures/two-vm-gcp-batch.md",
-      "target": ".notes/tickets/functional/187-runner-image-schema-preflight.md",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": ".notes/tickets/functional/187-runner-image-schema-preflight.md"
+        "raw_target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
       }
     },
     {
@@ -8983,18 +8902,6 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "services/api/src/ge_api/services/task_runtime_backfill.py"
-      }
-    },
-    {
-      "source": "okf/architectures/two-vm-gcp-batch.md",
-      "target": "packages/ge-core/src/ge_core/gcp_batch/registry.py",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "packages/ge-core/src/ge_core/gcp_batch/registry.py"
       }
     },
     {
@@ -11283,26 +11190,14 @@
     },
     {
       "source": "okf/runbooks/worker-loop.md",
-      "target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md",
+      "target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:sources",
       "weight": 0.9,
       "metadata": {
-        "raw_target": ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
-      }
-    },
-    {
-      "source": "okf/runbooks/worker-loop.md",
-      "target": ".notes/tickets/functional/185-flaky-grader-regrade-handle-test.md",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": ".notes/tickets/functional/185-flaky-grader-regrade-handle-test.md"
+        "raw_target": ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
       }
     },
     {
@@ -11351,7 +11246,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 76,
+        "line_number": 75,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -11365,7 +11260,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 166,
+        "line_number": 165,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },

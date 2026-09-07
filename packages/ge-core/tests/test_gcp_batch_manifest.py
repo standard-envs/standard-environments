@@ -50,3 +50,15 @@ def test_the_hash_covers_every_model_crossing_the_runner_boundary() -> None:
         schema["properties"]["a_new_field_187"] = {"type": "string"}
         with patch.object(model, "model_json_schema", return_value=schema):
             assert manifest_schema_hash() != baseline
+
+
+def test_the_hash_ignores_field_order_in_required_arrays() -> None:
+    """Pydantic emits `required` in field order; reordering fields is not drift
+    (CodeRabbit, PR 252)."""
+    schema = PhaseManifest.model_json_schema()
+    reordered = dict(schema)
+    reordered["required"] = list(reversed(schema["required"]))
+    with patch.object(PhaseManifest, "model_json_schema", return_value=schema):
+        forward = manifest_schema_hash()
+    with patch.object(PhaseManifest, "model_json_schema", return_value=reordered):
+        assert manifest_schema_hash() == forward

@@ -139,11 +139,29 @@ def manifest_schema_hash() -> str:
     the worker/VM boundary (manifest, secret payload, done record) changes."""
     boundary = (PhaseManifest, SecretPayload, PhaseDone)
     canonical = json.dumps(
-        {model.__name__: model.model_json_schema() for model in boundary},
+        {
+            model.__name__: _order_insensitive(model.model_json_schema())
+            for model in boundary
+        },
         sort_keys=True,
         separators=(",", ":"),
     )
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+
+def _order_insensitive(node: Any) -> Any:
+    """Sort the JSON Schema arrays whose order carries no meaning (`required`,
+    `enum`) so a field reorder is not read as schema drift."""
+    if isinstance(node, dict):
+        return {
+            key: sorted(value, key=json.dumps)
+            if key in {"required", "enum"} and isinstance(value, list)
+            else _order_insensitive(value)
+            for key, value in node.items()
+        }
+    if isinstance(node, list):
+        return [_order_insensitive(item) for item in node]
+    return node
 
 
 def manifest_object(job_id: UUID, phase: BatchPhase) -> str:

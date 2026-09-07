@@ -314,6 +314,11 @@ class GcpBatchRunner:
         reference = self._settings.runner_image
         assert reference
         digest = await self._resolve_image(reference)
+        if digest == reference and "@sha256:" not in reference:
+            # The lookup failed and Batch will pull the tag itself: nothing to
+            # compare a label against without naming a digest it may not run.
+            logger.warning("runner image schema not checked: %s unresolved", reference)
+            return digest
         await self._check_manifest_schema(reference, digest)
         return digest
 

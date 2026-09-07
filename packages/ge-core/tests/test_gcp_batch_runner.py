@@ -4844,3 +4844,28 @@ def test_the_rebuild_hint_strips_a_digest_reference_to_its_registry() -> None:
         _registry_hint("us-east1-docker.pkg.dev/proj/ge/batch-runner:main")
         == "us-east1-docker.pkg.dev/proj/ge"
     )
+
+
+async def test_an_unresolved_tag_skips_the_schema_check_and_launches_the_tag(
+    tmp_path: Path,
+) -> None:
+    """CodeRabbit (PR 252): when the tag lookup fails the launch uses the tag,
+    so the label must not be checked against a digest Batch will not run."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+
+    class LookupFails(FakeImages):
+        async def digest_for(self, reference: str) -> str:
+            self.asked.append(reference)
+            raise ImageResolveError("registry answered 403")
+
+        async def manifest_schema_hash_for(self, reference: str) -> str | None:
+            raise AssertionError(f"label checked for unresolved {reference}")
+
+    h.images = LookupFails("sha256:" + "e" * 64, schema_hash="stale-hash")
+    spec = h.spec()
+    handle = await h.launch(spec)
+    assert handle.status is RunStatus.RUNNING
+    assert h.batch.requests[0].image == tag
