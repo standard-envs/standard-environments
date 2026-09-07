@@ -38,9 +38,9 @@ generated:
   by: "claude-fable/5.1"
   at: "2026-09-07T16:31:40Z"
 verified:
-  by: "claude/ticket-187-runner-preflight"
-  at: "2026-09-07T16:31:40Z"
-  method: "source-inspection; runtime not re-executed; re-attested for ticket 187, which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py; dataset-loading subject matter unchanged"
+  by: "claude/single-admission-validation"
+  at: "2026-09-07T18:25:00Z"
+  method: "source-inspection; runtime not re-executed; re-attested for ticket 187 (submit-time runner-image schema preflight in gcp_batch_runner.py/registry.py, dataset-loading subject matter unchanged) and for PR 255 (254-F), which updated the prepare/curate/publish rows of the Stage 5 activity table to describe the run's admission report being validated once and persisted for reuse instead of re-validated per activity -- new documented behaviour, not a re-attestation of unchanged prose"
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -170,11 +170,11 @@ A definition with blockers stays registered but cannot start a run: `start_run` 
 
 | Stage | Activity | What it does | Distinct failure codes |
 |---|---|---|---|
-| `prepare` | `dataset_prepare` | Full admission re-validation; counts tasks in `dataset.toml`; resolves source publication metadata; marks the run `running` | `catalog_task_count_drift` (manifest task count differs from the catalog), `catalog_path_forbidden` (dataset or envelope path escapes its root), `catalog_path_incoherent`, `pipeline_registration_missing`, admission finding codes |
+| `prepare` | `dataset_prepare` | The run's one full admission validation (254-F): its `AdmissionReport` is persisted on the `dataset_pipeline_runs` row (`admission_report`, the canonical JSON text; `admission_report_digest`, its receipt digest) rather than discarded. Also counts tasks in `dataset.toml`, resolves source publication metadata, and marks the run `running` | `catalog_task_count_drift` (manifest task count differs from the catalog), `catalog_path_forbidden` (dataset or envelope path escapes its root), `catalog_path_incoherent`, `pipeline_registration_missing`, admission finding codes |
 | `convert` | `dataset_convert` | No-op stage marker; the bundle is already Harbor-shaped | — |
-| `curate` | `dataset_curate` | Atomically curates the bundle into the envelope (`harbor-dataset-manifest.v1.json` plus `admission-report.v1.json`) and records manifest digest, task/failure totals, and dedup metrics. An existing envelope is re-verified against the receipt rather than rebuilt | `admission_receipt:digest_mismatch`, `incomplete_envelope_requires_operator`, curation refusal codes |
+| `curate` | `dataset_curate` | Loads `prepare`'s persisted report (254-F) rather than re-running full-mode validation, after checking its digest still matches the pinned definition's `admission_digest`; falls back to a real validation if nothing usable was persisted. Atomically curates the bundle into the envelope (`harbor-dataset-manifest.v1.json` plus `admission-report.v1.json`) and records manifest digest, task/failure totals, and dedup metrics. An existing envelope is re-verified against the receipt rather than rebuilt | `admission_receipt:digest_mismatch`, `incomplete_envelope_requires_operator`, curation refusal codes |
 | (workflow) | — | Refuses when `failure_total != 0` or any of inventory, converted, and curated task totals disagree | `curation_incomplete` |
-| `publish` | `dataset_publish` | `HarborDatasetImporter` + `PostgresDatasetPublisher`: uploads manifest and task trees to object storage (CAS) and commits the dataset/task rows in one transaction. An UNKNOWN-to-known license backfill on an otherwise-identical manifest updates the publication's license fields in place instead of raising `identity_conflict` (ticket 134). Requires the requesting user to be an admin | `publisher_not_admin`, `pipeline_manifest_missing`, `publication_<status>`, `publication_missing`, `identity_conflict`, `license_metadata_updated` (diagnostic, not a failure) |
+| `publish` | `dataset_publish` | Also loads `prepare`'s persisted report (254-F), same fallback rule as `curate`. `HarborDatasetImporter` + `PostgresDatasetPublisher`: uploads manifest and task trees to object storage (CAS) and commits the dataset/task rows in one transaction. An UNKNOWN-to-known license backfill on an otherwise-identical manifest updates the publication's license fields in place instead of raising `identity_conflict` (ticket 134). Requires the requesting user to be an admin | `publisher_not_admin`, `pipeline_manifest_missing`, `publication_<status>`, `publication_missing`, `identity_conflict`, `license_metadata_updated` (diagnostic, not a failure) |
 | `verify` | `dataset_verify` | Confirms the canonical membership count and the legacy `datasets.task_count` both equal the curated total | `publication_count_mismatch` |
 | `replay` | `dataset_replay` | Re-runs publish and requires `duplicate` with the same dataset id, proving idempotency | `publication_replay_mismatch` |
 | `cleanup` | `dataset_cleanup` | Marks `stage = complete`, `status = succeeded`; envelopes are retained as evidence | — |
