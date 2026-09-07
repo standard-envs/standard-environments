@@ -1092,7 +1092,11 @@ async def _validate_models_for_selected_credential(
     served_cache: dict[str, ModelCatalog] = {}
     for agent in agents or ("",):
         rows = _catalog_rows_for(service, agent, credential) if service else ()
-        allowed: set[str] = set(static.choices) if static is not None else set()
+        # The live catalog is authoritative; the static list is only a fallback
+        # when no provider row serves this agent (Devin, PR 262).
+        allowed: set[str] = set()
+        if not rows and static is not None:
+            allowed = set(static.choices)
         unavailable: list[str] = []
         for row in rows:
             assert service is not None

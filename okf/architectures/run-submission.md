@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-07T22:51:40Z"
+timestamp: "2026-09-07T23:35:22Z"
 status: stable
 verified:
   by: "claude/controller-191"
-  at: "2026-09-07T22:51:40Z"
-  method: "source review for PR 262: explicit-model validation now also consults harness-less credential-path provider rows (openai, google) and passes the caller credential for the per-user fallback; submission flow otherwise unchanged; then as before: source-inspection; runtime not re-executed; re-attested for 180/183 after rebasing onto the 244 merge (body unchanged by the rebase)"
+  at: "2026-09-07T23:35:22Z"
+  method: "PR 262 round four: explicit-model admission is per agent and the static credential-path list applies only when no provider row serves the agent; then as before: source review for PR 262: explicit-model validation now also consults harness-less credential-path provider rows (openai, google) and passes the caller credential for the per-user fallback; submission flow otherwise unchanged; then as before: source-inspection; runtime not re-executed; re-attested for 180/183 after rebasing onto the 244 merge (body unchanged by the rebase)"
   status: pass
 covers:
   - "services/api/src/ge_api/db/tables/model_routes.py"

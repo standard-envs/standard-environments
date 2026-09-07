@@ -39,6 +39,8 @@ DEFAULT_REFRESH_SECONDS = 7 * 24 * 60 * 60
 _FAILURE_TTL_SECONDS = 15
 _MAX_BODY = 2 * 1024 * 1024
 _TIMEOUT_SECONDS = 10.0
+#: Total deadline per request; httpx's timeout is per-chunk inactivity only.
+_DEADLINE_SECONDS = 30.0
 #: Above any real catalog size; a breach fails closed rather than truncating.
 _SAFETY_CEILING = 4096
 _MAX_PAGES = 20
@@ -184,13 +186,16 @@ class _CachedHttpCatalog:
         client = self._transport or httpx.AsyncClient(timeout=_TIMEOUT_SECONDS)
         body = bytearray()
         try:
-            async with client.stream(
-                "GET",
-                url,
-                headers=dict(headers),
-                params=dict(params or {}),
-                follow_redirects=False,
-            ) as response:
+            async with (
+                asyncio.timeout(_DEADLINE_SECONDS),
+                client.stream(
+                    "GET",
+                    url,
+                    headers=dict(headers),
+                    params=dict(params or {}),
+                    follow_redirects=False,
+                ) as response,
+            ):
                 if response.status_code != 200:
                     raise _status_failure(response.status_code)
                 async for chunk in response.aiter_bytes():
@@ -352,7 +357,7 @@ class GoogleModelsCatalog(_CachedHttpCatalog):
                 if not isinstance(name, str):
                     continue
                 methods = item.get("supportedGenerationMethods")
-                if isinstance(methods, list) and "generateContent" not in methods:
+                if not isinstance(methods, list) or "generateContent" not in methods:
                     continue
                 model_id = name.removeprefix("models/")
                 model = self._model(model_id, str(item.get("displayName") or model_id))

@@ -3926,3 +3926,43 @@ async def test_every_agent_in_a_run_must_admit_every_requested_model(
         )
         assert response.status_code == 409, response.text
         assert f"with agent {blamed}" in response.json()["detail"]
+
+
+async def test_a_static_list_cannot_readmit_a_model_the_live_catalog_dropped(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Devin, PR 262: the live catalog is authoritative; a legacy static entry
+    only applies when no provider row serves the agent."""
+    from ge_api.settings import CredentialModelCatalog
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "legacy list",
+            "secret": "sk-proj-" + "R6mV3xQ" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    submit = {
+        "meter": api_app.state.services.meter,
+        "bundle_root": api_app.state.services.settings.bundle_root,
+        "model_catalogs": [
+            CredentialModelCatalog(
+                provider=CredentialProvider.OPENAI,
+                kind=CredentialKind.API_KEY,
+                choices=["openai/gpt-5.4"],
+            )
+        ],
+        "catalogs": _fake_codex_catalog_service(["gpt-5.4-mini"]),
+        "agents": ["codex"],
+        "credential_id": UUID(created.json()["credential_id"]),
+        "submitted_by": "dev-contributor",
+    }
+
+    with pytest.raises(JobSubmissionRefused, match="not allowed"):
+        await submit_task_job(session, task, models=["openai/gpt-5.4"], **submit)

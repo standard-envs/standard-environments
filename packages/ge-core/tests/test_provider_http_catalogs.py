@@ -511,3 +511,60 @@ async def test_rejected_platform_key_is_attributed_to_the_operator() -> None:
         FreshnessRequirement.DISPLAY_ALLOW_STALE,
     )
     assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+
+
+async def test_a_dribbling_provider_hits_the_total_deadline(monkeypatch) -> None:
+    """Codex: httpx's timeout is per-chunk inactivity; a slow drip never trips it."""
+    import asyncio
+
+    from ge_core.adapters import provider_http_catalogs as module
+
+    monkeypatch.setattr(module, "_DEADLINE_SECONDS", 0.2)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        async def drip():
+            while True:
+                await asyncio.sleep(0.02)
+                yield b" "
+
+        return httpx.Response(200, content=drip())
+
+    provider = MODEL_PROVIDERS["openai"]
+    catalog = OpenAIModelsCatalog(provider, _SecretStore(), transport=_client(handler))
+    result = await asyncio.wait_for(
+        catalog.list_models(
+            _credential(CredentialProvider.OPENAI),
+            FreshnessRequirement.DISPLAY_ALLOW_STALE,
+        ),
+        timeout=5,
+    )
+    assert result.reason is CatalogUnavailableReason.PROVIDER_TIMEOUT
+
+
+async def test_google_models_without_a_methods_list_are_not_offered() -> None:
+    """Devin: no `supportedGenerationMethods` is unproven, not chat-capable."""
+    body = json.dumps(
+        {
+            "models": [
+                {
+                    "name": "models/gemini-3.1-pro",
+                    "supportedGenerationMethods": ["generateContent"],
+                },
+                {"name": "models/mystery-model"},
+                {
+                    "name": "models/odd-model",
+                    "supportedGenerationMethods": "generateContent",
+                },
+            ]
+        }
+    ).encode()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=body)
+
+    provider = MODEL_PROVIDERS["google"]
+    catalog = GoogleModelsCatalog(provider, _SecretStore(), transport=_client(handler))
+    result = await catalog.list_models(
+        _credential(CredentialProvider.GOOGLE), FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+    assert [m.provider_model_id for m in result.models] == ["gemini-3.1-pro"]
