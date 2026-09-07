@@ -5248,8 +5248,9 @@ async def test_all_selection_is_atomic_when_one_task_is_not_visible(
 
 
 async def test_group_freezes_resolved_credential_target_and_sandbox(
-    client, session, users, monkeypatch
+    client, session, users, monkeypatch, fake_catalogs
 ) -> None:
+    fake_catalogs(codex=["gpt-5.4-mini"])
     dataset_id, tasks = await _benchmark(session, count=1)
     credential = await client.post(
         "/settings/credentials",

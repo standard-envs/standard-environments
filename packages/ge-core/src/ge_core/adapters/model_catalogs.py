@@ -458,19 +458,22 @@ class ModelCatalogService:
         """191: providers whose live catalog the operator's key enumerates."""
         return tuple(pid for pid in self._sources if self.has_platform_key(pid))
 
-    def clear_cache(self, provider_id: str | None = None) -> None:
-        """The operator's "refresh now" action (191): drop a cached catalog
-        so the next read re-fetches. Sources with no cache ignore this."""
+    def clear_cache(self, provider_id: str | None = None) -> tuple[str, ...]:
+        """ "Refresh now" (191): drop cached catalogs and return the provider ids
+        that actually had a cache to drop; sources without one are not listed."""
         if provider_id is None:
-            sources = list(self._sources.values())
+            sources = list(self._sources.items())
         elif provider_id in self._sources:
-            sources = [self._sources[provider_id]]
+            sources = [(provider_id, self._sources[provider_id])]
         else:
             sources = []
-        for source in sources:
+        cleared: list[str] = []
+        for pid, source in sources:
             clear = getattr(source, "clear_cache", None)
             if callable(clear):
                 clear()
+                cleared.append(pid)
+        return tuple(cleared)
 
     async def catalog(
         self,
@@ -542,12 +545,8 @@ def build_model_catalog_service(
     catalog_refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
     catalog_keys: Mapping[CredentialProvider, str] | None = None,
 ) -> ModelCatalogService:
-    """One adapter per row: a direct provider-key fetch, gateway, live CLI, or
-    the frozen enumeration.
-
-    A row in `http_adapters` with no `secret_store` gets no source (honest
-    "unavailable"), which is what a pre-191 test with no store still gets.
-    """
+    """One adapter per row: direct provider-key fetch, gateway, live CLI, or the
+    frozen enumeration; an `http_adapters` row with no `secret_store` gets none."""
     keys = catalog_keys or {}
     sources: dict[str, ModelCatalogSource] = {}
     for provider in providers.values():

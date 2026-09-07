@@ -2881,9 +2881,10 @@ async def test_shared_submission_service_requires_exact_credential_model_catalog
 
 
 async def test_submission_persists_allowed_model_with_exact_credential(
-    client, api_app, session, task, tmp_path
+    client, api_app, session, task, tmp_path, fake_catalogs
 ) -> None:
     _with_meter(api_app, tmp_path, max_job_usd=None)
+    fake_catalogs(codex=["gpt-5.4-mini"])
     created = await client.post(
         "/settings/credentials",
         json={
@@ -3841,3 +3842,49 @@ async def test_grading_retry_keeps_the_platform_gateway_route(
     assert route.model == "openrouter/openai/gpt-4.1"
     assert route.key_alias == f"ge-job-{route.job_id}"
     assert route.secret_ref == lifecycle.secret_ref(route.job_id)
+
+
+async def test_qwen_coder_submission_validates_against_the_live_openai_catalog(
+    client, api_app, session, task, tmp_path, fake_catalogs
+) -> None:
+    """Devin, PR 262: `qwen-coder` has no harness row; its models must be checked
+    against the `openai` credential-path row, not refused for lack of a source."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    fake_catalogs(openai=["gpt-5.4"])
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "qwen api",
+            "secret": "sk-proj-" + "Q4mZ7pL" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    credential_id = created.json()["credential_id"]
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["qwen-coder"],
+            "credential_id": credential_id,
+            "models": ["openai/gpt-5.4"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 202, response.text
+
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["qwen-coder"],
+            "credential_id": credential_id,
+            "models": ["openai/gpt-5.4-mini"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "openai/gpt-5.4-mini" in refused.json()["detail"]

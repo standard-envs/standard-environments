@@ -10,14 +10,14 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-07T19:00:00Z"
+timestamp: "2026-09-07T22:51:10Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "claude/lane-191"
-  at: "2026-09-07T19:00:00Z"
-  method: "source review; re-attested and extended for ticket 191 (openai and google direct-API-key provider rows, claude-code's catalog moved from the local CLI probe to a direct Anthropic /v1/models fetch)"
+  by: "claude/controller-191"
+  at: "2026-09-07T22:51:10Z"
+  method: "source review after PR 262 findings (platform_key_missing reason, admin-only refresh, honest cleared list); then as before: source review; re-attested and extended for ticket 191 (openai and google direct-API-key provider rows, claude-code's catalog moved from the local CLI probe to a direct Anthropic /v1/models fetch)"
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -91,9 +91,10 @@ now empty by default) resolves them by `(credential_provider, kind)` instead.
 Each source is TTL-cached (`GE_API_CATALOG_REFRESH_DAYS`, default 7) in
 `ge_core.adapters.provider_http_catalogs`, with a `POST
 /settings/credentials/catalogs/refresh` action to clear the cache early. A
-provider with no stored key returns an empty catalog with
-`reason=credential_unusable`, rendered as "Add an API key to enumerate
-models." by `harness-routing.ts`'s `catalogUnavailableReasonLabel`.
+provider with neither a platform key nor a caller credential returns an empty
+catalog with `reason=platform_key_missing` (a supplied-but-unusable credential
+stays `credential_unusable`), rendered by `harness-routing.ts`'s
+`catalogUnavailableReasonLabel`. The refresh action is admin-only.
 
 The [retained route matrix](../research/harbor-gateway-route-matrix.md) and
 [gateway proof ledger](../research/gateway-smokes.json) contain dated evidence.

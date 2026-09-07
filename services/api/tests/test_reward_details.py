@@ -568,3 +568,44 @@ async def test_void_trial_yields_no_criterion_rows_and_a_void_state(
         await session.scalar(sa.select(sa.func.count()).select_from(_criterion_table()))
         == 0
     )
+
+
+async def test_credential_shaped_resolved_model_name_is_not_persisted(
+    client, session, users, tmp_path
+) -> None:
+    """CodeRabbit, PR 262: the sidecar value crosses the persistence boundary
+    scrubbed, like every other trajectory-derived string."""
+    payload = _trial_payload()
+    payload["agent_info"]["model_info"] = {
+        "name": "anthropic/sonnet",
+        "provider": "anthropic",
+    }
+    _write_terminal_trial(tmp_path, payload, details=_details())
+    agent_dir = tmp_path / str(payload["trial_name"]) / "agent"
+    agent_dir.mkdir()
+    agent_dir.joinpath("trajectory.json").write_text(
+        json.dumps(
+            {
+                "agent": {
+                    "name": "claude-code",
+                    "version": "2.1.246",
+                    "model_name": "sk-ant-api03-" + "Q4mZ7pLx" * 8,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    candidate = _terminal_candidate(tmp_path)
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(
+        session,
+        candidate.result,
+        submitted_by="dev-contributor",
+        _evidence=candidate.evidence,
+    )
+    await session.commit()
+
+    body = (
+        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
+    ).json()
+    assert body["resolved_model_name"] is None

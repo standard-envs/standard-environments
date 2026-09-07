@@ -3335,15 +3335,16 @@ async def test_refresh_now_clears_a_named_live_catalog(
     class _RecordingCatalogs:
         providers = {"claude-code": object()}
 
-        def clear_cache(self, provider_id: str | None = None) -> None:
+        def clear_cache(self, provider_id: str | None = None) -> tuple[str, ...]:
             calls.append(provider_id)
+            return ("claude-code",)
 
     api_app.dependency_overrides[get_model_catalogs] = lambda: _RecordingCatalogs()
     try:
         response = await client.post(
             "/settings/credentials/catalogs/refresh",
             params={"provider": "claude-code"},
-            headers=as_user(users["contributor"]),
+            headers=as_user(users["admin"]),
         )
     finally:
         api_app.dependency_overrides.pop(get_model_catalogs)
@@ -3396,7 +3397,7 @@ async def test_refresh_now_clears_the_platform_cache_entry(
         response = await client.post(
             "/settings/credentials/catalogs/refresh",
             params={"provider": "claude-code"},
-            headers=as_user(users["contributor"]),
+            headers=as_user(users["admin"]),
         )
         assert response.status_code == 200, response.text
 
@@ -3418,7 +3419,51 @@ async def test_refresh_now_refuses_an_unknown_provider(
     response = await client.post(
         "/settings/credentials/catalogs/refresh",
         params={"provider": "not-a-real-provider"},
-        headers=as_user(users["contributor"]),
+        headers=as_user(users["admin"]),
     )
 
     assert response.status_code == 404, response.text
+
+
+async def test_refresh_now_is_admin_only(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """CodeRabbit, PR 262: a contributor could otherwise burn shared quota."""
+    response = await client.post(
+        "/settings/credentials/catalogs/refresh",
+        params={"provider": "claude-code"},
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 403, response.text
+
+
+async def test_refresh_now_reports_only_providers_that_had_a_cache(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
+) -> None:
+    """Devin + CodeRabbit, PR 262: `cleared` is the acknowledgement, not the request."""
+    from ge_api.deps import get_model_catalogs
+
+    class _NothingToClear:
+        providers = {"agy": object(), "claude-code": object()}
+
+        def clear_cache(self, provider_id: str | None = None) -> tuple[str, ...]:
+            return ("claude-code",) if provider_id is None else ()
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: _NothingToClear()
+    try:
+        named = await client.post(
+            "/settings/credentials/catalogs/refresh",
+            params={"provider": "agy"},
+            headers=as_user(users["admin"]),
+        )
+        everything = await client.post(
+            "/settings/credentials/catalogs/refresh",
+            headers=as_user(users["admin"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert named.status_code == 409, named.text
+    assert everything.status_code == 200, everything.text
+    assert everything.json() == {"cleared": ["claude-code"]}

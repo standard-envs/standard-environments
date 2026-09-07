@@ -17956,7 +17956,7 @@
     },
     "/settings/credentials/catalogs/refresh": {
       "post": {
-        "description": "Drop the in-process cache; the next roster or submit read re-fetches.\n\nScoped to no credential in particular -- the fetched list is\nplatform-wide (191), so any caller may ask for a fresher one.",
+        "description": "Drop the platform-wide cache so the next read re-fetches (191). Admin only:\neach call spends shared provider quota (CodeRabbit, PR 262).",
         "operationId": "refreshCredentialCatalog",
         "parameters": [
           {

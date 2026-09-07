@@ -83,6 +83,7 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
+from ge_api.services.model_catalogs import credential_ref
 from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
@@ -102,6 +103,7 @@ from ge_core.models.credential import (
     CredentialRole,
     credential_source_for,
 )
+from ge_core.models.model_providers import ModelProvider, ModelSurface
 from ge_core.models.model_shapes import (
     is_openrouter_judge_route,
     is_self_hosted_alias,
@@ -1078,12 +1080,25 @@ async def _validate_models_for_selected_credential(
     allowed: set[str] = set()
     sources = 0
     unavailable: list[str] = []
+    rows: dict[str, ModelProvider] = {}
     for agent in agents if service is not None else ():
         assert service is not None
         row = service.provider_for_harness(agent)
-        if row is None or row.credential_provider is not credential.provider:
+        if row is not None and row.credential_provider is credential.provider:
+            rows[row.id] = row
             continue
-        served = await service.catalog(row.id)
+        # 191: a harness-less direct-key row (`openai`, `google`) serves agents
+        # reached by credential path alone (`qwen-coder`, `gemini-cli`).
+        for candidate in service.providers_for(ModelSurface.RUN):
+            if (
+                candidate.harness is None
+                and candidate.credential_provider is credential.provider
+                and credential.kind in candidate.credential_kinds
+            ):
+                rows[candidate.id] = candidate
+    for row in rows.values():
+        assert service is not None
+        served = await service.catalog(row.id, credential=credential_ref(credential))
         if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:
             unavailable.append(f"{row.id} catalog {served.reason.value}")
         allowed |= {model.harbor_model_name for model in served.models}

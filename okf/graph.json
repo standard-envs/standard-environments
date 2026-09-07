@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T00:13:28.161590+00:00",
+    "extracted_at": "2026-09-08T00:13:28.545668+00:00",
     "root_path": ".",
     "node_count": 202,
     "edge_count": 600,
@@ -416,13 +416,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-07T19:00:00Z",
+      "timestamp": "2026-09-07T22:51:10Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "37646da73f009f536ec80cf9cab0d9d779b80129af5affad98dfcb89680304f8",
-        "word_count": 885,
+        "sha256": "e099976b6d8adf752ab3bf355cf581846ca6f5213c80a185c9555465e780791f",
+        "word_count": 892,
         "verified_count": 1
       }
     },
@@ -550,12 +550,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-06T03:35:10Z",
+      "timestamp": "2026-09-07T22:51:40Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0ae5bee2248ebf0aa78253fa92611f712d289f7b94088c972ea10fd852690f7b",
+        "sha256": "69da5607e6cbde4b69569f91ad41e381109120bf83582ea1997286cab0373ae2",
         "word_count": 728,
         "verified_count": 1
       }
@@ -7276,7 +7276,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 98,
+        "line_number": 99,
         "raw_target": "../research/harbor-gateway-route-matrix.md"
       }
     },
@@ -7290,7 +7290,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 98,
+        "line_number": 99,
         "raw_target": "../research/gateway-smokes.json"
       }
     },

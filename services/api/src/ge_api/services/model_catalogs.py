@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "CredentialScope",
+    "credential_ref",
     "credential_scope",
     "schedule_platform_catalog_warm",
     "single_provider_catalog",
@@ -61,7 +62,7 @@ class CredentialScope:
     cli_ready: frozenset[str]
 
 
-def _ref(credential: UserCredential) -> ModelCredentialRef:
+def credential_ref(credential: UserCredential) -> ModelCredentialRef:
     return ModelCredentialRef(
         credential_id=credential.credential_id,
         owner_id=credential.user_id,
@@ -117,7 +118,7 @@ def credential_scope(
             held[provider.id] = selected
     return CredentialScope(
         held=held,
-        refs={key: _ref(value) for key, value in held.items()},
+        refs={key: credential_ref(value) for key, value in held.items()},
         cli_ready=frozenset(cli_ready),
     )
 

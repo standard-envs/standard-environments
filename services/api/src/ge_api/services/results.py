@@ -481,7 +481,9 @@ def collect_resolved_model_name(trial_dir: Path) -> str | None:
     if not isinstance(agent, Mapping):
         return None
     name = agent.get("model_name")
-    return name if isinstance(name, str) and name else None
+    if not isinstance(name, str) or not name or shape_scrub(name) != name:
+        return None
+    return name
 
 
 def _read_lock_digest(lock_path: Path) -> str | None:
