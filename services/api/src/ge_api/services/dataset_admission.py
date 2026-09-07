@@ -1937,23 +1937,43 @@ def _read_evidence(
     return document, _digest_bytes(evidence_bytes) == reference.digest
 
 
-def _full_corpus_evidence_complete(
+def _gate_document_complete(
+    document: dict[str, object],
+    kind: str,
+    task_identities: set[str],
+    covered: set[str],
+) -> bool:
+    """A nop/oracle evidence document is complete when it passed on a non-empty, unique set
+    of admitted tasks that covers every task the real-agent evidence ran on.
+
+    The datasets recipe (2026-09-03) is 3 nop + 3 oracle + 3 real-agent trials on the SAME
+    3 tasks per bundle; full-corpus nop/oracle coverage is not required and was never the
+    rule. A document may declare ``scope: full | sampled``; either is accepted.
+    """
+    task_ids = document.get("task_ids")
+    if not (
+        document.get("kind") == kind
+        and document.get("status") == "passed"
+        and isinstance(task_ids, list)
+        and task_ids
+        and all(isinstance(task_id, str) for task_id in task_ids)
+        and len(task_ids) == len(set(task_ids))
+    ):
+        return False
+    ids = set(task_ids)
+    return ids.issubset(task_identities) and covered.issubset(ids)
+
+
+def _gate_evidence_complete(
     context: _ValidationContext,
     reference: EvidenceReference,
     kind: str,
+    covered: set[str],
 ) -> bool:
     document, digest_matches = _read_evidence(context, reference)
     if document is None or not digest_matches:
         return False
-    task_ids = document.get("task_ids")
-    return (
-        document.get("kind") == kind
-        and document.get("status") == "passed"
-        and isinstance(task_ids, list)
-        and all(isinstance(task_id, str) for task_id in task_ids)
-        and len(task_ids) == len(set(task_ids))
-        and set(task_ids) == context.task_identities
-    )
+    return _gate_document_complete(document, kind, context.task_identities, covered)
 
 
 def _real_agent_task_ids(document: dict[str, object]) -> set[str] | None:
@@ -1971,16 +1991,23 @@ def _validate_execution_evidence(
 ) -> list[AdmissionFinding]:
     evidence = context.receipt.execution_evidence
     findings: list[AdmissionFinding] = []
+    # the tasks the real-agent evidence ran on: nop and oracle must cover these (the recipe
+    # runs all three on the same tasks), not the whole admitted inventory
+    real_task_ids: set[str] = set()
+    for reference in evidence.real_agents:
+        document, digest_matches = _read_evidence(context, reference)
+        if document is not None and digest_matches:
+            real_task_ids |= _real_agent_task_ids(document) or set()
     for kind, reference, code in (
         ("nop", evidence.nop, "execution_evidence:nop_incomplete"),
         ("oracle", evidence.oracle, "execution_evidence:oracle_incomplete"),
     ):
-        if not _full_corpus_evidence_complete(context, reference, kind):
+        if not _gate_evidence_complete(context, reference, kind, real_task_ids):
             findings.append(
                 _execution_finding(
                     code,
                     reference.path.as_posix(),
-                    f"{kind} evidence does not cover the admitted inventory",
+                    f"{kind} evidence does not cover the real-agent tasks",
                 )
             )
     references = evidence.real_agents

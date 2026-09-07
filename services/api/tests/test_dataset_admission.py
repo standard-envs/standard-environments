@@ -3099,3 +3099,46 @@ def test_full_validation_accepts_complete_digest_pinned_inventory(
 
     assert report.decision == "pass"
     assert report.findings == ()
+
+
+
+# --- sampled gate evidence: the recipe is 3 nop + 3 oracle + 3 real on the SAME tasks -----
+from ge_api.services.dataset_admission import _gate_document_complete  # noqa: E402
+
+
+def _gate_doc(kind: str, task_ids: list[str], status: str = "passed", **extra: object) -> dict[str, object]:
+    return {"kind": kind, "status": status, "task_ids": task_ids, **extra}
+
+
+def test_sampled_gate_evidence_covering_the_real_agent_tasks_is_complete() -> None:
+    inventory = {f"ds/t{i}" for i in range(1, 101)}
+    real = {"ds/t3", "ds/t41", "ds/t77"}
+    doc = _gate_doc("nop", ["ds/t3", "ds/t41", "ds/t77"], scope="sampled")
+    assert _gate_document_complete(doc, "nop", inventory, real)
+
+
+def test_full_corpus_gate_evidence_is_still_complete() -> None:
+    inventory = {"ds/t1", "ds/t2", "ds/t3"}
+    doc = _gate_doc("oracle", sorted(inventory), scope="full")
+    assert _gate_document_complete(doc, "oracle", inventory, {"ds/t2"})
+
+
+def test_gate_evidence_missing_a_real_agent_task_is_incomplete() -> None:
+    inventory = {"ds/t1", "ds/t2", "ds/t3", "ds/t4"}
+    doc = _gate_doc("nop", ["ds/t1", "ds/t2"])
+    assert not _gate_document_complete(doc, "nop", inventory, {"ds/t1", "ds/t3"})
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        _gate_doc("nop", []),
+        _gate_doc("nop", ["ds/t1"], status="incomplete"),
+        _gate_doc("nop", ["ds/t1"], status="failed"),
+        _gate_doc("oracle", ["ds/t1"]),
+        _gate_doc("nop", ["ds/t1", "ds/t1"]),
+        _gate_doc("nop", ["outside"]),
+    ],
+)
+def test_gate_evidence_shape_failures_are_incomplete(doc: dict[str, object]) -> None:
+    assert not _gate_document_complete(doc, "nop", {"ds/t1", "ds/t2"}, {"ds/t1"})
