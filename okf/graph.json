@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-06T18:18:14.997875+00:00",
+    "extracted_at": "2026-09-07T14:45:20.700902+00:00",
     "root_path": ".",
-    "node_count": 235,
-    "edge_count": 682,
-    "density": 0.012402,
+    "node_count": 236,
+    "edge_count": 683,
+    "density": 0.012315,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -301,8 +301,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "33bc7f5edc8d1e42d8e37ee01a160ef97e7c74ba94f477c6c3fab53998cc534f",
-        "word_count": 683,
+        "sha256": "774ce92f4ebcb766ecafbbbcdbbf1b2a50dcf220f2b2f2da75e3ca31f6e37610",
+        "word_count": 687,
         "verified_count": 1
       }
     },
@@ -1529,8 +1529,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "0cecc62a610a2c100a2a9493ab7d0faa621832d60a533915abcdb95d2d6dae8f",
-        "word_count": 1119,
+        "sha256": "c1cd9c21281f80b1df98dd2b0f3b3f2cc8e98cda50fe8993075d09da04bfefa1",
+        "word_count": 1176,
         "verified_count": 0
       }
     },
@@ -4780,6 +4780,25 @@
         "codebase"
       ],
       "description": "Referenced target: web/src/lib/auth-session.ts",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "web/src/proxy.ts",
+      "label": "Proxy",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "web/src/proxy.ts",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: web/src/proxy.ts",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -12830,6 +12849,18 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "web/src/lib/auth-session.ts"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-auth-foundation.md",
+      "target": "web/src/proxy.ts",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "web/src/proxy.ts"
       }
     },
     {

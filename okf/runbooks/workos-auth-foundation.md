@@ -11,6 +11,7 @@ sources:
   - resource: "services/api/src/ge_api/services/identity.py"
   - resource: "services/api/src/ge_api/routers/identity.py"
   - resource: "web/src/lib/auth-session.ts"
+  - resource: "web/src/proxy.ts"
   - resource: "web/src/lib/auth-config.ts"
   - resource: "web/src/lib/api-transport.ts"
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -119,7 +120,13 @@ complete a real WorkOS login. Do not use its cookie password outside that isolat
 
 Protected app layouts load account identity from `/identity/current` through a
 server-held access token. Missing sessions redirect to GE's sign-in route, which
-starts PKCE in a route handler; page rendering does not write cookies. The callback
+starts PKCE in a route handler; page rendering does not write cookies. The proxy
+overwrites the internal `x-ge-return-to` request header with the actual pathname and
+query before AuthKit forwards it; the session boundary applies `safeReturnPath` before
+redirecting. Client-supplied return headers cannot replace the protected deep link.
+Eight synthetic built-app auth checks passed on 2026-09-07, including query preservation
+and spoofed internal/legacy return headers; this does not prove a real-provider login.
+The callback
 uses AuthKit's state/PKCE verification and returns to local setup without launching work.
 The account menu displays safe profile information and offers server-action sign-out.
 

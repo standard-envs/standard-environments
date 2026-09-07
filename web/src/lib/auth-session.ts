@@ -18,9 +18,7 @@ const principalSchema = z.object({
 export async function authenticatedIdentity(): Promise<Identity> {
   const session = await withAuth();
   if (!session.user || !session.accessToken) {
-    const source = (await headers()).get("x-url");
-    const url = source ? new URL(source, authConfiguration().origin) : null;
-    const returnTo = safeReturnPath(url ? `${url.pathname}${url.search}` : null);
+    const returnTo = safeReturnPath((await headers()).get("x-ge-return-to"));
     redirect(`/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`);
   }
   const response = await fetch(`${authConfiguration().upstream}/identity/current`, {

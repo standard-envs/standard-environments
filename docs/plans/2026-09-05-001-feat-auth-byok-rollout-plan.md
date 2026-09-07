@@ -226,6 +226,27 @@ forged headers/direct-origin calls cannot bypass API verification; streams recon
 under current authority; uploads/downloads retain correct behavior. **Milestone:**
 working login → account display → protected GE data → logout, with real test sessions.
 
+### Production developer accounts (2026-09-07 requirement)
+
+Dave retains the existing shared development account as his personal GE account,
+including its owned data and approved privileges. Bind his verified WorkOS subject
+to that existing internal user through the reviewed owner-mapping procedure before
+cutover; do not claim it through matching email or a browser-supplied user ID.
+Confirm the actual existing user ID and data ownership in the target database first.
+
+Other developers sign in through WorkOS with separate internal users. Development
+access is granted explicitly by an authorized administrator; ordinary sign-up never
+grants it. Equivalent privileges do not copy Dave's identity, credentials or ownership.
+Record which user performed privileged actions. Production continues to reject dev
+headers and fixture API keys; local-only dev mode remains available for local testing.
+
+Before implementing developer grants, confirm whether developer access means the
+existing full admin role or a narrower set of development/testing capabilities. This
+choice is pending; no additional production privileges are granted by this document.
+Cutover acceptance must verify Dave's existing access, an independently provisioned
+developer, an ordinary user without development privileges, credential ownership,
+and removal of a developer's grants. Real WorkOS sign-in remains a release gate.
+
 ### [ ] PR04 — Session lifecycle, account assurance and identity cutover
 
 **Trace:** ID-04–06; T11–12, T21, T23. Add verified/idempotent WorkOS event ingestion,

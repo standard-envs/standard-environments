@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: vi.fn() }));
-vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers({ "x-url": "https://ge.test/tasks/123" })) }));
+vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers({ "x-ge-return-to": "/tasks/123?tab=history" })) }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn((url: string) => { throw new Error(`redirect:${url}`); }) }));
 import { withAuth } from "@workos-inc/authkit-nextjs";
 import { authenticatedIdentity } from "./auth-session";
@@ -11,7 +11,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 it("starts login in a route handler instead of mutating cookies during page render", async () => {
   vi.mocked(withAuth).mockResolvedValue({ user: null } as never);
-  await expect(authenticatedIdentity()).rejects.toThrow("redirect:/auth/sign-in?returnTo=%2Ftasks%2F123");
+  await expect(authenticatedIdentity()).rejects.toThrow("redirect:/auth/sign-in?returnTo=%2Ftasks%2F123%3Ftab%3Dhistory");
 });
 
 it("loads GE permissions server-side and never passes tokens into the client identity", async () => {

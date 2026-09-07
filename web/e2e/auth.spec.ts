@@ -8,6 +8,21 @@ test("protected page starts login without writing cookies during render", async 
   expect(decodeURIComponent(location)).toContain("/tasks?tab=mine");
 });
 
+for (const spoofed of ["/tasks/other?private=true", "https://attacker.invalid/stolen", "/auth/callback?code=forged"]) {
+  test(`protected deep link overrides spoofed return headers: ${spoofed}`, async ({ request }) => {
+    const path = "/tasks/123?tab=history&filter=a%2Fb";
+    const response = await request.get(path, {
+      maxRedirects: 0,
+      headers: { "x-ge-return-to": spoofed, "x-url": spoofed },
+    });
+    expect(response.status()).toBe(307);
+    const location = new URL(response.headers().location, "http://localhost");
+    expect(location.pathname).toBe("/auth/sign-in");
+    expect(location.searchParams.get("returnTo")).toBe(path);
+    expect(response.headers()["x-ge-return-to"]).toBeUndefined();
+  });
+}
+
 test("login redirects to WorkOS with PKCE and a local callback", async ({ request, baseURL }) => {
   const response = await request.get("/auth/sign-in?returnTo=%2Ftasks", { maxRedirects: 0 });
   expect(response.status()).toBe(307);
