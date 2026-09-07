@@ -1819,8 +1819,9 @@ def _stat_regular_at(root_fd: int, logical: PurePosixPath) -> os.stat_result | N
     opened = _open_regular_at(root_fd, logical)
     if opened is None:
         return None
-    _close_regular(opened)
-    return opened.initial
+    # A file replaced or written between the open and this close is not the
+    # file whose stat we would return: refuse it.
+    return opened.initial if _close_regular(opened) else None
 
 
 def _digest_regular_streaming(

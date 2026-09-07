@@ -3753,3 +3753,21 @@ def test_full_validation_stops_scanning_a_sidecar_past_the_byte_ceiling(
         "max_task_tree_manifest_bytes" in detail
         for detail in _details(report, "conversion_index:coverage_mismatch")
     )
+
+
+def test_stat_regular_at_refuses_a_file_that_changes_under_the_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "f").write_bytes(b"one")
+    root_fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    original_close = admission_module._close_regular
+
+    def replace_then_close(opened: object) -> bool:
+        (tmp_path / "f").write_bytes(b"two-longer")
+        return original_close(opened)
+
+    monkeypatch.setattr(admission_module, "_close_regular", replace_then_close)
+    try:
+        assert admission_module._stat_regular_at(root_fd, PurePosixPath("f")) is None
+    finally:
+        os.close(root_fd)
