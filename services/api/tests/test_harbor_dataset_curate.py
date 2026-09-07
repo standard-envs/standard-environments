@@ -29,6 +29,8 @@ from ge_api.services.harbor_dataset_curate import (
     _DIR_MODE,
     _POOL_DIRNAME,
     CurationRefused,
+    _Counters,
+    _DigestCache,
     _ObjectStore,
     curate_dataset,
     digest_bytes,
@@ -1883,3 +1885,45 @@ def test_a_second_curation_verifies_each_shared_digest_at_most_once(
 
     shared_digest = digest_bytes(b"shared across every task\n")
     assert calls.count(shared_digest) == 1
+
+
+def test_a_kind_conflict_from_a_cache_hit_still_refuses_after_falling_back(
+    tmp_path: Path,
+) -> None:
+    """A digest already registered under a different kind is a curator bug,
+    not a cache miss: the fallback must still discover and raise it."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    curate_dataset(source, tmp_path / "first")  # populates the cache and pool
+
+    digest = digest_bytes(b"w\n")
+    root = tmp_path / "second"
+    store = _ObjectStore(
+        root,
+        pool_root=tmp_path / _POOL_DIRNAME,
+        cache=_DigestCache(tmp_path / _DIGEST_CACHE_FILENAME),
+    )
+    # Simulate a digest collision with an object already recorded under a
+    # different kind -- the same shape `record()` already refuses on its own.
+    store.record(digest, 2, "evidence", "application/json")
+
+    environment = source / "tasks/alpha/environment"
+    source_fd = os.open(environment, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        path_stat = os.stat("world.bin", dir_fd=source_fd, follow_symlinks=False)
+        with pytest.raises(CurationRefused) as caught:
+            store.absorb(
+                source_fd,
+                "world.bin",
+                root / "world.bin",
+                "world.bin",
+                "world.bin",
+                path_stat,
+                _Counters(),
+                _Counters(),
+                ImportLimits(),
+            )
+    finally:
+        os.close(source_fd)
+
+    assert caught.value.code == "object_kind_conflict"

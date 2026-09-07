@@ -787,9 +787,11 @@ class _ObjectStore:
             _make_directory(self.root, target.parent)
             os.link(pool_path, target)
             target.chmod(REGULAR_MODE)
+        #: Before mutating state: a kind conflict is a real curator bug, not a
+        #: cache-fallback trigger, and must not be caught with `blobs` half-set.
+        self.record(digest, size, "blob", None)
         self.blobs[digest] = size
         self._links[(digest, REGULAR_MODE)] = target
-        self.record(digest, size, "blob", None)
 
     def _materialise(self, digest: str, mode: int, target: Path, display: str) -> None:
         source = self._links.get((digest, mode))
