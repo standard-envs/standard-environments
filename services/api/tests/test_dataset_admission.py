@@ -3725,3 +3725,31 @@ def test_full_validation_stats_each_file_at_comparison_time(
         "changed since the receipt" in detail
         for detail in _details(report, "conversion_index:coverage_mismatch")
     )
+
+
+def test_full_validation_stops_scanning_a_sidecar_past_the_byte_ceiling(
+    tmp_path: Path,
+) -> None:
+    definition, _ = _admit_with_task_tree_manifest(tmp_path)
+    sidecar = tmp_path / "enterpriseops" / "_work" / "task-tree-manifests.jsonl"
+    with sidecar.open("ab") as handle:
+        for i in range(200):
+            handle.write(
+                b'{"files":[],"harbor_name":"junk/%d","source_task_id":"x"}\n' % i
+            )
+
+    report = validate_dataset_admission(
+        tmp_path,
+        definition,
+        mode="full",
+        limits=ImportLimits(
+            max_task_tree_manifest_line_bytes=1024,
+            max_task_tree_manifest_bytes=2048,
+        ),
+    )
+
+    assert report.decision == "blocked"
+    assert any(
+        "max_task_tree_manifest_bytes" in detail
+        for detail in _details(report, "conversion_index:coverage_mismatch")
+    )

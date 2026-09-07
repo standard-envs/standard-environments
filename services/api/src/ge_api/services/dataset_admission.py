@@ -1714,6 +1714,7 @@ class _TaskTreeManifestIndex:
     oversized: int
     unreadable: bool
     wanted: frozenset[str]
+    over_budget: bool = False
 
 
 def _index_task_tree_manifests(
@@ -1729,12 +1730,21 @@ def _index_task_tree_manifests(
     if opened is None:
         return index
     limit = context.limits.max_task_tree_manifest_line_bytes
+    budget = context.limits.max_task_tree_manifest_bytes
     pending = bytearray()
     line_start = 0
+    scanned = 0
     skipping = False
     try:
         os.lseek(opened.fd, 0, os.SEEK_SET)
         while chunk := os.read(opened.fd, 1024 * 1024):
+            scanned += len(chunk)
+            if scanned > budget:
+                # Aggregate ceiling: millions of short rows must fail fast, not
+                # grow the index or read to EOF.
+                index.over_budget = True
+                pending.clear()
+                break
             pending += chunk
             while True:
                 newline = pending.find(b"\n")
@@ -2216,6 +2226,13 @@ def _validate_output_inventory(
         findings.append(
             _conversion_finding(
                 "task tree manifest is unreadable or changed during validation",
+                context.receipt.conversion_index.path.as_posix(),
+            )
+        )
+    if task_tree_manifests.over_budget:
+        findings.append(
+            _conversion_finding(
+                "task tree manifest exceeds max_task_tree_manifest_bytes",
                 context.receipt.conversion_index.path.as_posix(),
             )
         )
