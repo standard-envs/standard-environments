@@ -223,6 +223,10 @@ class EvidenceCleanupIncomplete(RuntimeError):
         self.cleanup = cleanup
 
 
+class _HandleReplaced(ValueError):
+    """The durable handle was atomically replaced between stat and read."""
+
+
 class LocalHarborRunner:
     """`JobRunner` backed by a local `harbor` CLI."""
 
@@ -1177,6 +1181,17 @@ class LocalHarborRunner:
 
     def read_handle(self, job_id: UUID) -> RunHandle | None:
         """Rehydrate a handle from disk. This is the resume path."""
+        # 185: a writer may atomically replace the file between our stat and
+        # read; that is a race to retry, not a corrupt handle to refuse.
+        for attempt in range(3):
+            try:
+                return self._read_handle_once(job_id)
+            except _HandleReplaced:
+                if attempt == 2:
+                    raise
+        return None  # unreachable; keeps mypy's return analysis simple
+
+    def _read_handle_once(self, job_id: UUID) -> RunHandle | None:
         path = self._handle_path(job_id)
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         try:
@@ -1234,7 +1249,7 @@ class LocalHarborRunner:
                 or after_read.st_nlink != 1
                 or after_read.st_size != metadata.st_size
             ):
-                raise ValueError("durable handle changed while it was read")
+                raise _HandleReplaced("durable handle changed while it was read")
             return RunHandle.model_validate_json(payload)
         finally:
             if fd >= 0:
