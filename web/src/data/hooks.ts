@@ -491,26 +491,20 @@ export function useBenchmarkTaxonomyFacets(
   });
 }
 
-/**
- * One benchmark's task names, for scoping its recorded runs.
- *
- * `enabled` keeps the walk off the wire until the Results tab is actually
- * opened — it is up to three requests for a 480-task benchmark, and the tab
- * is not the default view.
- */
+/** One benchmark's membership and grade counts; refresh only when its caller opts in. */
 export function useBenchmarkTaskNames(
   datasetId: string,
   devUserId: string,
   enabled: boolean,
+  options: { refetchInterval?: number | false } = {},
 ) {
   return useQuery({
     queryKey: queryKeys.benchmarkTaskNames(datasetId, devUserId),
     queryFn: ({ signal }) =>
       datasetApi.fetchBenchmarkTaskNames(datasetId, devUserId, signal),
     enabled,
-    // Membership changes only when a benchmark is republished; the same
-    // rationale the taxonomy tally beside it already runs on.
     staleTime: 5 * 60_000,
+    refetchInterval: options.refetchInterval ?? false,
   });
 }
 

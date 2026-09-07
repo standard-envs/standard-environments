@@ -141,7 +141,9 @@ function BenchmarkDetailForDataset({
 
   /** Full membership feeds per-task run counts; the Runs tab uses the server join. */
   const scoped = datasetId !== DERIVED_CORPUS_ID;
-  const membership = useBenchmarkTaskNames(datasetId, identity.userId, scoped);
+  const membership = useBenchmarkTaskNames(datasetId, identity.userId, scoped, {
+    refetchInterval: view === "tasks" ? GRADED_RESULTS_POLL_INTERVAL_MS : false,
+  });
 
   const page = tasks.data;
 
@@ -689,6 +691,7 @@ function BenchmarkDetailForDataset({
 }
 
 const GRADED_RUN_PAGE_SIZE = 20;
+const GRADED_RESULTS_POLL_INTERVAL_MS = 30_000;
 
 function TaskRunExpansion({ taskId, devUserId }: { taskId: string; devUserId: string }) {
   const [offset, setOffset] = useState(0);
@@ -699,7 +702,7 @@ function TaskRunExpansion({ taskId, devUserId }: { taskId: string; devUserId: st
     order: "desc",
     limit: GRADED_RUN_PAGE_SIZE,
     offset,
-  });
+  }, { refetchInterval: GRADED_RESULTS_POLL_INTERVAL_MS });
   if (runs.error) return <p role="alert" className="text-err">{runs.error.message}</p>;
   if (runs.data === undefined) return <p className="text-faint">loading…</p>;
   if (runs.data === null) return <p className="text-faint">Graded runs unavailable.</p>;

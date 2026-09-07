@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -232,6 +232,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -923,6 +924,43 @@ describe("BenchmarkDetail", () => {
       }),
       expect.anything(),
     );
+  });
+
+  it("refreshes zero grade counts and open results without refreshing static queries", async () => {
+    vi.useFakeTimers();
+    const grades: Run[] = [];
+    const detail = vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const corpus = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+    const membership = vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockImplementation(async () => ({
+      ids: new Set<string>(), names: new Set([qualifiedTaskName(task(1))]),
+      runCounts: new Map([[qualifiedTaskName(task(1)), grades.length]]), truncated: false,
+    }));
+    const results = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async () => ({
+      items: [...grades], total: grades.length, limit: 20, offset: 0,
+    }));
+    const mounted = renderDetail(APEX_AGENTS_ID);
+    await vi.waitFor(() => expect(screen.getByText("0 graded runs")).toBeInTheDocument());
+
+    grades.push(run());
+    await act(async () => vi.advanceTimersByTimeAsync(30_100));
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: "1 graded run" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "1 graded run" }));
+    await vi.waitFor(() => expect(screen.getByRole("table", { name: "Completed graded runs" })).toBeInTheDocument());
+
+    grades.push(run({ jobId: "second", reward: 0 }));
+    await act(async () => vi.advanceTimersByTimeAsync(30_100));
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: "2 graded runs" })).toBeInTheDocument());
+    expect(within(screen.getByRole("table", { name: "Completed graded runs" })).getAllByRole("row")).toHaveLength(3);
+    expect(results).toHaveBeenCalledTimes(2);
+    expect(detail).toHaveBeenCalledTimes(1);
+    expect(corpus).toHaveBeenCalledTimes(1);
+    expect(datasetApi.fetchBenchmarkTaxonomyFacets).toHaveBeenCalledTimes(2);
+
+    mounted.unmount();
+    const calls = membership.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(membership).toHaveBeenCalledTimes(calls);
+    expect(results).toHaveBeenCalledTimes(2);
   });
 
   it("pages older graded runs and can return from an empty page", async () => {

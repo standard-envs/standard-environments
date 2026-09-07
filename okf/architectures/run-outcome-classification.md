@@ -46,6 +46,7 @@ covers:
   - "services/worker/src/ge_worker/ingest.py"
   - "web/src/data/runs-client.ts"
   - "web/src/data/runs-hooks.ts"
+  - "web/src/data/hooks.ts"
   - "web/src/data/trial-stream.ts"
   - "web/src/app/(app)/runs/runs-activity.tsx"
   - "web/src/app/(app)/runs/runs-surface.tsx"
@@ -188,3 +189,9 @@ scores: one `batch_attested` result with seven criterion grades and two
 `invalid` results carrying `verifier_isolation_unproven`. The attested zero is
 eligible; the invalid results remain available through Runs. Missing or
 `legacy_unverified` authority is also excluded rather than assumed trustworthy.
+
+While the benchmark Tasks view is visible, membership grade counts and the open
+graded-results page refresh every 30 seconds, including initially empty results.
+This opt-in polling stops on unmount and does not poll taxonomy, corpus, or other
+benchmark queries. The shared Runs hook retains its existing active-row polling
+for callers that do not opt in.
