@@ -8,13 +8,14 @@ import type {
   RunTargetSelection,
 } from "@/contracts";
 import {
-  agentOffersModel,
   agentOffersGatewayModel,
+  agentOffersModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
   gatewayModelId,
   harnessOptionLabel,
+  nativeRouteLabel,
   selfHostedCatalogFresh,
 } from "@/lib/harness-routing";
 import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
@@ -604,7 +605,7 @@ export function AgentSelector({
                         )
                       }
                     >
-                      <option value="credential">Anthropic credential</option>
+                      <option value="credential">{nativeRouteLabel(agent)}</option>
                       <option value="litellm">Platform LiteLLM</option>
                     </select>
                   </>
