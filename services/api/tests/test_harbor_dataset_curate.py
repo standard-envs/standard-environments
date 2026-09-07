@@ -26,7 +26,9 @@ from harbor_dataset_curate_support import (
 
 from ge_api.services.harbor_dataset_curate import (
     _DIR_MODE,
+    _POOL_DIRNAME,
     CurationRefused,
+    _ObjectStore,
     curate_dataset,
     digest_bytes,
     write_manifest,
@@ -905,12 +907,16 @@ def test_the_in_loop_byte_cap_stops_a_file_whose_declared_size_was_a_lie(
 
     # Control: every file in the fixture is well under the cap, so the
     # pre-read check passes and curation succeeds.
-    curate_dataset(source, tmp_path / "control", limits=limits)
+    curate_dataset(source, tmp_path / "control_root" / "control", limits=limits)
 
     inflate_staged_reads(monkeypatch, extra=8192)
 
+    # A fresh envelope-root parent, not `tmp_path` itself: the control run
+    # above proved every file's digest and populated the shared cross-run
+    # pool for it, and this fault has to be seen by a real `_stage` read
+    # rather than skipped by the cache the control run just earned.
     with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, tmp_path / "faulted", limits=limits)
+        curate_dataset(source, tmp_path / "faulted_root" / "faulted", limits=limits)
 
     assert caught.value.code == "resource_limit"
 
@@ -1544,3 +1550,126 @@ def test_a_resource_limit_names_the_same_file_in_any_directory_order(
 
     assert forward.value.code == backward.value.code == "resource_limit"
     assert forward.value.detail == backward.value.detail
+
+
+def test_a_second_curation_of_the_same_tree_never_reads_a_task_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read-once-cache's whole reason to exist.
+
+    169.50 GB read once rather than once per publish. The first run proves
+    every file's digest and populates the shared pool and the persisted
+    cache; the second run is asked to do it again over the same bytes, and
+    `_stage` -- the only place a task file is actually read -- must not be
+    called at all.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source, tasks=("alpha", "beta"), shared_payload=b"world bytes\n"
+    )
+
+    first = curate_dataset(source, tmp_path / "first")
+    assert first.metrics.cache_misses == first.metrics.file_count
+    assert first.metrics.cache_hits == 0
+
+    def refuse_to_stage(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("_stage was called on a fully cached second run")
+
+    monkeypatch.setattr(_ObjectStore, "_stage", refuse_to_stage)
+
+    second = curate_dataset(source, tmp_path / "second")
+
+    assert second.manifest_digest == first.manifest_digest
+    assert second.metrics.cache_hits == second.metrics.file_count
+    assert second.metrics.cache_misses == 0
+
+
+def test_a_file_modified_in_place_since_the_last_curation_is_re_read(
+    tmp_path: Path,
+) -> None:
+    """The cache is keyed on stat identity, not on having seen the path before.
+
+    A file rewritten in place gets a new mtime/ctime on the same inode, which
+    is a cache miss by construction -- the alternative is a curator that
+    ships a stale digest for content that changed.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"original\n")
+
+    curate_dataset(source, tmp_path / "first")
+
+    victim = source / "tasks/alpha/environment/world.bin"
+    victim.write_bytes(b"replaced content\n")
+
+    second = curate_dataset(source, tmp_path / "second")
+
+    assert second.metrics.cache_misses >= 1
+    task = second.manifest.tasks[0]
+    entry = next(
+        item
+        for item in second.entries[task.bundle_path]
+        if item.path == "environment/world.bin"
+    )
+    assert entry.digest == digest_bytes(b"replaced content\n")
+    stored = tmp_path / "second" / task.bundle_path / "environment/world.bin"
+    assert stored.read_bytes() == b"replaced content\n"
+
+
+def test_a_cache_entry_whose_pool_object_is_missing_falls_back_to_a_real_read(
+    tmp_path: Path,
+) -> None:
+    """The cache alone is never enough to skip a read.
+
+    A stat-identity hit whose pool object has since been pruned (or never
+    made it into the pool at all) has to fall back to `_stage`, not refuse
+    and not fabricate a digest it did not just prove.
+    """
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+
+    first = curate_dataset(source, tmp_path / "first")
+
+    shutil.rmtree(tmp_path / _POOL_DIRNAME)
+
+    second = curate_dataset(source, tmp_path / "second")
+
+    assert second.metrics.cache_hits == 0
+    assert second.metrics.cache_misses == second.metrics.file_count
+    assert second.manifest_digest == first.manifest_digest
+
+
+def test_two_curators_sharing_a_staging_root_do_not_collide_at_sequence_zero(
+    tmp_path: Path,
+) -> None:
+    """The abstentionbench bug (run 2b13578c, 2026-09-07), reproduced directly.
+
+    A retried Temporal activity reusing the same `.curating` directory while
+    an earlier, not-yet-terminated attempt is still writing into it is two
+    `_ObjectStore` instances sharing one `.curate-staging` directory. Before
+    the fix both reached `incoming-0` and the second's `O_EXCL` create
+    refused with `staging_unavailable`; each store now mixes in its own
+    invocation token, so the two names never collide.
+    """
+    root = tmp_path / "envelope"
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "file.bin").write_bytes(b"payload\n")
+    source_fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        first = _ObjectStore(root)
+        second = _ObjectStore(root)
+        limits = ImportLimits()
+        path_stat = os.stat("file.bin", dir_fd=source_fd, follow_symlinks=False)
+
+        _, _, staging_first = first._stage(
+            source_fd, "file.bin", "file.bin", path_stat, limits
+        )
+        _, _, staging_second = second._stage(
+            source_fd, "file.bin", "file.bin", path_stat, limits
+        )
+
+        assert staging_first != staging_second
+        assert staging_first.exists()
+        assert staging_second.exists()
+    finally:
+        os.close(source_fd)
