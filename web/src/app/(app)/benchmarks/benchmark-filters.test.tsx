@@ -109,3 +109,42 @@ it("labels matching tasks separately and distinguishes no matches from failures"
   await screen.findByRole("alert");
   expect(screen.queryByText(/No benchmarks match these filters/)).not.toBeInTheDocument();
 });
+
+it.each([
+  ["Domain", "Health", "domain", "Health"],
+  ["Category", "Research", "category", "Research"],
+  ["Search within tasks", "", "search_tasks", "true"],
+])("preserves pending keywords when %s changes immediately", async (label, value, key, expected) => {
+  mount();
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Domain" })).toBeEnabled());
+  const input = screen.getByRole("searchbox");
+  fireEvent.change(input, { target: { value: "pending keyword" } });
+  if (value) {
+    const picker = screen.getByRole("combobox", { name: label });
+    fireEvent.focus(picker);
+    fireEvent.change(picker, { target: { value } });
+    fireEvent.keyDown(picker, { key: "Enter" });
+  } else {
+    fireEvent.click(screen.getByRole("checkbox", { name: /Search within tasks/ }));
+  }
+  expect(input).toHaveValue("pending keyword");
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get("q")).toBe("pending keyword"));
+  expect(new URLSearchParams(window.location.search).get(key)).toBe(expected);
+});
+
+it.each(["clear", "back"])("discards a pending keyword on %s even when the committed keyword is empty", async (action) => {
+  window.history.replaceState(null, "", "/benchmarks?domain=Health");
+  mount();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "discard me" } });
+  if (action === "clear") {
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  } else {
+    act(() => {
+      window.history.replaceState(null, "", "/benchmarks?category=Research");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+  }
+  expect(screen.getByRole("searchbox")).toHaveValue("");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+  expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+});

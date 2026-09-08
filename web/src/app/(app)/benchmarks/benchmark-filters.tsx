@@ -14,19 +14,23 @@ function subscribe(listener: () => void) {
   };
 }
 
-export function useBenchmarkFilters() {
-  const search = useSyncExternalStore(subscribe, () => window.location.search, () => "");
-  const params = new URLSearchParams(search);
-  const filters: DatasetFilters = {
+function filtersFromParams(params: URLSearchParams): DatasetFilters {
+  return {
     q: params.get("q")?.trim() || "",
     domain: params.get("domain") || "",
     category: params.get("category") || "",
     searchTasks: params.get("search_tasks") === "true",
   };
+}
+
+export function useBenchmarkFilters() {
+  const search = useSyncExternalStore(subscribe, () => window.location.search, () => "");
+  const filters = filtersFromParams(new URLSearchParams(search));
   function update(patch: DatasetFilters, clear = false) {
     const url = new URL(window.location.href);
+    const current = filtersFromParams(url.searchParams);
     for (const key of ["q", "domain", "category", "search_tasks"]) url.searchParams.delete(key);
-    datasetFilterParams(clear ? {} : { ...filters, ...patch }).forEach((value, key) => url.searchParams.set(key, value));
+    datasetFilterParams(clear ? {} : { ...current, ...patch }).forEach((value, key) => url.searchParams.set(key, value));
     if (url.href !== window.location.href) {
       window.history.pushState(null, "", url);
       window.dispatchEvent(new Event(FILTER_EVENT));
@@ -46,6 +50,14 @@ function KeywordSearch({ value, resetKey, onChange }: { value: string; resetKey:
   }
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, [resetKey]);
+  useEffect(() => {
+    const restore = () => {
+      if (timer.current) clearTimeout(timer.current);
+      setDraft(filtersFromParams(new URLSearchParams(window.location.search)).q || "");
+    };
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
   return (
     <label className="flex min-w-56 flex-1 flex-col gap-1 text-xs text-muted">
       Search benchmarks
@@ -118,11 +130,12 @@ export function BenchmarkFilters({ filters, update, facets, facetsLoading }: {
   filters: DatasetFilters; update: (patch: DatasetFilters, clear?: boolean) => void;
   facets?: DatasetFacets; facetsLoading: boolean;
 }) {
+  const [keywordReset, setKeywordReset] = useState(0);
   const active = Boolean(filters.q || filters.domain || filters.category || filters.searchTasks);
   return (
     <section aria-label="Filter benchmarks" className="mt-5 space-y-3">
       <div className="flex flex-wrap items-end gap-3">
-        <KeywordSearch resetKey={JSON.stringify(filters)} value={filters.q || ""} onChange={(q) => update({ q })} />
+        <KeywordSearch resetKey={JSON.stringify([filters.q, keywordReset])} value={filters.q || ""} onChange={(q) => update({ q })} />
         <FacetPicker label="Domain" value={filters.domain || ""} options={facets?.domains ?? []}
           disabled={facetsLoading} onChange={(domain) => update({ domain })} />
         <FacetPicker label="Category" value={filters.category || ""} options={facets?.categories ?? []}
@@ -140,7 +153,7 @@ export function BenchmarkFilters({ filters, update, facets, facetsLoading }: {
             {field === "q" ? "Keyword" : field === "domain" ? "Domain" : "Category"}: {filters[field]} ×
           </button>
         ) : null)}
-        <button type="button" className="text-accent" onClick={() => update({}, true)}>Clear filters</button>
+        <button type="button" className="text-accent" onClick={() => { setKeywordReset((count) => count + 1); update({}, true); }}>Clear filters</button>
       </div> : null}
     </section>
   );

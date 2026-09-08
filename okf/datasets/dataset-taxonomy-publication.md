@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-08T13:37:25+00:00"
+timestamp: "2026-09-08T14:01:15+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -20,7 +20,7 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "codex/benchmark-filters"
-  at: "2026-09-08T13:37:25+00:00"
+  at: "2026-09-08T14:01:15+00:00"
   method: "source inspection and read-only database discovery; publication lifecycle prose remains historical"
   status: pass
 stale_after: "2027-08-29"
@@ -86,6 +86,8 @@ distinct current benchmarks with matching visible members, not task totals. Each
 facet applies the other filters while omitting its own selection. Blank labels
 are omitted; options sort by count descending, then label.
 
+Pending keywords survive changes to domain, category, or task-search scope.
+Clear filters and browser navigation discard pending keyword edits.
 The screen persists controls in URL parameters, debounces keywords by 300 ms,
 and cancels obsolete requests. Query keys include identity and filters. The
 frontend does not walk the task corpus to derive filters, and it reports a
