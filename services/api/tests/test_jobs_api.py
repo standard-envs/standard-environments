@@ -335,6 +335,38 @@ async def test_explicit_litellm_gateway_persists_one_opaque_route(
     )
 
 
+async def test_gateway_launch_admits_a_live_model_absent_from_the_smoke_pin(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """193: gateway admission proves the route, not one pinned model; a live
+    OpenRouter model absent from LiteLLM's table and the smoke pin is admitted."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)  # smoke model: openai/gpt-4.1
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    api_app.state.services = replace(
+        api_app.state.services, gateway_route_lifecycle=lifecycle
+    )
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {
+                "harness": "goose",
+                "provider_model_id": "inclusionai/ling-3.0-flash-sante:free",
+            }
+        ],
+        "gateway": "litellm",
+    }
+
+    created = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert created.status_code == 202, created.text
+    route = await session.get(JobGatewayRoute, UUID(created.json()["job_id"]))
+    assert route is not None
+    assert route.model == "openrouter/inclusionai/ling-3.0-flash-sante:free"
+
+
 async def test_claude_code_gateway_persists_anthropic_protocol(
     client, api_app, session, task, tmp_path
 ) -> None:

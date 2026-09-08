@@ -96,14 +96,17 @@ def _catalog_model(model: CatalogModel) -> AgentCatalogModelRead:
 
 
 def _live_catalog(
-    catalog: ModelCatalog, models: list[CatalogModel]
+    catalog: ModelCatalog,
+    models: list[CatalogModel],
+    *,
+    state: ModelCatalogState = ModelCatalogState.CREDENTIAL_DERIVED,
 ) -> AgentModelCatalogRead:
     """Bounds the embedded page; ``models`` is expected pre-sorted by id so
     the page is deterministic and the live search endpoint reaches the rest."""
     total = len(models)
     page = models[:_ROSTER_CATALOG_PAGE_SIZE]
     return AgentModelCatalogRead(
-        state=ModelCatalogState.CREDENTIAL_DERIVED,
+        state=state,
         choices=[model.harbor_model_name for model in page],
         freshness=catalog.freshness,
         reason=catalog.reason,
@@ -147,7 +150,6 @@ async def list_agent_roster(
     model_catalogs: Sequence[CredentialModelCatalog] = (),
     harness_registry: HarnessRegistryView | None = None,
     platform_gateway_available: bool = False,
-    platform_gateway_models: Sequence[str] = (),
     self_hosted_catalog: ModelCatalog | None = None,
 ) -> list[AgentRosterRead]:
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
@@ -187,6 +189,9 @@ async def list_agent_roster(
         served.get(_OPENROUTER) if _OPENROUTER in scope.refs else None
     )
     openrouter_catalog_revoked = _OPENROUTER in revoked
+    # The platform's own public OpenRouter catalog (193): served regardless of
+    # whether this caller holds a BYO credential, unlike `openrouter_catalog`.
+    platform_openrouter_catalog: ModelCatalog | None = served.get(_OPENROUTER)
 
     rows: list[AgentRosterRead] = []
     registry_rows = harness_registry.by_name()
@@ -266,21 +271,20 @@ async def list_agent_roster(
             and platform_gateway_available
             and gateway_model is not None
         ):
-            fresh_openrouter_models = (
-                openrouter_catalog is not None
-                and openrouter_catalog.freshness is CatalogFreshness.FRESH
-                and bool(openrouter_catalog.models)
-                and not openrouter_catalog_revoked
+            # 193: the live platform OpenRouter catalog decides what a gateway row
+            # offers; LiteLLM's `openrouter/*` wildcard accepts every id in it.
+            fresh_platform_models = (
+                platform_openrouter_catalog is not None
+                and platform_openrouter_catalog.freshness is CatalogFreshness.FRESH
+                and bool(platform_openrouter_catalog.models)
             )
             gateway_models = (
-                AgentModelCatalogRead(
+                _live_catalog(
+                    platform_openrouter_catalog,
+                    list(platform_openrouter_catalog.models),
                     state=ModelCatalogState.GATEWAY_PROVEN,
-                    choices=list(platform_gateway_models),
-                    provider_total=len(platform_gateway_models),
                 )
-                if platform_gateway_models
-                else _live_catalog(openrouter_catalog, list(openrouter_catalog.models))
-                if fresh_openrouter_models and openrouter_catalog is not None
+                if fresh_platform_models and platform_openrouter_catalog is not None
                 else AgentModelCatalogRead(
                     state=ModelCatalogState.GATEWAY_PROVEN,
                     choices=[gateway_model.removeprefix("openrouter/")],
@@ -302,13 +306,19 @@ async def list_agent_roster(
         elif harness_is_credentialless(definition.name):
             state = AgentAvailability.AVAILABLE
             reason = None
-        elif compatible_models and not openrouter_catalog_revoked:
+        elif compatible_models:
             assert openrouter_catalog is not None
             provider = CredentialProvider.OPENROUTER
-            assert openrouter_selected is not None
-            selected = openrouter_selected
             model_catalog = _live_catalog(openrouter_catalog, compatible_models)
-            if openrouter_catalog.freshness is CatalogFreshness.FRESH:
+            if openrouter_catalog_revoked:
+                # 193: revocation clears launch identity; the public list stays visible.
+                reason = (
+                    "OpenRouter credential revoked during discovery; register a "
+                    "usable key to launch."
+                )
+            elif openrouter_catalog.freshness is CatalogFreshness.FRESH:
+                assert openrouter_selected is not None
+                selected = openrouter_selected
                 state = AgentAvailability.AVAILABLE
                 reason = None
                 satisfying_id = selected.credential_id

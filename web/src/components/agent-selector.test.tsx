@@ -362,6 +362,90 @@ describe("AgentSelector", () => {
     ]);
   });
 
+  it("uses the live-search combobox for a gateway-only row with no BYO credential path (193)", () => {
+    const ling = "inclusionai/ling-3.0-flash-sante:free";
+    const goose: AgentRosterEntry = {
+      name: "goose",
+      state: "available",
+      credentialProvider: undefined,
+      credentialKinds: [],
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["openai"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${ling}`,
+      },
+      modelCatalog: {
+        state: "gateway_proven",
+        choices: [`openrouter/${ling}`],
+        freshness: "fresh",
+        models: [model(ling, { free: true })],
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [`openrouter/${ling}`],
+        freshness: "fresh",
+        models: [model(ling, { free: true })],
+      },
+    };
+    const target: RunTargetSelection = {
+      harness: "goose",
+      providerModelId: ling,
+      gateway: "litellm",
+    };
+
+    renderSelector([goose], [target]);
+
+    // Present only when `OpenRouterModelCombobox` renders (agent-selector's
+    // multi-select fallback carries no results listbox at all).
+    expect(
+      screen.getByRole("listbox", { name: "goose model results" }),
+    ).toBeInTheDocument();
+  });
+
+  it("uses the live-search combobox for a native-credential agent whose OpenRouter route is the platform gateway (193)", () => {
+    const ling = "inclusionai/ling-3.0-flash-sante:free";
+    const claude: AgentRosterEntry = {
+      name: "claude-code",
+      state: "available",
+      credentialProvider: "anthropic",
+      credentialKinds: ["api_key", "oauth_subscription"],
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["anthropic"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${ling}`,
+      },
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["claude-sonnet-5"],
+        freshness: "fresh",
+        models: [model("claude-sonnet-5")],
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [ling],
+        freshness: "fresh",
+        models: [model(ling, { free: true })],
+      },
+    };
+    const target: RunTargetSelection = {
+      harness: "claude-code",
+      providerModelId: ling,
+      gateway: "litellm",
+    };
+
+    renderSelector([claude], [target]);
+
+    expect(
+      screen.getByRole("listbox", { name: "claude-code model results" }),
+    ).toBeInTheDocument();
+  });
+
   it("adds a second dual-route harness on the selected gateway model", async () => {
     const shared = "openai/gpt-oss-120b:free";
     const gatewayCatalog = {

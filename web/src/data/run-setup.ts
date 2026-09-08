@@ -9,6 +9,7 @@ import type {
   SandboxProvider,
 } from "@/data/client";
 import {
+  agentOffersGatewayModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
 } from "@/lib/harness-routing";
@@ -82,6 +83,8 @@ export function targetsUseGateway(
       return (
         agentUsesGatewayRoute(candidate, target.providerModelId, target.gateway) &&
         (agentOffersSelfHostedModel(candidate, target.providerModelId) ||
+          // 193: every live gateway model is proven, not only the smoke pin.
+          agentOffersGatewayModel(candidate, target.providerModelId) ||
           (candidate?.routing.gatewaySmokeProven === true &&
             candidate.routing.gatewaySmokeModel ===
               `openrouter/${target.providerModelId ?? ""}`))

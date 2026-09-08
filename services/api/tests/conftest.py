@@ -62,9 +62,11 @@ def fake_live_catalog_service(**slugs_by_provider: list[str]):
 
         return _Fake
 
+    from ge_api.testing import InertOpenRouterGateway as _NoOpenRouterGateway
+
     fakes = {pid: source_for(pid, slugs) for pid, slugs in slugs_by_provider.items()}
     return build_model_catalog_service(
-        object(),
+        _NoOpenRouterGateway(),
         cli_adapters={pid: fake for pid, fake in fakes.items() if pid == "codex"},
         secret_store=object(),
         http_adapters={pid: fake for pid, fake in fakes.items() if pid != "codex"},

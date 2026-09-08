@@ -408,17 +408,30 @@ class ClaudeCliCatalog(_CachedCliCatalog):
 
 
 class GatewayCatalogSource:
-    """A credential-scoped ``ModelGateway`` served as a catalog source."""
+    """A ``ModelGateway`` served as a catalog source, credential-scoped unless
+    the row's own ``catalog_public`` fact says the list endpoint needs none (193)."""
 
     def __init__(self, provider: ModelProvider, gateway: ModelGateway) -> None:
         self._provider = provider
         self._gateway = gateway
+
+    @property
+    def has_platform_key(self) -> bool:
+        return self._provider.catalog_public
+
+    def clear_cache(self) -> None:
+        clear = getattr(self._gateway, "clear_cache", None)
+        if callable(clear):
+            clear()
 
     async def list_models(
         self,
         credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
+        if self._provider.catalog_public:
+            # 193: one shared anonymous catalog; a caller's key adds nothing.
+            return await self._gateway.list_models(None, freshness)
         if credential is None:
             return unavailable_catalog(
                 self._provider,

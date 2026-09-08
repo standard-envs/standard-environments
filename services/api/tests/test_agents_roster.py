@@ -29,6 +29,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     select_credentials_for_job,
 )
+from ge_api.testing import InertOpenRouterGateway as _NoOpenRouterGateway
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.harbor import harness_registry
@@ -83,7 +84,9 @@ def _service_with_fake_codex(
                 provider_total=len(slugs),
             )
 
-    return build_model_catalog_service(object(), cli_adapters={"codex": _FakeCodex})
+    return build_model_catalog_service(
+        _NoOpenRouterGateway(), cli_adapters={"codex": _FakeCodex}
+    )
 
 
 def _service_with_fake_claude(slugs: list[str]):
@@ -119,7 +122,7 @@ def _service_with_fake_claude(slugs: list[str]):
             )
 
     return build_model_catalog_service(
-        object(), cli_adapters={"claude-code": _FakeClaude}
+        _NoOpenRouterGateway(), cli_adapters={"claude-code": _FakeClaude}
     )
 
 
@@ -180,7 +183,7 @@ def _service_with_fake_http_provider(provider_id: str, slugs: list[str]):
             )
 
     return build_model_catalog_service(
-        object(),
+        _NoOpenRouterGateway(),
         secret_store=_FakeSecretStore(),
         http_adapters={provider_id: _FakeHttp},
     )
@@ -845,10 +848,13 @@ async def test_a_model_past_the_roster_page_is_reachable_via_search(
     assert [item["provider_model_id"] for item in search.json()["items"]] == [target]
 
 
-async def test_retained_gateway_transport_prefers_the_proxy_catalog(
+async def test_retained_gateway_transport_uses_the_live_platform_catalog_not_litellm(
     session: AsyncSession,
 ) -> None:
+    """193: a gateway row offers the platform's live OpenRouter catalog, not
+    LiteLLM's frozen table, including a model LiteLLM never compiled in."""
     from ge_api.services.agents import list_agent_roster
+    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
 
     registry = HarnessRegistryView.from_snapshot(
         {
@@ -866,28 +872,83 @@ async def test_retained_gateway_transport_prefers_the_proxy_catalog(
                     "gateway_protocol": "openai_compatible",
                     "gateway_smoke_proven": True,
                     "gateway_smoke_model": (
-                        "openrouter/inclusionai/ling-3.0-flash-fin:free"
+                        "openrouter/inclusionai/ling-3.0-flash-sante:free"
                     ),
                 }
             ],
         }
     )
 
+    observed = datetime.now(UTC)
+    live_ids = (
+        "anthropic/claude-sonnet-4.6",
+        "inclusionai/ling-3.0-flash-sante:free",
+        "openai/gpt-5-mini",
+    )
+    live_models = tuple(
+        CatalogModel(
+            provider_model_id=model_id,
+            harbor_model_name=f"openrouter/{model_id}",
+            display_name=model_id,
+        )
+        for model_id in live_ids
+    )
+
+    class _PublicOpenRouterGateway:
+        """A caller with no OpenRouter credential still gets this catalog
+        (193): the row's `catalog_public` fact, not a per-user key."""
+
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del credential, freshness
+            return ModelCatalog(
+                provider=CredentialProvider.OPENROUTER,
+                credential_id=None,
+                endpoint="fake public openrouter",
+                freshness=CatalogFreshness.FRESH,
+                models=live_models,
+                observed_at=observed,
+                fresh_until=observed + timedelta(seconds=300),
+                stale_until=observed + timedelta(seconds=1800),
+                provider_total=len(live_models),
+            )
+
+    class _FakeCodex:
+        def __init__(self, provider) -> None:
+            del provider
+
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del credential, freshness
+            return ModelCatalog(
+                provider=CredentialProvider.OPENAI,
+                credential_id=None,
+                endpoint="fake codex",
+                freshness=CatalogFreshness.FRESH,
+                models=(),
+                observed_at=observed,
+                fresh_until=observed + timedelta(seconds=300),
+                stale_until=observed + timedelta(seconds=1800),
+                provider_total=0,
+            )
+
+    catalogs = build_model_catalog_service(
+        _PublicOpenRouterGateway(), cli_adapters={"codex": _FakeCodex}
+    )
+
     roster = await list_agent_roster(
         session,
         user_id="contributor-7",
-        catalogs=_service_with_fake_codex([]),
+        catalogs=catalogs,
         harness_registry=registry,
         platform_gateway_available=True,
-        platform_gateway_models=("anthropic/claude-sonnet-4.6", "openai/gpt-5-mini"),
     )
 
     goose = next(row for row in roster if row.name == "goose")
     assert goose.gateway_models is not None
+    assert goose.gateway_models.state == "gateway_proven"
     assert goose.gateway_models.choices == [
-        "anthropic/claude-sonnet-4.6",
-        "openai/gpt-5-mini",
+        f"openrouter/{model_id}" for model_id in live_ids
     ]
+    assert goose.gateway_models.provider_total == len(live_ids)
     assert goose.model_catalog == goose.gateway_models
 
 
@@ -1086,7 +1147,6 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
     from ge_core.ports.model_gateway import (
         CatalogFreshness,
         CatalogModel,
-        CatalogUnavailableReason,
         ModelCatalog,
         ModelPrice,
     )
@@ -1196,10 +1256,14 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
     assert row.state is AgentAvailability.UNAVAILABLE
     assert row.satisfying_credential_id is None
     assert row.satisfying_credential_source is None
-    assert row.model_catalog.freshness is CatalogFreshness.UNAVAILABLE
-    assert row.model_catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
-    assert row.model_catalog.models == []
-    assert row.reason == "OpenRouter catalog unavailable (credential_unusable)."
+    # 193: the public list stays visible; only the launch identity is gone.
+    assert row.model_catalog.freshness is CatalogFreshness.FRESH
+    assert row.model_catalog.reason is None
+    assert [m.provider_model_id for m in row.model_catalog.models] == ["openai/gpt-4.1"]
+    assert row.reason == (
+        "OpenRouter credential revoked during discovery; "
+        "register a usable key to launch."
+    )
 
 
 async def test_openrouter_no_compatible_models_keeps_identity_unset(
@@ -1906,7 +1970,9 @@ async def test_default_catalog_makes_unique_codex_credential_launchable(
             )
 
     api_app.dependency_overrides[get_model_catalogs] = lambda: (
-        build_model_catalog_service(object(), cli_adapters={"codex": _DownCodex})
+        build_model_catalog_service(
+            _NoOpenRouterGateway(), cli_adapters={"codex": _DownCodex}
+        )
     )
     try:
         down = await client.get("/agents", headers=as_user(users["contributor"]))
@@ -2017,7 +2083,7 @@ def _claude_http_service(handler, *, catalog_keys=None):
         )
 
     return build_model_catalog_service(
-        object(),
+        _NoOpenRouterGateway(),
         secret_store=_FakeSecretStore(),
         http_adapters={"claude-code": claude_adapter},
         catalog_keys=(
@@ -2174,7 +2240,8 @@ async def test_two_users_roster_reads_trigger_exactly_one_fetch(
 
 
 async def test_startup_schedules_one_warm_fetch_per_platform_keyed_provider() -> None:
-    """191 item 3: eager fetch on API start, one task per keyed provider."""
+    """191 item 3: eager fetch on API start, one task per keyed provider.
+    193: openrouter's public catalog is always platform-keyed, key or not."""
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
@@ -2182,18 +2249,22 @@ async def test_startup_schedules_one_warm_fetch_per_platform_keyed_provider() ->
         )
 
     keyed = _platform_claude_service(handler)
+    assert set(keyed.platform_keyed_provider_ids()) == {"claude-code", "openrouter"}
     tasks = catalogs_service.schedule_platform_catalog_warm(keyed)
     try:
-        assert len(tasks) == 1
+        assert len(tasks) == 2
         await asyncio.gather(*tasks)
     finally:
         for task in tasks:
             task.cancel()
 
     unkeyed = build_model_catalog_service(
-        object(), secret_store=_FakeSecretStore(), catalog_keys={}
+        _NoOpenRouterGateway(), secret_store=_FakeSecretStore(), catalog_keys={}
     )
-    assert catalogs_service.schedule_platform_catalog_warm(unkeyed) == []
+    assert unkeyed.platform_keyed_provider_ids() == ("openrouter",)
+    unkeyed_tasks = catalogs_service.schedule_platform_catalog_warm(unkeyed)
+    assert len(unkeyed_tasks) == 1
+    await asyncio.gather(*unkeyed_tasks)
 
 
 async def test_qwen_coder_reads_the_live_openai_catalog_not_a_literal(
@@ -2631,7 +2702,11 @@ class _RosterGateway:
 
     async def list_models(self, credential, freshness):
         self.calls.append((credential, freshness))
-        return dataclasses.replace(self.catalog, credential_id=credential.credential_id)
+        # 193: the public row is fetched with no credential, like production.
+        return dataclasses.replace(
+            self.catalog,
+            credential_id=credential.credential_id if credential is not None else None,
+        )
 
 
 async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesses(
@@ -2724,7 +2799,7 @@ async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesse
     credential, freshness = gateway.calls[0]
     assert freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
     assert "secret_ref" not in response.text
-    assert credential.provider is CredentialProvider("openrouter")
+    assert credential is None  # 193: the public row is fetched with no caller key
 
 
 async def test_pinned_provider_support_gates_the_openrouter_roster(

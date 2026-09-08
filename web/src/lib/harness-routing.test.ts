@@ -136,6 +136,34 @@ describe("gateway targets", () => {
     ).toBe(false);
     expect(targetsUseGateway([agent()], [])).toBe(false);
   });
+
+  it("routes any live gateway model through the platform, not only the smoke pin (193)", () => {
+    const live = agent({
+      selfHostedModels: undefined,
+      routing: {
+        ...agent().routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: ["inclusionai/ling-3.0-flash-sante:free"],
+        freshness: "fresh",
+      },
+    });
+    expect(
+      targetsUseGateway(
+        [live],
+        [
+          {
+            harness: "goose",
+            providerModelId: "inclusionai/ling-3.0-flash-sante:free",
+            gateway: "litellm",
+          },
+        ],
+      ),
+    ).toBe(true);
+  });
 });
 
 const SELF_HOSTED_JUDGE = {

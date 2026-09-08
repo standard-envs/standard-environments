@@ -394,10 +394,15 @@ export function AgentSelector({
                     agent.credentialProvider,
                   ) ?? agent.modelCatalog.reason)
                 : undefined;
+          // 193: a gateway-only row searches the same platform OpenRouter
+          // catalog a BYO credential does; no credential path is required.
+          const searchesOpenRouter =
+            agent.credentialProvider === "openrouter" ||
+            agent.modelCatalog.state === "gateway_proven" ||
+            Boolean(agent.gatewayModels);
           // Embedded staleness must never disable the live picker itself
           // (CodeRabbit major, PR 236) -- a fresh search can still resolve it.
-          const liveSearchAvailable =
-            agent.credentialProvider === "openrouter" && Boolean(devUserId);
+          const liveSearchAvailable = searchesOpenRouter && Boolean(devUserId);
           const nothingSelectable =
             !liveSearchAvailable &&
             agent.modelCatalog.freshness !== "fresh" &&
@@ -416,7 +421,7 @@ export function AgentSelector({
                 <span className="font-mono text-[10.5px] text-faint">
                   Model
                 </span>
-                {agent.credentialProvider === "openrouter" &&
+                {searchesOpenRouter &&
                 (models ||
                   gatewayModels ||
                   agent.modelCatalog.choices.length > 0 ||

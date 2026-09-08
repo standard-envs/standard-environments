@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-05T22:00:00Z"
+timestamp: "2026-09-08T14:00:00Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -22,9 +22,9 @@ sources:
   - "services/api/src/ge_api/services/sandbox.py"
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
-  by: "claude/ticket-182-infra-failure-retry-policy"
-  at: "2026-09-05T22:00:00Z"
-  method: "automated-schema-check plus the ticket-166 lane tests and a live Cloud Run apply; re-attested for ticket 182, which narrowed service.py's terminalization retryability decision and touched none of this ADR's Cloud Run/Cloud SQL gateway subject matter"
+  by: "claude/lane-193"
+  at: "2026-09-08T14:00:00Z"
+  method: "source-inspection; re-attested for ticket 193, which deleted LiteLlmProxyClient.list_model_ids() and touched none of this ADR's Cloud Run deployment, addressing, or Cloud SQL subject matter"
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
