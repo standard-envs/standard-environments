@@ -29,6 +29,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     select_credentials_for_job,
 )
+from ge_api.testing import InertOpenRouterGateway as _NoOpenRouterGateway
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.harbor import harness_registry
@@ -39,23 +40,6 @@ from ge_core.models.credential import (
     CredentialProvider,
     CredentialRole,
 )
-
-
-class _NoOpenRouterGateway:
-    """Stands in for `model_gateway` where OpenRouter is not exercised; 193's
-    public catalog reaches it even with no caller credential."""
-
-    async def list_models(self, credential, freshness):
-        from ge_core.adapters.model_catalogs import unavailable_catalog
-        from ge_core.models.model_providers import MODEL_PROVIDERS
-        from ge_core.ports.model_gateway import CatalogUnavailableReason
-
-        del credential, freshness
-        return unavailable_catalog(
-            MODEL_PROVIDERS["openrouter"],
-            "openrouter (unexercised fake)",
-            CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
-        )
 
 
 def _service_with_fake_codex(

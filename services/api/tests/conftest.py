@@ -62,20 +62,7 @@ def fake_live_catalog_service(**slugs_by_provider: list[str]):
 
         return _Fake
 
-    class _NoOpenRouterGateway:
-        """`model_gateway` placeholder for callers not passing `openrouter=`:
-        193's public catalog now reaches it even with no caller credential."""
-
-        async def list_models(self, credential, freshness) -> ModelCatalog:
-            from ge_core.adapters.model_catalogs import unavailable_catalog
-            from ge_core.ports.model_gateway import CatalogUnavailableReason
-
-            del credential, freshness
-            return unavailable_catalog(
-                MODEL_PROVIDERS["openrouter"],
-                "openrouter (unexercised fake)",
-                CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
-            )
+    from ge_api.testing import InertOpenRouterGateway as _NoOpenRouterGateway
 
     fakes = {pid: source_for(pid, slugs) for pid, slugs in slugs_by_provider.items()}
     return build_model_catalog_service(
