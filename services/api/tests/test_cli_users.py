@@ -6,6 +6,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import ge_api.cli as api_cli
@@ -116,6 +117,23 @@ async def test_api_key_issue_for_unknown_user_fails(
     assert "no user" in capsys.readouterr().err
 
 
+async def test_api_key_issue_for_inactive_user_is_refused(
+    isolated_engine, monkeypatch, capsys
+):
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    async with sessions() as session, session.begin():
+        session.add(User(user_id="bob", role=Role.CONTRIBUTOR, is_active=False))
+
+    args = api_cli.build_parser().parse_args(["users", "api-key", "issue", "bob"])
+    rc = await api_cli._run_users_api_key_issue(args)
+
+    assert rc == 2
+    assert "inactive" in capsys.readouterr().err
+    async with sessions() as session:
+        count = await session.scalar(sa.select(sa.func.count()).select_from(ApiKey))
+        assert count == 0
+
+
 async def test_api_key_revoke_disables_the_key(isolated_engine, monkeypatch, capsys):
     sessions = _wire_real_db(monkeypatch, isolated_engine)
     await _seed_user(sessions, "alice")
@@ -138,9 +156,10 @@ async def test_api_key_revoke_disables_the_key(isolated_engine, monkeypatch, cap
         assert row.revoked_at is not None
 
 
-async def test_api_key_revoke_unknown_prefix_fails(
+async def test_api_key_revoke_unknown_prefix_is_idempotent(
     isolated_engine, monkeypatch, capsys
 ):
+    """402 runbook: revoke is safe to repeat -- an unknown prefix is not an error."""
     _wire_real_db(monkeypatch, isolated_engine)
 
     args = api_cli.build_parser().parse_args(
@@ -148,5 +167,51 @@ async def test_api_key_revoke_unknown_prefix_fails(
     )
     rc = await api_cli._run_users_api_key_revoke(args)
 
-    assert rc == 2
-    assert "no active key" in capsys.readouterr().err
+    assert rc == 0
+    out, err = capsys.readouterr()
+    assert "already revoked or unknown" in out
+    assert err == ""
+
+
+async def test_api_key_revoke_already_revoked_is_idempotent(
+    isolated_engine, monkeypatch, capsys
+):
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    await _seed_user(sessions, "alice")
+    issue_args = api_cli.build_parser().parse_args(
+        ["users", "api-key", "issue", "alice"]
+    )
+    await api_cli._run_users_api_key_issue(issue_args)
+    printed = capsys.readouterr().out.strip()
+    prefix = printed[len("ge-sk-") :].split(".", 1)[0]
+    revoke_args = api_cli.build_parser().parse_args(
+        ["users", "api-key", "revoke", prefix]
+    )
+    await api_cli._run_users_api_key_revoke(revoke_args)
+    capsys.readouterr()
+
+    rc = await api_cli._run_users_api_key_revoke(revoke_args)
+
+    assert rc == 0
+    assert "already revoked or unknown" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bad_value", ["0", "-1", "999999"])
+def test_expires_in_days_rejects_out_of_range_values(bad_value: str, capsys) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        api_cli.build_parser().parse_args(
+            ["users", "api-key", "issue", "alice", "--expires-in-days", bad_value]
+        )
+
+    assert excinfo.value.code == 2
+    assert "between 1 and 3650" in capsys.readouterr().err
+
+
+def test_expires_in_days_rejects_non_integer(capsys) -> None:
+    with pytest.raises(SystemExit) as excinfo:
+        api_cli.build_parser().parse_args(
+            ["users", "api-key", "issue", "alice", "--expires-in-days", "soon"]
+        )
+
+    assert excinfo.value.code == 2
+    assert "not an integer" in capsys.readouterr().err

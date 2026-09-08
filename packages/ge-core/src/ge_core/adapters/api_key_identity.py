@@ -24,7 +24,7 @@ class ApiKeyIdentity:
         bearer = lowered.get("authorization", "")
         if bearer.lower().startswith("bearer "):
             token = bearer[len("bearer ") :].strip()
-            if token.startswith(self._key_prefix):
+            if self._key_prefix and token.startswith(self._key_prefix):
                 return await self._keys.authenticate(token)
         return await self._delegate.authenticate(headers)
 

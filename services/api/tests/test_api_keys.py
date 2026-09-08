@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables.identity import ApiKey, User
+from ge_api.services import api_keys as api_keys_module
 from ge_api.services.api_keys import ApiKeyRepository
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_core.adapters.api_key_identity import ApiKeyIdentity
@@ -170,6 +172,29 @@ async def test_malformed_and_unknown_keys_fail_closed(isolated_engine):
     assert await repo.authenticate("ge-sk-unknownprefix.somesecret") is None
 
 
+async def test_issue_retries_past_a_colliding_prefix(isolated_engine, monkeypatch):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    taken = await repo.issue("alice")
+    taken_prefix = taken[len("ge-sk-") :].split(".", 1)[0]
+
+    calls = iter([taken_prefix, "freshprefix12"])
+    monkeypatch.setattr(api_keys_module, "_generate_prefix", lambda: next(calls))
+
+    second = await repo.issue("alice")
+
+    assert second.startswith("ge-sk-freshprefix12.")
+
+
+async def test_issue_does_not_swallow_an_unknown_user_error(isolated_engine):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+
+    with pytest.raises(sa.exc.IntegrityError):
+        await repo.issue("no-such-user")
+
+
 class _StubDelegate:
     def __init__(self) -> None:
         self.authenticate_calls: list[dict[str, str]] = []
@@ -225,3 +250,15 @@ async def test_api_key_identity_delegates_non_key_bearer():
 
     assert keys.authenticate_calls == []
     assert delegate.authenticate_calls == [{"Authorization": "Bearer some.jwt.token"}]
+
+
+async def test_api_key_identity_with_empty_prefix_always_delegates():
+    """402: an empty key_prefix must not turn every bearer into a key lookup."""
+    keys = _StubKeys(None)
+    delegate = _StubDelegate()
+    identity = ApiKeyIdentity(delegate, keys, "")
+
+    await identity.authenticate({"Authorization": "Bearer anything-at-all"})
+
+    assert keys.authenticate_calls == []
+    assert delegate.authenticate_calls == [{"Authorization": "Bearer anything-at-all"}]

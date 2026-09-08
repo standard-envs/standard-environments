@@ -214,6 +214,22 @@ CREDENTIAL_ERRORS = (
     CredentialUnusable,
 )
 
+#: Ten years -- long enough for any real automation, short enough that a typo
+#: (an extra zero, a negative sign) cannot mint an effectively-permanent key.
+_MAX_API_KEY_EXPIRY_DAYS = 3650
+
+
+def _expires_in_days(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not an integer") from None
+    if not 1 <= parsed <= _MAX_API_KEY_EXPIRY_DAYS:
+        raise argparse.ArgumentTypeError(
+            f"must be between 1 and {_MAX_API_KEY_EXPIRY_DAYS}, got {parsed}"
+        )
+    return parsed
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -899,7 +915,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Issue a new key and print it -- the only time the plaintext is shown.",
     )
     key_issue.add_argument("user_id")
-    key_issue.add_argument("--expires-in-days", type=int, default=None)
+    key_issue.add_argument("--expires-in-days", type=_expires_in_days, default=None)
     key_issue.add_argument("--label", default=None)
     key_revoke = api_key_sub.add_parser("revoke", help="Revoke a key by its prefix.")
     key_revoke.add_argument("prefix")
@@ -2652,8 +2668,12 @@ def _api_key_repository() -> ApiKeyRepository:
 
 async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
     async with session_scope() as session:
-        if await session.get(User, args.user_id) is None:
+        user = await session.get(User, args.user_id)
+        if user is None:
             print(f"error: no user {args.user_id!r}", file=sys.stderr)
+            return 2
+        if not user.is_active:
+            print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
             return 2
     key = await _api_key_repository().issue(
         args.user_id, label=args.label, expires_in_days=args.expires_in_days
@@ -2664,10 +2684,12 @@ async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
 
 
 async def _run_users_api_key_revoke(args: argparse.Namespace) -> int:
-    if not await _api_key_repository().revoke(args.prefix):
-        print(f"error: no active key with prefix {args.prefix!r}", file=sys.stderr)
-        return 2
-    print(f"revoked {args.prefix}")
+    # Idempotent: an unknown or already-revoked prefix is a no-op success,
+    # not an operator error (the runbook promises "revoke" is safe to repeat).
+    if await _api_key_repository().revoke(args.prefix):
+        print(f"revoked {args.prefix}")
+    else:
+        print(f"already revoked or unknown: {args.prefix}")
     return 0
 
 

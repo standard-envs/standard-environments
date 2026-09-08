@@ -8,6 +8,7 @@ import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables.identity import ApiKey
@@ -25,6 +26,10 @@ _LAST_USED_THROTTLE = timedelta(minutes=5)
 
 def _hash(secret: str, salt: str) -> str:
     return hashlib.sha256((salt + secret).encode()).hexdigest()
+
+
+def _generate_prefix() -> str:
+    return secrets.token_urlsafe(9)
 
 
 def _parse(presented: str, key_prefix: str) -> tuple[str, str] | None:
@@ -97,20 +102,25 @@ class ApiKeyRepository:
             else None
         )
         for _ in range(_PREFIX_ATTEMPTS):
-            prefix = secrets.token_urlsafe(9)
-            async with self._sessions() as session, session.begin():
-                if await session.get(ApiKey, prefix) is not None:
-                    continue
-                session.add(
-                    ApiKey(
-                        prefix=prefix,
-                        user_id=user_id,
-                        salt=salt,
-                        key_hash=key_hash,
-                        label=label,
-                        expires_at=expires_at,
+            prefix = _generate_prefix()
+            try:
+                async with self._sessions() as session, session.begin():
+                    session.add(
+                        ApiKey(
+                            prefix=prefix,
+                            user_id=user_id,
+                            salt=salt,
+                            key_hash=key_hash,
+                            label=label,
+                            expires_at=expires_at,
+                        )
                     )
-                )
+            except IntegrityError as exc:
+                # 23505 is unique_violation -- the colliding prefix, not an
+                # unknown user_id's FK violation, which must still raise.
+                if getattr(exc.orig, "sqlstate", None) != "23505":
+                    raise
+                continue
             return f"{self._key_prefix}{prefix}.{secret}"
         raise RuntimeError("could not allocate a unique API key prefix")
 
