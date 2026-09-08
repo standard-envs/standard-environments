@@ -39,6 +39,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import sys
 import tempfile
 from dataclasses import asdict, replace
@@ -2645,6 +2646,30 @@ async def _run_credentials_list(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _provision_contributor(session: AsyncSession, user_id: str) -> None:
+    """Mirrors first-login provisioning. Retries under a savepoint because
+    `handle` is unique on its own and independent of `user_id` (Codex, PR 276)."""
+    handle = user_id
+    for _ in range(3):
+        try:
+            async with session.begin_nested():
+                await session.execute(
+                    pg_insert(Contributor)
+                    .values(
+                        user_id=user_id,
+                        handle=handle,
+                        status=ContributorStatus.QUALIFYING,
+                    )
+                    .on_conflict_do_nothing(index_elements=["user_id"])
+                )
+            return
+        except sa.exc.IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "23505":
+                raise
+            handle = f"{user_id}-{secrets.token_hex(2)}"
+    raise RuntimeError(f"could not allocate a contributor handle for {user_id!r}")
+
+
 async def _run_users_set_role(args: argparse.Namespace) -> int:
     async with session_scope() as session:
         user = await session.get(User, args.user_id)
@@ -2654,10 +2679,9 @@ async def _run_users_set_role(args: argparse.Namespace) -> int:
         if not user.is_active:
             print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
             return 2
-        # A tombstone leaves `is_active` untouched, so the row check is not
-        # enough; this is the check `authenticate()` itself relies on.
-        repo = DatabasePrincipalRepository(get_sessionmaker())
-        if await repo.principal_for(args.user_id) is None:
+        # A tombstone leaves `is_active` untouched; run on this same session,
+        # not a second one, which can starve a small connection pool (PR 276).
+        if await DatabasePrincipalRepository._principal(session, args.user_id) is None:
             print(
                 f"error: {args.user_id!r} has a deleted identity and cannot "
                 "be granted a role",
@@ -2668,17 +2692,7 @@ async def _run_users_set_role(args: argparse.Namespace) -> int:
         new_role = Role(args.role)
         user.role = new_role
         if new_role is Role.CONTRIBUTOR:
-            # Mirrors first-login provisioning; ON CONFLICT keeps two concurrent
-            # promotions from racing on the contributor row (Macroscope, PR 276).
-            await session.execute(
-                pg_insert(Contributor)
-                .values(
-                    user_id=user.user_id,
-                    handle=user.user_id,
-                    status=ContributorStatus.QUALIFYING,
-                )
-                .on_conflict_do_nothing(index_elements=["user_id"])
-            )
+            await _provision_contributor(session, user.user_id)
     print(f"{args.user_id}: {before.value} -> {args.role}")
     return 0
 
@@ -2710,8 +2724,9 @@ async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
         if not user.is_active:
             print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
             return 2
-        repo = DatabasePrincipalRepository(get_sessionmaker())
-        if await repo.principal_for(args.user_id) is None:
+        # Same-session check (see _run_users_set_role); `issue()` re-checks
+        # this itself under lock, so this is a fast, friendlier-message path.
+        if await DatabasePrincipalRepository._principal(session, args.user_id) is None:
             print(
                 f"error: {args.user_id!r} has a deleted identity and cannot "
                 "be issued a key",

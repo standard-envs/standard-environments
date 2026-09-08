@@ -14,7 +14,9 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables.identity import ApiKey, User
+from ge_api.db.tables.identity import ApiKey, Identity, User
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.identity_lifecycle import identity_lock
 from ge_core.ports.identity import Principal, PrincipalRepository
 
 _SECRET_BYTES = 32
@@ -80,10 +82,15 @@ class ApiKeyRepository:
             if not hmac.compare_digest(_hash(secret, row.salt), row.key_hash):
                 return None
             user_id = row.user_id
-        # Best-effort: a failed touch never fails authentication; the staleness
-        # test lives in the UPDATE's WHERE so concurrent callers race in Postgres.
-        with contextlib.suppress(Exception):
-            await self._touch_last_used(prefix, now)
+            # A warm key skips the second transaction; a possibly-stale one
+            # still goes through the UPDATE's WHERE, so callers race in Postgres.
+            maybe_stale = row.last_used_at is None or now - row.last_used_at >= (
+                _LAST_USED_THROTTLE
+            )
+        if maybe_stale:
+            # Best-effort: a failed touch must never fail authentication.
+            with contextlib.suppress(Exception):
+                await self._touch_last_used(prefix, now)
         return await self._principals.principal_for(user_id)
 
     async def _touch_last_used(self, prefix: str, now: datetime) -> int:
@@ -121,14 +128,28 @@ class ApiKeyRepository:
             prefix = _generate_prefix()
             try:
                 async with self._sessions() as session, session.begin():
-                    # FOR SHARE on the owner row serialises with the lifecycle's
-                    # FOR UPDATE, so no tombstone lands between check and insert.
+                    # Same lock order as principal_for(), on this session (a
+                    # nested one would starve the pool) -- matches reconcile() (PR 276).
                     await session.execute(
                         sa.select(User.user_id)
                         .where(User.user_id == user_id)
-                        .with_for_update(read=True)
+                        .with_for_update(read=True, key_share=True)
                     )
-                    if await self._principals.principal_for(user_id) is None:
+                    identities = await session.scalars(
+                        sa.select(Identity)
+                        .where(Identity.user_id == user_id)
+                        .order_by(Identity.provider, Identity.subject)
+                    )
+                    for identity in identities:
+                        await identity_lock(
+                            session,
+                            f"{identity.provider}\n{identity.subject}",
+                            shared=True,
+                        )
+                    if (
+                        await DatabasePrincipalRepository._principal(session, user_id)
+                        is None
+                    ):
                         raise ApiKeyRefused(f"{user_id!r} cannot authenticate")
                     session.add(
                         ApiKey(

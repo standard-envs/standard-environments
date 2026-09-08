@@ -176,7 +176,7 @@ class IdentitySettings(BaseModel):
             )
         if not value.endswith("-"):
             raise ValueError(f"api_key_prefix must end with '-' (SPEC 402): {value!r}")
-        if "eyJ".startswith(value):
+        if value.startswith("eyJ"):
             raise ValueError(
                 f"api_key_prefix must not be a JWT-like prefix (SPEC 402): {value!r}"
             )

@@ -218,3 +218,11 @@ def test_malformed_api_key_prefixes_are_rejected(bad_value: str) -> None:
     off-charset prefixes must all fail closed (post-402 hardening)."""
     with pytest.raises(ValueError, match="api_key_prefix"):
         IdentitySettings(api_key_prefix=bad_value)
+
+
+def test_a_prefix_starting_with_the_jwt_marker_is_rejected() -> None:
+    """Codex (PR 276): the check was `"eyJ".startswith(value)`, which can
+    never fire once length>=4 is enforced; it must reject the other direction."""
+    with pytest.raises(ValueError, match="api_key_prefix"):
+        IdentitySettings(api_key_prefix="eyJ-")
+    assert IdentitySettings(api_key_prefix="ge-sk-").api_key_prefix == "ge-sk-"

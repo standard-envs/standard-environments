@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import ge_api.cli as api_cli
 from ge_api.db.tables.identity import ApiKey, Contributor, User
@@ -376,6 +376,96 @@ async def test_concurrent_promotions_to_contributor_all_succeed(
             .where(Contributor.user_id == "labby")
         )
         assert rows == 1
+
+
+async def test_set_role_completes_on_a_single_connection_pool(
+    isolated_engine, monkeypatch, capsys
+) -> None:
+    """Codex (PR 276): set-role checked the tombstone through a second session
+    while the outer session_scope() session was open; a pool of one starves."""
+    single = create_async_engine(
+        str(isolated_engine.url), pool_size=1, max_overflow=0, pool_timeout=3
+    )
+    try:
+        sessions = async_sessionmaker(single, expire_on_commit=False)
+        await _seed_user(sessions, "alice", Role.CONTRIBUTOR)
+
+        @asynccontextmanager
+        async def scope(settings=None):
+            async with sessions() as session:
+                try:
+                    yield session
+                    await session.commit()
+                except Exception:
+                    await session.rollback()
+                    raise
+
+        monkeypatch.setattr(api_cli, "get_sessionmaker", lambda *a, **k: sessions)
+        monkeypatch.setattr(api_cli, "session_scope", scope)
+        args = api_cli.build_parser().parse_args(
+            ["users", "set-role", "alice", "admin"]
+        )
+
+        rc = await asyncio.wait_for(api_cli._run_users_set_role(args), timeout=8)
+
+        assert rc == 0
+        assert "contributor -> admin" in capsys.readouterr().out
+    finally:
+        await single.dispose()
+
+
+async def test_set_role_to_contributor_allocates_a_free_handle_on_collision(
+    isolated_engine, monkeypatch, capsys
+) -> None:
+    """Codex (PR 276): `handle` is unique and independent of `user_id`, so a
+    colliding user_id-as-handle must allocate a distinct one, not raise."""
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    await _seed_user(sessions, "someone-else", Role.CONTRIBUTOR)
+    async with sessions() as session, session.begin():
+        session.add(Contributor(user_id="someone-else", handle="labby"))
+    await _seed_user(sessions, "labby", Role.LAB)
+
+    args = api_cli.build_parser().parse_args(
+        ["users", "set-role", "labby", "contributor"]
+    )
+    rc = await api_cli._run_users_set_role(args)
+
+    assert rc == 0
+    async with sessions() as session:
+        contributor = await session.get(Contributor, "labby")
+        assert contributor is not None
+        assert contributor.handle != "labby"
+        assert contributor.handle.startswith("labby-")
+
+
+async def test_issue_blocks_on_an_inflight_deletion_lock_then_resolves(
+    isolated_engine,
+) -> None:
+    """Codex (PR 276): issue() takes the same advisory lock order as reconcile(),
+    so an in-flight deletion's exclusive hold makes issue() wait, not race past it."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    principal = await DatabasePrincipalRepository(sessions).resolve(
+        PROVIDER, "user_lockheld"
+    )
+    holder = sessions()
+    await holder.begin()
+    await holder.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"{PROVIDER}\nuser_lockheld"},
+    )
+
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    issue_task = asyncio.create_task(repo.issue(principal.user_id))
+    await asyncio.sleep(0.3)
+    assert not issue_task.done(), "issue() must block behind the held exclusive lock"
+
+    await holder.rollback()
+    await holder.close()
+    key = await asyncio.wait_for(issue_task, timeout=5)
+
+    assert key.startswith("ge-sk-")
+    principal_after = await repo.authenticate(key)
+    assert principal_after is not None
 
 
 async def test_issue_refuses_a_tombstoned_owner_inside_the_insert_transaction(
