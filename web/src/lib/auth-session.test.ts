@@ -26,8 +26,14 @@ it("loads GE permissions server-side and never passes tokens into the client ide
   expect(fetcher.mock.calls[0][1]).toMatchObject({ headers: { Authorization: "Bearer secret-session-token" }, cache: "no-store", redirect: "error" });
 });
 
-it.each([401, 403, 503])("does not fall back to a development account when API returns %s", async (status) => {
+it.each([403, 503])("does not fall back to a development account when API returns %s", async (status) => {
   vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret" } as never);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("untrusted detail", { status })));
   await expect(authenticatedIdentity()).rejects.toThrow("could not be verified");
+});
+
+it("sends the caller back to sign-in, not a dead-end error, when the API returns 401 (ticket 403)", async () => {
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret" } as never);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("untrusted detail", { status: 401 })));
+  await expect(authenticatedIdentity()).rejects.toThrow("redirect:/auth/sign-in?returnTo=%2Ftasks%2F123%3Ftab%3Dhistory");
 });

@@ -15,16 +15,22 @@ const principalSchema = z.object({
   display_name: z.string().nullable(),
 });
 
+function toSignIn(returnTo: string): never {
+  redirect(`/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`);
+}
+
 export async function authenticatedIdentity(): Promise<Identity> {
+  const returnTo = safeReturnPath((await headers()).get("x-ge-return-to"));
   const session = await withAuth();
-  if (!session.user || !session.accessToken) {
-    const returnTo = safeReturnPath((await headers()).get("x-ge-return-to"));
-    redirect(`/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`);
-  }
+  if (!session.user || !session.accessToken) toSignIn(returnTo);
   const response = await fetch(`${authConfiguration().upstream}/identity/current`, {
     headers: { Authorization: `Bearer ${session.accessToken}` },
     cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000),
   });
+  // 401 means the session WorkOS still trusts is no longer valid GE-side --
+  // e.g. an identity deleted or remapped by reconciliation (PR 241) -- so the
+  // fix is signing in again, not a dead-end error (ticket 403).
+  if (response.status === 401) toSignIn(returnTo);
   if (!response.ok) throw new Error("Your GE account could not be verified. Please try again.");
   const principal = principalSchema.parse(await response.json());
   return {
