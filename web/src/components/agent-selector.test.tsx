@@ -559,7 +559,7 @@ describe("AgentSelector", () => {
       name: new RegExp(`vendor/stale.*${staleReason}`),
     });
     expect(option).toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent(staleReason);
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent(staleReason);
   });
 
   it("renders a server-only model canary without a frontend or fixture fallback", () => {
@@ -619,7 +619,8 @@ describe("AgentSelector", () => {
     expect(incompatible).toBeDisabled();
   });
 
-  it("keeps unavailable harnesses visible and keyboard-disabled with the exact reason", () => {
+  it("keeps unavailable harnesses compact and puts their exact reason in accessible help", async () => {
+    const user = userEvent.setup();
     const reason =
       "Add a usable openrouter api_key credential to run this agent.";
     renderSelector([
@@ -642,10 +643,12 @@ describe("AgentSelector", () => {
     ]);
 
     const unavailable = screen.getByRole("option", {
-      name: new RegExp(`qwen-coder.*${reason}`),
+      name: "qwen-coder — unavailable",
     });
     expect(unavailable).toBeDisabled();
     expect(unavailable).toHaveAttribute("title", reason);
+    await user.click(screen.getByText("Harness compatibility"));
+    expect(screen.getByText(new RegExp(`qwen-coder.*${reason}`))).toBeVisible();
   });
 
   it("keeps server-owned harness routing facts in keyboard-accessible help", async () => {
@@ -910,7 +913,7 @@ describe("self-hosted models beside a stale native catalog", () => {
     expect(
       screen.getByRole("option", { name: new RegExp(ALIAS) }),
     ).not.toBeDisabled();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("status", { name: "" })).toBeNull();
   });
 
   it("keeps a heartbeat-live but stale relay catalog selectable", () => {
@@ -957,6 +960,9 @@ describe("self-hosted models beside a stale native catalog", () => {
     expect(
       screen.getByRole("option", { name: new RegExp(ALIAS) }),
     ).toBeDisabled();
+    expect(screen.getByRole("option", { name: new RegExp(ALIAS) })).toHaveAccessibleName(
+      expect.stringContaining("provider_unavailable"),
+    );
   });
 
   it("keeps the live-search picker enabled when only the embedded snapshot has nothing selectable (CodeRabbit major, PR 236)", () => {

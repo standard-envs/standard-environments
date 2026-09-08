@@ -8,14 +8,16 @@ tags:
   - harbor
   - gateway
   - harness-registry
-timestamp: "2026-09-02T20:00:00Z"
+timestamp: "2026-09-08T17:10:13+00:00"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-02T20:00:00Z"
+  by: "codex/model-selection-harness-readiness"
+  at: "2026-09-08T17:10:13+00:00"
+  method: "pinned Harbor source inspection and isolated fresh registry discovery; model selection component tests; retained smoke evidence is historical, with no new live run"
+  status: pass
 stale_after: "2027-09-02"
 related:
   - "okf/architectures/harbor-harness-matrix.md"
@@ -72,3 +74,36 @@ Subscription/OAuth routes are separate, selectable, and never sent to LiteLLM.
 
 Canary model: `openrouter/inclusionai/ling-3.0-flash-fin:free`. Proof ledger: `okf/research/gateway-smokes.json`.
 
+
+## Enablement follow-up (2026-09-08)
+
+A fresh isolated `ge registry refresh-harnesses --output /tmp/harnesses.json --force` discovered 41 harnesses at the installed and declared Harbor pin
+`d18be1ce740308cb3a6dbd6098b78ecef029988c`. Seventeen carry retained gateway proofs, matching the 17 unique harnesses in
+`gateway-smokes.json`.
+This was source/registry inspection, not a new live run. The failed-smoke results
+above remain historical evidence; their implicated adapter code is still present
+at this pin. Refreshing the registry alone cannot turn these failures into proof.
+
+| Harnesses | What is needed before enabling |
+| --- | --- |
+| `gemini-cli` | Add a usable Google API-key credential in Settings for its native route and verify model discovery. Its Gemini protocol does not use the existing OpenAI/Anthropic gateway routes. |
+| `swe-agent` | Fix `installed/swe_agent.py`'s quoted fallback `--env.repo.path=$(pwd)`, which reaches SWE-agent as a literal path; then run a retained gateway smoke. |
+| `mimo` | Fix the generated provider in `installed/mimo.py` so the CLI's Responses call has a supported implementation. The current `@ai-sdk/openai-compatible` configuration failed with `responses is not a function`; then prove the exact route. |
+| `openhands` | Pin a compatible CLI installation or update the adapter entry point. Its default install remains unversioned `openhands-ai`, while the runner invokes `openhands.core.main`; the retained run failed because that module was absent. Then smoke-test the corrected adapter. `openhands-sdk` already has a separate proof. |
+| `hermes`, `kimi-cli` | Patch Harbor to consume per-agent scoped credentials and base URL instead of host `os.environ`; declare the supported delivery channel, test isolation, and retain a smoke. `kimi-code` is already a separately proven adapter. |
+| `terminus-2`, `computer-1` | These instantiate Harbor `LiteLLM` directly and accept `api_base`, but declare no `MODEL_CONNECTION`. Add an explicit scoped key/base-URL handoff and registry support, then prove it. Computer-1 also needs an appropriate computer environment and model. |
+| `dspy-rlm` | Pass scoped credentials and endpoint to both DSPy main and submodel clients; the current adapter builds `dspy.LM` without that handoff. Add source-bound registry support and smoke evidence. |
+| `cline-cli` | Reconcile its `provider:model` naming with Harbor and add a configurable provider endpoint; prove credential delivery before enabling. |
+| `antigravity-sdk` | Add a native Google credential/catalog mapping and scoped `GEMINI_API_KEY` delivery. This adapter targets Google's fixed endpoint, not the existing gateway. |
+| `copilot-cli`, `cursor-cli`, `rovodev-cli`, `cortex-code`, `devin` | Implement native vendor account/credential custody and scoped delivery, plus supported model discovery and launch acceptance. Their vendor control-plane URLs are not interchangeable with an LLM gateway URL. An OpenRouter key cannot enable these integrations. |
+| `fx` | Add its native Vercel AI Gateway credential path or patch a supported endpoint override; the pinned provider declaration has no base-URL variable. |
+| `acp`, `langgraph`, `eve` | Define the credential/model/endpoint contract for the task-supplied agent or project. A generic model selection does not establish those contracts. |
+| `oracle`, `nop` | Intentional gate probes: use **Run gate** on a task rather than launching a benchmark model run. |
+
+Adapter changes belong in Harbor first. After pinning a reviewed Harbor revision,
+update the source-bound registry evidence and run one trusted canary per affected
+harness through `ge registry smoke-gateway --harness <name> --task <trusted-task> --model <exact-gateway-model> --timeout-seconds 300`. This requires the configured
+platform gateway and a working Docker execution environment. Retain the resulting
+trial proof, refresh the registry, and verify `/agents` and launch admission agree.
+A smoke failure remains unavailable; do not manufacture a ledger entry or route a
+caller's credentials through shared host environment variables to bypass it.
