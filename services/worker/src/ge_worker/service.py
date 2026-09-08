@@ -149,7 +149,6 @@ from ge_worker import store
 from ge_worker.image_build import (
     IMAGE_BUILD_KIND,
     fail_exhausted_image_build,
-    fail_refused_image_build,
     finish_image_build_progress,
     process_image_build,
     recover_terminal_image_build_progress,
@@ -1139,7 +1138,6 @@ class JobService:
         # Suspension stops queued execution and spend; terminal on the first
         # claim, without charging a launch attempt (Codex + Devin, PR 239).
         if await self._owner_suspended(session, job):
-            await fail_refused_image_build(session, job, error=_OWNER_INACTIVE_ERROR)
             await store.fail_unstarted_launch(
                 session,
                 job,

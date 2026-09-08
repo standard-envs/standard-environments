@@ -1,3 +1,6 @@
+/** Mirrors MAX_BUNDLE_BYTES in services/api/src/ge_api/routers/bundles.py. */
+export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
+
 const requestHeaders = ["accept", "content-type", "range", "if-none-match", "if-modified-since", "last-event-id", "idempotency-key"];
 const responseHeaders = ["content-type", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified", "retry-after"];
 
@@ -24,7 +27,8 @@ export async function forwardAuthenticatedRequest(
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
   }
-  const maxBodyBytes = 128 * 1024 * 1024;
+  // Bundle limit plus multipart framing; the API's own cap is authoritative.
+  const maxBodyBytes = MAX_BUNDLE_BYTES + 1024 * 1024;
   if (Number(request.headers.get("content-length")) > maxBodyBytes) return error(413, "Request body is too large");
   let exceeded = false;
   let received = 0;

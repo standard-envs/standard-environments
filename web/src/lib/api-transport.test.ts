@@ -130,8 +130,15 @@ describe("authenticated API bridge", () => {
 
   it("rejects an oversized declared upload before calling upstream", async () => {
     const fetcher = vi.fn<typeof fetch>();
-    const request = new Request("https://ge.test/", { method: "POST", headers: { origin: configuration.origin, "content-length": String(129 * 1024 * 1024) } });
+    const request = new Request("https://ge.test/", { method: "POST", headers: { origin: configuration.origin, "content-length": String(258 * 1024 * 1024) } });
     expect((await forwardAuthenticatedRequest(request, ["bundles"], configuration, "token", fetcher)).status).toBe(413);
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("forwards a bundle the API accepts: up to 256 MiB, not 128 (Codex, PR 239)", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
+    const request = new Request("https://ge.test/", { method: "POST", headers: { origin: configuration.origin, "content-length": String(200 * 1024 * 1024) } });
+    expect((await forwardAuthenticatedRequest(request, ["bundles"], configuration, "token", fetcher)).status).toBe(202);
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });

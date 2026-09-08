@@ -1089,11 +1089,11 @@ async def test_a_submitter_suspended_during_compose_cancels_the_image_build(
     assert row.status is not ImageBuildStatus.BUILT
 
 
-async def test_a_suspended_submitter_fails_the_pending_spec_with_the_refusal(
+async def test_a_suspended_submitter_leaves_the_shared_spec_recoverable(
     session, users, tmp_path, monkeypatch
 ) -> None:
-    """Macroscope (PR 239): the owner refusal at claim must fail the linked spec
-    too, or the authoring status shows PENDING with no error forever."""
+    """Codex (PR 239): a content-addressed spec is shared, so one owner's
+    suspension fails only their queue job; the spec stays PENDING for others."""
     configured_catalog = tmp_path / "configured-catalog"
     shutil.copytree(CATALOG_ROOT / "clock", configured_catalog / "clock")
     spec, row, job = await _pending_spec_and_job(session)
@@ -1121,6 +1121,40 @@ async def test_a_suspended_submitter_fails_the_pending_spec_with_the_refusal(
     assert composed == []
     assert job.status is RunStatus.FAILED
     assert job.last_error is not None and job.last_error.startswith("owner inactive")
-    assert row.status is ImageBuildStatus.FAILED
-    assert row.build_error is not None
-    assert row.build_error.startswith("owner inactive")
+    assert row.status is ImageBuildStatus.PENDING
+    assert row.build_error is None
+
+
+async def test_a_composer_stopped_by_suspension_ends_cancelled_not_failed(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    """Codex (PR 239): the composer exits with ComposeCancelled when the probe
+    reports a suspended submitter; that is a cancellation, not a launch failure."""
+    from ge_api.services.image_compose import ComposeCancelled
+
+    configured_catalog = tmp_path / "configured-catalog"
+    shutil.copytree(CATALOG_ROOT / "clock", configured_catalog / "clock")
+    spec, row, job = await _pending_spec_and_job(session)
+    assert job.submitted_by is not None
+    submitter = job.submitted_by
+
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del progress
+        await session.execute(
+            sa.update(User).where(User.user_id == submitter).values(is_active=False)
+        )
+        await session.commit()
+        assert cancelled is not None and await cancelled()
+        raise ComposeCancelled("composition cancelled")
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, _ = _service(session, tmp_path, mcp_catalog_root=configured_catalog)
+
+    await service.tick()
+
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.status is RunStatus.CANCELLED
+    assert row.built_image_id is None

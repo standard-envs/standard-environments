@@ -381,15 +381,6 @@ async def fail_exhausted_image_build(
     await _fail_pending_image_build_spec(session, job, error=error)
 
 
-async def fail_refused_image_build(
-    session: AsyncSession, job: JobSubmission, *, error: str
-) -> None:
-    """A queue job refused before launch fails its spec too (Macroscope, PR 239)."""
-    if job.kind != IMAGE_BUILD_KIND:
-        return
-    await _fail_pending_image_build_spec(session, job, error=error)
-
-
 async def _fail_pending_image_build_spec(
     session: AsyncSession, job: JobSubmission, *, error: str
 ) -> None:
@@ -494,7 +485,8 @@ async def process_image_build(
             raise store.StaleLease(
                 f"image_build job {job.job_id} lost its lease while cancelling"
             ) from None
-        if job.cancel_requested_at is None:
+        # The composer also stops for a suspended submitter (Codex, PR 239).
+        if job.cancel_requested_at is None and not await cancel_requested():
             raise
         await store.ack(session, job, status=RunStatus.CANCELLED)
         return LiveStreamState.CANCELLED
