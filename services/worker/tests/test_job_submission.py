@@ -2498,3 +2498,51 @@ async def test_a_suspension_committed_during_submit_cancels_the_launched_run(
     assert len(runner.submissions) == 1
     assert job.cancel_requested_at is not None
     assert job.status is RunStatus.CANCELLED
+
+
+async def test_a_suspension_committed_after_claim_and_before_submit_is_refused(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """CodeRabbit (PR 239): a suspension landing after the claim-time check but
+    before `runner.submit` must refuse the launch, not spend it."""
+    import ge_worker.service as service_module
+    from ge_worker.service import _OWNER_INACTIVE_ERROR
+
+    real_prepare_task_job = service_module.prepare_task_job
+
+    async def suspending_prepare_task_job(job, *, storage, bundle_root):
+        await real_prepare_task_job(job, storage=storage, bundle_root=bundle_root)
+        await session.execute(
+            sa.update(User)
+            .where(User.user_id == "dev-contributor")
+            .values(is_active=False)
+        )
+
+    monkeypatch.setattr(service_module, "prepare_task_job", suspending_prepare_task_job)
+
+    data_dir = tmp_path / "suspended-prelaunch"
+    runner = FakeRunner(
+        job_result([rung_trial("nop", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.last_error == _OWNER_INACTIVE_ERROR
+    assert job.failure_reason == "owner_inactive"
+    assert job.failure_retryable is False
+    assert job.attempts == 0  # no launch attempt charged
+    assert runner.submissions == []

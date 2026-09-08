@@ -1383,6 +1383,20 @@ class JobService:
             judge_credential=credentials.get(CredentialRole.JUDGE),
             model_route=model_route,
         )
+        # Materialisation and credential resolution take long enough for a
+        # suspension to land; recheck right before the side effect (CodeRabbit, 239).
+        if await self._owner_suspended(session, job):
+            # A prepared gateway route is released by the terminal sweep; the
+            # regrade wrapper has no sweep, so discard it here.
+            await self._discard_grading_retry_wrapper(job)
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=_OWNER_INACTIVE_ERROR,
+                failure_reason="owner_inactive",
+                failure_retryable=False,
+            )
+            return job
         # Persist the exact tier selected for this process before external IO;
         # terminal ingest must not re-derive provenance from mutable metadata.
         job.credential_source = spec.credential_source
