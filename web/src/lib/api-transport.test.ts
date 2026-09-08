@@ -135,6 +135,27 @@ describe("authenticated API bridge", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it("refuses a streamed body that exceeds the cap without buffering it (CodeRabbit, PR 239)", async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent >= 258) { controller.close(); return; }
+        sent += 1;
+        controller.enqueue(chunk);
+      },
+    });
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      const reader = (init?.body as ReadableStream<Uint8Array>).getReader();
+      while (!(await reader.read()).done) { /* drain like a real upstream */ }
+      return new Response(null, { status: 202 });
+    });
+    const request = new Request("https://ge.test/", { method: "POST", headers: { origin: configuration.origin }, body, duplex: "half" } as RequestInit);
+    const response = await forwardAuthenticatedRequest(request, ["bundles"], configuration, "token", fetcher);
+    expect(response.status).toBe(413);
+    expect(sent).toBeLessThan(258 + 2);
+  });
+
   it("forwards a bundle the API accepts: up to 256 MiB, not 128 (Codex, PR 239)", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
     const request = new Request("https://ge.test/", { method: "POST", headers: { origin: configuration.origin, "content-length": String(200 * 1024 * 1024) } });
