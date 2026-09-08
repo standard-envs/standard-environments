@@ -2679,9 +2679,12 @@ async def _run_users_set_role(args: argparse.Namespace) -> int:
         if not user.is_active:
             print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
             return 2
-        # A tombstone leaves `is_active` untouched; run on this same session,
-        # not a second one, which can starve a small connection pool (PR 276).
-        if await DatabasePrincipalRepository._principal(session, args.user_id) is None:
+        # A tombstone leaves `is_active` untouched; the locked read on this same
+        # session serialises with reconcile() and never starves the pool (PR 276).
+        if (
+            await DatabasePrincipalRepository.locked_principal(session, args.user_id)
+            is None
+        ):
             print(
                 f"error: {args.user_id!r} has a deleted identity and cannot "
                 "be granted a role",

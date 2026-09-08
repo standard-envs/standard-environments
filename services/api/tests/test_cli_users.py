@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
@@ -12,7 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import ge_api.cli as api_cli
-from ge_api.db.tables.identity import ApiKey, Contributor, User
+from ge_api.db.tables.identity import ApiKey, Contributor, IdentityDeletion, User
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import DeletionEvent, IdentityLifecycle
@@ -412,6 +413,48 @@ async def test_set_role_completes_on_a_single_connection_pool(
         assert "contributor -> admin" in capsys.readouterr().out
     finally:
         await single.dispose()
+
+
+async def test_set_role_waits_for_an_inflight_deletion_and_then_refuses(
+    isolated_engine, monkeypatch, capsys
+) -> None:
+    """Macroscope (PR 276): set-role read the tombstone unlocked, so a reconcile()
+    landing between the check and the commit persisted a role on a deleted user."""
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    principal = await DatabasePrincipalRepository(sessions).resolve(
+        PROVIDER, "user_racing"
+    )
+    holder = sessions()
+    await holder.begin()
+    await holder.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"{PROVIDER}\nuser_racing"},
+    )
+    args = api_cli.build_parser().parse_args(
+        ["users", "set-role", principal.user_id, "admin"]
+    )
+    set_role = asyncio.create_task(api_cli._run_users_set_role(args))
+    await asyncio.sleep(0.3)
+    assert not set_role.done(), "set-role must wait behind reconcile()'s lock"
+
+    await holder.execute(
+        sa.insert(IdentityDeletion).values(
+            provider=PROVIDER,
+            subject="user_racing",
+            event_id="event_race",
+            deleted_at=datetime.now(UTC),
+        )
+    )
+    await holder.commit()
+    await holder.close()
+
+    assert await asyncio.wait_for(set_role, timeout=5) == 2
+    assert "deleted identity" in capsys.readouterr().err
+    async with sessions() as session:
+        role = await session.scalar(
+            sa.select(User.role).where(User.user_id == principal.user_id)
+        )
+    assert role is not Role.ADMIN
 
 
 async def test_set_role_to_contributor_allocates_a_free_handle_on_collision(

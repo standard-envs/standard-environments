@@ -56,21 +56,27 @@ class DatabasePrincipalRepository:
 
     async def principal_for(self, user_id: str) -> Principal | None:
         async with self._sessions() as session, session.begin():
-            await session.execute(
-                sa.select(User.user_id)
-                .where(User.user_id == user_id)
-                .with_for_update(read=True, key_share=True)
+            return await self.locked_principal(session, user_id)
+
+    @staticmethod
+    async def locked_principal(session: AsyncSession, user_id: str) -> Principal | None:
+        """`_principal` under the users key-share lock and each identity's shared
+        advisory lock, so a concurrent reconcile() tombstone serialises with it."""
+        await session.execute(
+            sa.select(User.user_id)
+            .where(User.user_id == user_id)
+            .with_for_update(read=True, key_share=True)
+        )
+        identities = await session.scalars(
+            sa.select(Identity)
+            .where(Identity.user_id == user_id)
+            .order_by(Identity.provider, Identity.subject)
+        )
+        for identity in identities:
+            await identity_lock(
+                session, f"{identity.provider}\n{identity.subject}", shared=True
             )
-            identities = await session.scalars(
-                sa.select(Identity)
-                .where(Identity.user_id == user_id)
-                .order_by(Identity.provider, Identity.subject)
-            )
-            for identity in identities:
-                await identity_lock(
-                    session, f"{identity.provider}\n{identity.subject}", shared=True
-                )
-            return await self._principal(session, user_id)
+        return await DatabasePrincipalRepository._principal(session, user_id)
 
     @staticmethod
     async def _principal(session: AsyncSession, user_id: str) -> Principal | None:

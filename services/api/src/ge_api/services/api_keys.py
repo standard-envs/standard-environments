@@ -14,9 +14,8 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables.identity import ApiKey, Identity, User
+from ge_api.db.tables.identity import ApiKey
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.identity_lifecycle import identity_lock
 from ge_core.ports.identity import Principal, PrincipalRepository
 
 _SECRET_BYTES = 32
@@ -128,26 +127,11 @@ class ApiKeyRepository:
             prefix = _generate_prefix()
             try:
                 async with self._sessions() as session, session.begin():
-                    # Same lock order as principal_for(), on this session (a
-                    # nested one would starve the pool) -- matches reconcile() (PR 276).
-                    await session.execute(
-                        sa.select(User.user_id)
-                        .where(User.user_id == user_id)
-                        .with_for_update(read=True, key_share=True)
-                    )
-                    identities = await session.scalars(
-                        sa.select(Identity)
-                        .where(Identity.user_id == user_id)
-                        .order_by(Identity.provider, Identity.subject)
-                    )
-                    for identity in identities:
-                        await identity_lock(
-                            session,
-                            f"{identity.provider}\n{identity.subject}",
-                            shared=True,
-                        )
+                    # Locked on this session, never a nested one (PR 276).
                     if (
-                        await DatabasePrincipalRepository._principal(session, user_id)
+                        await DatabasePrincipalRepository.locked_principal(
+                            session, user_id
+                        )
                         is None
                     ):
                         raise ApiKeyRefused(f"{user_id!r} cannot authenticate")
