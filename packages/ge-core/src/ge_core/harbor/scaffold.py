@@ -25,16 +25,9 @@ from ge_core.harbor.pin import harbor_pin, pinned_harbor_version
 #: `HarborRecord(version=...)`; the fork builds 0.22.0 like upstream does.
 SUPPORTED_HARBOR_VERSION = "0.22.0"
 
-#: The exact *pin* this scaffold snapshot was reviewed against.
-#:
-#: Separate from the version because a fork commit and its upstream base share
-#: a version, so comparing versions would let a fork bump through the review
-#: gate below unnoticed. Move this line in the same commit that moves the pin,
-#: having actually re-read the scaffold -- that is the whole point of the gate.
-#:
-#: Moved to `d18be1ce` for ticket 152: ticket 163's `7ab7e4e4` v0.22 stack plus
-#: one Codex model-prefix line and its test; nothing this scaffold renders changed.
-SUPPORTED_HARBOR_PIN = "git+d18be1ce7403"
+#: Reviewed against the agent-only Harbor patch; task contracts are unchanged.
+#: Review evidence: okf/datasets/harbor-task-shape.md.
+SUPPORTED_HARBOR_PIN = "git+72b1ef55bd6b"
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.0"
