@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T21:02:46.812742+00:00",
+    "extracted_at": "2026-09-08T21:38:46.882432+00:00",
     "root_path": ".",
     "node_count": 281,
     "edge_count": 734,
@@ -690,8 +690,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a9d466862d93d8032ede2e210c63550d5f020b47aea9a919f91d5b29988d469c",
-        "word_count": 5205,
+        "sha256": "2f494a151056e204609a8deaa2e7d00ea7c18d2edca27286f0c6206e6dbbdaa0",
+        "word_count": 5335,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-openrouter-catalog-update",
@@ -1525,13 +1525,13 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-08T22:10:00Z",
+      "timestamp": "2026-09-08T23:40:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "44f2d5210beb2d65a26926e4be82fc6b741a13e7b6118774e0d5149888682e3a",
-        "word_count": 1974,
+        "sha256": "9a737aa8ecbc5846f5e403480e01c3be54f12ca0ec8a5dba45b8d59a83a19ef8",
+        "word_count": 2077,
         "verified_count": 1
       }
     },
@@ -10597,7 +10597,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Threat Modeling Cheat Sheet",
-        "line_number": 468,
+        "line_number": 469,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Threat_Modeling_Cheat_Sheet.html"
       }
     },
@@ -10611,7 +10611,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-154, Guide to Data-Centric System Threat Modeling",
-        "line_number": 469,
+        "line_number": 470,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/154/ipd"
       }
     },
@@ -10625,7 +10625,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Microsoft STRIDE threat categories",
-        "line_number": 470,
+        "line_number": 471,
         "raw_target": "https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats"
       }
     },
@@ -10639,7 +10639,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP Top 10 for LLM and Generative AI",
-        "line_number": 471,
+        "line_number": 472,
         "raw_target": "https://genai.owasp.org/initiatives/top-10-for-llm-and-genai/"
       }
     },
@@ -10653,7 +10653,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST AI 600-1, Generative AI Profile",
-        "line_number": 472,
+        "line_number": 473,
         "raw_target": "https://doi.org/10.6028/NIST.AI.600-1"
       }
     },
@@ -10667,7 +10667,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MITRE ATLAS",
-        "line_number": 473,
+        "line_number": 474,
         "raw_target": "https://atlas.mitre.org/"
       }
     },
@@ -10681,7 +10681,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "SLSA specification 1.2",
-        "line_number": 474,
+        "line_number": 475,
         "raw_target": "https://slsa.dev/spec/v1.2/"
       }
     },
@@ -10695,7 +10695,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "NIST SP 800-218, Secure Software Development Framework",
-        "line_number": 475,
+        "line_number": 476,
         "raw_target": "https://csrc.nist.gov/pubs/sp/800/218/final"
       }
     },
@@ -10709,7 +10709,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS ThreatModel skill",
-        "line_number": 476,
+        "line_number": 477,
         "raw_target": "https://github.com/danielmiessler/LifeOS/blob/main/LifeOS/install/skills/ThreatModel/SKILL.md"
       }
     },
@@ -10723,7 +10723,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS security policy and model",
-        "line_number": 477,
+        "line_number": 478,
         "raw_target": "https://github.com/danielmiessler/LifeOS/security"
       }
     },
@@ -10737,7 +10737,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "LifeOS project overview",
-        "line_number": 478,
+        "line_number": 479,
         "raw_target": "https://ourlifeos.ai/"
       }
     },

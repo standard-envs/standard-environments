@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from ge_api.db.tables.identity import ApiKey, User
 from ge_api.services import api_keys as api_keys_module
-from ge_api.services.api_keys import ApiKeyRepository
+from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_core.adapters.api_key_identity import ApiKeyIdentity
 from ge_core.ports.identity import Principal, Role
@@ -67,19 +69,80 @@ async def test_two_back_to_back_authentications_produce_one_last_used_write(
     repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
     key = await repo.issue("alice")
 
-    touches: list[str] = []
+    rowcounts: list[int] = []
     original = repo._touch_last_used
 
     async def spy(prefix, now):
-        touches.append(prefix)
-        await original(prefix, now)
+        count = await original(prefix, now)
+        rowcounts.append(count)
+        return count
 
     monkeypatch.setattr(repo, "_touch_last_used", spy)
 
     await repo.authenticate(key)
     await repo.authenticate(key)
 
-    assert len(touches) == 1
+    # The in-memory precheck (PR 276) skips the second call outright since the
+    # first just set last_used_at; only one call, and it writes the one row.
+    assert len(rowcounts) == 1
+    assert sum(rowcounts) == 1
+
+
+async def test_concurrent_authentications_produce_exactly_one_last_used_write(
+    isolated_engine, monkeypatch
+):
+    """The atomic write lives in the UPDATE's WHERE, not a bare read-then-write,
+    so several concurrent callers who all see a stale key still write once."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    key = await repo.issue("alice")
+    prefix = key[len("ge-sk-") :].split(".", 1)[0]
+    stale = datetime.now(UTC) - timedelta(minutes=10)
+    async with sessions() as session, session.begin():
+        row = await session.get(ApiKey, prefix)
+        row.last_used_at = stale
+
+    rowcounts: list[int] = []
+    original = repo._touch_last_used
+
+    async def spy(prefix_arg, now):
+        count = await original(prefix_arg, now)
+        rowcounts.append(count)
+        return count
+
+    monkeypatch.setattr(repo, "_touch_last_used", spy)
+
+    results = await asyncio.gather(*(repo.authenticate(key) for _ in range(8)))
+
+    assert all(principal is not None for principal in results)
+    assert sum(rowcounts) == 1
+
+
+async def test_a_warm_key_skips_the_last_used_update_entirely(
+    isolated_engine, monkeypatch
+):
+    """Codex (PR 276): a key touched seconds ago must not open a second
+    transaction per request -- the in-memory precheck should short-circuit."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    key = await repo.issue("alice")
+    await repo.authenticate(key)
+
+    calls: list[str] = []
+    original = repo._touch_last_used
+
+    async def spy(prefix, now):
+        calls.append(prefix)
+        return await original(prefix, now)
+
+    monkeypatch.setattr(repo, "_touch_last_used", spy)
+
+    principal = await repo.authenticate(key)
+
+    assert principal is not None
+    assert calls == []
 
 
 async def test_last_used_at_is_rewritten_after_the_throttle_window(isolated_engine):
@@ -191,8 +254,26 @@ async def test_issue_does_not_swallow_an_unknown_user_error(isolated_engine):
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
 
-    with pytest.raises(sa.exc.IntegrityError):
+    with pytest.raises(ApiKeyRefused):
         await repo.issue("no-such-user")
+
+
+async def test_issue_completes_on_a_single_connection_pool(isolated_engine) -> None:
+    """Codex (PR 276): issue() re-checked the owner via principal_for()'s own
+    session while its insert transaction was open; a pool of one starves that."""
+    single = create_async_engine(
+        str(isolated_engine.url), pool_size=1, max_overflow=0, pool_timeout=3
+    )
+    try:
+        sessions = async_sessionmaker(single, expire_on_commit=False)
+        await _seed_user(sessions, "alice")
+        repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+
+        key = await asyncio.wait_for(repo.issue("alice"), timeout=8)
+
+        assert key.startswith("ge-sk-")
+    finally:
+        await single.dispose()
 
 
 class _StubDelegate:
@@ -262,3 +343,13 @@ async def test_api_key_identity_with_empty_prefix_always_delegates():
 
     assert keys.authenticate_calls == []
     assert delegate.authenticate_calls == [{"Authorization": "Bearer anything-at-all"}]
+
+
+def test_generated_prefixes_are_hex_so_the_cli_can_always_name_them() -> None:
+    """Gate flake root cause (PR 276): a url-safe prefix starting with '-' made
+    `users api-key revoke <prefix>` an argparse error; hex never can."""
+    from ge_api.services.api_keys import _generate_prefix
+
+    samples = {_generate_prefix() for _ in range(2000)}
+    assert all(re.fullmatch(r"[0-9a-f]{12}", p) for p in samples), sorted(samples)[:3]
+    assert len(samples) > 1990
