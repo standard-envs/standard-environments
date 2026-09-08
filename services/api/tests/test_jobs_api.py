@@ -4043,3 +4043,109 @@ async def test_oauth_launch_enumerates_with_the_users_api_key_not_the_oauth_blob
 
     assert response.status_code == 202, response.text
     assert seen == [api_key]
+
+
+async def test_explicit_api_key_launch_enumerates_with_the_selected_key(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Codex P1, PR 262: with two runnable keys and no platform key, the key the
+    job selected is the enumeration key, not the user's default."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    seen: list[str] = []
+    row = MODEL_PROVIDERS["openai"]
+
+    class _Recording:
+        def __init__(self, provider, secret_store, *, refresh_seconds, platform_key):
+            del provider, secret_store, refresh_seconds, platform_key
+
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del freshness
+            seen.append(str(credential.credential_id) if credential else "none")
+            return ModelCatalog(
+                provider=row.credential_provider,
+                credential_id=None,
+                endpoint="fake",
+                freshness=CatalogFreshness.FRESH,
+                models=(
+                    CatalogModel(
+                        provider_model_id="gpt-5.4",
+                        harbor_model_name="openai/gpt-5.4",
+                        display_name="gpt-5.4",
+                    ),
+                ),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=1,
+            )
+
+    service = build_model_catalog_service(
+        object(), secret_store=object(), http_adapters={"openai": _Recording}
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        ids = []
+        for n in (1, 2):
+            created = await client.post(
+                "/settings/credentials",
+                json={
+                    "provider": "openai",
+                    "kind": "api_key",
+                    "label": f"key {n}",
+                    "secret": "sk-proj-" + f"K{n}mZ7pL" * 7,
+                },
+                headers=as_user("dev-contributor"),
+            )
+            assert created.status_code == 201, created.text
+            ids.append(created.json()["credential_id"])
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["qwen-coder"],
+                "credential_id": ids[1],
+                "models": ["openai/gpt-5.4"],
+            },
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 202, response.text
+    assert seen == [ids[1]]
+
+
+async def test_a_credentialless_agent_does_not_inherit_its_siblings_catalog(
+    client, api_app, session, task, tmp_path, fake_catalogs
+) -> None:
+    """Codex P1, PR 262: `nop` consumes no model, so it must not be required to
+    admit codex's explicit model through the direct OpenAI row."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    fake_catalogs(codex=["gpt-5.4-mini"])
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "codex with nop",
+            "secret": "sk-proj-" + "Q4mZ7pL" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex", "nop"],
+            "credential_id": created.json()["credential_id"],
+            "models": ["openai/gpt-5.4-mini"],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert response.status_code == 202, response.text

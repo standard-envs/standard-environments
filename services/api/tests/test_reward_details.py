@@ -609,3 +609,34 @@ async def test_credential_shaped_resolved_model_name_is_not_persisted(
         await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
     ).json()
     assert body["resolved_model_name"] is None
+
+
+async def test_an_oversized_resolved_model_name_is_not_persisted(
+    client, session, users, tmp_path
+) -> None:
+    """Codex, PR 262: the sidecar value is bounded like a submitted model name."""
+    payload = _trial_payload()
+    payload["agent_info"]["model_info"] = {
+        "name": "anthropic/sonnet",
+        "provider": "anthropic",
+    }
+    _write_terminal_trial(tmp_path, payload, details=_details())
+    agent_dir = tmp_path / str(payload["trial_name"]) / "agent"
+    agent_dir.mkdir()
+    agent_dir.joinpath("trajectory.json").write_text(
+        json.dumps({"agent": {"name": "claude-code", "model_name": "m" * 5000}}),
+        encoding="utf-8",
+    )
+    candidate = _terminal_candidate(tmp_path)
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(
+        session,
+        candidate.result,
+        submitted_by="dev-contributor",
+        _evidence=candidate.evidence,
+    )
+    await session.commit()
+    body = (
+        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
+    ).json()
+    assert body["resolved_model_name"] is None

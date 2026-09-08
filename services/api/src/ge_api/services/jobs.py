@@ -68,6 +68,7 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
     credential_health,
+    credential_requirements_for_agents,
     list_credentials,
     read_credential,
     select_credentials_for_job,
@@ -83,7 +84,7 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
-from ge_api.services.model_catalogs import credential_scope
+from ge_api.services.model_catalogs import credential_ref, credential_scope
 from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
@@ -1102,7 +1103,14 @@ async def _validate_models_for_selected_credential(
         if service is not None
         else None
     )
+    # A credentialless agent (nop, oracle) consumes no model; it has no catalog
+    # to admit against and must not inherit its sibling's rows (Codex, PR 262).
+    requirements = dict(
+        zip(agents, credential_requirements_for_agents(agents), strict=True)
+    )
     for agent in agents or ("",):
+        if agent and requirements.get(agent) is None:
+            continue
         rows = _catalog_rows_for(service, agent, credential) if service else ()
         # The live catalog is authoritative; the static list is only a fallback
         # when no provider row serves this agent (Devin, PR 262).
@@ -1114,9 +1122,15 @@ async def _validate_models_for_selected_credential(
             assert service is not None
             if row.id not in served_cache:
                 assert scope is not None
-                served_cache[row.id] = await service.catalog(
-                    row.id, credential=scope.refs.get(row.id)
+                # An explicitly selected API key is the enumeration key for its
+                # own provider; the roster's pick only stands in for a subscription.
+                ref = (
+                    credential_ref(credential)
+                    if credential.kind is CredentialKind.API_KEY
+                    and row.credential_provider is credential.provider
+                    else scope.refs.get(row.id)
                 )
+                served_cache[row.id] = await service.catalog(row.id, credential=ref)
             served = served_cache[row.id]
             if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:
                 unavailable.append(f"{row.id} catalog {served.reason.value}")

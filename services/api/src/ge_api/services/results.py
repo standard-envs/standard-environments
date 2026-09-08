@@ -48,6 +48,7 @@ import hmac
 import json
 import logging
 import math
+import re
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -465,6 +466,11 @@ def collect_atif_final_metrics(trial_dir: Path) -> dict[str, Any] | None:
     return dict(metrics) if isinstance(metrics, Mapping) else None
 
 
+#: A model id as CLIs print them; bounded so a hostile trajectory cannot
+#: persist megabytes through this column (Codex, PR 262).
+_RESOLVED_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,199}")
+
+
 def collect_resolved_model_name(trial_dir: Path) -> str | None:
     """The CLI's own ``agent.model_name`` from `trajectory.json` (191): the
     model it actually ran, distinct from the requested alias in `ModelInfo`."""
@@ -481,9 +487,9 @@ def collect_resolved_model_name(trial_dir: Path) -> str | None:
     if not isinstance(agent, Mapping):
         return None
     name = agent.get("model_name")
-    if not isinstance(name, str) or not name or shape_scrub(name) != name:
+    if not isinstance(name, str) or not _RESOLVED_MODEL_NAME.fullmatch(name):
         return None
-    return name
+    return name if shape_scrub(name) == name else None
 
 
 def _read_lock_digest(lock_path: Path) -> str | None:

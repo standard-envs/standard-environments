@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-08T00:13:26Z"
+timestamp: "2026-09-08T00:31:19Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "claude/controller-191"
-  at: "2026-09-08T00:13:26Z"
-  method: "re-attested for ticket 191 after rebase onto main (trials.resolved_model_name promoted beside the outcome classification; classification unchanged); then as before: 36 adapter tests; pinned HF source and beast generator chain; real Reward Kit partial-credit arithmetic"
+  at: "2026-09-08T00:31:19Z"
+  method: "PR 262 round six: trials.resolved_model_name is bounded to a 200-char model-id shape before persistence; classification unchanged; then as before: re-attested for ticket 191 after rebase onto main (trials.resolved_model_name promoted beside the outcome classification; classification unchanged); then as before: 36 adapter tests; pinned HF source and beast generator chain; real Reward Kit partial-credit arithmetic"
   status: pass
 stale_after: "2027-09-04"
 related:
