@@ -1078,8 +1078,8 @@ async def test_default_automatic_retry_budget_schedules_exactly_one_retry(
 async def test_default_ceiling_survives_the_initial_attempts_actual_cost(
     client, session, users
 ) -> None:
-    """194 (Devin, PR 268): the ledger counts attempt 0's actual cost, so a $2
-    launch that spent $1 before a rate limit must still afford its $2 retry."""
+    """194 (Devin, PR 268): the ceiling is extra retry spend, so a $2 launch that
+    actually spent $3 before a rate limit still affords its $2 retry."""
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="automatic-retry-costed-launch")
     run = request["run"]
@@ -1090,7 +1090,7 @@ async def test_default_ceiling_survives_the_initial_attempts_actual_cost(
     assert response.status_code == 202, response.text
     assert response.json()["automatic_retry"] == {
         "max_retries": 1,
-        "spend_ceiling_usd": "4.0",
+        "spend_ceiling_usd": "2.0",
     }
     source_id = UUID(response.json()["children"][0]["job_id"])
     source = await session.get(JobSubmission, source_id)
@@ -1106,7 +1106,7 @@ async def test_default_ceiling_survives_the_initial_attempts_actual_cost(
             job_id=source_id,
             n_total_trials=1,
             n_completed_trials=0,
-            cost_usd=1.0,
+            cost_usd=3.0,
             started_at=datetime(2026, 9, 8, 12, 0, tzinfo=UTC),
             finished_at=datetime(2026, 9, 8, 12, 1, tzinfo=UTC),
             harbor_payload={},
@@ -1132,7 +1132,7 @@ def test_default_retry_spend_ceiling_derives_a_positive_budget_from_launch_cost(
     None
 ):
     """194 scope 2, direction 2: a costed launch must not derive a $0 ceiling;
-    a $2 launch with one retry gets an absolute $4: the launch plus $2 more."""
+    a $2 launch with one retry may spend $2 more than its own attempts."""
     job = JobSubmission(estimated_usd=2.0)
     snapshot = run_groups_service.ExecutionSnapshot(
         targets=(("aider", "vendor/model"),),
@@ -1151,8 +1151,8 @@ def test_default_retry_spend_ceiling_derives_a_positive_budget_from_launch_cost(
         [job], snapshot, max_retries=1
     )
 
-    assert ceiling == Decimal("4.0")
-    # Direction 1: with the $2 launch already on the ledger, the retry still fits.
+    assert ceiling == Decimal("2.0")
+    # Direction 1: the scheduler adds the launch's own $2 to this extra authority.
     schedule = decide_retry_schedule(
         RetryClassification(
             RetryDisposition.RETRY_ELIGIBLE, SystemErrorKind.RATE_LIMIT
@@ -1161,7 +1161,7 @@ def test_default_retry_spend_ceiling_derives_a_positive_budget_from_launch_cost(
         max_retries=1,
         cumulative_spend_usd=Decimal("2.00"),
         estimated_next_spend_usd=Decimal("2.00"),
-        spend_ceiling_usd=ceiling,
+        spend_ceiling_usd=ceiling + Decimal("2.00"),
         base_delay=timedelta(seconds=10),
         max_delay=timedelta(minutes=5),
         jitter=timedelta(0),
@@ -1171,8 +1171,8 @@ def test_default_retry_spend_ceiling_derives_a_positive_budget_from_launch_cost(
 
 
 def test_default_retry_spend_ceiling_covers_every_slot_in_the_group() -> None:
-    """194 (controller): the ceiling is group-wide and absolute, so two $2 tasks
-    with one retry each need $8: $4 launch actuals plus a $2 retry apiece."""
+    """194 (controller): the extra authority is group-wide, so two $2 tasks with
+    one retry each get $4 more; the scheduler adds their own $4 of attempts."""
     jobs = [JobSubmission(estimated_usd=2.0), JobSubmission(estimated_usd=2.0)]
     snapshot = run_groups_service.ExecutionSnapshot(
         targets=(("aider", "vendor/model"),),
@@ -1191,7 +1191,7 @@ def test_default_retry_spend_ceiling_covers_every_slot_in_the_group() -> None:
         jobs, snapshot, max_retries=1
     )
 
-    assert ceiling == Decimal("8.00")
+    assert ceiling == Decimal("4.00")
     second = decide_retry_schedule(
         RetryClassification(
             RetryDisposition.RETRY_ELIGIBLE, SystemErrorKind.RATE_LIMIT
@@ -1200,7 +1200,7 @@ def test_default_retry_spend_ceiling_covers_every_slot_in_the_group() -> None:
         max_retries=1,
         cumulative_spend_usd=Decimal("6.00"),
         estimated_next_spend_usd=Decimal("2.00"),
-        spend_ceiling_usd=ceiling,
+        spend_ceiling_usd=ceiling + Decimal("4.00"),
         base_delay=timedelta(seconds=10),
         max_delay=timedelta(minutes=5),
         jitter=timedelta(0),
@@ -2879,6 +2879,31 @@ async def test_retry_refuses_when_the_next_slot_estimate_exceeds_the_spend_ceili
     )
     await session.flush()
     source.estimated_usd = 1.2
+    # 194: the launch's own $0.25 is the baseline, not retry spend, so a $0.30
+    # slot fits under $0.50 of extra authority and is created.
+    await create_run_group_attempt_replacement(
+        session,
+        slot.slot_id,
+        Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        idempotency_key="within-extra-authority-retry",
+        policy=_retry_policy(2, "0.50"),
+        now=datetime.now(UTC),
+    )
+    current = await session.scalar(
+        sa.select(RunGroupAttemptCurrentExecution).where(
+            RunGroupAttemptCurrentExecution.slot_id == slot.slot_id
+        )
+    )
+    assert current is not None and current.job_id != source.job_id
+    replacement = await session.get(JobSubmission, current.job_id)
+    assert replacement is not None
+    replacement.status = RunStatus.FAILED
+    replacement.terminal_status = RunStatus.FAILED
+    replacement.failure_stage = "agent"
+    replacement.failure_reason = "runner_transport"
+    replacement.failure_retryable = True
+    replacement.estimated_usd = 0.3
+    # Retry spend does count: $0.30 retained + $0.30 next exceeds the $0.50 extra.
     with pytest.raises(RunGroupRefused, match="spend ceiling is exhausted"):
         await create_run_group_attempt_replacement(
             session,
@@ -2886,7 +2911,7 @@ async def test_retry_refuses_when_the_next_slot_estimate_exceeds_the_spend_ceili
             Principal(user_id=USER, role=Role.CONTRIBUTOR),
             idempotency_key="cumulative-over-budget-retry",
             policy=_retry_policy(2, "0.50"),
-            now=datetime.now(UTC),
+            now=datetime.now(UTC) + timedelta(seconds=1),
         )
 
 

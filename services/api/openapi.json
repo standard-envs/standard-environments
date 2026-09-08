@@ -7798,7 +7798,7 @@
       },
       "RunGroupAutomaticRetryPolicy": {
         "additionalProperties": false,
-        "description": "Extra run authority frozen when the group is submitted. 194: a `None`\nceiling derives from the group's own cost; an explicit `0` spends nothing.",
+        "description": "Extra retry spend beyond the launch's own attempts, frozen at submit. 194:\n`None` derives launch cost x `max_retries`; an explicit `0` adds nothing.",
         "properties": {
           "max_retries": {
             "default": 1,

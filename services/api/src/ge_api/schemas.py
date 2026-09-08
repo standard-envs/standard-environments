@@ -670,8 +670,8 @@ RetrySpendCeiling = Annotated[
 
 
 class RunGroupAutomaticRetryPolicy(BaseModel):
-    """Extra run authority frozen when the group is submitted. 194: a `None`
-    ceiling derives from the group's own cost; an explicit `0` spends nothing."""
+    """Extra retry spend beyond the launch's own attempts, frozen at submit. 194:
+    `None` derives launch cost x `max_retries`; an explicit `0` adds nothing."""
 
     model_config = ConfigDict(extra="forbid")
 

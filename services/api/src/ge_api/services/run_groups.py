@@ -269,8 +269,8 @@ def _group_comparison_fingerprint(
 def _default_retry_spend_ceiling_usd(
     jobs: list[JobSubmission], snapshot: ExecutionSnapshot, max_retries: int
 ) -> Decimal:
-    """194: the stored ceiling is absolute (the ledger counts initial actuals), so
-    an omitted one covers the launch estimate plus `max_retries` more of it."""
+    """194: the automatic ceiling is extra retry spend beyond the launch's own
+    attempts, so an omitted one is the launch estimate times `max_retries`."""
     del snapshot  # slots x per-slot cost is the job estimate; no denominator needed
     total = Decimal(0)
     for job in jobs:
@@ -278,7 +278,7 @@ def _default_retry_spend_ceiling_usd(
             total += Decimal(str(job.estimated_usd))
         elif job.model_route is not None:
             total += job.model_route.total_estimated_usd
-    return Decimal(0) if total == 0 else total * Decimal(max_retries + 1)
+    return Decimal(0) if total == 0 else total * Decimal(max_retries)
 
 
 def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
