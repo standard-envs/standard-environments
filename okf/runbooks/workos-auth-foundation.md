@@ -3,12 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-08T21:05:00Z"
+timestamp: "2026-09-08T22:10:00Z"
 tags: [workos, identity, sessions, security]
 verified:
   by: "claude/ticket-402-api-keys"
-  at: "2026-09-08T21:05:00Z"
-  method: "source-inspection and focused pytest runs (services/api/tests/test_api_keys.py, test_cli_users.py); added the Onboarding a collaborator (local dev server, OIDC) section for ticket 402's durable API-key store and role-promotion CLI -- repo access, required .env values, starting the API/web dev servers, first sign-in provisioning, role promotion and optional API-key issuance/revocation for a collaborator running their own local stack against the shared dev database. No .env.example exists at the repo root or in web/ to update. The rest of this runbook's evidence predates this section"
+  at: "2026-09-08T22:10:00Z"
+  method: "source-inspection and focused pytest runs (services/api/tests/test_api_keys.py, test_cli_users.py, packages/ge-core/tests/test_config.py); PR 275 review round -- corrected the collaborator onboarding section to name the real database variable (GE_API_DATABASE_URL, services/api/src/ge_api/settings.py), split its .env table across the repo-root .env (API/CLI, pydantic-settings) and web/.env.local (the separate Next.js process), and documented exactly how GE_IDENTITY__BACKEND in web/.env.local becomes NEXT_PUBLIC_GE_AUTH_BACKEND (web/next.config.ts) which web/src/lib/api-base.ts branches on to route browser data calls through /api/ge, while web/src/lib/auth-config.ts reads GE_IDENTITY__BACKEND directly at request time -- traced both call sites in source rather than guessing. Also updated the revoke and --expires-in-days steps for their now-idempotent/validated CLI behavior. No .env.example exists at the repo root or in web/ to update. The rest of this runbook's evidence predates this section"
   status: pass
 sources:
   - resource: "services/api/src/ge_api/cli.py"
@@ -183,14 +183,25 @@ sign in through that local web app with their own WorkOS account.
 
 2. **`.env` values from the principal.** There is no `.env.example` checked
    into this repo to copy from (checked at the repo root and in `web/`), so
-   the principal sends these directly, never through a committed file:
+   the principal sends these directly, never through a committed file. Two
+   separate processes read two separate files -- the API/CLI's `pydantic-settings`
+   reads `.env` at the **repo root**; the web dev server is a distinct Next.js
+   process and reads `web/.env.local` (Next never reads the repo-root `.env`):
+
+   **Repo-root `.env`** (API and `ge-ingest`):
 
    | Variable | Value |
    |---|---|
-   | Database URL | The shared dev Postgres connection string |
+   | `GE_API_DATABASE_URL` | The shared dev Postgres connection string (`ApiSettings.database_url`, `services/api/src/ge_api/settings.py`) |
    | `GE_IDENTITY__BACKEND` | `oidc` |
    | `GE_IDENTITY__WORKOS_CLIENT_ID` | The WorkOS test application's client ID |
    | `GE_IDENTITY__OIDC_ISSUER` | The token issuer, normally `https://api.workos.com/` |
+
+   **`web/.env.local`** (the Next.js dev server):
+
+   | Variable | Value |
+   |---|---|
+   | `GE_IDENTITY__BACKEND` | `oidc` (read separately here -- see step 3 on why both copies matter) |
    | `WORKOS_CLIENT_ID` | Same application as the backend's client ID |
    | `WORKOS_API_KEY` | Server-only test application key |
    | `WORKOS_COOKIE_PASSWORD` | Dedicated randomly generated secret, at least 32 characters |
@@ -217,6 +228,16 @@ sign in through that local web app with their own WorkOS account.
    above; the API's CORS allowlist defaults to `http://localhost:3000`, so no
    further configuration is needed for this pair.
 
+   `GE_IDENTITY__BACKEND=oidc` in `web/.env.local` is what makes the browser
+   route data calls through the authenticated `/api/ge` bridge instead of
+   talking to the API directly. `web/next.config.ts` reads it once at server
+   start and bakes it into the client bundle as `NEXT_PUBLIC_GE_AUTH_BACKEND`
+   (`web/src/lib/api-base.ts` branches on that baked-in value, not on
+   `GE_IDENTITY__BACKEND` itself, which the browser never sees); the same
+   `web/.env.local` value is also read directly, at request time, by
+   `web/src/lib/auth-config.ts`'s server-side route handlers. One variable,
+   set once in `web/.env.local`, covers both call sites -- nothing else to set.
+
 4. **First sign-in provisions a contributor.** The collaborator opens
    `http://localhost:3000` and signs in with their own WorkOS account. First
    login against the `oidc` backend creates a `users` row and an `identities`
@@ -234,17 +255,21 @@ sign in through that local web app with their own WorkOS account.
    the role before and after the change.
 
 6. **Optional: issue a durable API key** for CLI or CI use under the same
-   identity:
+   identity (refused with the same "inactive" message as `set-role` if the
+   account has been deactivated):
    ```
    ge-ingest users api-key issue <user_id> [--expires-in-days N] [--label TEXT]
    ```
-   The plaintext key (`ge-sk-<prefix>.<secret>`) is printed exactly once and is
-   not recoverable afterward; only a salted hash and the public `<prefix>` are
-   stored (`api_keys` table). It authenticates as `Authorization: Bearer <key>`
-   alongside OIDC access tokens -- the request path checks the configured key
-   prefix first, and only delegates to JWT verification when the bearer does
-   not carry that prefix at all; a bearer that does carry the prefix but fails
-   to verify is refused, never passed through. Use it directly against the API:
+   `--expires-in-days` is validated at the command line: an integer from 1 to
+   3650, or the command exits 2 with a readable error before touching the
+   database. The plaintext key (`ge-sk-<prefix>.<secret>`) is printed exactly
+   once and is not recoverable afterward; only a salted hash and the public
+   `<prefix>` are stored (`api_keys` table). It authenticates as
+   `Authorization: Bearer <key>` alongside OIDC access tokens -- the request
+   path checks the configured key prefix first, and only delegates to JWT
+   verification when the bearer does not carry that prefix at all; a bearer
+   that does carry the prefix but fails to verify is refused, never passed
+   through. Use it directly against the API:
    ```
    curl -H "Authorization: Bearer ge-sk-<prefix>.<secret>" http://localhost:8000/identity/current
    ```
@@ -252,8 +277,9 @@ sign in through that local web app with their own WorkOS account.
    ```
    ge-ingest users api-key revoke <prefix>
    ```
-   Idempotent -- revoking an already-revoked or unknown prefix reports rather
-   than erroring the operator's script.
+   Idempotent and always exits 0 -- an already-revoked or unknown prefix
+   prints "already revoked or unknown: `<prefix>`" rather than erroring the
+   operator's script.
 
 ## Review
 
