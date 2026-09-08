@@ -54,14 +54,14 @@ function agent(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
 }
 
 describe("OpenRouterModelCombobox", () => {
-  it("retains a live-only selected name across search pages, refreshes it, and resets on an external selection", async () => {
+  it.each([false, true])("retains selected names across search pages with ID-only fallback %s and resets on external selection", async (idOnlyFallback) => {
     const user = userEvent.setup();
     const selectedId = "inclusionai/ling-3.0-flash-sante:free";
     const searchModels = vi.fn(async ({ q }: { q?: string }) => ({
       items: q === "other" ? [] : [model(selectedId, { displayName: q === "renamed" ? "Updated Ling" : "Ling Sante" })],
       total: q === "other" ? 0 : 1, limit: 20, offset: 0, providerTotal: 1, freshness: "fresh" as const,
     }));
-    const source = agent({ modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh", models: [] } });
+    const source = agent({ modelCatalog: { state: "credential_derived", choices: idOnlyFallback ? [selectedId] : [], freshness: "fresh" } });
     const picker = (value: string) => <OpenRouterModelCombobox id="live" label="live model" agent={source}
       value={value} onSelect={vi.fn()} searchModels={searchModels} debounceMs={0} />;
     const view = render(picker(""));

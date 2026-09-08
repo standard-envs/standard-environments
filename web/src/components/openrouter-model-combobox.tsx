@@ -412,7 +412,7 @@ export function OpenRouterModelCombobox({
           <SelectedModelName
             key={JSON.stringify([devUserId, agent.name, value])}
             value={value}
-            currentName={selectedOption?.displayName}
+            currentName={selectedOption?.displayName !== value ? selectedOption?.displayName : undefined}
           />
         ) : null}
       </div>
