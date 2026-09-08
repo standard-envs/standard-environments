@@ -6,8 +6,10 @@ import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
 import { knownLicense, type DatasetSummary } from "@/data/dataset-client";
-import { useDatasets } from "@/data/hooks";
+import { useDatasetFacets, useDatasets } from "@/data/hooks";
 import { useIdentity } from "@/lib/identity";
+
+import { BenchmarkFilters, useBenchmarkFilters } from "./benchmark-filters";
 
 /**
  * Benchmarks — the front door of the hierarchy. One card per BENCHMARK.
@@ -24,7 +26,10 @@ import { useIdentity } from "@/lib/identity";
  */
 export function BenchmarksIndex() {
   const { identity } = useIdentity();
-  const benchmarks = useDatasets(identity.userId);
+  const { filters, update } = useBenchmarkFilters();
+  const benchmarks = useDatasets(identity.userId, filters);
+  const facets = useDatasetFacets(identity.userId, filters);
+  const filtered = Boolean(filters.q || filters.domain || filters.category);
   const rows = benchmarks.data?.items;
   const derived = rows?.some((row) => row.derived) ?? false;
 
@@ -37,7 +42,7 @@ export function BenchmarksIndex() {
         spec="SPEC §8.4a"
         actions={
           <span className="font-mono text-[11px] text-faint">
-            {benchmarks.data ? `${benchmarks.data.total} benchmarks` : "—"}
+            {benchmarks.data ? `${benchmarks.data.total} benchmarks${filtered ? " found" : ""}` : "—"}
           </span>
         }
       />
@@ -49,6 +54,9 @@ export function BenchmarksIndex() {
           every run recorded against it.
         </p>
 
+        <BenchmarkFilters filters={filters} update={update} facets={facets.data} facetsLoading={facets.isPending} />
+        {facets.error ? <p role="alert" className="mt-3 text-xs text-err">Domain and category options could not be loaded. <button type="button" className="underline" onClick={() => void facets.refetch()}>Retry</button></p> : null}
+
         {benchmarks.error ? (
           <p role="alert" className="mt-5 font-mono text-[11.5px] text-err">
             {benchmarks.error.message}
@@ -57,7 +65,7 @@ export function BenchmarksIndex() {
           <p className="mt-5 font-mono text-[11.5px] text-faint">loading…</p>
         ) : rows.length === 0 ? (
           <p className="mt-5 font-mono text-[11.5px] text-faint">
-            No published benchmarks are visible.
+            {filtered ? "No benchmarks match these filters. Try a broader keyword or clear filters." : "No published benchmarks are visible."}
           </p>
         ) : (
           <div className="mt-5 flex flex-col gap-3">
@@ -156,7 +164,7 @@ function BenchmarkCard({ benchmark }: { benchmark: DatasetSummary }) {
       </span>
 
       <span className="font-mono text-[11px] font-medium text-muted">
-        {benchmark.taskCount} tasks
+        {benchmark.matchingTaskCount != null ? `${benchmark.matchingTaskCount} matching tasks · ` : ""}{benchmark.taskCount} tasks{benchmark.matchingTaskCount != null ? " total" : ""}
       </span>
 
       <span className="font-mono text-[11px] font-medium text-accent">

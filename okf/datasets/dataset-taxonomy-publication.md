@@ -9,16 +9,19 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-08-29T12:00:00Z"
+timestamp: "2026-09-08T14:13:20+00:00"
 status: stable
 sources:
+  - "services/api/src/ge_api/services/dataset_filters.py"
+  - "services/api/src/ge_api/services/dataset_reads.py"
+  - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
   - ".notes/planning/117-beast-native-publish-spec.md"
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "codex/benchmark-filters"
+  at: "2026-09-08T14:13:20+00:00"
+  method: "source inspection and read-only database discovery; publication lifecycle prose remains historical"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -27,6 +30,16 @@ related:
 depends_on:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
   - "okf/schemas/harbor-dataset-manifest-v1.md"
+covers:
+  - "services/api/src/ge_api/services/dataset_filters.py"
+  - "services/api/src/ge_api/services/dataset_reads.py"
+  - "services/api/src/ge_api/routers/datasets.py"
+  - "services/api/src/ge_api/schemas.py"
+  - "services/api/openapi.json"
+  - "web/src/data/dataset-client.ts"
+  - "web/src/data/hooks.ts"
+  - "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
+  - "web/src/app/(app)/benchmarks/benchmarks-index.tsx"
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes:
@@ -37,13 +50,55 @@ supersedes:
 
 ## Domain Classification Taxonomy
 
-Benchmark datasets in `general-environments` are classified into standardized evaluation domains, facilitating targeted agent capability assessments:
+The following are conceptual capability groupings. Persisted task domains and
+categories are free-form source metadata, not this fixed vocabulary:
 
 1. **Software Engineering (SWE)**: Code editing, bug fixing, test suite generation, repository navigation (e.g. SWE-bench, APEX SWE tasks).
 2. **Office Productivity & Multi-Tool**: Spreadsheet calculations, document processing, database queries, email automation (e.g. APEX Agents).
 3. **Web & Browser Automation**: DOM interaction, multi-page workflows, visual element selection (e.g. WebArena, AgencyBench).
 4. **Data Science & Analytics**: Exploratory data analysis, machine learning model training, chart generation (e.g. DS-Bench).
 5. **Operating System & Terminal**: Linux sysadmin tasks, package compilation, configuration debugging.
+
+## Benchmark discovery
+
+The Benchmarks screen filters current publications (one newest publication per
+name) with searchable Domain and Category selectors populated from PostgreSQL.
+The labels remain unchanged: Health, Healthcare, medicine, and medical are
+separate choices. No taxonomy backfill or synonym registry is required.
+
+`GET /datasets` accepts `q`, `domain`, `category`, and `search_tasks=false`.
+Keyword search is a case-insensitive literal substring of benchmark name,
+organization, or description. Opting into task search additionally examines
+member-task name, title, summary, domain, category, and tags. It never fetches
+bundle contents or instructions. Domain and category are exact matches and must
+hold on the same visible, publication-pinned task. A task keyword match must
+hold on that same task; a benchmark metadata match qualifies its taxonomy-matching
+tasks without requiring them to repeat the keyword.
+
+Filters apply before pagination and ordering-digest calculation. Scored-run
+counts retain their existing visibility and grade eligibility rules. The response
+adds nullable `matching_task_count`: populated for taxonomy or opted-in task
+search, otherwise null. `task_count` remains the full publication inventory.
+
+`GET /datasets/facets` takes the same filters and returns `domains` and
+`categories`, each containing `{value, benchmark_count}` rows. Counts represent
+distinct current benchmarks with matching visible members, not task totals. Each
+facet applies the other filters while omitting its own selection. Blank labels
+are omitted; options sort by count descending, then label.
+
+Pending keywords survive changes to domain, category, or task-search scope.
+Clear filters and browser navigation discard pending keyword edits.
+The screen persists controls in URL parameters, debounces keywords by 300 ms,
+and cancels obsolete requests. Query keys include identity and filters. The
+frontend does not walk the task corpus to derive filters. Every datasets page
+advertises `filtering_supported: true`; filtered reads require that capability
+on every page, so an older server that ignores query parameters produces a
+filtering error. Unfiltered reads retain compatibility with older servers,
+including the corpus fallback when the datasets endpoint is unavailable.
+
+A read-only inspection on 2026-09-08 found 157 current benchmarks, all with
+descriptions, 84,623 task memberships, 230 domains, and 189 categories. These
+are a dated development-database snapshot, not fixed acceptance totals.
 
 ## Beast-Native Publication Pipeline
 
