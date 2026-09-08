@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T22:21:23.714737+00:00",
+    "extracted_at": "2026-09-08T22:24:17.411899+00:00",
     "root_path": ".",
     "node_count": 281,
     "edge_count": 734,
@@ -657,12 +657,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-08T13:37:13Z",
+      "timestamp": "2026-09-08T22:20:47Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7e6ad7b961094e75e65cfb563cf96f99d7dafbf834cfa1b2ba0ce65c85d78609",
+        "sha256": "905cc93083b1b9328179fcadc77d56a8ed2e1ad84604af159aefbcb9ac23340d",
         "word_count": 728,
         "verified_count": 1
       }
@@ -804,12 +804,12 @@
       ],
       "description": "Frontend architecture for the Task Authoring Workbench, App Selector, Dataset Catalog Admin Console, and Live Trajectory Streaming.",
       "resource": "web/src/app/(app)/tasks/page.tsx",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-08T22:20:47Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8a4fdf895f21e7ad3c1d97114d639c8caa53c8f10a226b6f3f19bf8aa8a29984",
+        "sha256": "d16f8cbdfcc63a5f7c693959049a9925fa5a7c1d8f486be926abe0b3d7b5839a",
         "word_count": 467,
         "verified_count": 1
       }
