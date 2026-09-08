@@ -1,0 +1,137 @@
+{
+    "id": "f3a7c1fd-5294-4eff-9410-71b294e31c07",
+    "task_name": "ge/demo-mcp",
+    "trial_name": "demo-mcp__Gc7pw85",
+    "trial_uri": "file:///Users/djb/Projects/general-environments/.worktrees/harness-enablement/.ge-data/runs/gateway-smokes/f4fd9928-d52b-46a6-9a9b-78cfb82fd525/jobs/f4fd9928-d52b-46a6-9a9b-78cfb82fd525/demo-mcp__Gc7pw85",
+    "task_id": {
+        "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp"
+    },
+    "source": null,
+    "task_checksum": "79845565e90110b118ba42b984ec03584f47a8b88cf09d6e13e4a306a87e7698",
+    "config": {
+        "task": {
+            "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp",
+            "git_url": null,
+            "git_commit_id": null,
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": null
+        },
+        "trial_name": "demo-mcp__Gc7pw85",
+        "trials_dir": "jobs/f4fd9928-d52b-46a6-9a9b-78cfb82fd525",
+        "install_only": false,
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": null,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": "terminus-2",
+            "import_path": null,
+            "model_name": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+            "n_concurrent": null,
+            "concurrency_group": null,
+            "skills": [],
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "resume_trajectory": false,
+            "load_trajectory": null,
+            "extra_allowed_hosts": [],
+            "kwargs": {},
+            "env": {
+                "OPENAI_API_KEY": "sk-Y****Lmv",
+                "OPENAI_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app/v1"
+            },
+            "mcp_servers": []
+        },
+        "user_agent": null,
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": null,
+            "override_memory_mb": null,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "override_tpu": null,
+            "mounts": null,
+            "extra_docker_compose": [],
+            "kwargs": {},
+            "extra_allowed_hosts": []
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "env": {
+                "OPENAI_API_KEY": "sk-Y****Lmv",
+                "OPENAI_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app/v1"
+            },
+            "disable": false
+        },
+        "artifacts": [],
+        "extra_instruction_paths": [],
+        "extra_instructions": [],
+        "job_id": "dadf59ea-b0e7-46d4-834f-0087d6aeb9d7",
+        "source_trial": null
+    },
+    "agent_info": {
+        "name": "terminus-2",
+        "version": "2.0.0",
+        "model_info": {
+            "name": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+            "provider": "openai"
+        }
+    },
+    "agent_result": {
+        "n_input_tokens": 29732,
+        "n_cache_tokens": 22272,
+        "n_output_tokens": 6474,
+        "cost_usd": null,
+        "rollout_details": [],
+        "metadata": {
+            "n_episodes": 7,
+            "api_request_times_msec": [
+                2828.3751010894775,
+                1668.2822704315186,
+                3022.2620964050293,
+                8303.554058074951,
+                2369.8480129241943,
+                1806.6701889038086,
+                1033.55073928833
+            ],
+            "summarization_count": 0
+        }
+    },
+    "verifier_result": {
+        "rewards": {
+            "reward": 1.0
+        }
+    },
+    "verifier_environment_mode": "separate",
+    "exception_info": null,
+    "started_at": "2026-09-08T19:46:20.244749Z",
+    "finished_at": "2026-09-08T19:47:06.687758Z",
+    "environment_setup": {
+        "started_at": "2026-09-08T19:46:20.351624Z",
+        "finished_at": "2026-09-08T19:46:22.965071Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-09-08T19:46:22.965161Z",
+        "finished_at": "2026-09-08T19:46:28.934206Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-09-08T19:46:28.934411Z",
+        "finished_at": "2026-09-08T19:46:54.515629Z"
+    },
+    "verifier": {
+        "started_at": "2026-09-08T19:46:58.622561Z",
+        "finished_at": "2026-09-08T19:47:06.687725Z"
+    },
+    "step_results": null
+}

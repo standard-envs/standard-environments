@@ -1,0 +1,1 @@
+Use the task-files MCP server to create summary.csv under /app. Include a header row Region,Revenue and exactly three data rows: North with 1200.50, South with 980.00, and East with 1500.00. Use the write_csv tool; do not create the file with shell commands.

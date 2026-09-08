@@ -56,16 +56,23 @@ PINNED_DISTRIBUTIONS = ("harbor", "harbor-rewardkit")
 EXTRA = "harbor"
 _REQUIREMENT_NAME = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)")
 _FULL_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+_REQUIREMENT_EXTRAS = (
+    r"(?:\[\s*[A-Za-z0-9][A-Za-z0-9_.-]*(?:\s*,\s*[A-Za-z0-9][A-Za-z0-9_.-]*)*\s*\])?"
+)
 
 
 def _version_pin(distribution: str) -> re.Pattern[str]:
     return re.compile(
-        rf"^{re.escape(distribution)}\s*==\s*(?P<version>[^\s;]+)$", re.IGNORECASE
+        rf"^{re.escape(distribution)}{_REQUIREMENT_EXTRAS}\s*==\s*(?P<version>[^\s;]+)$",
+        re.IGNORECASE,
     )
 
 
 def _direct_reference(distribution: str) -> re.Pattern[str]:
-    return re.compile(rf"^{re.escape(distribution)}\s*@\s*(?P<url>\S+)$", re.IGNORECASE)
+    return re.compile(
+        rf"^{re.escape(distribution)}{_REQUIREMENT_EXTRAS}\s*@\s*(?P<url>\S+)$",
+        re.IGNORECASE,
+    )
 
 
 class PinUnreadable(RuntimeError):

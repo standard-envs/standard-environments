@@ -952,7 +952,7 @@ def _declared_harbor_pin():
     (spec,) = [
         entry
         for entry in declared
-        if entry.split("@")[0].split("=")[0].strip().lower() == "harbor"
+        if entry.split("@")[0].split("=")[0].split("[")[0].strip().lower() == "harbor"
     ]
     return HarborPin.parse(spec)
 
