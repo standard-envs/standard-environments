@@ -1149,9 +1149,8 @@ describe("useTaskList", () => {
   });
 
   it("isolates delayed fork-source pages by identity", async () => {
-    // Identity travels through the bridge cookie, not fetchTaskList's
-    // arguments (403); the test tracks which identity is "in flight" itself
-    // and keys the request queue by that instead of a `devUserId` argument.
+    // Identity travels through the bridge cookie, not fetchTaskList's arguments (403);
+    // the test tracks the in-flight identity itself and keys the request queue by it.
     let identity = "dev-contributor";
     const requests: Array<{
       identity: string;
@@ -1495,9 +1494,8 @@ describe("useWorkspace with a live trial", () => {
   });
 
   it("drops events from the prior identity immediately after an identity switch", async () => {
-    // Identity travels through the bridge cookie, not streamTrial's arguments
-    // (403); each identity's stream is still a distinct call, keyed here by
-    // call order rather than by a `user` argument the client no longer sends.
+    // Identity travels through the bridge cookie, not streamTrial's arguments (403);
+    // each identity's stream is a distinct call, keyed by call order, not a `user` arg.
     const listeners: ((event: streamApi.TrialStreamEvent) => void | Promise<void>)[] = [];
     vi.spyOn(streamApi, "streamTrial").mockImplementation(
       async (_reference, onEvent, signal) => {

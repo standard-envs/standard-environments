@@ -186,14 +186,9 @@ async def reset_harness_registry_cache(request: Request) -> None:
 
 
 async def get_current_user(request: Request) -> Principal:
-    """The authenticated caller, or 401.
+    """The authenticated caller, or 401; None from the provider means unauthenticated.
 
-    Returning None from the provider means *unauthenticated*, not forbidden --
-    authorization is decided by the dependencies below, against a principal
-    that already exists. The dev header is not declared here (ticket 403):
-    `DevHeaderIdentity` reads it straight off `request.headers`, so it never
-    reaches the OpenAPI document or the generated client.
-    """
+    The dev header is read off `request.headers` (403), so it never reaches OpenAPI."""
     services = get_services(request)
     principal = await services.identity.authenticate(dict(request.headers))
     if principal is None:

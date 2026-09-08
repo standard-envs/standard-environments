@@ -19,9 +19,8 @@ const MANIFEST_DIGEST = `sha256:${"b".repeat(64)}`;
 const HARBOR_DIGEST = `sha256:${"c".repeat(64)}`;
 
 /**
- * The browser no longer sends X-Dev-User (ticket 403) -- the /api/ge bridge
- * attaches it server-side from this cookie, defaulting to dev-contributor
- * exactly like route.ts does, so mocks read the cookie the same way.
+ * The browser no longer sends X-Dev-User (403): the /api/ge bridge attaches it from
+ * this cookie, defaulting to dev-contributor like route.ts, so mocks read it the same way.
  */
 function devUserFromCookie(request: { headers(): Record<string, string> }): string {
   const cookie = request.headers().cookie ?? "";
