@@ -13,8 +13,6 @@ from pathlib import Path
 import boto3
 from botocore.exceptions import ClientError
 
-ACCOUNT = "304104589301"
-
 
 def mirror(args) -> None:
     mapping = json.loads(args.images.read_text())
@@ -27,9 +25,8 @@ def mirror(args) -> None:
         raise ValueError(
             "image map must contain local names and pinned source references"
         )
-    session = boto3.Session(profile_name=args.profile, region_name="us-east-2")
-    if session.client("sts").get_caller_identity()["Account"] != ACCOUNT:
-        raise ValueError("unexpected AWS account")
+    session = boto3.Session(profile_name=args.profile, region_name=args.regions[0])
+    account = session.client("sts").get_caller_identity()["Account"]
     result = {}
     with tempfile.TemporaryDirectory(prefix="ge-aws-images-") as directory:
         config = Path(directory) / "config.json"
@@ -81,7 +78,7 @@ def mirror(args) -> None:
         pulled = set()
         for region in args.regions:
             ecr = session.client("ecr", region_name=region)
-            registry = f"{ACCOUNT}.dkr.ecr.{region}.amazonaws.com"
+            registry = f"{account}.dkr.ecr.{region}.amazonaws.com"
             login(registry, region)
             regional = {}
             for local, source in mapping.items():
@@ -137,7 +134,7 @@ def main() -> None:
     parser.add_argument("--images", type=Path, required=True)
     parser.add_argument("--regions", nargs="+", required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--profile", default="ge-awsbatch-deployer")
+    parser.add_argument("--profile", default=None)
     parser.add_argument("--docker-host", default="ssh://beast")
     mirror(parser.parse_args())
 

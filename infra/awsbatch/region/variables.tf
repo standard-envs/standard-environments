@@ -1,4 +1,11 @@
-variable "account_id" { default = "304104589301" }
+variable "account_id" {
+  type        = string
+  description = "Deploying account, read from STS by scripts/aws_batch_estate.py."
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.account_id))
+    error_message = "account_id must be the 12-digit AWS account the caller is signed into."
+  }
+}
 variable "region" { type = string }
 variable "cidr" { type = string }
 variable "runner_digest" {

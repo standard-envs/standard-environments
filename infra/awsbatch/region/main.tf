@@ -134,7 +134,9 @@ resource "aws_iam_role_policy" "phase" {
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Effect = "Allow", Action = ["s3:GetObject"], Resource = concat(["${aws_s3_bucket.execution.arn}/inputs/*", "${aws_s3_bucket.execution.arn}/control/*", "${aws_s3_bucket.execution.arn}/${each.key}/*"], each.key == "grader" ? ["${aws_s3_bucket.execution.arn}/agent/*"] : []) },
     { Effect = "Allow", Action = ["s3:PutObject"], Resource = ["${aws_s3_bucket.execution.arn}/${each.key}/*"] },
-    { Effect = "Allow", Action = ["s3:ListBucket"], Resource = [aws_s3_bucket.execution.arn], Condition = { StringLike = { "s3:prefix" = ["${each.key}/*"] } } },
+    # ListBucket must cover every readable prefix: without it S3 answers a
+    # not-yet-written grant.json with 403, not 404, and the runner cannot poll.
+    { Effect = "Allow", Action = ["s3:ListBucket"], Resource = [aws_s3_bucket.execution.arn], Condition = { StringLike = { "s3:prefix" = concat(["inputs/*", "control/*", "${each.key}/*"], each.key == "grader" ? ["agent/*"] : []) } } },
     { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = ["arn:aws:secretsmanager:${var.region}:${var.account_id}:secret:ge/awsbatch/*/${each.key}-*"] },
     { Effect = "Allow", Action = ["ecr:GetAuthorizationToken"], Resource = ["*"] },
     { Effect = "Allow", Action = ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"], Resource = [aws_ecr_repository.images.arn] }

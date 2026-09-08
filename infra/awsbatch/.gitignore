@@ -2,3 +2,4 @@
 *.tfstate*
 *.tfplan
 *.auto.tfvars.json
+*_override.tf

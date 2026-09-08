@@ -32,7 +32,11 @@ def configured():
         egress_sidecar_image=image,
         images={"env:test": image, "verifier:test": image},
     )
-    return Settings(awsbatch=AwsBatchSettings(enabled=True, regions=[region]))
+    return Settings(
+        awsbatch=AwsBatchSettings(
+            enabled=True, account_id="304104589301", regions=[region]
+        )
+    )
 
 
 async def task_bundle(tmp_path):

@@ -50,7 +50,9 @@ class RegionConfig(CapacityPool):
 
 
 class AwsBatchSettings(BaseModel):
-    account_id: str = "304104589301"
+    #: Exported by the estate CLI from the deploying caller's STS identity;
+    #: never a hand-typed copy (checked live by AwsClients.check_account).
+    account_id: str = ""
     home_region: str = "us-east-2"
     regions: list[RegionConfig] = Field(default_factory=list)
     acquisition_seconds: float = Field(default=30, gt=0, le=30)
@@ -64,6 +66,8 @@ class AwsBatchSettings(BaseModel):
         reasons = []
         if not self.enabled:
             reasons.append("GE_AWSBATCH__ENABLED is false")
+        if not re.fullmatch(r"[0-9]{12}", self.account_id):
+            reasons.append("GE_AWSBATCH__ACCOUNT_ID is not a 12-digit AWS account")
         if not any(r.enabled for r in self.regions):
             reasons.append("GE_AWSBATCH__REGIONS has no enabled regional estate")
         enabled = [r for r in self.regions if r.enabled]
