@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T19:09:56.060419+00:00",
+    "extracted_at": "2026-09-08T19:20:38.720347+00:00",
     "root_path": ".",
     "node_count": 251,
     "edge_count": 702,
@@ -1551,12 +1551,12 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-05T00:00:00Z",
+      "timestamp": "2026-09-08T19:20:38Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "a4691b45572c398cce278b61cda28d6d6f7964cc4b3d24115b407f3222343c54",
+        "sha256": "9545810cdad35766be036320ed97221e3b60f8663a16095f67e8214f0e8c1827",
         "word_count": 773,
         "verified_count": 0
       }

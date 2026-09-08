@@ -3,7 +3,7 @@ type: runbook
 title: "Runbook: WorkOS Identity Lifecycle Preparation"
 description: "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates."
 status: draft
-timestamp: "2026-09-05T00:00:00Z"
+timestamp: "2026-09-08T19:20:38Z"
 tags: [workos, identity, security, migrations]
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
@@ -68,7 +68,7 @@ suspension or grant privileges. Creation/profile events are deliberately not con
 so reordered delivery cannot resurrect a deleted subject. Ordinary logout is unrelated
 to this deletion feed and does not change existing run authority.
 
-The additive migration is `a04d1e7e9100`, following inspected head `164a1b2c3d4e`.
+The additive migration is `a04d1e7e9100`, following inspected head `191a1b2c3d4e`.
 Apply schema before new API/worker code. Downgrade refuses to erase existing tombstones.
 Retain tombstones during rollback; rolling back enforcement requires a separate security
 review. This does not proactively revoke gateway keys, stop current compute, or invalidate
