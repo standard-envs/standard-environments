@@ -156,6 +156,12 @@ The [acceptance manifest](harness-enablement-evidence/manifest.json) lists exact
 models, trial digests, artifact and trace hashes. The [current proof ledger](gateway-smokes.json)
 is the admission input; retained failed experiments do not become current proofs.
 
+The MCP marker lives in the agent workspace and can be forged. Its verifier
+checks output artifacts, not tamper-proof tool provenance; accepting MCP support
+also requires inspecting the retained tool calls/client invocations. Moving the
+marker inside the same task container would not create an isolation boundary.
+The canary is an integration check, not an adversarial MCP-use benchmark.
+
 | Harness | Canary | Model | Retained trial |
 | --- | --- | --- | --- |
 | aider | CSV editing | Ling Flash Fin free | [9239cce6-fc7d-450b-80b4-c39d9f768f82](harness-enablement-evidence/aider/result.json) |

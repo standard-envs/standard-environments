@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T20:08:14.180884+00:00",
+    "extracted_at": "2026-09-08T20:19:58.452509+00:00",
     "root_path": ".",
     "node_count": 278,
     "edge_count": 730,
@@ -605,12 +605,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-08T14:00:00Z",
+      "timestamp": "2026-09-08T19:17:38Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "acc3b02ad327a072e8ca3037c7f0ae754e9e838798f4b3e1790c2b2912903a14",
+        "sha256": "97d04c55948dca08ed79beae9fdb63e77622f91524dab5843f608a9e0c916e7a",
         "word_count": 817,
         "verified_count": 1
       }
@@ -632,12 +632,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-08T16:36:02Z",
+      "timestamp": "2026-09-08T19:17:38Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "08cfef522240211a4e05c3e0d785b15be3a699f502644ccd8a01945ef15b4701",
+        "sha256": "438c0114ad5dc69e996c15d502c8b0ee505d1ed5cf5a56787993a94743f38487",
         "word_count": 2206,
         "verified_count": 1
       }
@@ -973,8 +973,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "85a5dd1f95fd9cd32ba530bb810de2ddb6601eb76ab57fddaa05ae581e791720",
-        "word_count": 2996,
+        "sha256": "b2d962a54cc9bd509b5117202c12ef99ce59c67f680f3100a183b4df5b7c09cb",
+        "word_count": 3053,
         "verified_count": 1
       }
     },
@@ -1499,12 +1499,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-08T18:15:19Z",
+      "timestamp": "2026-09-08T19:17:38Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "51ecd84142d47250bc6875da25a51085664f8bf175c507c8228a71a1152b1d71",
+        "sha256": "c9f2b8168f5ca5764f34ab2d4233157034fd9a7ff134b002e586c7bc62f6d3d1",
         "word_count": 981,
         "verified_count": 1
       }
@@ -12154,7 +12154,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "9239cce6-fc7d-450b-80b4-c39d9f768f82",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/aider/result.json"
       }
     },
@@ -12168,7 +12168,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "8847caa1-07ba-4273-8ab6-9a9e78177aee",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/claude-code/result.json"
       }
     },
@@ -12182,7 +12182,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "11721d2d-a098-49db-bff6-16685b6645c3",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/cline-cli/result.json"
       }
     },
@@ -12196,7 +12196,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "b21094a4-f773-444c-a8bf-5e36a36fe2bd",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/codex/result.json"
       }
     },
@@ -12210,7 +12210,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "6c849d7e-cfd8-46c7-8019-c7588d7a00f8",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/computer-1/result.json"
       }
     },
@@ -12224,7 +12224,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "a3227197-d071-462e-aa31-eb52fb94d4ed",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/deerflow/result.json"
       }
     },
@@ -12238,7 +12238,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "81eb60ad-5f5f-4959-b6e7-29c8f1cadada",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/dspy-rlm/result.json"
       }
     },
@@ -12252,7 +12252,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "01b044e3-0b38-4602-8767-8025ed3f04c5",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/goose/result.json"
       }
     },
@@ -12266,7 +12266,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "d67e7211-8e95-4af0-8906-a696a48c24c7",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/grok-build/result.json"
       }
     },
@@ -12280,7 +12280,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "d8fa1fd9-bd13-460a-9d6b-624837797213",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/hermes/result.json"
       }
     },
@@ -12294,7 +12294,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ab1f721c-4852-4826-a1da-929c1c425966",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/kimi-cli/result.json"
       }
     },
@@ -12308,7 +12308,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "f445f3df-5732-4f2b-8513-e232067eb9c9",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/kimi-code/result.json"
       }
     },
@@ -12322,7 +12322,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "a852b318-b67b-49c9-b9ef-9acbad397ddd",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/mcode/result.json"
       }
     },
@@ -12336,7 +12336,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "73afb332-b9bd-4a0e-ac91-b3c624d8b121",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/mimo/result.json"
       }
     },
@@ -12350,7 +12350,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "2c525003-f453-4de4-b849-c27d2d3f84d4",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/mini-swe-agent/result.json"
       }
     },
@@ -12364,7 +12364,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "8ba211c7-2d4d-45ae-9021-585f141ca5d3",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/nemo-agent/result.json"
       }
     },
@@ -12378,7 +12378,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "771f2f0e-903f-4865-8329-23e8abe64e48",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/openclaw/result.json"
       }
     },
@@ -12392,7 +12392,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "86a66589-3731-4953-9f7f-227cc02adafa",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/opencode/result.json"
       }
     },
@@ -12406,7 +12406,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "6293858a-df6f-4f89-a415-d5139835576e",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/openhands/result.json"
       }
     },
@@ -12420,7 +12420,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "a729f3d6-e7d4-49f4-a245-52bde1021caf",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/openhands-sdk/result.json"
       }
     },
@@ -12434,7 +12434,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "f5d5bc80-569c-41a4-a3b3-fe1e61f319be",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/pi/result.json"
       }
     },
@@ -12448,7 +12448,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "878b3e96-a831-417a-8946-34c30447a1ac",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/qwen-coder/result.json"
       }
     },
@@ -12462,7 +12462,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "c831acdb-4ae2-433a-b18e-0c7e853630d8",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/swe-agent/result.json"
       }
     },
@@ -12476,7 +12476,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "f3a7c1fd-5294-4eff-9410-71b294e31c07",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/terminus-2/result.json"
       }
     },
@@ -12490,7 +12490,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "a7b6ce4b-d415-4927-a4e7-c12a6516cbff",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/trae-agent/result.json"
       }
     },
@@ -12504,7 +12504,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "075997c8-5c59-4869-81af-cd318b23331b",
-        "line_number": 159,
+        "line_number": 165,
         "raw_target": "harness-enablement-evidence/vibe/result.json"
       }
     },

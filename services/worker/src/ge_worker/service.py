@@ -1144,6 +1144,7 @@ class JobService:
                 error=_OWNER_INACTIVE_ERROR,
                 failure_reason="owner_inactive",
                 failure_retryable=False,
+                failure_stage=_retry_failure_stage(job),
             )
             return job
 
@@ -1390,6 +1391,22 @@ class JobService:
         try:
             if self._placement_observer(job, runner) is not None:
                 spec = await self._with_placement_candidate(session, job, runner, spec)
+            # Materialisation, credentials and placement take long enough for a
+            # suspension to land; recheck right before the side effect (CodeRabbit).
+            if await self._owner_suspended(session, job):
+                # A prepared gateway route is released by the terminal sweep; the
+                # regrade wrapper has no sweep, so discard it here.
+                await self._discard_grading_retry_wrapper(job)
+                await store.fail_unstarted_launch(
+                    session,
+                    job,
+                    error=_OWNER_INACTIVE_ERROR,
+                    failure_reason="owner_inactive",
+                    failure_retryable=False,
+                    failure_stage=_retry_failure_stage(job),
+                )
+                await session.commit()
+                return job
             handle = await self._with_observer(job, runner, runner.submit, spec)
         except PlacementDecisionUnresolvable as exc:
             await self._nack(

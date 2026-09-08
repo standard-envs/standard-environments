@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-08T14:00:00Z"
+timestamp: "2026-09-08T19:17:38Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -23,8 +23,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "claude/lane-193"
-  at: "2026-09-08T14:00:00Z"
-  method: "source-inspection; re-attested for ticket 193, which deleted LiteLlmProxyClient.list_model_ids() (the roster no longer asks the gateway which OpenRouter models it can route; the platform's own live OpenRouter catalog decides) and added a credential-less fetch mode to DirectOpenRouterGateway -- neither changes the LiteLLM gateway's reachability, addresses, or Cloud Run deployment this page documents"
+  at: "2026-09-08T19:17:38Z"
+  method: "PR 239 follow-up (CodeRabbit outside-diff): claim_and_launch rechecks owner suspension right before runner.submit and refuses the unstarted job without charging an attempt (test_job_submission.py); then as before: source-inspection; re-attested for ticket 193, which deleted LiteLlmProxyClient.list_model_ids() (the roster no longer asks the gateway which OpenRouter models it can route; the platform's own live OpenRouter catalog decides) and added a credential-less fetch mode to DirectOpenRouterGateway -- neither changes the LiteLLM gateway's reachability, addresses, or Cloud Run deployment this page documents"
   status: pass
 stale_after: "2027-09-03"
 related:
