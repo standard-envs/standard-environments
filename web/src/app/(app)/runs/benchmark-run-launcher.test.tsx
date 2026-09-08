@@ -337,7 +337,7 @@ describe("BenchmarkRunLauncher", () => {
     ]);
   });
 
-  it("stacks the compact launcher from Harness through Launch and renders its chosen model once", async () => {
+  it("stacks the launcher from Harness through Launch with one model option and an explicit selection", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -362,7 +362,8 @@ describe("BenchmarkRunLauncher", () => {
 
     await user.selectOptions(harness, "aider");
 
-    expect(within(launcher).getAllByText(/vendor\/model/)).toHaveLength(1);
+    expect(within(launcher).getAllByRole("option", { name: /vendor\/model/ })).toHaveLength(1);
+    expect(within(launcher).getByRole("status", { name: "aider model selection" })).toHaveTextContent("vendor/model");
     const model = within(launcher).getByRole("combobox", { name: "aider model" });
     const credential = within(launcher).getByTitle(`Credential ${CREDENTIAL_ID}`);
     const judge = within(launcher).getByRole("combobox", { name: "judge" });
@@ -398,6 +399,8 @@ describe("BenchmarkRunLauncher", () => {
       ).size,
     ).toBe(7);
     harness.focus();
+    await user.tab();
+    expect(within(launcher).getByText("Harness compatibility")).toHaveFocus();
     await user.tab();
     expect(model).toHaveFocus();
   });
@@ -717,13 +720,13 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     view.rerender(controlled(2));
     await act(async () => resolveFirst(runGroup({ selectedTaskCount: 1 })));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("status", { name: "" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     view.rerender(controlled(3));
     await act(async () => rejectSecond(new Error("old selection failed")));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("status", { name: "" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -1451,7 +1454,7 @@ describe("BenchmarkRunLauncher", () => {
     );
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
-    expect(await screen.findByRole("status")).toHaveTextContent(
+    expect(await screen.findByRole("status", { name: "" })).toHaveTextContent(
       "63e9790c-66c5-489b-90de-09fe18ed07fa launched",
     );
     expect(screen.getByRole("link", { name: "Open run group" })).toHaveAttribute(
@@ -1698,7 +1701,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(await screen.findByText("2 of 2 tasks selected")).toBeVisible();
     expect(screen.getByRole("radio", { name: "All tasks" })).toBeChecked();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "" })).not.toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Rounds" })).toHaveValue("1");
     expect(screen.getByRole("combobox", { name: "judge" })).toHaveValue("");
     expect(screen.getByRole("radio", { name: "Local Docker" })).not.toBeChecked();
@@ -1808,7 +1811,7 @@ describe("BenchmarkRunLauncher", () => {
         cancelledCount: 0,
       },
     });
-    expect(await screen.findByRole("status")).toHaveTextContent("launched");
+    expect(await screen.findByRole("status", { name: "" })).toHaveTextContent("launched");
   });
 
   it("browses beyond 500 tasks and selects a later task as an explicit subset", async () => {
