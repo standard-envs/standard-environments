@@ -7798,10 +7798,10 @@
       },
       "RunGroupAutomaticRetryPolicy": {
         "additionalProperties": false,
-        "description": "Extra run authority frozen when the group is submitted.",
+        "description": "Extra run authority frozen when the group is submitted.\n\n194: `spend_ceiling_usd: None` (the default) means \"derive it from this\ngroup's own per-attempt cost\"; explicit `0` still means \"spend nothing\".",
         "properties": {
           "max_retries": {
-            "default": 0,
+            "default": 1,
             "maximum": 8.0,
             "minimum": 0.0,
             "title": "Max Retries",
@@ -7816,9 +7816,11 @@
               {
                 "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,21}0*$)\\d{0,12}\\.\\d{0,8}0*$)",
                 "type": "string"
+              },
+              {
+                "type": "null"
               }
             ],
-            "default": "0",
             "title": "Spend Ceiling Usd"
           }
         },

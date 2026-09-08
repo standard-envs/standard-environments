@@ -10,6 +10,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -265,6 +266,22 @@ def _group_comparison_fingerprint(
     )
 
 
+def _default_retry_spend_ceiling_usd(
+    jobs: list[JobSubmission], snapshot: ExecutionSnapshot, max_retries: int
+) -> Decimal:
+    """194: an omitted ceiling derives from this launch's own per-attempt cost.
+
+    Same per-slot math as `_estimated_slot_spend` (job cost / slot count), so
+    the frozen budget covers exactly the retries `max_retries` allows.
+    """
+    estimated_usd = jobs[0].estimated_usd
+    if not estimated_usd:
+        return Decimal(0)
+    slot_count = len(snapshot.targets) * snapshot.n_attempts
+    per_attempt = Decimal(str(estimated_usd)) / Decimal(slot_count)
+    return per_attempt * Decimal(max_retries)
+
+
 def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
     if body.run.automatic_retry != RunGroupAutomaticRetryPolicy():
         return None
@@ -511,7 +528,13 @@ async def finalize_run_group(
         total_task_count=prepared.total_task_count,
         target_count=len(snapshot.targets),
         retry_max_retries=body.run.automatic_retry.max_retries,
-        retry_spend_ceiling_usd=body.run.automatic_retry.spend_ceiling_usd,
+        retry_spend_ceiling_usd=(
+            body.run.automatic_retry.spend_ceiling_usd
+            if body.run.automatic_retry.spend_ceiling_usd is not None
+            else _default_retry_spend_ceiling_usd(
+                jobs, snapshot, body.run.automatic_retry.max_retries
+            )
+        ),
         planned_trial_count=(
             len(prepared.tasks) * len(snapshot.targets) * snapshot.n_attempts
         ),
