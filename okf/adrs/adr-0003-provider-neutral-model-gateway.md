@@ -10,15 +10,15 @@ tags:
   - credential-isolation
   - openrouter
   - oidc
-timestamp: "2026-08-29T12:00:00Z"
+timestamp: "2026-09-08T14:00:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/model_gateway.py"
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "claude/lane-193"
+  at: "2026-09-08T14:00:00Z"
+  method: "source review; re-attested for ticket 193, which widened ModelGateway.list_models' credential parameter to Optional so a catalog_public provider row can be enumerated with no caller credential -- an extension of, not a break from, the provider-neutral catalog/route contract this ADR documents"
   status: pass
 stale_after: "2027-08-29"
 related:

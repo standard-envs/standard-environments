@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T04:06:38.202593+00:00",
+    "extracted_at": "2026-09-08T13:49:59.112811+00:00",
     "root_path": ".",
     "node_count": 202,
     "edge_count": 600,
@@ -129,12 +129,12 @@
       ],
       "description": "Architectural Decision Record defining the provider-neutral model routing contract, separating OAuth subscription tokens from API keys and enforcing static gate verification.",
       "resource": "packages/ge-core/src/ge_core/ports/model_gateway.py",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-08T14:00:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "00aa4550086c1e889c65735686dfddf6af7456356a4c12e326ab5d979a53426a",
+        "sha256": "d8159484f95665b180bbd9b8d8c28acb00647d0190c287e2478780715a8e097b",
         "word_count": 342,
         "verified_count": 1
       }
@@ -212,12 +212,12 @@
       ],
       "description": "Architectural Decision Record: a user's own model server (LM Studio, Ollama, vLLM, LiteLLM) is reached through a platform-owned frp relay with allocated ports, or a public-HTTPS-only pasted URL, and every harness reaches it through the platform LiteLLM gateway under a slash-free alias.",
       "resource": "packages/ge-core/src/ge_core/models/self_hosted.py",
-      "timestamp": "2026-09-07T19:00:00Z",
+      "timestamp": "2026-09-08T14:00:00Z",
       "stale_after": "2027-09-02T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "06ebdb7a8ba9aa4335bbc6f3b73b63fd9eeda98dc4cd106b6147741a2c30c5ce",
+        "sha256": "f85c2382ae805295b2c1a9a2d24fcd063bb80c8cd10e41cc53c2a3dab5731b88",
         "word_count": 950,
         "verified_count": 1
       }
@@ -241,12 +241,12 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-05T22:00:00Z",
+      "timestamp": "2026-09-08T14:00:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "da817e9b08ed04716ca609da480f702eb2523c23f6d21711a347c6fd5fa4a04f",
+        "sha256": "26bdeb8235e2260adf7394368aadf3f69c347844dbc85129ab63b7ae6c91f89b",
         "word_count": 760,
         "verified_count": 1
       }
@@ -416,12 +416,12 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-08T03:28:18Z",
+      "timestamp": "2026-09-08T14:00:00Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fda0cb714280ec014ee2060aa478bc8d773241b1a7f36971a3630ad651275cec",
+        "sha256": "981c1bc4eba92645183d0bac7424bf828495d4551797b41832c474822f9fd39b",
         "word_count": 942,
         "verified_count": 1
       }
@@ -498,12 +498,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-07T19:00:00Z",
+      "timestamp": "2026-09-08T14:00:00Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f27133f17e5a541c8df9f7c4a248ff839ad01be15871d7f931fc02018dda8eaf",
+        "sha256": "acc3b02ad327a072e8ca3037c7f0ae754e9e838798f4b3e1790c2b2912903a14",
         "word_count": 817,
         "verified_count": 1
       }
@@ -583,7 +583,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "22b9dfd3028a17ff7243ffb0ab5518fd8e6a8a3624fa2d4b7d4487ad26f50ff2",
+        "sha256": "aaeb36971f89c79fa52512b9d71bcd3c9c8b158b3b6e1adde55de57dfb1cb75d",
         "word_count": 5205,
         "verified_count": 1,
         "generated": {
@@ -1419,13 +1419,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-07T19:00:00Z",
+      "timestamp": "2026-09-08T14:00:00Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "43d12187c2463d3596377589607c10ab336f8f7ce65d1c9a1d8017b8063741e7",
-        "word_count": 749,
+        "sha256": "d765dcf570a81985d62c3dec691c4907006fe7e5a02e7c4cb77824ea5adb61ac",
+        "word_count": 798,
         "verified_count": 1
       }
     },

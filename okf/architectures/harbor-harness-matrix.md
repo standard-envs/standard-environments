@@ -10,14 +10,14 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-08T03:28:18Z"
+timestamp: "2026-09-08T14:00:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "claude/lane-192"
-  at: "2026-09-08T03:28:18Z"
-  method: "source review for ticket 192 (AnthropicModelsCatalog accepts an oauth_subscription credential via Bearer + anthropic-beta, gated by a SUPPORTS_OAUTH class flag; credential_scope falls back to a runnable OAuth credential when the caller holds no API key; corrected the prose claiming an Anthropic API key is required); then as before: source review after PR 262 findings (platform_key_missing reason, admin-only refresh, honest cleared list); then as before: source review; re-attested and extended for ticket 191 (openai and google direct-API-key provider rows, claude-code's catalog moved from the local CLI probe to a direct Anthropic /v1/models fetch)"
+  by: "claude/lane-193"
+  at: "2026-09-08T14:00:00Z"
+  method: "source review; re-attested for ticket 193, which changed which source supplies a gateway_proven row's offered OpenRouter models (the platform's live catalog, not LiteLlmProxyClient.list_model_ids()) without changing this page's routing classification, mechanism, or credential-channel matrix; then as before: source review for ticket 192 (AnthropicModelsCatalog accepts an oauth_subscription credential via Bearer + anthropic-beta, gated by a SUPPORTS_OAUTH class flag; credential_scope falls back to a runnable OAuth credential when the caller holds no API key; corrected the prose claiming an Anthropic API key is required); then as before: source review after PR 262 findings (platform_key_missing reason, admin-only refresh, honest cleared list); then as before: source review; re-attested and extended for ticket 191 (openai and google direct-API-key provider rows, claude-code's catalog moved from the local CLI probe to a direct Anthropic /v1/models fetch)"
   status: pass
 stale_after: "2027-03-07"
 related:
