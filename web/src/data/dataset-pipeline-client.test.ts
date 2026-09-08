@@ -8,6 +8,7 @@ import {
   startDatasetPipelineRun,
   syncDatasetPipelineCatalog,
 } from "./dataset-pipeline-client";
+import { apiUrl } from "./test-support";
 
 const DEFINITION_ID = "e9700fb9-eac2-54d4-ab34-377a8e744186";
 const RUN_ID = "4f9d918b-f8bc-41ec-b068-0d0924275d5a";
@@ -95,11 +96,8 @@ describe("dataset pipeline client", () => {
       blockedReasons: [],
     });
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/dataset-pipelines?limit=50&offset=0",
-      expect.objectContaining({
-        method: "GET",
-        headers: { "X-Dev-User": "dev-admin" },
-      }),
+      apiUrl("/dataset-pipelines?limit=50&offset=0"),
+      expect.objectContaining({ method: "GET" }),
     );
   });
 
@@ -170,15 +168,12 @@ describe("dataset pipeline client", () => {
     expect(started.status).toBe("queued");
     expect(cancelled.status).toBe("cancel_requested");
     expect(request.mock.calls.map(([url]) => url)).toEqual([
-      "http://localhost:8000/dataset-pipelines/sync",
-      `http://localhost:8000/dataset-pipelines/${DEFINITION_ID}/runs`,
-      `http://localhost:8000/dataset-pipelines/runs/${RUN_ID}/cancel`,
+      apiUrl("/dataset-pipelines/sync"),
+      apiUrl(`/dataset-pipelines/${DEFINITION_ID}/runs`),
+      apiUrl(`/dataset-pipelines/runs/${RUN_ID}/cancel`),
     ]);
     for (const [, init] of request.mock.calls) {
-      expect(init).toMatchObject({
-        method: "POST",
-        headers: { "X-Dev-User": "dev-admin" },
-      });
+      expect(init).toMatchObject({ method: "POST" });
     }
   });
 

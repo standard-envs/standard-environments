@@ -760,10 +760,7 @@ export async function authoringJson(
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
     ...init,
-    headers: {
-      "X-Dev-User": devUserId,
-      ...init?.headers,
-    },
+    headers: { ...init?.headers },
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {

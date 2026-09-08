@@ -17,6 +17,7 @@ import {
   traceDownloadName,
   type TrialStreamEvent,
 } from "./trial-stream";
+import { API_BASE, apiUrl } from "./test-support";
 
 const encoder = new TextEncoder();
 
@@ -116,14 +117,10 @@ describe("streamTrial", () => {
       data: { trial_id: "36af7554-ad7d-4141-b9bb-d31b12933aa0" },
     });
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/trials/7db115b0-5575-4d8a-a6f1-dd2481988ceb%3Acodex-0/stream",
+      apiUrl("/trials/7db115b0-5575-4d8a-a6f1-dd2481988ceb%3Acodex-0/stream"),
       expect.objectContaining({
         method: "GET",
-        headers: {
-          Accept: "text/event-stream",
-          "Last-Event-ID": "0",
-          "X-Dev-User": "dev-contributor",
-        },
+        headers: { Accept: "text/event-stream", "Last-Event-ID": "0" },
       }),
     );
   });
@@ -410,7 +407,7 @@ describe("trial traces", () => {
 
   function routed(routes: Record<string, unknown>) {
     return vi.fn((url: string) => {
-      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
       if (!(path in routes)) {
         return Promise.resolve(new Response("null", { status: 404 }));
       }
@@ -492,7 +489,7 @@ describe("trial traces", () => {
     const fetchMock = vi.fn<
       (url: string, init?: RequestInit) => Promise<Response>
     >(async (url) => {
-      const parsed = new URL(url);
+      const parsed = new URL(url, "http://test");
       expect(parsed.searchParams.get("archive")).toBe(
         "artifacts/tmp/apex_final.tar.gz",
       );
@@ -534,9 +531,7 @@ describe("trial traces", () => {
     expect(file.filename).toBe(`${TRIAL}-app-answer.md`);
     expect(await file.blob.text()).toContain("Retained result");
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(
-      fetchMock.mock.calls[0]?.[1]?.headers,
-    ).toMatchObject({ "X-Dev-User": "dev-contributor" });
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual({ method: "GET" });
   });
 
   it("treats a 404 as no traces rather than as a failure", async () => {
@@ -615,7 +610,7 @@ describe("trial traces", () => {
        re-derives folded steps from the raw transcript, and that must win
        over downloading and parsing the giant sealed document. */
     const fetchMock = vi.fn(async (url: string) => {
-      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
       const payloads: Record<string, unknown> = {
         [`/trials/${TRIAL}`]: { harbor_payload: null },
         [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
@@ -652,7 +647,7 @@ describe("trial traces", () => {
 
   it("refuses an oversize projected transcript before parsing it (PR 243)", async () => {
     const fetchMock = vi.fn(async (url: string) => {
-      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
       if (path === `/trials/${TRIAL}`) {
         return new Response(JSON.stringify({ harbor_payload: null }), { status: 200 });
       }
@@ -694,7 +689,7 @@ describe("trial traces", () => {
     const chunkCount = Math.ceil(PROJECTED_TRANSCRIPT_MAX_BYTES / (3 * 1_024)) + 16;
     let sent = 0;
     const fetchMock = vi.fn(async (url: string) => {
-      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
       if (path === `/trials/${TRIAL}`) return Response.json({ harbor_payload: null });
       if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
         return Response.json({
@@ -738,7 +733,7 @@ describe("trial traces", () => {
       steps: [{ step_id: 1, source: "agent", message: "downloaded" }],
     };
     const fetchMock = vi.fn(async (url: string) => {
-      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
       if (path === `/trials/${TRIAL}`) return Response.json({ harbor_payload: null });
       if (path === `/trials/${TRIAL}/artifacts/agent/trajectory.json`) {
         return Response.json({
@@ -773,7 +768,7 @@ describe("trial traces", () => {
       steps: [{ step_id: 1, source: "agent", message: "the whole file" }],
     };
     const fetchMock = vi.fn(async (url: string) => {
-      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
       const payloads: Record<string, unknown> = {
         [`/trials/${TRIAL}`]: { harbor_payload: null },
         [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
@@ -808,7 +803,7 @@ describe("trial traces", () => {
 
   it("keeps the retained tail, without downloading, above the render cap", async () => {
     const fetchMock = vi.fn(async (url: string) => {
-      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      const path = url.startsWith(API_BASE) ? url.slice(API_BASE.length) : url;
       const payloads: Record<string, unknown> = {
         [`/trials/${TRIAL}`]: { harbor_payload: null },
         [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
@@ -879,9 +874,7 @@ describe("trial traces", () => {
     expect(vi.mocked(fetch).mock.calls[0]?.[0]).toContain(
       `/trials/${TRIAL}/artifacts/agent/trajectory.json/download`,
     );
-    expect(
-      (vi.mocked(fetch).mock.calls[0]?.[1] as RequestInit).headers,
-    ).toMatchObject({ "X-Dev-User": "dev-contributor" });
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).toEqual({ method: "GET" });
   });
 
   it("sanitizes unsafe and control characters from browser download names", () => {

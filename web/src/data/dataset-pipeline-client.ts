@@ -193,7 +193,6 @@ async function pipelineJson(
 ): Promise<unknown> {
   const result = await fetch(`${API_BASE_URL}${path}`, {
     method,
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await result.json().catch(() => null);

@@ -2,7 +2,7 @@
  * The runs seam — `GET /runs` and `GET /runs/active`, and nothing else.
  *
  * Same conventions as `client.ts` and `dataset-client.ts`: zod at the wire,
- * snake→camel at the boundary, `X-Dev-User`, an `AbortSignal` on every read.
+ * snake→camel at the boundary, an `AbortSignal` on every read.
  *
  * **This file is deliberately the only thing that knows the runs wire.** The
  * endpoints are being written by the API lane (139-A) in parallel with this
@@ -234,7 +234,6 @@ async function runsJson(
 ): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Page, TaskSummary } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
+import { apiUrl } from "@/data/test-support";
 import * as identityStore from "@/lib/identity-store";
 
 import TasksPage from "./page";
@@ -276,13 +277,10 @@ describe("TasksPage", () => {
       await screen.findByText("bc5c2804-e7c5-416f-b13f-5b6e61ef25cd"),
     ).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3/fork",
+      apiUrl("/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3/fork"),
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Dev-User": "dev-contributor",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: "my-private-fork" }),
         signal: expect.any(AbortSignal),
       },

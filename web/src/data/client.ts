@@ -443,9 +443,9 @@ export function isApiTrialId(value: string): boolean {
 }
 
 async function apiJson(path: string, devUserId: string): Promise<unknown> {
+  void devUserId; // identity travels via the /api/ge bridge cookie, not this call (403)
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
@@ -550,10 +550,7 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
         };
   return jobRequest("/jobs", {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "X-Dev-User": input.devUserId,
-    },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({
       ...subject,
       ...(hasTargets
@@ -585,9 +582,9 @@ export function fetchJob(
   jobId: string,
   devUserId: string,
 ): Promise<PlatformJob> {
+  void devUserId;
   return jobRequest(`/jobs/${jobId}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
   });
 }
 
@@ -603,7 +600,6 @@ export async function fetchActiveJob(
       : `draft_revision_id=${encodeURIComponent(subject.draftRevisionId)}`;
   const response = await fetch(`${API_BASE_URL}/jobs/active?${query}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   if (response.status === 404) return null;
@@ -616,11 +612,12 @@ export async function startGateRun(
   taskId: string,
   devUserId: string,
 ): Promise<void> {
+  void devUserId;
   const response = await fetch(
     `${API_BASE_URL}/tasks/${encodeURIComponent(taskId)}/gate`,
     {
       method: "POST",
-      headers: { "X-Dev-User": devUserId, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     },
   );
@@ -634,9 +631,9 @@ export function cancelRun(
   jobId: string,
   devUserId: string,
 ): Promise<PlatformJob> {
+  void devUserId;
   return jobRequest(`/jobs/${jobId}/cancel`, {
     method: "POST",
-    headers: { "X-Dev-User": devUserId },
   });
 }
 
@@ -644,9 +641,9 @@ export function retryAgentRun(
   jobId: string,
   devUserId: string,
 ): Promise<PlatformJob> {
+  void devUserId;
   return jobRequest(`/jobs/${jobId}/retry-agent`, {
     method: "POST",
-    headers: { "X-Dev-User": devUserId },
   });
 }
 
@@ -689,7 +686,6 @@ export async function fetchTaskList(
   if (filters?.provenance) params.set("provenance", filters.provenance);
   const response = await fetch(`${API_BASE_URL}/tasks?${params.toString()}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -803,7 +799,6 @@ export async function fetchJudgeCatalog(
 ): Promise<readonly JudgeSourceCatalog[]> {
   const response = await fetch(`${API_BASE_URL}/judges/models`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -896,7 +891,6 @@ export async function fetchAgentRoster(
 ): Promise<Page<AgentRosterEntry>> {
   const response = await fetch(`${API_BASE_URL}/agents`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -1005,7 +999,7 @@ export async function fetchOpenRouterModelSearch(
   const suffix = query.toString();
   const response = await fetch(
     `${API_BASE_URL}/agents/openrouter/models${suffix ? `?${suffix}` : ""}`,
-    { method: "GET", headers: { "X-Dev-User": devUserId }, signal },
+    { method: "GET", signal },
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
@@ -1263,7 +1257,6 @@ export async function fetchCredentials(
 ): Promise<readonly Credential[]> {
   const response = await fetch(`${API_BASE_URL}/settings/credentials`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -1280,6 +1273,7 @@ export async function addCredential(
   draft: CredentialDraft,
   devUserId: string,
 ): Promise<Credential> {
+  void devUserId;
   if (draft.secret.length < MIN_CREDENTIAL_LENGTH) {
     throw new Error(
       `A credential shorter than ${MIN_CREDENTIAL_LENGTH} characters is refused: ` +
@@ -1290,10 +1284,7 @@ export async function addCredential(
   return credentialResponse(
     await fetch(`${API_BASE_URL}/settings/credentials`, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "X-Dev-User": devUserId,
-      },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify(draft),
     }),
   );
@@ -1303,13 +1294,11 @@ export async function revokeCredential(
   credentialId: string,
   devUserId: string,
 ): Promise<void> {
+  void devUserId;
   await credentialResponse(
     await fetch(
       `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}`,
-      {
-        method: "DELETE",
-        headers: { "X-Dev-User": devUserId },
-      },
+      { method: "DELETE" },
     ),
   );
 }
@@ -1318,13 +1307,11 @@ export async function setDefaultCredential(
   credentialId: string,
   devUserId: string,
 ): Promise<Credential> {
+  void devUserId;
   return credentialResponse(
     await fetch(
       `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}/default`,
-      {
-        method: "PUT",
-        headers: { "X-Dev-User": devUserId },
-      },
+      { method: "PUT" },
     ),
   );
 }
@@ -1457,11 +1444,7 @@ export async function fetchEndpoints(
   // Revoked rows stay in the list; the module decides whether to show them.
   const response = await fetch(
     `${API_BASE_URL}/settings/endpoints?include_revoked=true`,
-    {
-      method: "GET",
-      headers: { "X-Dev-User": devUserId },
-      signal,
-    },
+    { method: "GET", signal },
   );
   return z
     .array(endpointWireSchema)
@@ -1473,9 +1456,10 @@ export async function createEndpoint(
   draft: EndpointDraft,
   devUserId: string,
 ): Promise<EndpointCreated> {
+  void devUserId;
   const response = await fetch(`${API_BASE_URL}/settings/endpoints`, {
     method: "POST",
-    headers: { "content-type": "application/json", "X-Dev-User": devUserId },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({
       access: draft.access,
       ...(draft.label ? { label: draft.label } : {}),
@@ -1513,12 +1497,10 @@ export async function revokeEndpoint(
   endpointId: string,
   devUserId: string,
 ): Promise<ModelEndpoint> {
+  void devUserId;
   const response = await fetch(
     `${API_BASE_URL}/settings/endpoints/${endpointId}`,
-    {
-      method: "DELETE",
-      headers: { "X-Dev-User": devUserId },
-    },
+    { method: "DELETE" },
   );
   return endpointFromWire(
     endpointWireSchema.parse(await endpointResponse(response)),
@@ -1531,9 +1513,10 @@ export async function refreshEndpoint(
   endpointId: string,
   devUserId: string,
 ): Promise<ModelEndpoint> {
+  void devUserId;
   const response = await fetch(
     `${API_BASE_URL}/settings/endpoints/${endpointId}/refresh`,
-    { method: "POST", headers: { "X-Dev-User": devUserId } },
+    { method: "POST" },
   );
   return endpointFromWire(
     endpointWireSchema.parse(await endpointResponse(response)),
@@ -1545,9 +1528,10 @@ export async function certifyEndpointJudge(
   gatewayAlias: string,
   devUserId: string,
 ): Promise<void> {
+  void devUserId;
   const response = await fetch(
     `${API_BASE_URL}/settings/endpoints/${endpointId}/models/${encodeURIComponent(gatewayAlias)}/certify-judge`,
-    { method: "POST", headers: { "X-Dev-User": devUserId } },
+    { method: "POST" },
   );
   endpointModelWireSchema.parse(await endpointResponse(response));
 }

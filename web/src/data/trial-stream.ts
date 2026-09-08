@@ -54,9 +54,10 @@ export async function fetchTrialAnalysis(
   trialId: string,
   devUserId: string,
 ): Promise<TrialAnalysis | null> {
+  void devUserId; // identity travels via the /api/ge bridge cookie, not this call (403)
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analysis`,
-    { headers: { "X-Dev-User": devUserId }, cache: "no-store" },
+    { cache: "no-store" },
   );
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Analysis read failed (${response.status}).`);
@@ -149,9 +150,10 @@ export async function fetchTrialAnalysisReadiness(
   trialId: string,
   devUserId: string,
 ): Promise<TrialAnalysisReadiness> {
+  void devUserId;
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analysis-readiness`,
-    { headers: { "X-Dev-User": devUserId }, cache: "no-store" },
+    { cache: "no-store" },
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -184,7 +186,7 @@ export async function startTrialAnalysis(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analyze`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Dev-User": devUserId },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         agent: target.agent,
         model: target.model,
@@ -406,10 +408,7 @@ export async function streamTrial(
   ) {
     throw protocolError();
   }
-  const headers: Record<string, string> = {
-    Accept: "text/event-stream",
-    "X-Dev-User": devUserId,
-  };
+  const headers: Record<string, string> = { Accept: "text/event-stream" };
   if (lastEventId !== undefined) headers["Last-Event-ID"] = String(lastEventId);
 
   let response: Response;
@@ -658,9 +657,9 @@ export interface TrialTraceContent extends TrialTrace {
 }
 
 async function traceJson(path: string, devUserId: string): Promise<unknown> {
+  void devUserId;
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
   });
   if (response.status === 404) return null;
   if (!response.ok) {
@@ -737,13 +736,13 @@ export async function fetchTrialTraceDownload(
   name: string,
   devUserId: string,
 ): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  void devUserId;
   const path = `/trials/${encodeURIComponent(trialId)}/artifacts/${name
     .split("/")
     .map(encodeURIComponent)
     .join("/")}/download`;
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
   });
   if (!response.ok) {
     throw new Error(`Artifact download failed with HTTP ${response.status}`);
@@ -790,9 +789,10 @@ export async function fetchTrialOutputDownload(
   member: string,
   devUserId: string,
 ): Promise<{ readonly filename: string; readonly blob: Blob }> {
+  void devUserId;
   const response = await fetch(
     `${API_BASE_URL}${outputPath(trialId, "download", archive, member)}`,
-    { method: "GET", headers: { "X-Dev-User": devUserId } },
+    { method: "GET" },
   );
   if (!response.ok) {
     throw new Error(`Output download failed with HTTP ${response.status}`);
@@ -873,9 +873,10 @@ async function fetchProjectedTranscript(
   trialId: string,
   devUserId: string,
 ): Promise<AtifTrajectory | null> {
+  void devUserId;
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/artifacts/projected-transcript`,
-    { method: "GET", headers: { "X-Dev-User": devUserId } },
+    { method: "GET" },
   );
   if (response.status === 404) return null;
   if (!response.ok) {
@@ -1008,9 +1009,10 @@ export async function retryTrialGrading(
   trialId: string,
   devUserId: string,
 ): Promise<string> {
+  void devUserId;
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/retry-grading`,
-    { method: "POST", headers: { "X-Dev-User": devUserId } },
+    { method: "POST" },
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {

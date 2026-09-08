@@ -18,6 +18,16 @@ const TASK_DIGEST = `sha256:${"a".repeat(64)}`;
 const MANIFEST_DIGEST = `sha256:${"b".repeat(64)}`;
 const HARBOR_DIGEST = `sha256:${"c".repeat(64)}`;
 
+/**
+ * The browser no longer sends X-Dev-User (ticket 403) -- the /api/ge bridge
+ * attaches it server-side from this cookie, defaulting to dev-contributor
+ * exactly like route.ts does, so mocks read the cookie the same way.
+ */
+function devUserFromCookie(request: { headers(): Record<string, string> }): string {
+  const cookie = request.headers().cookie ?? "";
+  return cookie.match(/(?:^|;\s*)ge-dev-user=([^;]+)/)?.[1] ?? "dev-contributor";
+}
+
 function corsHeaders(request: { headers(): Record<string, string> }) {
   return {
     "access-control-allow-origin": request.headers().origin ?? "*",
@@ -28,7 +38,7 @@ function corsHeaders(request: { headers(): Record<string, string> }) {
 }
 
 async function routeAuthoringWorkspace(target: BrowserContext | Page) {
-  await target.route("http://localhost:8000/judges/models", async (route) => {
+  await target.route("**/api/ge/judges/models", async (route) => {
     const request = route.request();
     const headers = corsHeaders(request);
     if (request.method() === "OPTIONS") {
@@ -41,7 +51,7 @@ async function routeAuthoringWorkspace(target: BrowserContext | Page) {
       body: JSON.stringify({ sources: [] }),
     });
   });
-  await target.route(/http:\/\/localhost:8000\/tasks\?.*/, async (route) => {
+  await target.route(/\/api\/ge\/tasks\?.*/, async (route) => {
     const request = route.request();
     const headers = corsHeaders(request);
     if (request.method() === "OPTIONS") {
@@ -92,7 +102,7 @@ async function routeAuthoringWorkspace(target: BrowserContext | Page) {
       }),
     });
   });
-  await target.route("http://localhost:8000/tasks/**", async (route) => {
+  await target.route("**/api/ge/tasks/**", async (route) => {
     const request = route.request();
     const headers = corsHeaders(request);
     if (request.method() === "OPTIONS") {
@@ -137,7 +147,7 @@ async function routeAuthoringWorkspace(target: BrowserContext | Page) {
       ),
     });
   });
-  await target.route("http://localhost:8000/drafts/**", async (route) => {
+  await target.route("**/api/ge/drafts/**", async (route) => {
     const request = route.request();
     const headers = corsHeaders(request);
     if (request.method() === "OPTIONS") {
@@ -192,7 +202,7 @@ async function routeAuthoringWorkspace(target: BrowserContext | Page) {
 }
 
 async function routeAgentRoster(target: BrowserContext | Page) {
-  await target.route("http://localhost:8000/agents", async (route) => {
+  await target.route("**/api/ge/agents", async (route) => {
     const request = route.request();
     const headers = {
       "access-control-allow-origin": request.headers().origin ?? "*",
@@ -250,11 +260,11 @@ async function routeAgentRoster(target: BrowserContext | Page) {
 test("open a task, start a run, see the transcript and the grade", async ({ page }) => {
   await routeAgentRoster(page);
   await routeAuthoringWorkspace(page);
-  const apiRequests: Array<{ method: string; body: unknown; devUser: string | undefined }> = [];
+  const apiRequests: Array<{ method: string; body: unknown; devUser: string }> = [];
   let launched = false;
   let terminal = false;
   await page.route(
-    "http://localhost:8000/trials/36af7554-ad7d-4141-b9bb-d31b12933aa0",
+    "**/api/ge/trials/36af7554-ad7d-4141-b9bb-d31b12933aa0",
     async (route) => {
       const request = route.request();
       const headers = {
@@ -293,7 +303,7 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
     },
   );
   await page.route(
-    "http://localhost:8000/trials/36af7554-ad7d-4141-b9bb-d31b12933aa0/{stream,artifacts/**}",
+    "**/api/ge/trials/36af7554-ad7d-4141-b9bb-d31b12933aa0/{stream,artifacts/**}",
     async (route) => {
       const request = route.request();
       await route.fulfill({
@@ -303,7 +313,7 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
       });
     },
   );
-  await page.route("http://localhost:8000/jobs**", async (route) => {
+  await page.route("**/api/ge/jobs**", async (route) => {
     const request = route.request();
     const cors = {
       "access-control-allow-origin": request.headers().origin ?? "*",
@@ -318,7 +328,7 @@ test("open a task, start a run, see the transcript and the grade", async ({ page
     apiRequests.push({
       method: request.method(),
       body: request.postDataJSON() ?? null,
-      devUser: request.headers()["x-dev-user"],
+      devUser: devUserFromCookie(request),
     });
     const activeRead = request.url().includes("/jobs/active?");
     if (activeRead && (!launched || terminal)) {
@@ -429,7 +439,7 @@ test("renders a server-only live model canary and disables stale metadata", asyn
   await routeAuthoringWorkspace(page);
   const serverOnlyModel = `server-only/${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const credentialId = "d13b3791-bba3-4ba8-a328-ad21f0696510";
-  await page.route("http://localhost:8000/agents", async (route) => {
+  await page.route("**/api/ge/agents", async (route) => {
     const request = route.request();
     const headers = corsHeaders(request);
     if (request.method() === "OPTIONS") {
@@ -541,7 +551,7 @@ test("renders a server-only live model canary and disables stale metadata", asyn
     });
   });
   let submitted: unknown = null;
-  await page.route("http://localhost:8000/jobs**", async (route) => {
+  await page.route("**/api/ge/jobs**", async (route) => {
     const request = route.request();
     const headers = corsHeaders(request);
     if (request.method() === "OPTIONS") {
@@ -622,7 +632,7 @@ test("simultaneous tabs converge on the server-authoritative active job", async 
     releasePosts = resolve;
   });
 
-  await context.route("http://localhost:8000/jobs**", async (route) => {
+  await context.route("**/api/ge/jobs**", async (route) => {
     const request = route.request();
     const cors = {
       "access-control-allow-origin": request.headers().origin ?? "*",
@@ -642,7 +652,7 @@ test("simultaneous tabs converge on the server-authoritative active job", async 
     }
     if (
       request.url().includes("/jobs/active?") &&
-      (!launched || request.headers()["x-dev-user"] !== "dev-contributor")
+      (!launched || devUserFromCookie(request) !== "dev-contributor")
     ) {
       await route.fulfill({
         status: 404,

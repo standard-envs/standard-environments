@@ -3,7 +3,7 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-08T20:25:26Z"
+timestamp: "2026-09-08T21:04:45Z"
 tags: [workos, identity, sessions, security]
 sources:
   - resource: "services/api/src/ge_api/cli.py"
@@ -60,11 +60,14 @@ review queue. Existing mapped accounts keep their current contributor standing.
 
 Ticket 403 (2026-09-08): the dev header left the OpenAPI contract (`deps.py` no
 longer declares it; `DevHeaderIdentity` still reads `request.headers`). The
-`/api/ge` bridge now also serves `dev_header` mode, attaching `X-Dev-User`
-server-side from a `ge-dev-user` cookie the role switcher writes, rather than
-the browser sending the header itself; existing `web/src/data/*` fetches still
-send it directly pending that migration. `authenticatedIdentity()` now sends a
-401 from `/identity/current` back through sign-in instead of a dead-end error.
+`/api/ge` bridge now serves both backends: a WorkOS bearer token under `oidc`,
+`X-Dev-User` attached server-side from a `ge-dev-user` cookie the role switcher
+writes under `dev_header`. Every `web/src/data/*` client (including the SSE
+client in `trial-stream.ts`) resolves through that single same-origin path in
+both backends now -- `API_BASE_URL` is unconditionally `/api/ge` -- so the
+browser sends neither a bearer token nor `X-Dev-User` itself in either mode.
+`authenticatedIdentity()` now sends a 401 from `/identity/current` back through
+sign-in instead of a dead-end error.
 
 ## Backend configuration
 

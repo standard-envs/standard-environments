@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { apiUrl } from "@/data/test-support";
+
 import { RunGroupsTable } from "./run-groups-table";
 
 const DATASET_ID = "3ca16ac3-0000-4000-8000-000000000001";
@@ -454,10 +456,8 @@ it("shows retained execution lineage with run links and retry scheduling evidenc
     screen.getByText("next attempt").closest("span")?.querySelector("time"),
   ).toHaveAttribute("dateTime", "2026-09-01T15:01:00Z");
   expect(fetchMock).toHaveBeenCalledWith(
-    `http://localhost:8000/run-groups/${GROUP_ID}/lineage?limit=50`,
-    expect.objectContaining({
-      headers: { "X-Dev-User": "dev-contributor" },
-    }),
+    apiUrl(`/run-groups/${GROUP_ID}/lineage?limit=50`),
+    { signal: expect.any(AbortSignal) },
   );
   fireEvent.click(screen.getByRole("button", { name: "Next lineage" }));
   await waitFor(() =>
@@ -485,7 +485,7 @@ it("opens a durable group target and links every compact child to its task and r
         }),
       );
     }
-    if (url === `http://localhost:8000/run-groups/${GROUP_ID}`) {
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
       return Promise.resolve(
         new Response(JSON.stringify(groupWire()), {
           status: 200,
@@ -548,7 +548,7 @@ it("links a replaced child to its current execution, and to the task when severa
         }),
       );
     }
-    if (url === `http://localhost:8000/run-groups/${GROUP_ID}`) {
+    if (url === apiUrl(`/run-groups/${GROUP_ID}`)) {
       return Promise.resolve(
         new Response(JSON.stringify(wire), {
           status: 200,
@@ -1110,8 +1110,8 @@ it("cancels a nonterminal group, disables the action, and refreshes group state"
     await screen.findByRole("button", { name: "Cancelling…" }),
   ).toBeDisabled();
   expect(fetchMock).toHaveBeenCalledWith(
-    `http://localhost:8000/run-groups/${GROUP_ID}/cancel`,
-    { method: "POST", headers: { "X-Dev-User": "dev-contributor" } },
+    apiUrl(`/run-groups/${GROUP_ID}/cancel`),
+    { method: "POST" },
   );
 
   resolveCancellation(

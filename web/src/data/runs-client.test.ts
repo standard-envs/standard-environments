@@ -113,16 +113,14 @@ describe("runQueryString", () => {
 });
 
 describe("fetchRuns", () => {
-  it("maps the wire row to camel case, identity header included", async () => {
+  it("maps the wire row to camel case", async () => {
     const fetchMock = vi.fn().mockResolvedValue(page([runWire()]));
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await fetchRuns("dev-contributor", { status: "succeeded" });
 
     expect(lastRequestUrl()).toContain("/runs?status=succeeded");
-    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
-      headers: { "X-Dev-User": "dev-contributor" },
-    });
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "GET" });
     expect(result?.items[0]).toEqual({
       jobId: JOB_ID,
       taskId: TASK_ID,

@@ -4,6 +4,7 @@ import type {
   AuthoringWorkspace,
   DraftAuthoringWorkspace,
 } from "./authoring-client";
+import { apiUrl } from "./test-support";
 import {
   AuthoringRequestError,
   compileDraftAuthoring,
@@ -213,10 +214,10 @@ it("projects only an exact draft subject without fake task metadata", async () =
   expect(workspace.document).toEqual({ instruction: "Exact draft instruction" });
   expect(workspace.baseImageId).toBe("b6358f8c-d839-40f9-8139-55d00397e304");
   expect(fetch).toHaveBeenCalledWith(
-    `http://localhost:8000/drafts/${DRAFT_ID}/workspace`,
+    apiUrl(`/drafts/${DRAFT_ID}/workspace`),
     {
       method: "GET",
-      headers: { "X-Dev-User": "dev-contributor" },
+      headers: {},
       signal,
     },
   );
@@ -375,7 +376,7 @@ it("encodes nested file paths and rejects files from a different revision", asyn
     signal,
   )).resolves.toBe("hello");
   expect(fetch).toHaveBeenCalledWith(
-    `http://localhost:8000/drafts/${DRAFT_ID}/files/environment/my%20file.txt`,
+    apiUrl(`/drafts/${DRAFT_ID}/files/environment/my%20file.txt`),
     expect.objectContaining({ signal }),
   );
 
@@ -617,16 +618,13 @@ describe("loadAuthoringWorkspace", () => {
       },
     });
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      `http://localhost:8000/tasks/${TASK_ID}`,
-      `http://localhost:8000/tasks/${TASK_ID}/drafts`,
-      `http://localhost:8000/drafts/${DRAFT_ID}/files/instruction.md`,
-      `http://localhost:8000/drafts/${DRAFT_ID}/criteria`,
-      `http://localhost:8000/drafts/${DRAFT_ID}/revisions/${REVISION_ID}/gate`,
+      apiUrl(`/tasks/${TASK_ID}`),
+      apiUrl(`/tasks/${TASK_ID}/drafts`),
+      apiUrl(`/drafts/${DRAFT_ID}/files/instruction.md`),
+      apiUrl(`/drafts/${DRAFT_ID}/criteria`),
+      apiUrl(`/drafts/${DRAFT_ID}/revisions/${REVISION_ID}/gate`),
     ]);
-    expect(fetch.mock.calls[1]?.[1]).toMatchObject({
-      method: "POST",
-      headers: { "X-Dev-User": "dev-contributor" },
-    });
+    expect(fetch.mock.calls[1]?.[1]).toMatchObject({ method: "POST" });
   });
 });
 
@@ -696,13 +694,10 @@ describe("writeAuthoringInstruction", () => {
     expect(updated.task.gateOutcome).toBeNull();
     expect(fetch).toHaveBeenNthCalledWith(
       1,
-      `http://localhost:8000/drafts/${DRAFT_ID}/files/instruction.md`,
+      apiUrl(`/drafts/${DRAFT_ID}/files/instruction.md`),
       {
         method: "PUT",
-        headers: {
-          "X-Dev-User": "dev-contributor",
-          "content-type": "application/json",
-        },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           expected_revision_id: REVISION_ID,
           content: "New instruction",
@@ -710,10 +705,10 @@ describe("writeAuthoringInstruction", () => {
       },
     );
     expect(fetch.mock.calls[1]?.[0]).toBe(
-      `http://localhost:8000/drafts/${DRAFT_ID}/criteria`,
+      apiUrl(`/drafts/${DRAFT_ID}/criteria`),
     );
     expect(fetch.mock.calls[2]?.[0]).toBe(
-      `http://localhost:8000/drafts/${DRAFT_ID}/revisions/${nextRevision}/gate`,
+      apiUrl(`/drafts/${DRAFT_ID}/revisions/${nextRevision}/gate`),
     );
   });
 });
@@ -778,13 +773,10 @@ describe("updateAuthoringCriterion", () => {
     });
     expect(fetch).toHaveBeenNthCalledWith(
       1,
-      `http://localhost:8000/drafts/${DRAFT_ID}/criteria/judge-ledger`,
+      apiUrl(`/drafts/${DRAFT_ID}/criteria/judge-ledger`),
       {
         method: "PATCH",
-        headers: {
-          "X-Dev-User": "dev-contributor",
-          "content-type": "application/json",
-        },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           expected_revision_id: REVISION_ID,
           statement: "New statement",
@@ -828,11 +820,8 @@ describe("removeAuthoringCriterion", () => {
     expect(updated.criteria.criteria).toEqual([]);
     expect(fetch).toHaveBeenNthCalledWith(
       1,
-      `http://localhost:8000/drafts/${DRAFT_ID}/criteria/judge%2Fledger?expected_revision_id=${REVISION_ID}`,
-      {
-        method: "DELETE",
-        headers: { "X-Dev-User": "dev-contributor" },
-      },
+      apiUrl(`/drafts/${DRAFT_ID}/criteria/judge%2Fledger?expected_revision_id=${REVISION_ID}`),
+      { method: "DELETE", headers: {} },
     );
   });
 });

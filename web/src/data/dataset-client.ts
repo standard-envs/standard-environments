@@ -2,7 +2,7 @@
  * The corpus-browsing seam: datasets, their tasks, and one task's contents.
  *
  * Same conventions as `client.ts` and `authoring-client.ts` — zod at the wire,
- * snake→camel at the boundary, `X-Dev-User`, an `AbortSignal` on every read.
+ * snake→camel at the boundary, an `AbortSignal` on every read.
  *
  * Three of the endpoints this file names **do not exist yet** (see
  * `.superpowers/ui-survey.md` §3). They are written here against the shape the
@@ -84,7 +84,6 @@ async function datasetJson(
 ): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);

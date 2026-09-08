@@ -12,6 +12,7 @@ import {
   fetchTaskManifest,
   fetchTaskRuns,
 } from "./dataset-client";
+import { apiUrl } from "./test-support";
 
 const CORPUS_TRIAL_ID = "5c0e2a91-7b3d-4d1e-9f2a-3c4b5d6e7f80";
 
@@ -142,8 +143,8 @@ describe("fetchDatasets", () => {
       Array.from({ length: 73 }, (_, index) => `dataset-${index.toString().padStart(2, "0")}`),
     );
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      "http://localhost:8000/datasets?limit=500&offset=0",
-      "http://localhost:8000/datasets?limit=50&offset=50",
+      apiUrl("/datasets?limit=500&offset=0"),
+      apiUrl("/datasets?limit=50&offset=50"),
     ]);
   });
 
@@ -165,7 +166,7 @@ describe("fetchDatasets", () => {
       ]),
     });
     expect(fetch.mock.calls[1]?.[0]).toBe(
-      "http://localhost:8000/datasets?limit=25&offset=25",
+      apiUrl("/datasets?limit=25&offset=25"),
     );
   });
 
@@ -430,7 +431,7 @@ describe("fetchDatasets", () => {
       total: 1,
     });
     expect(fetch.mock.calls[1]?.[0]).toBe(
-      "http://localhost:8000/tasks?provenance=benchmark_reference&limit=1&offset=0",
+      apiUrl("/tasks?provenance=benchmark_reference&limit=1&offset=0"),
     );
   });
 
@@ -495,8 +496,8 @@ describe("fetchCorpusTaskPage", () => {
     });
 
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/tasks?provenance=benchmark_reference&limit=50&offset=0&q=ledger&domain=finance&category=Research",
-      { method: "GET", headers: { "X-Dev-User": "dev-contributor" }, signal: undefined },
+      apiUrl("/tasks?provenance=benchmark_reference&limit=50&offset=0&q=ledger&domain=finance&category=Research"),
+      { method: "GET", signal: undefined },
     );
     expect(page.total).toBe(480);
     expect(page.items[0]).toMatchObject({
@@ -1048,7 +1049,7 @@ it("preserves filters and cancellation signals on every benchmark page", async (
   });
   expect(result.total).toBe(2);
   for (const [url, init] of fetch.mock.calls) {
-    const params = new URL(url).searchParams;
+    const params = new URL(url, "http://test").searchParams;
     expect(params.get("q")).toBe("health & finance");
     expect(params.get("domain")).toBe("Health");
     expect(params.get("category")).toBe("Research");

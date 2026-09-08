@@ -4,6 +4,7 @@ import {
   loadForkComparison,
   runForkGate,
 } from "./fork-comparison-client";
+import { apiUrl } from "./test-support";
 
 const DRAFT_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
 const REVISION_ID = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
@@ -639,13 +640,10 @@ describe("fork comparison client", () => {
     await runForkGate(DRAFT_ID, REVISION_ID, 0.5, "dev-contributor");
 
     expect(fetch).toHaveBeenCalledWith(
-      `http://localhost:8000/drafts/${DRAFT_ID}/gate`,
+      apiUrl(`/drafts/${DRAFT_ID}/gate`),
       {
         method: "POST",
-        headers: {
-          "X-Dev-User": "dev-contributor",
-          "content-type": "application/json",
-        },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           expected_revision_id: REVISION_ID,
           max_estimated_usd: 0.5,

@@ -11,6 +11,7 @@ import {
   retryRunGroupFailures,
   submitRunGroup,
 } from "./run-groups-client";
+import { apiUrl } from "./test-support";
 
 const GROUP_ID = "63e9790c-66c5-489b-90de-09fe18ed07fa";
 const DATASET_ID = "3ca16ac3-0000-4000-8000-000000000001";
@@ -76,10 +77,8 @@ it("reads one retained run-group lineage page", async () => {
   );
 
   expect(fetchMock).toHaveBeenCalledWith(
-    `http://localhost:8000/run-groups/${GROUP_ID}/lineage?limit=25&cursor=previous-cursor`,
-    expect.objectContaining({
-      headers: { "X-Dev-User": "dev-contributor" },
-    }),
+    apiUrl(`/run-groups/${GROUP_ID}/lineage?limit=25&cursor=previous-cursor`),
+    { signal: undefined },
   );
   expect(page.items[0]).toMatchObject({
     taskId: TASK_ID,
@@ -144,10 +143,8 @@ it("reads receipt-eligible pooled cohort membership through the owner boundary",
     ],
   });
   expect(fetchMock).toHaveBeenCalledWith(
-    `http://localhost:8000/run-groups/${GROUP_ID}/cohort?limit=25&offset=0`,
-    expect.objectContaining({
-      headers: { "X-Dev-User": "dev-contributor" },
-    }),
+    apiUrl(`/run-groups/${GROUP_ID}/cohort?limit=25&offset=0`),
+    { signal: undefined },
   );
 });
 
@@ -174,10 +171,8 @@ it("reads the compact server-owned retry state without walking lineage", async (
     unavailableCount: 4,
   });
   expect(fetchMock).toHaveBeenCalledWith(
-    `http://localhost:8000/run-groups/${GROUP_ID}/retry-state`,
-    expect.objectContaining({
-      headers: { "X-Dev-User": "dev-contributor" },
-    }),
+    apiUrl(`/run-groups/${GROUP_ID}/retry-state`),
+    { signal: undefined },
   );
 });
 
@@ -238,9 +233,7 @@ it("reads one benchmark run-group page through the principal boundary", async ()
   expect(String(fetchMock.mock.calls[0]?.[0])).toContain(
     `/run-groups?dataset_id=${DATASET_ID}&limit=25&offset=0`,
   );
-  expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
-    headers: { "X-Dev-User": "dev-contributor" },
-  });
+  expect(fetchMock.mock.calls[0]?.[1]).toEqual({ signal: undefined });
   expect(page.items[0]).toMatchObject({
     groupId: GROUP_ID,
     selectedTaskCount: 1,
@@ -367,8 +360,8 @@ it("submits the launch selection and rounds through the run-groups contract", as
   );
 
   const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-  expect(url).toBe("http://localhost:8000/run-groups");
-  expect(init.headers).toMatchObject({ "X-Dev-User": "dev-contributor" });
+  expect(url).toBe(apiUrl("/run-groups"));
+  expect(init.headers).toMatchObject({ "content-type": "application/json" });
   expect(JSON.parse(init.body as string)).toEqual({
     dataset_id: DATASET_ID,
     selection: { mode: "subset", task_ids: [TASK_ID] },
@@ -399,8 +392,8 @@ it("reads server-owned readiness for both execution lanes", async () => {
   const readiness = await fetchRunGroupLaneReadiness("dev-contributor");
 
   expect(fetchMock).toHaveBeenCalledWith(
-    "http://localhost:8000/run-groups/readiness",
-    { headers: { "X-Dev-User": "dev-contributor" }, signal: undefined },
+    apiUrl("/run-groups/readiness"),
+    { signal: undefined },
   );
   expect(readiness).toEqual({
     docker: { ready: false, reason: "Docker daemon is not running" },
@@ -482,11 +475,8 @@ it("requests cancellation through the owner-scoped group boundary", async () => 
   const group = await cancelRunGroup(GROUP_ID, "dev-contributor");
 
   expect(fetchMock).toHaveBeenCalledWith(
-    `http://localhost:8000/run-groups/${GROUP_ID}/cancel`,
-    {
-      method: "POST",
-      headers: { "X-Dev-User": "dev-contributor" },
-    },
+    apiUrl(`/run-groups/${GROUP_ID}/cancel`),
+    { method: "POST" },
   );
   expect(group).toMatchObject({ groupId: GROUP_ID, totalTaskCount: null });
 });
@@ -520,13 +510,10 @@ it("retries failed group slots through the operator boundary and retains respons
   );
 
   expect(fetchMock).toHaveBeenCalledWith(
-    `http://localhost:8000/run-groups/${GROUP_ID}/retry`,
+    apiUrl(`/run-groups/${GROUP_ID}/retry`),
     {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "X-Dev-User": "dev-contributor",
-      },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({
         idempotency_key: "stable-retry-intent",
         reason_codes: ["sandbox_startup_loss", "rate_limit"],

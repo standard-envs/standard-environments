@@ -7,6 +7,7 @@ import { PRESETS } from "@/lib/identity-store";
 import type { Page, TaskSummary } from "@/contracts";
 
 import * as fixtures from "./fixtures";
+import { apiUrl } from "./test-support";
 
 const SHARED_BUNDLE_DIR = resolve(
   process.cwd(),
@@ -372,10 +373,9 @@ describe("fetchTaskList", () => {
       offset: 0,
     });
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/tasks?offset=0&limit=50",
+      apiUrl("/tasks?offset=0&limit=50"),
       {
         method: "GET",
-        headers: { "X-Dev-User": "dev-contributor" },
         signal,
       },
     );
@@ -741,9 +741,8 @@ describe("fetchAgentRoster", () => {
     for (const agent of page.items) {
       expect(() => agentRosterSchema.parse(agent)).not.toThrow();
     }
-    expect(fetch).toHaveBeenCalledWith("http://localhost:8000/agents", {
+    expect(fetch).toHaveBeenCalledWith(apiUrl("/agents"), {
       method: "GET",
-      headers: { "X-Dev-User": "dev-contributor" },
       signal: undefined,
     });
   });
@@ -1227,8 +1226,8 @@ describe("fetchTranscript / fetchGrade", () => {
     ]);
     expect(taskId).toBe(fixtures.TASK_ID);
     expect(fetch).toHaveBeenCalledWith(
-      `http://localhost:8000/trials/${trialId}`,
-      expect.objectContaining({ headers: { "X-Dev-User": "dev-contributor" } }),
+      apiUrl(`/trials/${trialId}`),
+      expect.objectContaining({ method: "GET" }),
     );
   });
 
@@ -1299,12 +1298,9 @@ describe("platform jobs", () => {
     });
     expect(fetch).toHaveBeenCalledTimes(2);
     const [url, init] = fetch.mock.calls[1] as [string, RequestInit];
-    expect(url).toBe("http://localhost:8000/jobs");
+    expect(url).toBe(apiUrl("/jobs"));
     expect(init.method).toBe("POST");
-    expect(init.headers).toMatchObject({
-      "content-type": "application/json",
-      "X-Dev-User": "dev-contributor",
-    });
+    expect(init.headers).toMatchObject({ "content-type": "application/json" });
     expect(JSON.parse(init.body as string)).toEqual({
       task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
       agents: ["codex"],
@@ -1471,7 +1467,7 @@ describe("platform jobs", () => {
     ).rejects.toThrow("task not found");
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).not.toHaveBeenCalledWith(
-      "http://localhost:8000/jobs",
+      apiUrl("/jobs"),
       expect.anything(),
     );
   });
@@ -1506,11 +1502,8 @@ describe("platform jobs", () => {
       "7db115b0-5575-4d8a-a6f1-dd2481988ceb:codex-0",
     ]);
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/jobs/7db115b0-5575-4d8a-a6f1-dd2481988ceb",
-      expect.objectContaining({
-        method: "GET",
-        headers: { "X-Dev-User": "dev-contributor" },
-      }),
+      apiUrl("/jobs/7db115b0-5575-4d8a-a6f1-dd2481988ceb"),
+      expect.objectContaining({ method: "GET" }),
     );
   });
 
@@ -1550,10 +1543,9 @@ describe("platform jobs", () => {
     expect(cleared).toBeNull();
     expect(fetch).toHaveBeenNthCalledWith(
       1,
-      "http://localhost:8000/jobs/active?task_id=138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      apiUrl("/jobs/active?task_id=138920ac-ccea-4887-b7f7-d8e53cd0d2f3"),
       {
         method: "GET",
-        headers: { "X-Dev-User": "dev-contributor" },
         signal: undefined,
       },
     );
@@ -1597,7 +1589,7 @@ describe("platform jobs", () => {
       ),
     ).resolves.toBeNull();
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/jobs/active?draft_revision_id=a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+      apiUrl("/jobs/active?draft_revision_id=a21c4102-86f0-408d-b39e-00b0a4f3aa42"),
       expect.objectContaining({ method: "GET" }),
     );
   });
@@ -1627,11 +1619,8 @@ describe("platform jobs", () => {
     expect(cancelled.status).toBe("running");
     expect(cancelled.cancelRequestedAt).toBe("2026-08-19T07:15:00Z");
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/jobs/7db115b0-5575-4d8a-a6f1-dd2481988ceb/cancel",
-      {
-        method: "POST",
-        headers: { "X-Dev-User": "dev-contributor" },
-      },
+      apiUrl("/jobs/7db115b0-5575-4d8a-a6f1-dd2481988ceb/cancel"),
+      { method: "POST" },
     );
   });
 
@@ -1930,11 +1919,8 @@ describe("credentials", () => {
       credentialSource: "byo_api_key",
     });
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/settings/credentials",
-      expect.objectContaining({
-        method: "GET",
-        headers: { "X-Dev-User": "dev-contributor" },
-      }),
+      apiUrl("/settings/credentials"),
+      expect.objectContaining({ method: "GET" }),
     );
   });
 
@@ -1958,13 +1944,10 @@ describe("credentials", () => {
     );
 
     const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("http://localhost:8000/settings/credentials");
+    expect(url).toBe(apiUrl("/settings/credentials"));
     expect(init).toMatchObject({
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "X-Dev-User": "dev-contributor",
-      },
+      headers: { "content-type": "application/json" },
     });
     expect(JSON.parse(init.body as string)).toEqual({
       provider: "openrouter",
@@ -2011,8 +1994,8 @@ describe("credentials", () => {
     );
 
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/settings/credentials/d13b3791-bba3-4ba8-a328-ad21f0696510",
-      { method: "DELETE", headers: { "X-Dev-User": "dev-contributor" } },
+      apiUrl("/settings/credentials/d13b3791-bba3-4ba8-a328-ad21f0696510"),
+      { method: "DELETE" },
     );
   });
 
@@ -2031,8 +2014,8 @@ describe("credentials", () => {
 
     expect(credential.isDefault).toBe(true);
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/settings/credentials/d13b3791-bba3-4ba8-a328-ad21f0696510/default",
-      { method: "PUT", headers: { "X-Dev-User": "dev-contributor" } },
+      apiUrl("/settings/credentials/d13b3791-bba3-4ba8-a328-ad21f0696510/default"),
+      { method: "PUT" },
     );
   });
 
@@ -2152,11 +2135,8 @@ describe("self-hosted endpoints (ticket 144)", () => {
       },
     ]);
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/settings/endpoints?include_revoked=true",
-      expect.objectContaining({
-        method: "GET",
-        headers: { "X-Dev-User": "dev-contributor" },
-      }),
+      apiUrl("/settings/endpoints?include_revoked=true"),
+      expect.objectContaining({ method: "GET" }),
     );
   });
 
@@ -2222,7 +2202,7 @@ describe("self-hosted endpoints (ticket 144)", () => {
     );
 
     const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("http://localhost:8000/settings/endpoints");
+    expect(url).toBe(apiUrl("/settings/endpoints"));
     expect(JSON.parse(init.body as string)).toEqual({
       access: "relay",
       label: "workstation",
@@ -2313,12 +2293,12 @@ describe("self-hosted endpoints (ticket 144)", () => {
         (init as RequestInit).method,
       ]),
     ).toEqual([
-      [`http://localhost:8000/settings/endpoints/${id}/refresh`, "POST"],
+      [apiUrl(`/settings/endpoints/${id}/refresh`), "POST"],
       [
-        `http://localhost:8000/settings/endpoints/${id}/models/${ALIAS}/certify-judge`,
+        apiUrl(`/settings/endpoints/${id}/models/${ALIAS}/certify-judge`),
         "POST",
       ],
-      [`http://localhost:8000/settings/endpoints/${id}`, "DELETE"],
+      [apiUrl(`/settings/endpoints/${id}`), "DELETE"],
     ]);
   });
 
@@ -2411,9 +2391,9 @@ describe("fetchOpenRouterModelSearch", () => {
 
     const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(
-      "http://localhost:8000/agents/openrouter/models?q=ling&free_only=true&limit=20&offset=0",
+      apiUrl("/agents/openrouter/models?q=ling&free_only=true&limit=20&offset=0"),
     );
-    expect(init.headers).toMatchObject({ "X-Dev-User": "dev-contributor" });
+    expect(init.method).toBe("GET");
     expect(result).toEqual({
       items: [
         expect.objectContaining({
@@ -2451,7 +2431,7 @@ describe("fetchOpenRouterModelSearch", () => {
     await client.fetchOpenRouterModelSearch("dev-contributor");
 
     const [url] = fetch.mock.calls[0] as [string];
-    expect(url).toBe("http://localhost:8000/agents/openrouter/models");
+    expect(url).toBe(apiUrl("/agents/openrouter/models"));
   });
 
   it("propagates a non-2xx response as an error", async () => {
