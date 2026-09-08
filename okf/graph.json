@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T19:20:38.720347+00:00",
+    "extracted_at": "2026-09-08T19:28:59.709170+00:00",
     "root_path": ".",
     "node_count": 251,
     "edge_count": 702,
@@ -605,12 +605,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-08T14:00:00Z",
+      "timestamp": "2026-09-08T19:17:38Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "acc3b02ad327a072e8ca3037c7f0ae754e9e838798f4b3e1790c2b2912903a14",
+        "sha256": "97d04c55948dca08ed79beae9fdb63e77622f91524dab5843f608a9e0c916e7a",
         "word_count": 817,
         "verified_count": 1
       }
@@ -632,12 +632,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-08T16:36:02Z",
+      "timestamp": "2026-09-08T19:17:38Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "08cfef522240211a4e05c3e0d785b15be3a699f502644ccd8a01945ef15b4701",
+        "sha256": "438c0114ad5dc69e996c15d502c8b0ee505d1ed5cf5a56787993a94743f38487",
         "word_count": 2206,
         "verified_count": 1
       }
@@ -1499,12 +1499,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-08T18:15:19Z",
+      "timestamp": "2026-09-08T19:17:38Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "51ecd84142d47250bc6875da25a51085664f8bf175c507c8228a71a1152b1d71",
+        "sha256": "c9f2b8168f5ca5764f34ab2d4233157034fd9a7ff134b002e586c7bc62f6d3d1",
         "word_count": 981,
         "verified_count": 1
       }
