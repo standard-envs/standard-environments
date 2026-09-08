@@ -377,6 +377,7 @@ it("submits the launch selection and rounds through the run-groups contract", as
       targets: [{ harness: "aider", provider_model_id: "vendor/model" }],
       credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
       n_attempts: 4,
+      automatic_retry: { max_retries: 1 },
       sandbox: { provider: "docker" },
     },
   });

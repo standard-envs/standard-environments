@@ -625,6 +625,46 @@ describe("BenchmarkRunLauncher", () => {
     });
   });
 
+  it("defaults automatic retries to 1 and sends a changed budget explicitly", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockResolvedValue(runGroup({ nAttempts: 1 }));
+    const user = userEvent.setup();
+    renderLauncher();
+
+    expect(await screen.findByText("1 of 1 tasks selected")).toBeVisible();
+    expect(
+      screen.getByRole("combobox", { name: "Automatic retries" }),
+    ).toHaveValue("1");
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Automatic retries" }),
+      "3",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({
+      run: { automaticRetryMaxRetries: 3 },
+    });
+  });
+
   it("does not show stale success or failure after controlled selection changes", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1), task(2), task(3)],

@@ -376,6 +376,8 @@ export interface SubmitRunGroupInput {
     }[];
     readonly gateway?: "litellm";
     readonly nAttempts: number;
+    /** 194: sent explicitly; server default is 1 when this is omitted. */
+    readonly automaticRetryMaxRetries?: number;
     readonly credentialId?: string;
     readonly judgeCredentialId?: string;
     readonly env?: Readonly<Record<string, string>>;
@@ -649,6 +651,9 @@ export async function submitRunGroup(
           : {}),
         ...(input.run.gateway ? { gateway: input.run.gateway } : {}),
         n_attempts: input.run.nAttempts,
+        automatic_retry: {
+          max_retries: input.run.automaticRetryMaxRetries ?? 1,
+        },
         ...(input.run.credentialId
           ? { credential_id: input.run.credentialId }
           : {}),
