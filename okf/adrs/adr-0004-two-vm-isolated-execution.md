@@ -9,15 +9,16 @@ tags:
   - execution-topology
   - sandbox
   - security-isolation
-timestamp: "2026-09-04T18:15:00Z"
+timestamp: "2026-09-07T17:05:19Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
   - ".notes/tickets/PROGRESS.md"
+  - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-04T18:15:00Z"
-  method: "automated-schema-check"
+  by: "claude/ticket-187-runner-preflight"
+  at: "2026-09-07T17:04:45Z"
+  method: "source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -72,3 +73,11 @@ We mandate a **Two-VM Isolated Execution Topology** on GCP Batch for all product
 ### Negative
 - Higher latency due to provisioning two VMs per trial (mitigated via resident boot disk image pre-baking).
 - Slight increase in GCP compute costs compared to single-container execution.
+
+### Ticket 182: regrading a retained output preserves the isolation invariant
+A grader-stage `capacity_unavailable` retry submits a grader-only job
+(`_submit_grading_only`) that never places an agent VM at all. Its secret
+payload carries the judge credential only (`credential=None`), so the
+invariant this ADR mandates -- the agent side never sees judge material --
+degrades to "there is no agent side" rather than being weakened. See
+[Two-VM GCP Batch Execution Architecture](../architectures/two-vm-gcp-batch.md#grader-only-regrade-of-a-foreign-jobs-output-ticket-182).

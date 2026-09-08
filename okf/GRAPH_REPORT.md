@@ -1,6 +1,6 @@
 # OKF Structural Knowledge Graph Report
 
-**Extracted At:** `2026-09-05T22:02:01.854055+00:00`
+**Extracted At:** `2026-09-08T21:43:55.005339+00:00`
 **Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
@@ -10,11 +10,11 @@
 
 | Metric | Value |
 | :--- | :--- |
-| **Total Nodes** | 201 |
-| **Total Edges** | 595 |
-| **Graph Density** | 0.014801 |
+| **Total Nodes** | 286 |
+| **Total Edges** | 747 |
+| **Graph Density** | 0.009165 |
 | **Directed Acyclic Graph (DAG)** | ✅ Yes |
-| **Active Domains** | 9 (`adrs`, `architectures`, `codebase`, `datasets`, `legacy`, `research`, `root`, `runbooks`, `schemas`) |
+| **Active Domains** | 10 (`..`, `adrs`, `architectures`, `codebase`, `datasets`, `legacy`, `research`, `root`, `runbooks`, `schemas`) |
 
 ---
 
@@ -22,16 +22,17 @@
 
 | Domain | Node Count | Percentage |
 | :--- | :---: | :---: |
-| `codebase` | 80 | 39.8% |
-| `legacy` | 42 | 20.9% |
-| `external` | 17 | 8.5% |
-| `architectures` | 15 | 7.5% |
-| `research` | 11 | 5.5% |
-| `runbooks` | 11 | 5.5% |
-| `adrs` | 8 | 4.0% |
-| `root` | 7 | 3.5% |
-| `schemas` | 6 | 3.0% |
-| `datasets` | 4 | 2.0% |
+| `codebase` | 111 | 38.8% |
+| `legacy` | 45 | 15.7% |
+| `research` | 38 | 13.3% |
+| `external` | 33 | 11.5% |
+| `architectures` | 19 | 6.6% |
+| `runbooks` | 13 | 4.5% |
+| `adrs` | 9 | 3.1% |
+| `root` | 7 | 2.4% |
+| `schemas` | 6 | 2.1% |
+| `datasets` | 4 | 1.4% |
+| `..` | 1 | 0.3% |
 
 ---
 
@@ -39,13 +40,13 @@
 
 | Relation Type | Count | Percentage |
 | :--- | :---: | :---: |
-| `sources_from` | 189 | 31.8% |
-| `related_to` | 155 | 26.1% |
-| `references` | 108 | 18.2% |
-| `implements_resource` | 52 | 8.7% |
-| `depends_on` | 36 | 6.1% |
-| `supersedes` | 33 | 5.5% |
-| `implements` | 22 | 3.7% |
+| `sources_from` | 253 | 33.9% |
+| `related_to` | 178 | 23.8% |
+| `references` | 168 | 22.5% |
+| `implements_resource` | 54 | 7.2% |
+| `depends_on` | 39 | 5.2% |
+| `supersedes` | 33 | 4.4% |
+| `implements` | 22 | 2.9% |
 
 ---
 
@@ -53,11 +54,11 @@
 
 | Rank | Concept ID | Domain | In-Deg | Out-Deg | Total Deg |
 | :---: | :--- | :--- | :---: | :---: | :---: |
-| 1 | `okf/architectures/two-vm-gcp-batch.md` | `architectures` | 16 | 14 | 30 |
+| 1 | `okf/architectures/two-vm-gcp-batch.md` | `architectures` | 18 | 15 | 33 |
 | 2 | `okf/architectures/harbor-harness-matrix.md` | `architectures` | 16 | 11 | 27 |
-| 3 | `okf/adrs/adr-0003-provider-neutral-model-gateway.md` | `adrs` | 14 | 10 | 24 |
-| 4 | `okf/architectures/conversion-import-boundary.md` | `architectures` | 13 | 12 | 25 |
-| 5 | `okf/architectures/content-addressed-storage.md` | `architectures` | 13 | 11 | 24 |
+| 3 | `okf/adrs/adr-0003-provider-neutral-model-gateway.md` | `adrs` | 15 | 10 | 25 |
+| 4 | `okf/architectures/oidc-byok-vaulting.md` | `architectures` | 14 | 18 | 32 |
+| 5 | `okf/architectures/content-addressed-storage.md` | `architectures` | 14 | 11 | 25 |
 
 ---
 

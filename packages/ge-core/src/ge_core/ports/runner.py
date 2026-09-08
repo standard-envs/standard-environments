@@ -62,12 +62,19 @@ class RunHandle(BaseModel):
     external_ref: str | None = None
     output_dir: Path | None = None
     started_at: datetime | None = None
+    #: A VM was secured, distinct from `started_at`'s container boot (183):
+    #: "acquiring capacity" runs until this, then "booting" until `started_at`.
+    capacity_acquired_at: datetime | None = None
     finished_at: datetime | None = None
     error: str | None = None
     #: A runner-classified terminal failure (164 KTD11); None defers to the worker.
     failure_stage: str | None = None
     failure_reason: str | None = None
     failure_retryable: bool | None = None
+    #: 182: a durable, cross-worker digest for evidence this job already
+    #: produced (e.g. a completed agent phase), so a retry can regrade it
+    #: instead of re-running. None when the runner retains nothing reusable.
+    retained_output_ref: str | None = None
 
 
 class JobSpec(BaseModel):
@@ -142,6 +149,9 @@ class SettledPlacement(NamedTuple):
 
     candidate_index: int
     machine_type: str | None = None
+    #: `{metric, headroom, limit, wave_size, group_size}` when the
+    #: decision is wave-paced; None on a full fit or before one exists (180).
+    quota_paced: dict[str, Any] | None = None
 
 
 @runtime_checkable

@@ -48,7 +48,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.session import dispose_engine, session_scope
+from ge_api.db.session import dispose_engine, get_sessionmaker, session_scope
 from ge_api.db.tables import (
     JobSubmission,
     Task,
@@ -57,6 +57,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.schemas import SandboxSelection
+from ge_api.services.api_keys import ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundles import BundleError
 from ge_api.services.cli_run_artifacts import (
@@ -132,6 +133,7 @@ from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
     read_import_attempts,
 )
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.image_compose import (
     DEFAULT_BUILD_TIMEOUT_SECONDS,
     ComposeError,
@@ -164,14 +166,14 @@ from ge_api.services.temporal_control import (
     StartedImages,
     TemporalDatasetWorkflowClient,
 )
-from ge_api.settings import get_api_settings
+from ge_api.settings import get_api_settings, resolved_catalog_keys
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
     build_cost_meter,
+    build_gcp_batch_runner,
     build_model_gateway,
     build_object_storage,
     build_secret_store,
-    build_services,
 )
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.config import get_settings
@@ -211,6 +213,22 @@ CREDENTIAL_ERRORS = (
     CredentialForbidden,
     CredentialUnusable,
 )
+
+#: Ten years -- long enough for any real automation, short enough that a typo
+#: (an extra zero, a negative sign) cannot mint an effectively-permanent key.
+_MAX_API_KEY_EXPIRY_DAYS = 3650
+
+
+def _expires_in_days(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not an integer") from None
+    if not 1 <= parsed <= _MAX_API_KEY_EXPIRY_DAYS:
+        raise argparse.ArgumentTypeError(
+            f"must be between 1 and {_MAX_API_KEY_EXPIRY_DAYS}, got {parsed}"
+        )
+    return parsed
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -420,6 +438,11 @@ def build_parser() -> argparse.ArgumentParser:
     outcome_backfill = sub.add_parser(
         "attempt-outcome-backfill",
         help="Classify stored trials that predate the 166 attempt outcome.",
+    )
+    outcome_backfill.add_argument(
+        "--include-score-reasons",
+        action="store_true",
+        help="Recover no-answer labels from retained attested verifier details.",
     )
     outcome_backfill.add_argument("--limit", type=int, default=None)
     outcome_backfill.add_argument("--job-id", type=UUID, default=None)
@@ -873,6 +896,29 @@ def build_parser() -> argparse.ArgumentParser:
             "user_id whose credentials to list (default: GE_SECRETS__DEFAULT_USER_ID)."
         ),
     )
+
+    # `users` is how an operator promotes a friend to admin after their first
+    # WorkOS login (ticket 402) -- provisioning itself is automatic, but
+    # nobody starts as admin.
+    users = sub.add_parser(
+        "users", help="Roles and durable API keys for provisioned users (SPEC 402)."
+    )
+    users_sub = users.add_subparsers(dest="users_command", required=True)
+    set_role = users_sub.add_parser("set-role", help="Change an existing user's role.")
+    set_role.add_argument("user_id")
+    set_role.add_argument("role", choices=["contributor", "lab", "admin"])
+
+    api_key = users_sub.add_parser("api-key", help="Issue or revoke API keys.")
+    api_key_sub = api_key.add_subparsers(dest="api_key_command", required=True)
+    key_issue = api_key_sub.add_parser(
+        "issue",
+        help="Issue a new key and print it -- the only time the plaintext is shown.",
+    )
+    key_issue.add_argument("user_id")
+    key_issue.add_argument("--expires-in-days", type=_expires_in_days, default=None)
+    key_issue.add_argument("--label", default=None)
+    key_revoke = api_key_sub.add_parser("revoke", help="Revoke a key by its prefix.")
+    key_revoke.add_argument("prefix")
 
     # `image` is a group rather than a flat verb because ticket 018 adds
     # `image compose` beside `image check`, and two sibling top-level verbs
@@ -2013,14 +2059,18 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
             job_id=args.job_id,
             dry_run=args.dry_run,
             after=args.after,
+            include_score_reasons=args.include_score_reasons,
         )
     verb = "would reclassify" if args.dry_run else "reclassified"
     print(
         f"attempt outcomes: considered={report.considered} {verb}="
-        f"{report.reclassified} rewards_errored={report.rewards_errored}"
+        f"{report.reclassified} rewards_errored={report.rewards_errored} "
+        f"no_answer={report.score_reasons_backfilled}"
     )
     for trial_id in report.reclassified_trial_ids[:50]:
         print(f"  {trial_id}")
+    for trial_id in report.no_answer_trial_ids[:50]:
+        print(f"  no_answer: {trial_id}")
     if report.last_trial_id is not None and not report.page_exhausted:
         print(f"next page: --after {report.last_trial_id}")
     return 0
@@ -2341,7 +2391,10 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 # The CLI validates against the same live catalogs the API
                 # does — omitting this refused every CLI run (Devin, PR 103).
                 catalogs=build_model_catalog_service(
-                    build_model_gateway(settings, secrets)
+                    build_model_gateway(settings, secrets),
+                    secret_store=secrets,
+                    catalog_refresh_seconds=api_settings.catalog_refresh_days * 86400,
+                    catalog_keys=resolved_catalog_keys(api_settings),
                 ),
                 credential_id=UUID(args.credential_id) if args.credential_id else None,
                 judge_credential_id=(
@@ -2509,12 +2562,12 @@ def _parse_env(pairs: list[str] | None) -> dict[str, str]:
 
 async def _run_gcpbatch_reconcile(args: argparse.Namespace) -> int:
     """Sweep the Batch estate against the queue. Names only, never values."""
-    services = build_services(get_settings())
-    runner = services.runners.get("gcpbatch")
+    settings = get_settings()
+    runner = build_gcp_batch_runner(settings, build_secret_store(settings))
     if runner is None:
         print(
             "error: gcpbatch is not configured here: "
-            + ", ".join(get_settings().gcpbatch.missing()),
+            + ", ".join(settings.gcpbatch.missing()),
             file=sys.stderr,
         )
         return 2
@@ -2534,7 +2587,7 @@ async def _run_gcpbatch_reconcile(args: argparse.Namespace) -> int:
                 )
             )
         )
-    report = await runner.reconcile(active, known)  # type: ignore[attr-defined]
+    report = await runner.reconcile(active, known)
     print(f"active jobs       {len(active)}")
     print(f"foreign jobs      {len(report.foreign_jobs)}")
     print(f"kept jobs         {len(report.kept_jobs)}")
@@ -2586,6 +2639,57 @@ async def _run_credentials_list(args: argparse.Namespace) -> int:
             f"{credential.kind.value} {credential.label!r} {credential.hint} "
             f"added {credential.created_at:%Y-%m-%d}{expiry}"
         )
+    return 0
+
+
+async def _run_users_set_role(args: argparse.Namespace) -> int:
+    async with session_scope() as session:
+        user = await session.get(User, args.user_id)
+        if user is None:
+            print(f"error: no user {args.user_id!r}", file=sys.stderr)
+            return 2
+        if not user.is_active:
+            print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
+            return 2
+        before = user.role
+        user.role = Role(args.role)
+    print(f"{args.user_id}: {before.value} -> {args.role}")
+    return 0
+
+
+def _api_key_repository() -> ApiKeyRepository:
+    sessions = get_sessionmaker()
+    return ApiKeyRepository(
+        sessions,
+        DatabasePrincipalRepository(sessions),
+        key_prefix=get_settings().identity.api_key_prefix,
+    )
+
+
+async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
+    async with session_scope() as session:
+        user = await session.get(User, args.user_id)
+        if user is None:
+            print(f"error: no user {args.user_id!r}", file=sys.stderr)
+            return 2
+        if not user.is_active:
+            print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
+            return 2
+    key = await _api_key_repository().issue(
+        args.user_id, label=args.label, expires_in_days=args.expires_in_days
+    )
+    # Printed once and never logged elsewhere -- this is the only copy.
+    print(key)
+    return 0
+
+
+async def _run_users_api_key_revoke(args: argparse.Namespace) -> int:
+    # Idempotent: an unknown or already-revoked prefix is a no-op success,
+    # not an operator error (the runbook promises "revoke" is safe to repeat).
+    if await _api_key_repository().revoke(args.prefix):
+        print(f"revoked {args.prefix}")
+    else:
+        print(f"already revoked or unknown: {args.prefix}")
     return 0
 
 
@@ -2771,6 +2875,12 @@ async def _main(argv: list[str] | None = None) -> int:
             if args.credentials_command == "gc":
                 return await _run_credentials_gc(args)
             return await _run_credentials_import(args)
+        if args.command == "users":
+            if args.users_command == "set-role":
+                return await _run_users_set_role(args)
+            if args.api_key_command == "issue":
+                return await _run_users_api_key_issue(args)
+            return await _run_users_api_key_revoke(args)
         return await _run_job(args)
     except IngestError as exc:
         print(f"error: {exc}", file=sys.stderr)

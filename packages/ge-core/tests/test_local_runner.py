@@ -1626,7 +1626,7 @@ def test_read_handle_refuses_nonlegacy_insecure_permissions(tmp_path: Path) -> N
     handle_path = runner.job_dir(handle.job_id) / "handle.json"
     handle_path.chmod(0o666)
 
-    with pytest.raises(ValueError, match="owner-only regular file"):
+    with pytest.raises(ValueError, match=r"mode=0o666"):
         runner.read_handle(handle.job_id)
 
 
@@ -1646,7 +1646,7 @@ def test_read_handle_never_tightens_or_reads_a_hardlinked_legacy_file(
     os.link(handle_path, second_name)
     handle_path.chmod(0o644)
 
-    with pytest.raises(ValueError, match="owner-only regular file"):
+    with pytest.raises(ValueError, match=r"nlink=2"):
         runner.read_handle(handle.job_id)
 
     assert stat.S_IMODE(second_name.stat().st_mode) == 0o644
@@ -3273,6 +3273,7 @@ def _gateway_spec(agents: list[dict[str, Any]], **overrides: Any) -> JobSpec:
             {
                 "KIMI_MODEL_API_KEY": "sk-gw-runtime",
                 "KIMI_MODEL_BASE_URL": "https://gw.test/v1",
+                "KIMI_MODEL_MAX_OUTPUT_SIZE": "16384",
             },
             {},
         ),
@@ -3373,7 +3374,10 @@ def test_gateway_run_refuses_an_agent_credential(tmp_path: Path) -> None:
             ],
             "one delivery channel and model",
         ),
-        ([{"name": "hermes", "model_name": f"openai/{_LING}"}], "process environment"),
+        (
+            [{"name": "copilot-cli", "model_name": f"openai/{_LING}"}],
+            "no base-URL seam",
+        ),
         ([{"name": "kimi-code", "model_name": f"openai/{_LING}"}], "does not fit"),
         ([{"name": "codex"}], "has no model"),
     ],
@@ -3448,3 +3452,70 @@ def test_platform_owned_hosts_declare_egress_kernel_support(tmp_path, monkeypatc
         tmp_path / "vm", harbor_bin="true", assume_egress_kernel_support=True
     )
     assert vm._child_env(spec)["GE_HARBOR_EGRESS_KERNEL_SUPPORT"] == "assumed"
+
+
+def test_read_handle_retries_when_the_handle_is_replaced_mid_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """185: a concurrent atomic rewrite between stat and read (the flake's real
+    cause, PR 252 gate) is retried once instead of failing the resume."""
+    from types import SimpleNamespace
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="/bin/true")
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING, external_ref="x")
+    runner.job_dir(handle.job_id).mkdir(parents=True)
+    runner._write_handle(handle)
+    real_fstat = os.fstat
+    calls = {"n": 0}
+
+    def flaky_fstat(fd: int) -> Any:
+        result = real_fstat(fd)
+        calls["n"] += 1
+        if calls["n"] == 2:  # the after-read fstat of the first attempt
+            return SimpleNamespace(
+                st_dev=result.st_dev,
+                st_ino=result.st_ino + 1,
+                st_nlink=result.st_nlink,
+                st_size=result.st_size,
+                st_mode=result.st_mode,
+                st_uid=result.st_uid,
+            )
+        return result
+
+    monkeypatch.setattr(os, "fstat", flaky_fstat)
+    persisted = runner.read_handle(handle.job_id)
+    assert persisted is not None and persisted.job_id == handle.job_id
+    assert calls["n"] >= 3
+
+
+def test_read_handle_retries_when_the_old_inode_was_unlinked_before_fstat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex (PR 252): a replace that lands between open and the first fstat
+    shows nlink=0 on the old descriptor; that is the same race, so retry it."""
+    from types import SimpleNamespace
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="/bin/true")
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING, external_ref="x")
+    runner.job_dir(handle.job_id).mkdir(parents=True)
+    runner._write_handle(handle)
+    real_fstat = os.fstat
+    calls = {"n": 0}
+
+    def unlinked_once(fd: int) -> Any:
+        result = real_fstat(fd)
+        calls["n"] += 1
+        if calls["n"] == 1:  # the first attempt's initial fstat
+            return SimpleNamespace(
+                st_dev=result.st_dev,
+                st_ino=result.st_ino,
+                st_nlink=0,
+                st_size=result.st_size,
+                st_mode=result.st_mode,
+                st_uid=result.st_uid,
+            )
+        return result
+
+    monkeypatch.setattr(os, "fstat", unlinked_once)
+    persisted = runner.read_handle(handle.job_id)
+    assert persisted is not None and persisted.job_id == handle.job_id

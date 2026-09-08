@@ -40,6 +40,7 @@ from ge_api.routers import (
     datasets,
     diagnostics,
     health,
+    identity,
     jobs,
     judges,
     review,
@@ -57,6 +58,7 @@ from ge_api.routers import (
 from ge_api.routers import (
     settings as settings_router,
 )
+from ge_api.services.api_keys import ApiKeyRepository
 from ge_api.services.authoring import (
     AuthoringActionRefused,
     AuthoringConflict,
@@ -65,10 +67,16 @@ from ge_api.services.authoring import (
     AuthoringStorageUnavailable,
     AuthoringValidationError,
 )
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.model_catalogs import (
+    cancel_platform_catalog_warm,
+    schedule_platform_catalog_warm,
+)
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
-from ge_api.settings import ApiSettings, get_api_settings
+from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import build_services
+from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -145,8 +153,26 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     core_settings = get_settings()
 
     app.state.api_settings = api_settings
-    app.state.services = build_services(core_settings)
     app.state.sessionmaker = get_sessionmaker(api_settings)
+    principal_repository = DatabasePrincipalRepository(app.state.sessionmaker)
+    app.state.services = build_services(
+        core_settings,
+        principal_repository=principal_repository,
+        api_key_authenticator=ApiKeyRepository(
+            app.state.sessionmaker,
+            principal_repository,
+            key_prefix=core_settings.identity.api_key_prefix,
+        ),
+    )
+    app.state.model_catalogs = build_model_catalog_service(
+        app.state.services.model_gateway,
+        secret_store=app.state.services.secrets,
+        catalog_refresh_seconds=api_settings.catalog_refresh_days * 86400,
+        catalog_keys=resolved_catalog_keys(api_settings),
+    )
+    # 191: best-effort, non-blocking -- a broken platform key must not delay
+    # boot, and the TTL cache already covers every read that follows.
+    warm_tasks = schedule_platform_catalog_warm(app.state.model_catalogs)
     cache = TrialStreamAuthorizationCache()
     listener = TaskShareAuthorizationListener(api_settings.database_url, cache)
     app.state.trial_stream_authorization_cache = cache
@@ -163,6 +189,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await cancel_platform_catalog_warm(warm_tasks)
         try:
             await listener.close()
         finally:
@@ -398,6 +425,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
         app.add_exception_handler(error_type, _authoring_error_response)
 
     app.include_router(health.router)
+    app.include_router(identity.router)
     app.include_router(agents.router)
     app.include_router(bundles.router)
     app.include_router(tasks.router)

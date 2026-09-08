@@ -267,6 +267,101 @@ it("renders a retained originating failure for the group and failed child", asyn
   );
 });
 
+it("renders the quota-paced badge with a link to the console quota page", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          quota_paced: {
+            metric: "CPUS_ALL_REGIONS",
+            headroom: 32,
+            limit: 32,
+            wave_size: 8,
+            group_size: 50,
+            quota_console_url:
+              "https://console.cloud.google.com/iam-admin/quotas?project=ge-prod-123&metric=compute.googleapis.com%2FCPUS_ALL_REGIONS",
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  const badge = await screen.findByText(
+    "quota fits 8 of 50 (last snapshot; CPUS_ALL_REGIONS 32)",
+  );
+  expect(badge).toBeInTheDocument();
+  expect(badge.closest("a")).toHaveAttribute(
+    "href",
+    "https://console.cloud.google.com/iam-admin/quotas?project=ge-prod-123&metric=compute.googleapis.com%2FCPUS_ALL_REGIONS",
+  );
+});
+
+it("omits the quota-paced badge when the group has a full fit", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire())));
+  renderTable();
+
+  await screen.findByText("grok-build");
+  expect(screen.queryByText(/quota-paced/)).not.toBeInTheDocument();
+});
+
+it("renders an unlinked checking-capacity badge for an inconclusive sweep", async () => {
+  // fobcR/fobSv: an UNKNOWN metric is a transient read failure, never a
+  // real GCP quota to name or link out to.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          quota_paced: {
+            metric: "UNKNOWN",
+            headroom: 0,
+            limit: 0,
+            wave_size: 0,
+            group_size: 50,
+            quota_console_url: null,
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  const badge = await screen.findByText(
+    "quota fits 0 of 50 (last snapshot; checking capacity)",
+  );
+  expect(badge).toBeInTheDocument();
+  expect(badge.closest("a")).toBeNull();
+});
+
+it("labels a confirmed zero-wave with no metric as a physical stockout", async () => {
+  // fo2lq: a confirmed-null metric with no wave at all means no candidate
+  // has quota to spare — a stockout, not "0 of N" quota pressure.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          quota_paced: {
+            metric: null,
+            headroom: 0,
+            limit: 0,
+            wave_size: 0,
+            group_size: 50,
+            quota_console_url: null,
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  const badge = await screen.findByText("capacity unavailable (no candidate fits one VM)");
+  expect(badge).toBeInTheDocument();
+  expect(badge.closest("a")).toBeNull();
+});
+
 it("shows retained execution lineage with run links and retry scheduling evidence", async () => {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
@@ -559,6 +654,42 @@ it("does not expose a pinned run group owned by another benchmark", async () => 
   ).not.toBeInTheDocument();
 });
 
+it("shows an awaiting-retry-evaluation chip sized by the retry-state's own failed-slot total", async () => {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith("/retry-state")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            active_count: 0,
+            pending_count: 2,
+            retryable_count: 1,
+            unavailable_count: 1,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    if (url.includes("/lineage?")) {
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    }
+    return Promise.resolve(pageResponse(groupWire()));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderTable();
+
+  fireEvent.click(await screen.findByText("63e9790c"));
+
+  // 182: denominator is pending + retryable + unavailable (2+1+1=4), never
+  // attempts.failedCount -- a different axis entirely.
+  expect(await screen.findByText("2/4 awaiting retry evaluation")).toBeVisible();
+});
+
 it("retries only current typed failures and reports affected, created, and skipped counts", async () => {
   let retryAttempts = 0;
   let successfulRetries = 0;
@@ -785,6 +916,7 @@ it("retries only current typed failures and reports affected, created, and skipp
       "transient_provider_5xx",
       "sandbox_startup_loss",
       "worker_lease_loss",
+      "capacity_unavailable",
     ],
     max_replacements: 256,
     spend_ceiling_usd: "2.50",

@@ -1,24 +1,16 @@
 "use client";
 
-/**
- * Dev identity stub (SPEC D2 — no auth in the prototype).
- *
- * The seam is what matters, not the implementation: one `useIdentity()` and
- * one `capabilitiesFor()`, so adding a provider later is a change to this
- * file. `userId` is an opaque string from day one — the predecessor baked
- * Clerk's id format into a schema CHECK constraint and 17 foreign keys.
- *
- * The role switcher in the top bar exists so capability gating is testable
- * without a login: switch to `lab` and every write callback in every module
- * becomes a no-op, from the host, without any module knowing.
- */
+/** Verified GE identity in authenticated layouts; dev fixtures stay local. */
 
-import { useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useContext, useCallback, useMemo, useSyncExternalStore, type ReactNode } from "react";
 
 import type { Identity, Role } from "@/contracts";
 import type { ModuleCapabilities } from "@/modules/types";
 
 import * as store from "./identity-store";
+
+const VerifiedIdentity = createContext<Identity | null>(null);
+const noSubscription = () => () => {};
 
 /**
  * Capabilities derived from the identity — the single translation between
@@ -37,16 +29,13 @@ export function capabilitiesFor(identity: Identity): ModuleCapabilities {
   };
 }
 
-/**
- * Kept as a component so the tree has an obvious place for a real provider to
- * land. The value itself lives in an external store, which is what lets the
- * localStorage read happen after commit instead of during render.
- */
-export function IdentityProvider({ children }: { children: ReactNode }) {
-  return <>{children}</>;
+/** Supply server-verified metadata without exposing session tokens. */
+export function IdentityProvider({ children, initialIdentity }: { children: ReactNode; initialIdentity?: Identity }) {
+  return <VerifiedIdentity.Provider value={initialIdentity ?? null}>{children}</VerifiedIdentity.Provider>;
 }
 
 export interface IdentityContextValue {
+  isDevelopment: boolean;
   identity: Identity;
   capabilities: ModuleCapabilities;
   setRole: (role: Role) => void;
@@ -54,30 +43,35 @@ export interface IdentityContextValue {
 }
 
 export function useIdentity(): IdentityContextValue {
-  const identity = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshot,
+  const verified = useContext(VerifiedIdentity);
+  const developmentIdentity = useSyncExternalStore(
+    verified ? noSubscription : store.subscribe,
+    verified ? store.getServerSnapshot : store.getSnapshot,
     store.getServerSnapshot,
   );
+  const identity = verified ?? developmentIdentity;
 
   const setRole = useCallback((role: Role) => {
+    if (verified) return;
     store.setIdentity(store.PRESETS[role]);
-  }, []);
+  }, [verified]);
 
   const setCanReview = useCallback(
     (canReview: boolean) => {
+      if (verified) return;
       store.setIdentity({ ...identity, canReview });
     },
-    [identity],
+    [identity, verified],
   );
 
   return useMemo(
     () => ({
+      isDevelopment: verified === null,
       identity,
       capabilities: capabilitiesFor(identity),
       setRole,
       setCanReview,
     }),
-    [identity, setRole, setCanReview],
+    [identity, setRole, setCanReview, verified],
   );
 }

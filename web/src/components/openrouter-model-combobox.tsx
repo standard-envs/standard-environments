@@ -7,6 +7,8 @@ import {
   fetchOpenRouterModelSearch,
   type OpenRouterModelSearchResult,
 } from "@/data/client";
+import { providerLabel } from "@/lib/credential-catalog";
+import { gatewayModelId } from "@/lib/harness-routing";
 import {
   catalogModelToOption,
   directModelOptions,
@@ -31,26 +33,27 @@ export type SearchOpenRouterModels = (
   signal?: AbortSignal,
 ) => Promise<OpenRouterModelSearchResult>;
 
-function routeLabel(route: ModelRoute): string {
-  return route === "direct" ? "Direct OpenRouter" : "Platform LiteLLM";
+function routeLabel(route: ModelRoute, agent: AgentRosterEntry): string {
+  if (route === "platform") return "Platform LiteLLM";
+  return agent.credentialProvider ? `Direct ${providerLabel(agent.credentialProvider)}` : "Native provider";
 }
 
-function optionSummary(option: OpenRouterModelOption): string {
+function optionSummary(option: OpenRouterModelOption, agent: AgentRosterEntry): string {
   const tier = option.isFree === undefined ? "" : option.isFree ? "Free" : "Paid";
   const price = option.price
     ? `$${option.price.inputUsdPerToken} input · $${option.price.outputUsdPerToken} output / ${option.price.tokenUnit}`
-    : tier
-      ? "subscription"
-      : "";
+    : option.routes.length === 1 && option.routes[0] === "direct" && agent.satisfyingCredentialSource === "byo_api_key"
+      ? "metered by the provider"
+      : "pricing unavailable";
   const context = option.contextLength
     ? `${option.contextLength.toLocaleString()} context`
     : "";
   return [tier, price, context].filter(Boolean).join(" · ");
 }
 
-function optionAccessibleName(option: OpenRouterModelOption): string {
-  const summary = optionSummary(option);
-  const routes = option.routes.map(routeLabel).join(" + ");
+function optionAccessibleName(option: OpenRouterModelOption, agent: AgentRosterEntry): string {
+  const summary = optionSummary(option, agent);
+  const routes = option.routes.map((route) => routeLabel(route, agent)).join(" + ");
   const reason = !option.available ? ` — ${option.availabilityReason ?? "unavailable"}` : "";
   return `${option.displayName} (${option.providerModelId})${summary ? ` — ${summary}` : ""} — ${routes}${reason}`;
 }
@@ -70,6 +73,23 @@ export interface OpenRouterModelComboboxProps {
   /** Overrides the search transport -- tests inject a controlled fake here. */
   readonly searchModels?: SearchOpenRouterModels;
   readonly debounceMs?: number;
+}
+
+function SelectedModelName({ value, currentName }: {
+  value: string;
+  currentName?: string;
+}) {
+  const [lastKnownName, setLastKnownName] = useState(currentName);
+  if (currentName !== undefined && currentName !== lastKnownName) {
+    setLastKnownName(currentName);
+  }
+  const displayName = currentName ?? lastKnownName ?? value;
+  return (
+    <>
+      <span className="break-words font-semibold text-text">{displayName}</span>
+      {displayName !== value ? <span className="break-all text-muted">{value}</span> : null}
+    </>
+  );
 }
 
 export function OpenRouterModelCombobox({
@@ -194,30 +214,57 @@ export function OpenRouterModelCombobox({
       });
   }, [fetcher, isLoadingMore, liveItemsCurrent, currentLiveKey, query, freeOnly, liveItems.length]);
 
+  // 193: a gateway-only row's live page overlays as "platform", never
+  // mislabeled "direct"; only a native OpenRouter credential path is direct.
+  const liveRoute: ModelRoute =
+    agent.credentialProvider === "openrouter" ? "direct" : "platform";
+  // A dual-route agent's live rows ride both routes; the wildcard accepts any id.
+  const liveRoutes = useMemo<readonly ModelRoute[]>(
+    () =>
+      liveRoute === "direct" && agent.gatewayModels ? ["direct", "platform"] : [liveRoute],
+    [liveRoute, agent.gatewayModels],
+  );
+
   // Every loaded live page is an overlay merged onto the embedded catalog,
   // never a replacement -- a live-only pick still shows up (ticket 169 §2).
   const directOptions = useMemo(() => {
     const embedded = directModelOptions(agent);
     if (!fetcher || liveError) return embedded;
     // A live "stale" or "unavailable" response outranks an embedded snapshot
-    // (PR 236, Codex P2): disable, never OR-rescue it back to selectable.
+    // (PR 236, Codex P2), but only for the route the verdict is about (193).
     if (liveResult?.freshness === "unavailable" || liveResult?.freshness === "stale") {
+      if (liveRoute !== "direct") return embedded;
       return embedded.map((option) => ({
         ...option,
         available: false,
         availabilityReason: liveResult.reason ?? option.availabilityReason,
       }));
     }
-    const overlay = liveItems.map((model) =>
-      catalogModelToOption(model, "direct", liveResult?.freshness),
-    );
+    const overlay = liveItems.map((model) => ({
+      ...catalogModelToOption(model, liveRoute, liveResult?.freshness),
+      routes: [...liveRoutes],
+    }));
     return mergeModelOptions(embedded, overlay);
-  }, [fetcher, liveItems, liveError, liveResult, agent]);
+  }, [fetcher, liveItems, liveError, liveResult, agent, liveRoute, liveRoutes]);
 
   const merged = useMemo(() => {
     const base = mergeModelOptions(directOptions, platformModelOptions(agent));
     if (liveResult?.freshness !== "unavailable" && liveResult?.freshness !== "stale") {
       return base;
+    }
+    // 193: a platform verdict disables embedded platform rows, except the
+    // retained smoke model, whose proof is the route's, not the live list's.
+    if (liveRoute === "platform") {
+      const smoke = gatewayModelId(agent);
+      return base.map((option) =>
+        option.routes.includes("platform") && option.providerModelId !== smoke
+          ? {
+              ...option,
+              available: false,
+              availabilityReason: liveResult.reason ?? option.availabilityReason,
+            }
+          : option,
+      );
     }
     // A live-reported stale or unavailable direct route never survives in a
     // route badge or a launch target (PR 236, Codex P2) -- platform still can.
@@ -226,7 +273,7 @@ export function OpenRouterModelCombobox({
         ? { ...option, routes: option.routes.filter((route) => route !== "direct") }
         : option,
     );
-  }, [directOptions, agent, liveResult]);
+  }, [directOptions, agent, liveResult, liveRoute]);
   const ranked = useMemo(
     () => rankAndFilterModelOptions(merged, { query, freeOnly }),
     [merged, query, freeOnly],
@@ -276,11 +323,11 @@ export function OpenRouterModelCombobox({
     (!pinnedFromSelfHosted && value
       ? liveDirectBlocked
         ? {
-            ...idOnlyOption(value, "direct"),
+            ...idOnlyOption(value, liveRoute),
             available: false,
             availabilityReason: liveResult?.reason,
           }
-        : idOnlyOption(value, "direct")
+        : idOnlyOption(value, liveRoute)
       : undefined);
   const pinnedOpenRouterVisible = Boolean(
     pinnedOpenRouter &&
@@ -309,6 +356,7 @@ export function OpenRouterModelCombobox({
       : selfHostedOptions;
 
   const rows = [...openRouterRows, ...selfHostedRows];
+  const selectedOption = pinnedFromSelfHosted ?? pinnedFromMerged;
   const openRouterCount = openRouterRows.length;
   // Derived, not stored: a shrinking result set must not leave `active`
   // pointing past the end without a render-time effect writing state back.
@@ -349,6 +397,27 @@ export function OpenRouterModelCombobox({
 
   return (
     <div className="grid min-w-0 gap-1">
+      <div
+        role="status"
+        aria-label={`${label} selection`}
+        aria-live="polite"
+        aria-atomic="true"
+        className={cn(
+          "grid min-w-0 gap-1 rounded-sm border p-2 font-mono text-[11px]",
+          value ? "border-accent bg-accent-dim" : "border-border text-faint",
+        )}
+      >
+        <span className="font-semibold text-accent">
+          {value ? "✓ Selected model" : "No model selected"}
+        </span>
+        {value ? (
+          <SelectedModelName
+            key={JSON.stringify([devUserId, agent.name, value])}
+            value={value}
+            currentName={selectedOption?.displayName !== value ? selectedOption?.displayName : undefined}
+          />
+        ) : null}
+      </div>
       <label htmlFor={id} className="sr-only">
         {label}
       </label>
@@ -427,11 +496,11 @@ export function OpenRouterModelCombobox({
           rows.map((option, index) => {
             const isSelfHosted = index >= openRouterCount;
             const enabled = isSelfHosted ? selfHostedFresh && option.available : option.available;
-            const reason = isSelfHosted
-              ? enabled
-                ? undefined
-                : (selfHostedReason ?? option.availabilityReason)
-              : option.availabilityReason;
+            const reason = enabled
+              ? undefined
+              : isSelfHosted
+                ? (selfHostedReason ?? option.availabilityReason)
+                : option.availabilityReason;
             const isCurrent = option.providerModelId === value;
             return (
               <button
@@ -439,6 +508,7 @@ export function OpenRouterModelCombobox({
                 type="button"
                 id={`${id}-option-${index}`}
                 role="option"
+                aria-label={optionAccessibleName({ ...option, available: enabled, availabilityReason: reason }, agent)}
                 aria-selected={isCurrent}
                 disabled={!enabled}
                 title={reason}
@@ -447,14 +517,20 @@ export function OpenRouterModelCombobox({
                   if (enabled) select(option);
                 }}
                 className={cn(
-                  "flex min-w-0 items-center gap-2 px-1.5 py-1 text-left font-mono text-[11px] text-muted disabled:opacity-50",
-                  isCurrent && "font-semibold",
-                  index === activeIndex && "bg-accent-dim text-accent",
+                  "flex min-w-0 items-start gap-2 rounded-sm border px-1.5 py-1 text-left font-mono text-[11px] text-muted disabled:opacity-50",
+                  isCurrent ? "border-accent bg-accent-dim text-accent" : "border-transparent",
+                  index === activeIndex && !isCurrent && "border-border bg-elev",
                 )}
               >
-                <span className="min-w-0 flex-1 truncate">
-                  {optionAccessibleName(option)}
+                <span className="grid min-w-0 flex-1 gap-0.5">
+                  <span className="break-words font-semibold">{option.displayName}</span>
+                  <span className="break-all text-[10px] text-faint">{option.providerModelId}</span>
+                  <span className="text-[10px] text-faint">
+                    {[optionSummary(option, agent), option.routes.map((route) => routeLabel(route, agent)).join(" + ")].filter(Boolean).join(" · ")}
+                  </span>
+                  {reason ? <span className="text-[10px] text-warn">{reason}</span> : null}
                 </span>
+                {isCurrent ? <span aria-hidden="true" className="shrink-0 font-semibold">✓ Selected</span> : null}
               </button>
             );
           })

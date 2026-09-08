@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-04T23:27:59Z"
+timestamp: "2026-09-08T16:37:01Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -20,11 +20,11 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
   - "services/worker/src/ge_worker/service.py"
   - "services/api/src/ge_api/services/sandbox.py"
-  - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
+  - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-04T23:27:59Z"
-  method: "automated-schema-check plus the ticket-166 lane tests and a live Cloud Run apply"
+  by: "claude/controller-240"
+  at: "2026-09-08T16:37:01Z"
+  method: "merge of main into PR 240 keeping this PR's Auth/BYOK amendment; main's 193 note folded in (LiteLlmProxyClient.list_model_ids deleted, no Cloud Run change); then as before: automated-schema-check plus the ticket-166 lane tests and a live Cloud Run apply; re-attested for ticket 182, which narrowed service.py's terminalization retryability decision and touched none of this ADR's Cloud Run/Cloud SQL gateway subject matter"
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -97,6 +97,22 @@ and the platform must refuse, loudly, a lane it cannot serve.
    worker refuses at claim before minting a key, as `environment_configuration`,
    not retryable, because retries bypass submit. VPC addresses (`10.x`) are
    allowed since a gateway inside `ge-batch-vpc` is a legitimate shape.
+
+## Auth/BYOK configuration amendment (2026-09-05)
+
+The PR11 foundation adds `connector_enforcement = "REQUIRED"`,
+`ssl_mode = "ENCRYPTED_ONLY"` and both Terraform and Cloud SQL API database
+deletion protection. The existing Cloud Run connector socket and client IAM role
+remain the connection path. The checked-in configuration still disables LiteLLM
+backups and exposes one public HTTP origin for inference and administration.
+
+This amendment records inspected configuration and passing local mock-provider
+checks only. The historical live-apply verification above does not verify these
+new settings. A protected live plan review, connector checks, management isolation,
+approved recovery policy and isolated restore remain required before PR11 acceptance;
+the [gateway runbook](../runbooks/platform-gateway-cloud-run.md#7-authbyok-hardening-and-recovery-gates)
+records those gates. No infrastructure apply or key/salt rotation accompanied this
+amendment.
 
 ## Alternatives considered
 

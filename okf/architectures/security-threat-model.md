@@ -41,9 +41,9 @@ generated:
   by: "process:security-threat-model-openrouter-catalog-update"
   at: "2026-09-05T18:36:35Z"
 verified:
-  by: "claude/ticket-169-openrouter-catalog"
-  at: "2026-09-05T18:36:35Z"
-  method: "implementation inspection of the OpenRouter catalog fetch and search endpoint"
+  by: "claude/ticket-402-api-keys"
+  at: "2026-09-08T20:15:00Z"
+  method: "implementation inspection of the OpenRouter catalog fetch and search endpoint; re-attested for ticket 193, which added a credential-less fetch mode to direct_openrouter_gateway.py (same bounded transport, SSRF-safe resolver, and safety ceilings this page documents, gated by the openrouter row's own catalog_public fact rather than a caller's key) and changed GET /agents/openrouter/models (services/api/src/ge_api/routers/agents.py) to answer a credential-less caller from that catalog; re-attested again for ticket 402, which added an ApiKeyAuthenticator protocol to ports/identity.py backing a durable, hashed api_keys table (services/api/src/ge_api/services/api_keys.py) that replaces the guessable dev-header derivation for non-dev backends -- no change to the identity port's existing threat surface"
   status: pass
 stale_after: "2026-09-19T00:00:00-04:00"
 related:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -19,7 +18,7 @@ from ge_core.models.model_providers import (
     ModelSurface,
     ProviderModel,
 )
-from ge_core.ports.model_gateway import CatalogFreshness, ModelGateway
+from ge_core.ports.model_gateway import CatalogFreshness
 
 #: The migration whose trigger restates provider membership as SQL literals.
 #: The DB-CHECK derivation lane replaces this restatement; until then this
@@ -46,6 +45,22 @@ def _row(**overrides: object) -> ModelProvider:
     )
     base.update(overrides)
     return ModelProvider(**base)  # type: ignore[arg-type]
+
+
+class _InertGateway:
+    """Stands in for the openrouter row's `ModelGateway`: 193's `catalog_public`
+    fact reaches this even with no credential, so it must answer, not crash."""
+
+    async def list_models(self, credential, freshness):
+        from ge_core.adapters.model_catalogs import unavailable_catalog
+        from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+        del credential, freshness
+        return unavailable_catalog(
+            MODEL_PROVIDERS["openrouter"],
+            "openrouter (inert test gateway)",
+            CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+        )
 
 
 # -- derivation parity -------------------------------------------------------
@@ -129,9 +144,9 @@ def test_an_effort_selector_needs_measured_efforts() -> None:
 
 async def test_adding_a_provider_is_one_row_served_by_both_surfaces() -> None:
     providers = {**MODEL_PROVIDERS, "fakeai": _row()}
-    # No gateway call can occur: the only API-key row (openrouter) returns
-    # CREDENTIAL_UNUSABLE before touching the gateway when no credential binds.
-    service = build_model_catalog_service(cast(ModelGateway, object()), providers)
+    # openrouter's `catalog_public` fact (193) reaches this gateway with no
+    # credential; a stub that just answers unavailable proves the rest inert.
+    service = build_model_catalog_service(_InertGateway(), providers)
 
     run = await service.catalogs(ModelSurface.RUN)
     judge = await service.catalogs(ModelSurface.JUDGE)

@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -208,7 +208,7 @@ describe("AgentSelector", () => {
     ).toBeTruthy();
     expect(route.closest('[data-launch-step="credential"]')).not.toBeNull();
     expect(
-      within(route).getByRole("option", { name: "Anthropic credential" }),
+      within(route).getByRole("option", { name: "Anthropic OAuth subscription" }),
     ).toBeVisible();
     expect(
       within(route).getByRole("option", { name: "Platform LiteLLM" }),
@@ -242,6 +242,49 @@ describe("AgentSelector", () => {
         .getByRole("combobox", { name: "claude-code route" })
         .closest('[data-launch-step="credential"]'),
     ).not.toBeNull();
+  });
+
+  it("labels the native route with the codex OAuth credential, not Anthropic", () => {
+    const codex: AgentRosterEntry = {
+      name: "codex",
+      state: "available",
+      credentialProvider: "openai",
+      credentialKinds: ["oauth_subscription", "api_key"],
+      satisfyingCredentialId: CREDENTIAL_ID,
+      satisfyingCredentialSource: "byo_oauth",
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["openai"],
+        modelNameSeparator: "/",
+        credentialChannel: "model_connection",
+        sourceSha256: "codex-proof",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/openai/gpt-5.4",
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "credential_derived", choices: ["openai/gpt-5.4"] },
+    };
+    renderSelector(
+      [codex],
+      [
+        {
+          harness: "codex",
+          providerModelId: "openai/gpt-5.4",
+          credentialId: CREDENTIAL_ID,
+          credentialSource: "byo_oauth",
+        },
+      ],
+      vi.fn(),
+    );
+
+    const route = screen.getByRole("combobox", { name: "codex route" });
+    expect(
+      within(route).getByRole("option", { name: "OpenAI OAuth subscription" }),
+    ).toBeVisible();
+    expect(
+      within(route).queryByRole("option", { name: "Anthropic credential" }),
+    ).toBeNull();
   });
 
   it("offers every live gateway model after one transport smoke", async () => {
@@ -317,6 +360,90 @@ describe("AgentSelector", () => {
         gateway: "litellm",
       },
     ]);
+  });
+
+  it("uses the live-search combobox for a gateway-only row with no BYO credential path (193)", () => {
+    const ling = "inclusionai/ling-3.0-flash-sante:free";
+    const goose: AgentRosterEntry = {
+      name: "goose",
+      state: "available",
+      credentialProvider: undefined,
+      credentialKinds: [],
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["openai"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${ling}`,
+      },
+      modelCatalog: {
+        state: "gateway_proven",
+        choices: [`openrouter/${ling}`],
+        freshness: "fresh",
+        models: [model(ling, { free: true })],
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [`openrouter/${ling}`],
+        freshness: "fresh",
+        models: [model(ling, { free: true })],
+      },
+    };
+    const target: RunTargetSelection = {
+      harness: "goose",
+      providerModelId: ling,
+      gateway: "litellm",
+    };
+
+    renderSelector([goose], [target]);
+
+    // Present only when `OpenRouterModelCombobox` renders (agent-selector's
+    // multi-select fallback carries no results listbox at all).
+    expect(
+      screen.getByRole("listbox", { name: "goose model results" }),
+    ).toBeInTheDocument();
+  });
+
+  it("uses the live-search combobox for a native-credential agent whose OpenRouter route is the platform gateway (193)", () => {
+    const ling = "inclusionai/ling-3.0-flash-sante:free";
+    const claude: AgentRosterEntry = {
+      name: "claude-code",
+      state: "available",
+      credentialProvider: "anthropic",
+      credentialKinds: ["api_key", "oauth_subscription"],
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["anthropic"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${ling}`,
+      },
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["claude-sonnet-5"],
+        freshness: "fresh",
+        models: [model("claude-sonnet-5")],
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [ling],
+        freshness: "fresh",
+        models: [model(ling, { free: true })],
+      },
+    };
+    const target: RunTargetSelection = {
+      harness: "claude-code",
+      providerModelId: ling,
+      gateway: "litellm",
+    };
+
+    renderSelector([claude], [target]);
+
+    expect(
+      screen.getByRole("listbox", { name: "claude-code model results" }),
+    ).toBeInTheDocument();
   });
 
   it("adds a second dual-route harness on the selected gateway model", async () => {
@@ -432,7 +559,7 @@ describe("AgentSelector", () => {
       name: new RegExp(`vendor/stale.*${staleReason}`),
     });
     expect(option).toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent(staleReason);
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent(staleReason);
   });
 
   it("renders a server-only model canary without a frontend or fixture fallback", () => {
@@ -492,7 +619,8 @@ describe("AgentSelector", () => {
     expect(incompatible).toBeDisabled();
   });
 
-  it("keeps unavailable harnesses visible and keyboard-disabled with the exact reason", () => {
+  it("keeps unavailable harnesses compact and puts their exact reason in accessible help", async () => {
+    const user = userEvent.setup();
     const reason =
       "Add a usable openrouter api_key credential to run this agent.";
     renderSelector([
@@ -515,10 +643,12 @@ describe("AgentSelector", () => {
     ]);
 
     const unavailable = screen.getByRole("option", {
-      name: new RegExp(`qwen-coder.*${reason}`),
+      name: "qwen-coder — unavailable",
     });
     expect(unavailable).toBeDisabled();
     expect(unavailable).toHaveAttribute("title", reason);
+    await user.click(screen.getByText("Harness compatibility"));
+    expect(screen.getByText(new RegExp(`qwen-coder.*${reason}`))).toBeVisible();
   });
 
   it("keeps server-owned harness routing facts in keyboard-accessible help", async () => {
@@ -783,7 +913,7 @@ describe("self-hosted models beside a stale native catalog", () => {
     expect(
       screen.getByRole("option", { name: new RegExp(ALIAS) }),
     ).not.toBeDisabled();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("status", { name: "" })).toBeNull();
   });
 
   it("keeps a heartbeat-live but stale relay catalog selectable", () => {
@@ -830,6 +960,9 @@ describe("self-hosted models beside a stale native catalog", () => {
     expect(
       screen.getByRole("option", { name: new RegExp(ALIAS) }),
     ).toBeDisabled();
+    expect(screen.getByRole("option", { name: new RegExp(ALIAS) })).toHaveAccessibleName(
+      expect.stringContaining("provider_unavailable"),
+    );
   });
 
   it("keeps the live-search picker enabled when only the embedded snapshot has nothing selectable (CodeRabbit major, PR 236)", () => {
@@ -853,5 +986,71 @@ describe("self-hosted models beside a stale native catalog", () => {
     const input = screen.getByRole("combobox", { name: "aider model" });
     expect(input).not.toBeDisabled();
     expect(screen.getByRole("checkbox", { name: "Free only" })).not.toBeDisabled();
+  });
+});
+
+describe("unpriced models (191)", () => {
+  function claudeWithUnpricedModel(
+    source: "byo_api_key" | "byo_oauth",
+  ): { agent: AgentRosterEntry; target: RunTargetSelection } {
+    const agent: AgentRosterEntry = {
+      name: "claude-code",
+      state: "available",
+      credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription", "api_key"],
+      satisfyingCredentialId: CREDENTIAL_ID,
+      satisfyingCredentialSource: source,
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["anthropic"],
+        modelNameSeparator: "/",
+        credentialChannel: "model_connection",
+        sourceSha256: "claude-proof",
+        gatewaySmokeProven: false,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["claude-sonnet-5"],
+        models: [
+          {
+            ...model("claude-sonnet-5"),
+            harborModelName: "anthropic/claude-sonnet-5",
+            price: null,
+          },
+        ],
+      },
+    };
+    return {
+      agent,
+      target: {
+        harness: agent.name,
+        providerModelId: "claude-sonnet-5",
+        credentialId: CREDENTIAL_ID,
+        credentialSource: source,
+      },
+    };
+  }
+
+  it("labels a null price by who pays: an API key is metered, a subscription is not", () => {
+    const metered = claudeWithUnpricedModel("byo_api_key");
+    renderSelector([metered.agent], [metered.target]);
+    expect(
+      within(screen.getByRole("combobox", { name: "claude-code model" })).getByRole(
+        "option",
+        { name: /Paid · metered by the provider/ },
+      ),
+    ).toBeInTheDocument();
+    cleanup();
+
+    const subscription = claudeWithUnpricedModel("byo_oauth");
+    renderSelector([subscription.agent], [subscription.target]);
+    expect(
+      within(screen.getByRole("combobox", { name: "claude-code model" })).getByRole(
+        "option",
+        { name: /Paid · subscription/ },
+      ),
+    ).toBeInTheDocument();
   });
 });

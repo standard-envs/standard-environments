@@ -8,9 +8,7 @@ import type {
 import { credentialFromWire, credentialWireSchema } from "@/data/client";
 import { z } from "zod";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
+import { API_BASE_URL } from "@/lib/api-base";
 
 const DEFAULT_MAX_FRAME_BYTES = 65 * 1024 * 1024;
 const LIVE_TRIAL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;
@@ -454,7 +452,9 @@ async function consumeFrames(
   if (!Number.isSafeInteger(maxFrameBytes) || maxFrameBytes < 1) throw protocolError();
   const reader = body.getReader();
   const decoder = new TextDecoder("utf-8", { fatal: true });
-  let pending = "";
+  // Joined only when a chunk carries a "\n" (181): re-scanning one growing
+  // string on every chunk is O(n^2) for one oversize line (~25s @ 25 MB).
+  let parts: string[] = [];
   let pendingBytes = 0;
   let frame: string[] = [];
   let frameBytes = 0;
@@ -480,6 +480,24 @@ async function consumeFrames(
     return false;
   };
 
+  /** Extract every complete line from *joined*; returns whether a terminal
+   *  event ended the stream, and whatever incomplete tail remains. */
+  const flushLines = async (
+    joined: string,
+  ): Promise<{ terminal: boolean; tail: string }> => {
+    let text = joined;
+    let boundary = text.indexOf("\n");
+    while (boundary >= 0) {
+      const rawLine = text.slice(0, boundary);
+      const lineBytes = encoder.encode(rawLine).byteLength + 1;
+      pendingBytes -= lineBytes;
+      if (await acceptLine(rawLine, lineBytes)) return { terminal: true, tail: "" };
+      text = text.slice(boundary + 1);
+      boundary = text.indexOf("\n");
+    }
+    return { terminal: false, tail: text };
+  };
+
   try {
     while (true) {
       let read: ReadableStreamReadResult<Uint8Array>;
@@ -492,13 +510,13 @@ async function consumeFrames(
       const { done, value } = read;
       if (done) break;
       pendingBytes += value.byteLength;
-      pending += decoder.decode(value, { stream: true });
-      let boundary = pending.indexOf("\n");
-      while (boundary >= 0) {
-        const rawLine = pending.slice(0, boundary);
-        const lineBytes = encoder.encode(rawLine).byteLength + 1;
-        pendingBytes -= lineBytes;
-        if (await acceptLine(rawLine, lineBytes)) {
+      const chunk = decoder.decode(value, { stream: true });
+      parts.push(chunk);
+      if (chunk.indexOf("\n") >= 0) {
+        const joined = parts.join("");
+        parts = [];
+        const result = await flushLines(joined);
+        if (result.terminal) {
           try {
             await reader.cancel();
           } catch {
@@ -506,12 +524,11 @@ async function consumeFrames(
           }
           return;
         }
-        pending = pending.slice(boundary + 1);
-        boundary = pending.indexOf("\n");
+        if (result.tail) parts.push(result.tail);
       }
       if (frameBytes + pendingBytes > maxFrameBytes) throw protocolError();
     }
-    pending += decoder.decode();
+    parts.push(decoder.decode());
     throw transportError();
   } catch (error) {
     try {
@@ -813,6 +830,74 @@ export type RecordedTrajectory =
  * froze the tab (2026-09-03). Above this the retained tail is shown instead. */
 export const WHOLE_TRAJECTORY_MAX_BYTES = 16 * 1024 * 1024;
 
+/** The re-folded transcript for a retained trial's oversize single-step
+ *  document (181), or `null` when this trial is not eligible for it. */
+/** A projected transcript is kilobytes by construction; anything larger is
+ *  refused before it can reach the main thread (PR 243, Macroscope). */
+export const PROJECTED_TRANSCRIPT_MAX_BYTES = 8 * 1024 * 1024;
+const PROJECTED_TRANSCRIPT_MAX_STEPS = 10_000;
+
+/** Read a body up to `maxBytes` of UTF-8, cancelling the stream past it;
+ *  null means the body was too large (Content-Length is advisory only). */
+export async function readBoundedText(
+  response: Response,
+  maxBytes: number,
+): Promise<string | null> {
+  if (!response.body) {
+    const whole = await response.arrayBuffer();
+    return whole.byteLength > maxBytes ? null : new TextDecoder().decode(whole);
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const joined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    joined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(joined);
+}
+
+async function fetchProjectedTranscript(
+  trialId: string,
+  devUserId: string,
+): Promise<AtifTrajectory | null> {
+  const response = await fetch(
+    `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/artifacts/projected-transcript`,
+    { method: "GET", headers: { "X-Dev-User": devUserId } },
+  );
+  if (response.status === 404) return null;
+  if (!response.ok) {
+    throw new Error(`Trial traces request failed with HTTP ${response.status}`);
+  }
+  const declared = Number(response.headers.get("content-length") ?? "0");
+  if (declared > PROJECTED_TRANSCRIPT_MAX_BYTES) return null;
+  const text = await readBoundedText(response, PROJECTED_TRANSCRIPT_MAX_BYTES);
+  if (text === null) return null;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+  const parsed = trajectorySchema.safeParse(payload);
+  if (!parsed.success || parsed.data.steps.length > PROJECTED_TRANSCRIPT_MAX_STEPS) {
+    return null;
+  }
+  return parsed.data;
+}
+
 export async function fetchRecordedTrajectory(
   trialId: string,
   devUserId: string,
@@ -829,6 +914,15 @@ export async function fetchRecordedTrajectory(
     devUserId,
   );
   if (artifact === null) return null;
+  if (artifact.truncated) {
+    // Harbor's goose ATIF folds a whole run into one oversize agent step
+    // (181); re-derive the folded steps from the raw transcript before
+    // falling back to downloading or tailing the unreadable document.
+    const projected = await fetchProjectedTranscript(trialId, devUserId).catch(
+      () => null, // the optional projection never blocks the download/tail fallback
+    );
+    if (projected) return { kind: "trajectory", trajectory: projected };
+  }
   if (artifact.truncated && artifact.sizeBytes <= WHOLE_TRAJECTORY_MAX_BYTES) {
     try {
       const full = await fetchTrialTraceDownload(

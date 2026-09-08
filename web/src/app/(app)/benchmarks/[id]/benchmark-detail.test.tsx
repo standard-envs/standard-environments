@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ import type {
   TaxonomyFacets,
 } from "@/data/dataset-client";
 import * as datasetApi from "@/data/dataset-client";
+import { qualifiedTaskName } from "@/data/dataset-client";
 import type { RunGroupPage } from "@/data/run-groups-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import type { Run, RunPage } from "@/data/runs-client";
@@ -231,6 +232,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -859,7 +861,7 @@ describe("BenchmarkDetail", () => {
     );
   });
 
-  it("expands a live task run into recent activity and a scored leaderboard", async () => {
+  it("shows individual graded runs with zero grades, metadata, and exact links", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [{ ...task(1), name: "world131-ib-05" }],
@@ -881,9 +883,10 @@ describe("BenchmarkDetail", () => {
               run({
                 jobId: "4990fc52-2a51-4a02-9a8a-0b4f4f3e2c11",
                 taskName: "world131-ib-05",
-                status: "failed",
-                reward: null,
-                trialIds: [],
+                status: "succeeded",
+                reward: 0,
+                costUsd: 0,
+                trialIds: ["a9e0665a-8b89-48f0-9d46-15ae31c9f440"],
               }),
             ],
             total: 2,
@@ -895,24 +898,95 @@ describe("BenchmarkDetail", () => {
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
-    await user.click(await screen.findByRole("button", { name: "2 runs" }));
+    await user.click(await screen.findByRole("button", { name: "2 graded runs" }));
 
-    const expandedRun = (await screen.findByText("succeeded")).closest("a");
-    if (!expandedRun) throw new Error("completed run did not render as a link");
-    expect(expandedRun.closest("td")).toHaveAttribute("colspan", "8");
-    expect(expandedRun).toHaveAttribute(
-      "href",
-      "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
+    const table = await screen.findByRole("table", { name: "Completed graded runs" });
+    expect(table.closest("td")).toHaveAttribute("colspan", "8");
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+    expect(within(table).getAllByRole("link", { name: "View run" })[0]).toHaveAttribute(
+      "href", "/trials/9f1c1f70-1d3f-4a52-9a1e-1b0a0c0d0e0f",
     );
-    expect(screen.getByText("1.00")).toBeInTheDocument();
-    expect(screen.getByText("2 attempts")).toBeInTheDocument();
+    expect(within(table).getByText("1.00")).toBeInTheDocument();
+    expect(within(table).getByText("0.00")).toBeInTheDocument();
+    expect(within(table).getByText("$0.00")).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Model" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Harness" })).toBeInTheDocument();
+    expect(screen.queryByText("recent activity")).not.toBeInTheDocument();
+    expect(screen.queryByText("leaderboard")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Next graded runs" })).toBeDisabled();
     expect(runsApi.fetchRuns).toHaveBeenCalledWith(
       "dev-contributor",
       expect.objectContaining({
         taskId: "00000001-ccea-4887-b7f7-d8e53cd0d2f3",
+        gradedOnly: true,
+        offset: 0,
+        limit: 20,
       }),
       expect.anything(),
     );
+  });
+
+  it("refreshes zero grade counts and open results without refreshing static queries", async () => {
+    vi.useFakeTimers();
+    const grades: Run[] = [];
+    const detail = vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    const corpus = vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue(corpusPage(0, 1));
+    const membership = vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockImplementation(async () => ({
+      ids: new Set<string>(), names: new Set([qualifiedTaskName(task(1))]),
+      runCounts: new Map([[qualifiedTaskName(task(1)), grades.length]]), truncated: false,
+    }));
+    const results = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async () => ({
+      items: [...grades], total: grades.length, limit: 20, offset: 0,
+    }));
+    const mounted = renderDetail(APEX_AGENTS_ID);
+    await vi.waitFor(() => expect(screen.getByText("0 graded runs")).toBeInTheDocument());
+
+    grades.push(run());
+    await act(async () => vi.advanceTimersByTimeAsync(30_100));
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: "1 graded run" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "1 graded run" }));
+    await vi.waitFor(() => expect(screen.getByRole("table", { name: "Completed graded runs" })).toBeInTheDocument());
+
+    grades.push(run({ jobId: "second", reward: 0 }));
+    await act(async () => vi.advanceTimersByTimeAsync(30_100));
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: "2 graded runs" })).toBeInTheDocument());
+    expect(within(screen.getByRole("table", { name: "Completed graded runs" })).getAllByRole("row")).toHaveLength(3);
+    expect(results).toHaveBeenCalledTimes(2);
+    expect(detail).toHaveBeenCalledTimes(1);
+    expect(corpus).toHaveBeenCalledTimes(1);
+    expect(datasetApi.fetchBenchmarkTaxonomyFacets).toHaveBeenCalledTimes(2);
+
+    mounted.unmount();
+    const calls = membership.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(membership).toHaveBeenCalledTimes(calls);
+    expect(results).toHaveBeenCalledTimes(2);
+  });
+
+  it("pages older graded runs and can return from an empty page", async () => {
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)], total: 1, limit: 50, offset: 0,
+    });
+    vi.spyOn(datasetApi, "fetchBenchmarkTaskNames").mockResolvedValue({
+      ids: new Set<string>(), names: new Set([qualifiedTaskName(task(1))]),
+      runCounts: new Map([[qualifiedTaskName(task(1)), 21]]), truncated: false,
+    });
+    const load = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (_user, query) => ({
+      items: query?.offset ? [] : [run()], total: query?.offset ? 20 : 21,
+      limit: 20, offset: query?.offset ?? 0,
+    }));
+    const user = userEvent.setup();
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("button", { name: "21 graded runs" }));
+    await screen.findByRole("table", { name: "Completed graded runs" });
+    await user.click(screen.getByRole("button", { name: "Next graded runs" }));
+    expect(await screen.findByText("No completed graded runs on this page.")).toBeInTheDocument();
+    expect(load).toHaveBeenCalledWith("dev-contributor", expect.objectContaining({
+      offset: 20, limit: 20, gradedOnly: true,
+    }), expect.anything());
+    await user.click(screen.getByRole("button", { name: "Previous graded runs" }));
+    expect(await screen.findByRole("table", { name: "Completed graded runs" })).toBeInTheDocument();
   });
 
   it("pages through the corpus and keeps the window honest", async () => {
@@ -1486,7 +1560,8 @@ describe("BenchmarkDetail runs tab", () => {
             queuedCount: 2,
             runningCount: 0,
             placingCount: 0,
-            scheduledCount: 0,
+            acquiringCapacityCount: 0,
+            bootingCount: 0,
             gradingCount: 0,
             terminalCount: 1,
             succeededCount: 1,
@@ -1505,6 +1580,7 @@ describe("BenchmarkDetail runs tab", () => {
           elapsedSeconds: null,
           costUsd: null,
           harborAggregates: [],
+          quotaPaced: null,
         },
       ],
       total: 1,

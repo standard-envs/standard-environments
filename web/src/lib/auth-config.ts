@@ -1,0 +1,38 @@
+export function workosEnabled(): boolean {
+  const backend = process.env.GE_IDENTITY__BACKEND ?? "dev_header";
+  if (backend !== "dev_header" && backend !== "oidc") {
+    throw new Error("Unsupported GE identity backend");
+  }
+  if (backend === "dev_header" && (process.env.GE_ENVIRONMENT_NAME ?? "local") !== "local") {
+    throw new Error("Development identity is local-only");
+  }
+  return backend === "oidc";
+}
+
+export function authConfiguration() {
+  if ((process.env.GE_ENVIRONMENT_NAME ?? "local") !== "local") {
+    for (const name of ["GE_WEB_ORIGIN", "GE_API_INTERNAL_URL"] as const) {
+      if (!process.env[name]?.trim()) {
+        throw new Error(`${name} is required outside the local environment`);
+      }
+    }
+  }
+  const origin = new URL(process.env.GE_WEB_ORIGIN ?? "http://localhost:3000");
+  const upstream = new URL(process.env.GE_API_INTERNAL_URL ?? "http://localhost:8000");
+  for (const url of [origin, upstream]) {
+    if (url.username || url.password || url.search || url.hash || url.pathname !== "/") {
+      throw new Error("Authentication URLs must be origins without credentials");
+    }
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))) {
+      throw new Error("Authentication URLs require HTTPS outside loopback");
+    }
+  }
+  return { origin: origin.origin, upstream: upstream.origin };
+}
+
+export function safeReturnPath(value: string | null): string {
+  if (!value || !value.startsWith("/") || value.startsWith("//") || /[\\\r\n]/.test(value)) return "/tasks";
+  const parsed = new URL(value, "https://ge.invalid");
+  return parsed.origin === "https://ge.invalid" && !parsed.pathname.startsWith("/auth/")
+    ? `${parsed.pathname}${parsed.search}` : "/tasks";
+}

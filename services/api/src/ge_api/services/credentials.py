@@ -203,7 +203,7 @@ def preferred_credential(
     return None
 
 
-def _credential_requirements_for_agents(
+def credential_requirements_for_agents(
     agents: Sequence[str],
 ) -> list[tuple[CredentialProvider, frozenset[CredentialKind]] | None]:
     """Resolve one roster snapshot into requirements for every named agent."""
@@ -625,56 +625,20 @@ async def reresolve_for_retry(
     user_id: str,
     bindings: Sequence[tuple[CredentialRole, UUID]],
 ) -> list[tuple[CredentialRole, UUID]]:
-    """A retry keeps each role's credential while it is still runnable and
-    otherwise takes the user's current default of the same provider and kind."""
-    resolved: list[tuple[CredentialRole, UUID]] = []
+    """Keep original owned credentials; defaults never authorize substitution."""
     for role, credential_id in bindings:
         credential = await read_credential(
             session, credential_id=credential_id, user_id=user_id
         )
-        if credential_health(credential) in RUNNABLE_HEALTH:
-            resolved.append((role, credential_id))
-            continue
-        candidates = [
-            row
-            for row in await session.scalars(
-                sa.select(UserCredential)
-                .where(
-                    UserCredential.user_id == user_id,
-                    UserCredential.provider == credential.provider,
-                    UserCredential.kind == credential.kind,
-                    UserCredential.revoked_at.is_(None),
-                )
-                .order_by(
-                    UserCredential.is_default.desc(), UserCredential.created_at.desc()
-                )
-            )
-            if credential_health(row) in RUNNABLE_HEALTH
-        ]
         health = credential_health(credential)
-        if not candidates:
+        if health not in RUNNABLE_HEALTH:
             raise CredentialUnusable(
-                f"{role.value} {unusable_reason(credential, health)}; no usable "
-                f"{credential.provider.value}/{credential.kind.value} "
-                "credential to retry with"
+                f"{role.value} credential is {health.value}; "
+                "retry requires the original credential. Reconnect it in Settings "
+                "if supported, or explicitly select a credential for a new run. "
+                "Saved credentials and defaults do not authorize replacement."
             )
-        replacement = preferred_credential(candidates)
-        if replacement is None:
-            raise CredentialUnusable(
-                f"{role.value} {unusable_reason(credential, health)}; several "
-                f"runnable {credential.provider.value}/{credential.kind.value} "
-                "credentials could replace it and none is the default, so "
-                "the retry cannot choose"
-            )
-        logger.info(
-            "retry substitutes %s credential %s for %s (%s)",
-            role.value,
-            replacement.credential_id,
-            credential_id,
-            credential_health(credential).value,
-        )
-        resolved.append((role, replacement.credential_id))
-    return resolved
+    return list(bindings)
 
 
 async def select_credentials_for_job(
@@ -737,7 +701,7 @@ async def select_credentials_for_job(
             credential_requiring_agents = [
                 agent for agent in agents if agent not in SPENDLESS_AGENTS
             ]
-            requirements = _credential_requirements_for_agents(
+            requirements = credential_requirements_for_agents(
                 credential_requiring_agents
             )
             for agent, requirement in zip(
@@ -770,7 +734,7 @@ async def select_credentials_for_job(
     credential_requiring_agents = [
         agent for agent in agents if agent not in SPENDLESS_AGENTS
     ]
-    requirements = _credential_requirements_for_agents(credential_requiring_agents)
+    requirements = credential_requirements_for_agents(credential_requiring_agents)
     mapped = [requirement for requirement in requirements if requirement is not None]
     unmapped = [
         agent
@@ -839,7 +803,7 @@ async def candidate_credentials_for_agent(
         return None, await list_credentials(
             session, user_id=user_id, include_revoked=include_revoked
         )
-    requirement = _credential_requirements_for_agents([agent])[0]
+    requirement = credential_requirements_for_agents([agent])[0]
     if requirement is None:
         return None, []
     provider, kinds = requirement

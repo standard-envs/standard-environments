@@ -748,6 +748,57 @@ describe("fetchAgentRoster", () => {
     });
   });
 
+  it("still loads the roster when the operator's key was rejected (PR 262)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                name: "claude-code",
+                state: "available",
+                credential_provider: "anthropic",
+                credential_kinds: ["oauth_subscription", "api_key"],
+                satisfying_credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+                satisfying_credential_source: "byo_oauth",
+                reason: null,
+                routing: {
+                  classification: "subscription-cli",
+                  routing_mechanism: "external_cli",
+                  accepted_providers: ["anthropic"],
+                  model_name_separator: "/",
+                  credential_channel: "model_connection",
+                  source_sha256: "claude-proof",
+                  gateway_blocker: null,
+                  gateway_smoke_proven: false,
+                  gateway_smoke_model: null,
+                  evidence_freshness: "fresh",
+                  evidence_error: null,
+                },
+                model_catalog: {
+                  state: "credential_derived",
+                  choices: [],
+                  freshness: "unavailable",
+                  reason: "platform_key_unusable",
+                  models: [],
+                },
+              },
+            ],
+            total: 1,
+            limit: 50,
+            offset: 0,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    const page = await client.fetchAgentRoster("dev-contributor");
+
+    expect(page.items[0]?.modelCatalog.reason).toBe("platform_key_unusable");
+  });
+
   it("parses the complete server-authoritative live model metadata", async () => {
     const serverOnlyModel = `server-only/${crypto.randomUUID()}`;
     vi.stubGlobal(
@@ -1002,6 +1053,78 @@ describe("fetchAgentRoster", () => {
   });
 });
 
+function apiTrialWire(overrides: Record<string, unknown> = {}) {
+  return {
+    ...{
+      trial_id: "36af7554-ad7d-4141-b9bb-d31b12933aa0",
+      job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      trial_name: "widget__live",
+      trial_uri: null,
+      task_id: fixtures.TASK_ID,
+      task_name: "bookkeeping/q3-ledger-reconcile",
+      task_checksum: null,
+      task_digest: fixtures.task.digest,
+      dataset_source: null,
+      agent_name: "codex",
+      agent_version: "1.2.3",
+      model_name: "gpt-5.2",
+      model_provider: "openai",
+      verifier_environment_mode: "separate",
+      exception_type: null,
+      started_at: "2026-08-19T10:00:00Z",
+      finished_at: "2026-08-19T10:01:00Z",
+      n_input_tokens: 100,
+      n_cache_tokens: 20,
+      n_output_tokens: 30,
+      cost_usd: 0.42,
+      cost_measurement_source: "harbor_context",
+      submitted_by: "dev-contributor",
+      redacted: false,
+      can_analyze: true,
+      artifacts_digest: null,
+      rewards: [
+        {
+    dimension: "mean_score",
+    value: 0.125,
+    status: "scored",
+    error: null,
+    attempts: 1,
+    kind: null,
+        },
+        {
+    dimension: "reward",
+    value: 1,
+    status: "scored",
+    error: null,
+    attempts: 1,
+    kind: "programmatic",
+        },
+      ],
+      criterion_results: [
+        {
+    dimension: "mean_score",
+    criterion_id: "ver_grounded",
+    criterion_name: "states_the_governing_rule",
+    score: 1,
+    weight: 2,
+    passed: true,
+    raw: "yes",
+    reasoning: "The answer cites the controlling rule.",
+    description: "State the governing rule",
+    status: "scored",
+    error: null,
+    attempts: 1,
+    kind: "agent",
+    judge_agent: "codex",
+    judge_model: "gpt-5.6-terra",
+        },
+      ],
+      harbor_payload: {},
+    },
+    ...overrides,
+  };
+}
+
 describe("fetchTranscript / fetchGrade", () => {
   it("stamps the requested trial id onto the transcript", async () => {
     const transcript = await client.fetchTranscript("trl_whatever");
@@ -1033,77 +1156,34 @@ describe("fetchTranscript / fetchGrade", () => {
     }
   });
 
+  it("falls back to the CLI's resolved model when the request named none (191)", async () => {
+    const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify(
+              apiTrialWire({ model_name: null, resolved_model_name: "claude-sonnet-5" }),
+            ),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        ),
+      ),
+    );
+
+    const transcript = await client.fetchTranscript(trialId, "dev-contributor");
+
+    expect(transcript.model).toBe("claude-sonnet-5");
+    expect(transcript.resolvedModel).toBe("claude-sonnet-5");
+  });
+
   it("loads an API trial UUID from the authoritative endpoint, never the replay", async () => {
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
     const fetch = vi.fn().mockImplementation(() =>
       Promise.resolve(
         new Response(
-          JSON.stringify({
-            trial_id: trialId,
-            job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
-            trial_name: "widget__live",
-            trial_uri: null,
-            task_id: fixtures.TASK_ID,
-            task_name: "bookkeeping/q3-ledger-reconcile",
-            task_checksum: null,
-            task_digest: fixtures.task.digest,
-            dataset_source: null,
-            agent_name: "codex",
-            agent_version: "1.2.3",
-            model_name: "gpt-5.2",
-            model_provider: "openai",
-            verifier_environment_mode: "separate",
-            exception_type: null,
-            started_at: "2026-08-19T10:00:00Z",
-            finished_at: "2026-08-19T10:01:00Z",
-            n_input_tokens: 100,
-            n_cache_tokens: 20,
-            n_output_tokens: 30,
-            cost_usd: 0.42,
-            cost_measurement_source: "harbor_context",
-            submitted_by: "dev-contributor",
-            redacted: false,
-            can_analyze: true,
-            artifacts_digest: null,
-            rewards: [
-              {
-                dimension: "mean_score",
-                value: 0.125,
-                status: "scored",
-                error: null,
-                attempts: 1,
-                kind: null,
-              },
-              {
-                dimension: "reward",
-                value: 1,
-                status: "scored",
-                error: null,
-                attempts: 1,
-                kind: "programmatic",
-              },
-            ],
-            criterion_results: [
-              {
-                dimension: "mean_score",
-                criterion_id: "ver_grounded",
-                criterion_name: "states_the_governing_rule",
-                score: 1,
-                weight: 2,
-                passed: true,
-                raw: "yes",
-                reasoning: "The answer cites the controlling rule.",
-                description: "State the governing rule",
-                status: "scored",
-                error: null,
-                attempts: 1,
-                kind: "agent",
-                judge_agent: "codex",
-                judge_model: "gpt-5.6-terra",
-              },
-            ],
-            harbor_payload: {},
-          }),
+          JSON.stringify(apiTrialWire()),
           { status: 200, headers: { "content-type": "application/json" } },
         ),
       ),

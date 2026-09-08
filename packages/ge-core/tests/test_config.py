@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from ge_core.config import GcpBatchSettings, MeterSettings, Settings
+from ge_core.config import GcpBatchSettings, IdentitySettings, MeterSettings, Settings
 
 
 def _settings_from_env(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
@@ -197,3 +197,9 @@ def test_an_ipv4_mapped_loopback_is_unreachable_from_a_gcpbatch_vm() -> None:
     url = "http://[::ffff:127.0.0.1]:4000"
     meter = MeterSettings(litellm_runtime_base_url=url)
     assert meter.cloud_unreachable_host("gcpbatch") == "::ffff:127.0.0.1"
+
+
+def test_empty_api_key_prefix_is_rejected_at_startup() -> None:
+    """402: an empty prefix would make every bearer token look like a key."""
+    with pytest.raises(ValueError, match="api_key_prefix"):
+        IdentitySettings(api_key_prefix="")

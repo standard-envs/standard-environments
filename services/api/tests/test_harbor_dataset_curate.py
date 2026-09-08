@@ -25,10 +25,16 @@ from harbor_dataset_curate_support import (
 )
 
 from ge_api.services.harbor_dataset_curate import (
+    _DIGEST_CACHE_FILENAME,
     _DIR_MODE,
+    _POOL_DIRNAME,
     CurationRefused,
+    _Counters,
+    _DigestCache,
+    _ObjectStore,
     curate_dataset,
     digest_bytes,
+    prune_pool,
     write_manifest,
     write_object,
 )
@@ -905,12 +911,16 @@ def test_the_in_loop_byte_cap_stops_a_file_whose_declared_size_was_a_lie(
 
     # Control: every file in the fixture is well under the cap, so the
     # pre-read check passes and curation succeeds.
-    curate_dataset(source, tmp_path / "control", limits=limits)
+    curate_dataset(source, tmp_path / "control_root" / "control", limits=limits)
 
     inflate_staged_reads(monkeypatch, extra=8192)
 
+    # A fresh envelope-root parent, not `tmp_path` itself: the control run
+    # above proved every file's digest and populated the shared cross-run
+    # pool for it, and this fault has to be seen by a real `_stage` read
+    # rather than skipped by the cache the control run just earned.
     with pytest.raises(CurationRefused) as caught:
-        curate_dataset(source, tmp_path / "faulted", limits=limits)
+        curate_dataset(source, tmp_path / "faulted_root" / "faulted", limits=limits)
 
     assert caught.value.code == "resource_limit"
 
@@ -1544,3 +1554,463 @@ def test_a_resource_limit_names_the_same_file_in_any_directory_order(
 
     assert forward.value.code == backward.value.code == "resource_limit"
     assert forward.value.detail == backward.value.detail
+
+
+def test_a_second_curation_of_the_same_tree_never_reads_a_task_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read-once-cache's whole reason to exist: `_stage` -- the only
+    place a task file is actually read -- must not be called on a second run."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source, tasks=("alpha", "beta"), shared_payload=b"world bytes\n"
+    )
+
+    first = curate_dataset(source, tmp_path / "first")
+    assert first.metrics.cache_misses == first.metrics.file_count
+    assert first.metrics.cache_hits == 0
+
+    def refuse_to_stage(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("_stage was called on a fully cached second run")
+
+    monkeypatch.setattr(_ObjectStore, "_stage", refuse_to_stage)
+
+    second = curate_dataset(source, tmp_path / "second")
+
+    assert second.manifest_digest == first.manifest_digest
+    assert second.metrics.cache_hits == second.metrics.file_count
+    assert second.metrics.cache_misses == 0
+
+
+def test_a_file_modified_in_place_since_the_last_curation_is_re_read(
+    tmp_path: Path,
+) -> None:
+    """The cache is keyed on stat identity: a rewrite bumps mtime/ctime on the
+    same inode, which is a cache miss by construction."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"original\n")
+
+    curate_dataset(source, tmp_path / "first")
+
+    victim = source / "tasks/alpha/environment/world.bin"
+    victim.write_bytes(b"replaced content\n")
+
+    second = curate_dataset(source, tmp_path / "second")
+
+    assert second.metrics.cache_misses >= 1
+    task = second.manifest.tasks[0]
+    entry = next(
+        item
+        for item in second.entries[task.bundle_path]
+        if item.path == "environment/world.bin"
+    )
+    assert entry.digest == digest_bytes(b"replaced content\n")
+    stored = tmp_path / "second" / task.bundle_path / "environment/world.bin"
+    assert stored.read_bytes() == b"replaced content\n"
+
+
+def test_a_cache_entry_whose_pool_object_is_missing_falls_back_to_a_real_read(
+    tmp_path: Path,
+) -> None:
+    """A stat-identity hit whose pool object has since been pruned falls back
+    to `_stage` rather than refusing or fabricating an unproven digest."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+
+    first = curate_dataset(source, tmp_path / "first")
+
+    shutil.rmtree(tmp_path / _POOL_DIRNAME)
+
+    second = curate_dataset(source, tmp_path / "second")
+
+    assert second.metrics.cache_hits == 0
+    assert second.metrics.cache_misses == second.metrics.file_count
+    assert second.manifest_digest == first.manifest_digest
+
+
+def test_two_curators_sharing_a_staging_root_do_not_collide_at_sequence_zero(
+    tmp_path: Path,
+) -> None:
+    """The abstentionbench bug (run 2b13578c, 2026-09-07): two stores sharing
+    `.curate-staging` used to collide on `incoming-0`; each now mixes in a token."""
+    root = tmp_path / "envelope"
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "file.bin").write_bytes(b"payload\n")
+    source_fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        first = _ObjectStore(root)
+        second = _ObjectStore(root)
+        limits = ImportLimits()
+        path_stat = os.stat("file.bin", dir_fd=source_fd, follow_symlinks=False)
+
+        _, _, staging_first = first._stage(
+            source_fd, "file.bin", "file.bin", path_stat, limits
+        )
+        _, _, staging_second = second._stage(
+            source_fd, "file.bin", "file.bin", path_stat, limits
+        )
+
+        assert staging_first != staging_second
+        assert staging_first.exists()
+        assert staging_second.exists()
+    finally:
+        os.close(source_fd)
+
+
+def test_a_cache_hit_racing_a_source_mutation_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`_stage`'s before/after guard, reproduced for the read-free fast path:
+    a source mutated in the trust window must refuse, not ship stale bytes."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    curate_dataset(source, tmp_path / "first")
+
+    victim = source / "tasks/alpha/environment/world.bin"
+    original_place_from_pool = _ObjectStore._place_from_pool
+
+    def racing_place_from_pool(
+        self: _ObjectStore, digest: str, size: int, pool_path: Path
+    ) -> None:
+        original_place_from_pool(self, digest, size, pool_path)
+        if digest == digest_bytes(b"w\n"):
+            victim.write_bytes(b"mutated during the fast path\n")
+
+    monkeypatch.setattr(_ObjectStore, "_place_from_pool", racing_place_from_pool)
+
+    with pytest.raises(CurationRefused) as caught:
+        curate_dataset(source, tmp_path / "second")
+
+    assert caught.value.code == "member_replaced"
+
+
+def test_a_pool_object_whose_bytes_do_not_match_its_digest_falls_back(
+    tmp_path: Path,
+) -> None:
+    """The pool is untrusted storage, and a corrupt pool object is a cache
+    failure, not a source problem: it must fall back to a real read, not refuse."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
+
+    first = curate_dataset(source, tmp_path / "first")
+
+    digest = digest_bytes(b"correct!\n")
+    hexdigest = digest.removeprefix("sha256:")
+    pool_object = tmp_path / _POOL_DIRNAME / hexdigest[:2] / hexdigest[2:4] / hexdigest
+    assert pool_object.read_bytes() == b"correct!\n"
+    pool_object.write_bytes(b"corrupt!\n")  # same length, different bytes
+
+    second = curate_dataset(source, tmp_path / "second")
+
+    assert second.manifest_digest == first.manifest_digest
+    assert second.metrics.cache_misses >= 1
+    world = tmp_path / "second/tasks/alpha/environment/world.bin"
+    assert world.read_bytes() == b"correct!\n"
+
+
+def test_a_malformed_cached_digest_is_never_looked_up(tmp_path: Path) -> None:
+    """A hand-edited or corrupt cache line must never crash curation: an
+    unvalidated digest could reach `Path.stat()` as an embedded-NUL `ValueError`."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    victim_stat = (source / "tasks/alpha/environment/world.bin").stat()
+    bad_row = {
+        "dev": victim_stat.st_dev,
+        "ino": victim_stat.st_ino,
+        "size": victim_stat.st_size,
+        "mtime_ns": victim_stat.st_mtime_ns,
+        "ctime_ns": victim_stat.st_ctime_ns,
+        "digest": "sha256:not-a-real-digest\x00",
+    }
+    (tmp_path / _DIGEST_CACHE_FILENAME).write_text(json.dumps(bad_row) + "\n")
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.metrics.cache_hits == 0
+    assert envelope.metrics.cache_misses == envelope.metrics.file_count
+
+
+def test_a_digest_shaped_string_with_a_trailing_newline_is_rejected(
+    tmp_path: Path,
+) -> None:
+    """`$` matches just before a trailing newline, so `match` alone would
+    accept this; the shape check must use `fullmatch` (Devin review, #250)."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    victim_stat = (source / "tasks/alpha/environment/world.bin").stat()
+    hexdigest = digest_bytes(b"w\n").removeprefix("sha256:")
+    bad_row = {
+        "dev": victim_stat.st_dev,
+        "ino": victim_stat.st_ino,
+        "size": victim_stat.st_size,
+        "mtime_ns": victim_stat.st_mtime_ns,
+        "ctime_ns": victim_stat.st_ctime_ns,
+        "digest": f"sha256:{hexdigest}\n",
+    }
+    (tmp_path / _DIGEST_CACHE_FILENAME).write_text(json.dumps(bad_row) + "\n")
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.metrics.cache_hits == 0
+    assert envelope.metrics.cache_misses == envelope.metrics.file_count
+
+
+def test_a_corrupt_pool_entry_self_heals_after_the_fallback_run(
+    tmp_path: Path,
+) -> None:
+    """A corrupted pool object is removed on the fallback it causes, so a
+    later run gets a real cache hit again instead of failing forever."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
+    curate_dataset(source, tmp_path / "first")
+
+    digest = digest_bytes(b"correct!\n")
+    hexdigest = digest.removeprefix("sha256:")
+    pool_object = tmp_path / _POOL_DIRNAME / hexdigest[:2] / hexdigest[2:4] / hexdigest
+    pool_object.write_bytes(b"corrupt!\n")
+
+    second = curate_dataset(source, tmp_path / "second")
+    assert second.metrics.cache_misses >= 1
+    assert pool_object.read_bytes() == b"correct!\n"  # repaired by the fallback
+
+    third = curate_dataset(source, tmp_path / "third")
+    assert third.metrics.cache_hits == third.metrics.file_count
+    assert third.metrics.cache_misses == 0
+
+
+def test_a_pool_entry_replaced_by_a_symlink_is_never_trusted(
+    tmp_path: Path,
+) -> None:
+    """`lstat`, not `stat`: a symlinked pool entry must fall back to a real
+    read rather than being hashed and hardlinked into the envelope."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
+    curate_dataset(source, tmp_path / "first")
+
+    digest = digest_bytes(b"correct!\n")
+    hexdigest = digest.removeprefix("sha256:")
+    pool_object = tmp_path / _POOL_DIRNAME / hexdigest[:2] / hexdigest[2:4] / hexdigest
+    decoy = tmp_path / "decoy.bin"
+    decoy.write_bytes(b"correct!\n")  # same bytes, same size, wrong inode
+    pool_object.unlink()
+    pool_object.symlink_to(decoy)
+
+    second = curate_dataset(source, tmp_path / "second")
+
+    assert second.metrics.cache_misses >= 1
+    world = tmp_path / "second/tasks/alpha/environment/world.bin"
+    assert world.read_bytes() == b"correct!\n"
+    assert not world.is_symlink()
+    # self-healed: the symlink is gone, replaced by the real, correct object
+    assert not pool_object.is_symlink()
+    assert pool_object.read_bytes() == b"correct!\n"
+
+
+def test_a_pool_object_that_vanishes_between_verify_and_link_falls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Routine pool maintenance racing a curation must not abort it: a pool
+    entry pruned after verification is a miss, not an uncaught FileNotFoundError."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    curate_dataset(source, tmp_path / "first")
+
+    original_place_from_pool = _ObjectStore._place_from_pool
+
+    def racing_place_from_pool(
+        self: _ObjectStore, digest: str, size: int, pool_path: Path
+    ) -> None:
+        pool_path.unlink()
+        original_place_from_pool(self, digest, size, pool_path)
+
+    monkeypatch.setattr(_ObjectStore, "_place_from_pool", racing_place_from_pool)
+
+    second = curate_dataset(source, tmp_path / "second")
+
+    assert second.metrics.cache_misses == second.metrics.file_count
+    world = tmp_path / "second/tasks/alpha/environment/world.bin"
+    assert world.read_bytes() == b"w\n"
+
+
+def test_prune_pool_never_follows_a_symlinked_shard_or_entry(
+    tmp_path: Path,
+) -> None:
+    """A tampered or malformed pool must not turn pruning into deleting
+    whatever a symlink happens to point at outside `.pool`."""
+    pool_root = tmp_path / _POOL_DIRNAME
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    victim = outside / "do-not-delete.bin"
+    victim.write_bytes(b"precious\n")
+
+    (pool_root / "aa").mkdir(parents=True)
+    (pool_root / "aa" / "bb-real").mkdir()
+    (pool_root / "aa" / "bb-real" / "keepme").write_bytes(b"referenced\n")
+    (pool_root / "aa" / "bb-link").symlink_to(outside, target_is_directory=True)
+    (pool_root / "cc-link").symlink_to(outside, target_is_directory=True)
+
+    removed = prune_pool(pool_root, referenced=set())
+
+    assert removed == 1
+    assert victim.exists() and victim.read_bytes() == b"precious\n"
+    assert not (pool_root / "aa" / "bb-real" / "keepme").exists()
+
+
+def test_a_second_curation_verifies_each_shared_digest_at_most_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Duplicate files sharing a digest must not each re-verify the pool
+    object: within a run, the first cache hit proves it for every one after."""
+    import ge_api.services.harbor_dataset_curate as hdc
+
+    source = tmp_path / "source"
+    write_strict_harbor_tree(
+        source,
+        tasks=("alpha", "beta", "gamma"),
+        shared_payload=b"shared across every task\n",
+    )
+    curate_dataset(source, tmp_path / "first")
+
+    calls: list[str] = []
+    original_verify = hdc._verify_object
+
+    def counting_verify(target: Path, digest: str, size: int) -> None:
+        calls.append(digest)
+        original_verify(target, digest, size)
+
+    monkeypatch.setattr(hdc, "_verify_object", counting_verify)
+
+    curate_dataset(source, tmp_path / "second")
+
+    shared_digest = digest_bytes(b"shared across every task\n")
+    assert calls.count(shared_digest) == 1
+
+
+def test_a_kind_conflict_from_a_cache_hit_still_refuses_after_falling_back(
+    tmp_path: Path,
+) -> None:
+    """A digest already registered under a different kind is a curator bug,
+    not a cache miss: the fallback must still discover and raise it."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    curate_dataset(source, tmp_path / "first")  # populates the cache and pool
+
+    digest = digest_bytes(b"w\n")
+    root = tmp_path / "second"
+    store = _ObjectStore(
+        root,
+        pool_root=tmp_path / _POOL_DIRNAME,
+        cache=_DigestCache(tmp_path / _DIGEST_CACHE_FILENAME),
+    )
+    # Simulate a digest collision with an object already recorded under a
+    # different kind -- the same shape `record()` already refuses on its own.
+    store.record(digest, 2, "evidence", "application/json")
+
+    environment = source / "tasks/alpha/environment"
+    source_fd = os.open(environment, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        path_stat = os.stat("world.bin", dir_fd=source_fd, follow_symlinks=False)
+        with pytest.raises(CurationRefused) as caught:
+            store.absorb(
+                source_fd,
+                "world.bin",
+                root / "world.bin",
+                "world.bin",
+                "world.bin",
+                path_stat,
+                _Counters(),
+                _Counters(),
+                ImportLimits(),
+            )
+    finally:
+        os.close(source_fd)
+
+    assert caught.value.code == "object_kind_conflict"
+
+
+def test_a_within_run_blobs_entry_of_the_wrong_size_is_not_trusted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The within-run short-circuit checks recorded size, not just membership."""
+    import ge_api.services.harbor_dataset_curate as hdc
+
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+    curate_dataset(source, tmp_path / "first")
+
+    digest = digest_bytes(b"w\n")
+    store = _ObjectStore(
+        tmp_path / "second",
+        pool_root=tmp_path / _POOL_DIRNAME,
+        cache=_DigestCache(tmp_path / _DIGEST_CACHE_FILENAME),
+    )
+    store.blobs[digest] = 999  # a wrong size, as if from a corrupted entry
+
+    verified: list[str] = []
+    original_verify = hdc._verify_object
+
+    def counting_verify(target: Path, verified_digest: str, size: int) -> None:
+        verified.append(verified_digest)
+        original_verify(target, verified_digest, size)
+
+    monkeypatch.setattr(hdc, "_verify_object", counting_verify)
+
+    environment = source / "tasks/alpha/environment"
+    source_fd = os.open(environment, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        path_stat = os.stat("world.bin", dir_fd=source_fd, follow_symlinks=False)
+        store._absorb_from_pool(path_stat)
+    finally:
+        os.close(source_fd)
+
+    # A size mismatch must not short-circuit past real verification.
+    assert digest in verified
+
+
+def test_a_symlinked_pool_shard_is_never_trusted_or_touched(tmp_path: Path) -> None:
+    """A symlinked fanout directory must not be descended into: the leaf's
+    own lstat can't protect against an ancestor resolving somewhere else."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"correct!\n")
+    curate_dataset(source, tmp_path / "first")
+
+    digest = digest_bytes(b"correct!\n")
+    hexdigest = digest.removeprefix("sha256:")
+    prefix_dir = tmp_path / _POOL_DIRNAME / hexdigest[:2]
+
+    outside = tmp_path / "outside"
+    decoy_shard = outside / hexdigest[2:4]
+    decoy_shard.mkdir(parents=True)
+    decoy_object = decoy_shard / hexdigest
+    decoy_object.write_bytes(b"correct!\n")  # would pass size + hash if trusted
+
+    shutil.rmtree(prefix_dir)
+    prefix_dir.symlink_to(outside, target_is_directory=True)
+
+    second = curate_dataset(source, tmp_path / "second")
+
+    assert second.metrics.cache_misses >= 1  # world.bin's digest fell back
+    world = tmp_path / "second/tasks/alpha/environment/world.bin"
+    assert world.read_bytes() == b"correct!\n"
+    # the symlinked shard and the file behind it must survive untouched
+    assert prefix_dir.is_symlink()
+    assert decoy_object.read_bytes() == b"correct!\n"
+
+
+def test_the_digest_cache_refuses_to_write_through_a_symlink(tmp_path: Path) -> None:
+    """A symlinked cache file must not become a write primitive into
+    whatever it points at outside the envelope root."""
+    source = tmp_path / "source"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"w\n")
+
+    outside_target = tmp_path / "outside-cache-target"
+    outside_target.write_bytes(b"do not touch\n")
+    cache_path = tmp_path / _DIGEST_CACHE_FILENAME
+    cache_path.symlink_to(outside_target)
+
+    envelope = curate_dataset(source, tmp_path / "envelope")
+
+    assert envelope.manifest.tasks  # curation still succeeds
+    assert outside_target.read_bytes() == b"do not touch\n"
+    assert cache_path.is_symlink()

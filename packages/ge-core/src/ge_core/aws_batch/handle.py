@@ -43,6 +43,16 @@ class AwsPhaseRecord(BaseModel):
     terminated: bool = False
     duplicate_job_ids: list[str] = Field(default_factory=list)
 
+    @property
+    def capacity_acquired_at(self) -> datetime | None:
+        """The host grant; AWS's counterpart of GCP's reservation hold."""
+        return self.granted_at
+
+    @property
+    def quota_held_at(self) -> datetime | None:
+        """AWS never quota-paces (180/183 are GCP-only), so there is no hold."""
+        return None
+
 
 class AwsBatchHandle(BaseModel):
     schema_version: Literal[1] = 1

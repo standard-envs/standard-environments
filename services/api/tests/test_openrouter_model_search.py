@@ -27,7 +27,10 @@ class _FakeGateway:
 
     async def list_models(self, credential, freshness):
         self.calls.append((credential, freshness))
-        return dataclasses.replace(self.catalog, credential_id=credential.credential_id)
+        # 193: the openrouter row is `catalog_public`, so this is reached with
+        # no credential too -- a caller's own key is no longer required.
+        credential_id = credential.credential_id if credential is not None else None
+        return dataclasses.replace(self.catalog, credential_id=credential_id)
 
 
 async def _register_openrouter_credential(
@@ -47,7 +50,9 @@ async def _register_openrouter_credential(
     return UUID(created.json()["credential_id"])
 
 
-def _catalog(credential_id: UUID, models: tuple[CatalogModel, ...]) -> ModelCatalog:
+def _catalog(
+    credential_id: UUID | None, models: tuple[CatalogModel, ...]
+) -> ModelCatalog:
     observed = datetime(2026, 9, 3, tzinfo=UTC)
     return ModelCatalog(
         provider=CredentialProvider.OPENROUTER,
@@ -231,9 +236,11 @@ async def test_free_only_filter_keeps_zero_priced_models_and_drops_paid(
     ]
 
 
-async def test_revoking_the_credential_invalidates_the_search_result(
+async def test_revoking_the_credential_falls_back_to_the_public_platform_catalog(
     client: httpx.AsyncClient, api_app, users: dict[str, str]
 ) -> None:
+    """193: revoking a BYO key no longer empties the search -- the openrouter
+    row's list endpoint needs no credential, so the platform catalog remains."""
     headers = as_user(users["contributor"])
     credential_id = await _register_openrouter_credential(client, headers)
     api_app.state.services = dataclasses.replace(
@@ -254,20 +261,87 @@ async def test_revoking_the_credential_invalidates_the_search_result(
 
     assert after.status_code == 200, after.text
     body = after.json()
-    assert body["items"] == []
-    assert body["reason"] == "credential_unusable"
+    assert body["total"] == 3
+    assert body["freshness"] == "fresh"
+    assert body["reason"] is None
 
 
-async def test_no_openrouter_credential_returns_an_honest_empty_snapshot(
-    client: httpx.AsyncClient, users: dict[str, str]
+async def test_no_openrouter_credential_still_reaches_the_public_platform_catalog(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
 ) -> None:
+    """193: the paged search answers a caller with no OpenRouter credential
+    from the public platform catalog, fresh, with the live eligible count."""
     headers = as_user(users["contributor"])
+    models = (
+        CatalogModel(
+            provider_model_id="inclusionai/ling-3.0-flash-sante:free",
+            harbor_model_name="openrouter/inclusionai/ling-3.0-flash-sante:free",
+            display_name="Ling 3.0 Flash Sante (free)",
+        ),
+        CatalogModel(
+            provider_model_id="acme/paid-model",
+            harbor_model_name="openrouter/acme/paid-model",
+            display_name="Paid Model",
+        ),
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        model_gateway=_FakeGateway(_catalog(None, models)),
+    )
 
     response = await client.get("/agents/openrouter/models", headers=headers)
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["items"] == []
-    assert body["total"] == 0
-    assert body["provider_total"] == 0
-    assert body["reason"] == "credential_unusable"
+    assert [item["provider_model_id"] for item in body["items"]] == [
+        "inclusionai/ling-3.0-flash-sante:free",
+        "acme/paid-model",
+    ]
+    assert body["total"] == 2
+    assert body["provider_total"] == 2
+    assert body["freshness"] == "fresh"
+    assert body["reason"] is None
+
+
+async def test_a_revoked_openrouter_key_never_blanks_the_public_catalog(
+    client, session, users, api_app
+) -> None:
+    """193 (Macroscope): revoking the caller's own key clears launch identity
+    but must not replace the platform's public catalog with `credential_unusable`."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+
+    headers = as_user(users["contributor"])
+    credential_id = await _register_openrouter_credential(client, headers)
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        build_model_catalog_service(
+            _FakeGateway(
+                _catalog(
+                    None,
+                    (
+                        CatalogModel(
+                            provider_model_id="inclusionai/ling-3.0-flash-sante:free",
+                            harbor_model_name="openrouter/inclusionai/ling-3.0-flash-sante:free",
+                            display_name="Ling 3.0 Flash Sante",
+                        ),
+                    ),
+                )
+            ),
+            cli_adapters={},
+            secret_store=object(),
+            http_adapters={},
+        )
+    )
+    revoked = await client.delete(
+        f"/settings/credentials/{credential_id}", headers=headers
+    )
+    assert revoked.status_code in (200, 204), revoked.text
+
+    response = await client.get("/agents/openrouter/models?q=ling", headers=headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["freshness"] == "fresh" and body["reason"] is None
+    assert [m["provider_model_id"] for m in body["items"]] == [
+        "inclusionai/ling-3.0-flash-sante:free"
+    ]

@@ -1,0 +1,97 @@
+---
+type: research
+title: "Identity and BYOK Specification Review Ledger"
+description: "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification."
+status: draft
+timestamp: "2026-09-08T20:15:00Z"
+tags: [security, byok, specification, review]
+verified:
+  by: "claude/ticket-402-api-keys"
+  at: "2026-09-08T20:15:00Z"
+  method: "source-inspection; re-attested only because ticket 402's identity-port addition (ApiKeyAuthenticator, durable hashed API keys) touched the sibling run-security-spec this ledger reviews -- no open decision or review round below changed"
+  status: pass
+sources:
+  - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
+  - resource: "okf/architectures/auth-byok-run-security-spec.md"
+  - resource: "services/api/src/ge_api/services/credentials.py"
+related:
+  - "okf/architectures/auth-byok-user-flows.md"
+  - "okf/architectures/auth-byok-run-security-spec.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
+# Identity and BYOK Specification Review Ledger
+
+The [specification](auth-byok-run-security-spec.md) is a review-only draft v0.1.
+No application, database, cloud, or vendor configuration changes are authorized by
+this document. Automated document validation does not certify security or deployment.
+
+**2026-09-05 follow-up:** the user deferred multiple-credential handling, asked to
+begin, then selected user-flow review as the next step before coding. Review the
+[user flows](auth-byok-user-flows.md) first. No application changes were made. The
+initial proposed recovery for a different key is explicit new-run setup; the detailed
+replacement-consent system is deferred. This does not mark either full review complete.
+
+## Review sequence
+
+The user subsequently agreed to WorkOS-first integration and requested a comprehensive
+[multi-PR plan](../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md), explicitly
+for documentation. Its PR00–PR16 sequence and deferred extensions do not authorize
+implementation or mark these design-review rounds complete.
+
+- [ ] User round 1: walk through registration, launch, credential failure, Settings
+  confirmation, native exposure, cancellation, and who pays for each role.
+- [ ] Incorporate decisions into a versioned draft and resolve material open questions.
+- [ ] User round 2: re-read the revised specification, acceptance scenarios, migration,
+  provider restrictions, operational ownership, and remaining tradeoffs.
+- [ ] Record approval of a specific version before implementation begins.
+
+Neither round is completed by silence, an earlier request to implement a different
+plan, or the drafting assistant's checks below.
+
+## Decisions requiring review
+
+| ID | Proposed position | Decision/evidence still needed |
+|---|---|---|
+| D01 | Multiple-credential fallback and in-place replacement flows are deferred. Never substitute silently. | User deferred the advanced case; review explicit new-run recovery in user flow 4. Saving/defaulting a key never authorizes reuse for old work. |
+| D02 | WorkOS AuthKit for identity; personal credential ownership in V1. | Confirm login methods, recovery/MFA policy and whether shared organization credentials are needed at launch. |
+| D03 | Secret Manager is the baseline vault; preserve the store abstraction. | Compare verified WorkOS Vault pricing/limits/export and choose one authoritative backend. |
+| D04 | API-key execution is the initial public route. | Provider-by-provider permission and technical proof before enabling subscription OAuth or native credential custody. |
+| D05 | User-visible agent/judge funding and separate role credentials. | Decide judge payer options and product cost ceilings; preserve existing role-conflict checks. |
+| D06 | Fresh authentication within five minutes for authority-increasing credential actions; preview expires in ten minutes. | Confirm UX and supported WorkOS assurance contract; emergency disable/cancel stays available. |
+| D07 | Normal logout does not cancel submitted work; suspension/disable/cancel removes run authority. | Confirm product behavior and verify bounds across workers, caches, and streaming connections. |
+| D08 | Five-second healthy-service gateway cutoff is a proposed acceptance target. | Measure pinned gateway behavior; specify expiry and partition policy before any customer promise. |
+| D09 | Keep current LiteLLM hosting and harden it before public BYOK. | Backup/PITR, restore, encryption-key migration, owner-specific upstream routing and management isolation evidence. |
+| D10 | Retain minimal secret-free audit evidence; separate disablement and material destruction. | Assign incident owners, retention/deletion policy, recovery time and recovery point objectives. |
+| D11 | No blanket raw credential exposure in benchmark sandboxes. | Approve supported native routes individually, disclosure text, delivery/cleanup mechanism and egress controls. |
+
+## Drafting checks — not user approval
+
+Two author self-review passes were performed on 2026-09-05. These are not independent
+security review or evidence that the acceptance suite has been implemented/passed.
+
+**Pass 1: authority and user intent.** Traced the current retry selector: alternatives
+are already saved, same-owner/provider/kind credentials; preferred selection does not
+switch OAuth to API keys. Checked binding identity versus material refresh, Settings
+preview scope, admin restrictions and default changes. Added an explicit exception
+allowing urgent disable/cancel without step-up authentication, while prohibiting
+authority-increasing use of that exception. Preserved current agent/judge conflict
+checks rather than implicitly expanding permitted funding configurations.
+
+**Pass 2: failure and provenance.** Walked double confirmation, stale previews, worker
+claim races, revocation after approval, OAuth rotation/DB crash, duplicate external
+provisioning and restore scenarios against the written requirements. Clarified that
+an outage after a run starts cannot undo incurred cost. Added source-run provenance
+for explicit configuration changes and an acceptance scenario for urgent disablement.
+The draft requires integration evidence for these cases; none is claimed here.
+
+## Implementation readiness
+
+**Staged implementation authorized on 2026-09-05.** The user's subsequent explicit
+request to implement supersedes the earlier documentation-only restriction. WorkOS
+foundation work is isolated in `.worktrees/auth-workos-foundation`; real-provider
+configuration and applicable vendor, provider, funding and operational decisions remain
+open. This is not public-deployment approval or a claim of two formal review rounds.
+The implementation plan's execution ledger records progress; T01–T23 define future evidence.

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry } from "@/contracts";
@@ -53,6 +54,98 @@ function agent(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
 }
 
 describe("OpenRouterModelCombobox", () => {
+  it.each(["anthropic", "google", "openai"] as const)("labels native %s API-key models with their provider and metered pricing", (provider) => {
+    render(<OpenRouterModelCombobox id="native" label="native model" value="" onSelect={vi.fn()}
+      agent={agent({ credentialProvider: provider, satisfyingCredentialSource: "byo_api_key",
+        modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh",
+          models: [model("native/model", { isFree: false })] },
+        gatewayModels: { state: "gateway_proven", choices: ["gateway/model"], freshness: "fresh" },
+      })} />);
+    const native = screen.getByRole("option", { name: /native\/model/ });
+    expect(native).toHaveTextContent(new RegExp(`Direct ${provider}`, "i"));
+    expect(native).toHaveTextContent("metered by the provider");
+    expect(native).not.toHaveTextContent("subscription");
+    expect(native).not.toHaveTextContent("OpenRouter");
+    expect(screen.getByRole("option", { name: /gateway\/model/ })).toHaveTextContent("pricing unavailable");
+  });
+
+  it.each([false, true])("retains selected names across search pages with ID-only fallback %s and resets on external selection", async (idOnlyFallback) => {
+    const user = userEvent.setup();
+    const selectedId = "inclusionai/ling-3.0-flash-sante:free";
+    const searchModels = vi.fn(async ({ q }: { q?: string }) => ({
+      items: q === "other" ? [] : [model(selectedId, { displayName: q === "renamed" ? "Updated Ling" : "Ling Sante" })],
+      total: q === "other" ? 0 : 1, limit: 20, offset: 0, providerTotal: 1, freshness: "fresh" as const,
+    }));
+    const source = agent({ modelCatalog: { state: "credential_derived", choices: idOnlyFallback ? [selectedId] : [], freshness: "fresh" } });
+    const picker = (value: string) => <OpenRouterModelCombobox id="live" label="live model" agent={source}
+      value={value} onSelect={vi.fn()} searchModels={searchModels} debounceMs={0} />;
+    const view = render(picker(""));
+    await screen.findByRole("option", { name: /Ling Sante/ });
+    view.rerender(picker(selectedId));
+    const selection = screen.getByRole("status", { name: "live model selection" });
+    const input = screen.getByRole("combobox", { name: "live model" });
+    await user.type(input, "other");
+    await screen.findByText("showing 0 of 0");
+    expect(selection).toHaveTextContent("Ling Sante");
+    expect(selection).toHaveTextContent(selectedId);
+    await user.clear(input);
+    await user.type(input, "renamed");
+    await waitFor(() => expect(selection).toHaveTextContent("Updated Ling"));
+    await user.clear(input);
+    await user.type(input, "other");
+    await screen.findByText("showing 0 of 0");
+    view.rerender(picker("external/model"));
+    expect(screen.getByRole("status", { name: "live model selection" })).toHaveTextContent("external/model");
+    expect(screen.getByRole("status", { name: "live model selection" })).not.toHaveTextContent("Ling");
+    view.rerender(picker(""));
+    expect(screen.getByRole("status", { name: "live model selection" })).toHaveTextContent("No model selected");
+  });
+
+  it("confirms the selected model while hover, keyboard focus, and filters browse other models", async () => {
+    const user = userEvent.setup();
+    const lingId = "inclusionai/ling-3.0-flash-sante:free";
+    const otherId = "nvidia/nemotron-3-super:free";
+    function Picker() {
+      const [value, setValue] = useState("");
+      return <OpenRouterModelCombobox id="pi-model" label="pi model" value={value}
+        agent={agent({ modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh",
+          models: [model(lingId, { displayName: "Ling 3.0 Flash Sante" }), model(otherId, { displayName: "Nemotron 3 Super" })],
+        } })}
+        onSelect={(option) => setValue(option.providerModelId)} />;
+    }
+    render(<Picker />);
+    const selection = screen.getByRole("status", { name: "pi model selection" });
+    expect(selection).toHaveTextContent("No model selected");
+    const ling = screen.getByRole("option", { name: /Ling 3.0 Flash Sante/ });
+    const other = screen.getByRole("option", { name: /Nemotron 3 Super/ });
+    await user.click(ling);
+    expect(selection).toHaveTextContent("✓ Selected model");
+    expect(selection).toHaveTextContent(lingId);
+    expect(within(ling).getByText("✓ Selected")).toBeVisible();
+    await user.hover(other);
+    expect(selection).toHaveTextContent(lingId);
+    expect(within(other).queryByText("✓ Selected")).not.toBeInTheDocument();
+    const input = screen.getByRole("combobox", { name: "pi model" });
+    await user.click(input);
+    await user.keyboard("{Enter}");
+    expect(selection).toHaveTextContent(otherId);
+    expect(other).toHaveAttribute("aria-selected", "true");
+    expect(within(ling).queryByText("✓ Selected")).not.toBeInTheDocument();
+    await user.type(input, "Ling");
+    expect(selection).toHaveTextContent(otherId);
+  });
+
+  it("keeps the selected summary visible when Free only hides a paid selection", async () => {
+    const user = userEvent.setup();
+    render(<OpenRouterModelCombobox id="paid" label="paid model" value="acme/paid" onSelect={vi.fn()}
+      agent={agent({ modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh",
+        models: [model("acme/paid", { isFree: false })],
+      } })} />);
+    await user.click(screen.getByRole("checkbox", { name: "Free only" }));
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "paid model selection" })).toHaveTextContent("acme/paid");
+  });
+
   it("consumes the search endpoint with q, free_only, limit, and offset", async () => {
     const user = userEvent.setup();
     const searchModels = vi.fn().mockResolvedValue({
@@ -332,6 +425,175 @@ describe("OpenRouterModelCombobox", () => {
 
     expect(onSelect).toHaveBeenCalledWith(
       expect.objectContaining({ providerModelId: "acme/two", routes: ["direct"] }),
+    );
+  });
+
+  it("labels a gateway-only row's live search results platform, not direct (193)", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [model("inclusionai/ling-3.0-flash-sante:free")],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 409,
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          name: "goose",
+          credentialProvider: undefined,
+          modelCatalog: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "unavailable",
+          },
+        })}
+        value=""
+        onSelect={onSelect}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await user.type(
+      screen.getByRole("combobox", { name: "goose model" }),
+      "ling-3.0-flash-sante",
+    );
+    const option = await screen.findByRole("option", {
+      name: /ling-3\.0-flash-sante/,
+    });
+    await user.click(option);
+
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerModelId: "inclusionai/ling-3.0-flash-sante:free",
+        routes: ["platform"],
+      }),
+    );
+  });
+
+  it("disables a gateway-only row's embedded platform rows when the live catalog is unavailable (193)", async () => {
+    const ling = "inclusionai/ling-3.0-flash-sante:free";
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "unavailable",
+      reason: "provider_unavailable",
+    });
+    const smoke = "inclusionai/ling-3.0-flash-fin:free";
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          name: "goose",
+          credentialProvider: undefined,
+          routing: {
+            ...agent().routing,
+            gatewaySmokeProven: true,
+            gatewaySmokeModel: `openrouter/${smoke}`,
+          },
+          modelCatalog: { state: "gateway_proven", choices: [ling, smoke], freshness: "fresh" },
+          gatewayModels: { state: "gateway_proven", choices: [ling, smoke], freshness: "fresh" },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() => expect(searchModels).toHaveBeenCalled());
+    const option = await screen.findByRole("option", { name: /ling-3\.0-flash-sante/ });
+    await waitFor(() => expect(option).toBeDisabled());
+    expect(option).toHaveAttribute("title", expect.stringMatching(/provider_unavailable/));
+    // The retained smoke model's proof is the route's, so it stays launchable.
+    expect(screen.getByRole("option", { name: /ling-3\.0-flash-fin/ })).not.toBeDisabled();
+  });
+
+  it("keeps native models selectable when a platform-route live verdict is unavailable (193)", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "unavailable",
+      reason: "provider_unavailable",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="claude-code model"
+        agent={agent({
+          name: "claude-code",
+          credentialProvider: "anthropic",
+          modelCatalog: {
+            state: "credential_derived",
+            choices: ["claude-sonnet-5"],
+            freshness: "fresh",
+            models: [model("claude-sonnet-5")],
+          },
+          gatewayModels: {
+            state: "gateway_proven",
+            choices: ["inclusionai/ling-3.0-flash-sante:free"],
+            freshness: "fresh",
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() => expect(searchModels).toHaveBeenCalled());
+    const platformRow = await screen.findByRole("option", { name: /ling-3\.0-flash-sante/ });
+    await waitFor(() => expect(platformRow).toBeDisabled());
+    expect(screen.getByRole("option", { name: /claude-sonnet-5/ })).not.toBeDisabled();
+  });
+
+  it("gives a dual-route agent's live results both routes (193)", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [model("inclusionai/ling-3.0-flash-sante:free")],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 409,
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          gatewayModels: { state: "gateway_proven", choices: [], freshness: "fresh" },
+        })}
+        value=""
+        onSelect={onSelect}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await user.type(
+      screen.getByRole("combobox", { name: "aider model" }),
+      "ling-3.0-flash-sante",
+    );
+    await user.click(await screen.findByRole("option", { name: /ling-3\.0-flash-sante/ }));
+
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerModelId: "inclusionai/ling-3.0-flash-sante:free",
+        routes: ["direct", "platform"],
+      }),
     );
   });
 
@@ -781,6 +1043,7 @@ describe("OpenRouterModelCombobox", () => {
     const row = screen.getByRole("option", { name: /acme\/shared/ });
     expect(row).toHaveTextContent("Platform LiteLLM");
     expect(row).not.toBeDisabled();
+    expect(row).not.toHaveTextContent("credential_unusable");
   });
 
   it("keeps an id-only pinned pick unselectable when the live catalog is stale (PR 236, Greptile P1)", async () => {
@@ -921,7 +1184,7 @@ describe("OpenRouterModelCombobox", () => {
 
     // A failed page keeps loaded items and offers a retry, never falling
     // back to the embedded (empty) catalog.
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/retry/));
+    await waitFor(() => expect(screen.getByRole("status", { name: "" })).toHaveTextContent(/retry/));
     expect(screen.getByRole("option", { name: /acme\/a/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /acme\/b/ })).toBeInTheDocument();
     const button = screen.getByRole("button", { name: "Show more" });

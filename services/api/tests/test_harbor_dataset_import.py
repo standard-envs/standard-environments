@@ -1647,7 +1647,7 @@ async def test_all_blocking_preflight_phases_run_off_event_loop(
     wrap(module.LocalManifestReader, "snapshot_tree")
     for name in (
         "parse_bundle",
-        "harbor_content_digest",
+        "harbor_content_digest_from_entries",
         "_topology",
         "encode_layer_manifest",
         "directory_digest",
@@ -1668,7 +1668,7 @@ async def test_all_blocking_preflight_phases_run_off_event_loop(
         "read_manifest",
         "snapshot_tree",
         "parse_bundle",
-        "harbor_content_digest",
+        "harbor_content_digest_from_entries",
         "_topology",
         "encode_layer_manifest",
         "directory_digest",

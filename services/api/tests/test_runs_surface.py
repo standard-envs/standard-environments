@@ -1186,17 +1186,17 @@ def test_run_ids_are_uuids(corpus) -> None:
 
 
 async def test_a_live_run_reports_its_sandbox_stage(client, session, users) -> None:
-    """A gcpbatch job whose VM is still provisioning is "scheduled", not
-    "running"; a docker job is running the moment it is live (ticket 166)."""
+    """A gcpbatch job whose VM is still provisioning is "acquiring_capacity",
+    not "running"; a docker job is running the moment it is live (166, 183)."""
     from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 
     task = await _task(session, name="stage-task", visibility=TaskVisibility.BENCHMARK)
-    scheduled = await _run(
+    acquiring = await _run(
         session, task=task, submitted_by=RUNNER, status=RunStatus.RUNNING
     )
-    scheduled.environment = "gcpbatch"
-    scheduled.external_ref = GcpBatchHandle(
-        job_id=scheduled.job_id,
+    acquiring.environment = "gcpbatch"
+    acquiring.external_ref = GcpBatchHandle(
+        job_id=acquiring.job_id,
         project="p",
         region="us-east1",
         bucket="b",
@@ -1212,6 +1212,6 @@ async def test_a_live_run_reports_its_sandbox_stage(client, session, users) -> N
 
     page = await _page(client, RUNNER)
 
-    assert _row(page, scheduled)["stage"] == "scheduled"
+    assert _row(page, acquiring)["stage"] == "acquiring_capacity"
     assert _row(page, local)["stage"] == "running"
     assert _row(page, done)["stage"] is None

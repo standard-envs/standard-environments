@@ -9,15 +9,16 @@ tags:
   - job-submission
   - trial-execution
   - postgres-lease
-timestamp: "2026-09-05T18:49:04Z"
+timestamp: "2026-09-08T19:17:38Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
   - ".notes/running/note.md"
+  - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
 verified:
-  by: "process:okf-source-reconciliation"
-  at: "2026-09-05T18:49:04Z"
-  method: "source-inspection; runtime not re-executed"
+  by: "claude/ticket-187-runner-preflight"
+  at: "2026-09-08T19:17:38Z"
+  method: "PR 239 follow-up (CodeRabbit outside-diff): claim_and_launch rechecks owner suspension right before runner.submit and refuses the unstarted job without charging an attempt (test_job_submission.py); then as before: PR 239: a suspended submitter is refused at claim without charging an attempt and fails its pending image-build spec; a suspension during compose cancels the build (test_image_build_jobs.py, test_job_submission.py); then as before: source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -63,6 +64,14 @@ materializes the phase manifest and task inputs, builds the credential/model
 route specification, and invokes the same local Harbor adapter. It removes role
 secrets before publishing output artifacts and a phase completion record.
 
+While a trial runs, `ge_worker.native_tail` publishes a live ATIF preview by
+tailing the agent's transcript. Which incremental projector folds that
+transcript into steps is a registry keyed by agent name
+(`ge_core.native_projection_registry`) rather than a growing if-chain; Codex
+reads a separate rollout JSONL tree, while goose folds its own
+`agent/goose.txt` in place, since Harbor's goose ATIF otherwise collapses a
+whole run into one oversize step (ticket 181).
+
 ## Start and inspect
 
 Use the [isolated development stack runbook](isolated-worktree-dev-stack.md)
@@ -79,6 +88,53 @@ The local ingestion CLI exposes `ge-ingest job-submit`; consult its `--help`
 for current submission arguments. The web run detail links an exact job using
 `/tasks/<task-id>?job=<job-id>` and exposes retained evidence and failure stage.
 
+## Run-group placement waves (ticket 180)
+
+A run group's shared placement decision advances in waves rather than
+requiring one candidate region to fit every sibling. `group_eligible_candidates`
+(`ge_core.gcp_batch.placement`) reports, per candidate, how many VMs fit now
+under the tighter of the project-wide `CPUS_ALL_REGIONS` cap and the
+candidate's own regional headroom; `PlacementDecisionObserver._advance`
+(`ge_worker.placement_observer`) persists that as `quota_paced` on the
+decision and logs once per state change, not once per ~25s poll. A wave
+smaller than the group is normal, not a stall; a wave of zero waits quietly
+until headroom frees up.
+
+Candidates are ranked by that live `available_vm_count`, descending, with
+declared order only as the tie-break (ticket 183, reversing 164's KD1 "eligibility
+is a filter, never a ranking"): a region offering a full fit always outranks one
+offering a smaller wave. A routine re-check of an already-placed group prefers
+its current candidate as long as it still has any room at all — only a genuine
+stall (`PlacementObserver.attempt_ended`) searches forward for a better-ranked
+region, so a group in flight is never fragmented by a passing shift in relative
+headroom.
+
+The GCP Batch stall-mover (`GcpBatchRunner._request_advance`) consults the
+same signal on a `QUOTA_CHECK` stall: when the group's decision names the
+global `CPUS_ALL_REGIONS` metric, a zone or region move cannot help, so it
+waits for the next wave instead of cancelling and recreating the job. The
+1800s placement timeout treats a globally-paced trial as quota-held
+(`GcpBatchRunner._track_quota_hold`), the same as a Batch-reported quota
+stall, so a healthy queue behind the pacer never fails `capacity_unavailable`
+short of the much longer 4-hour hold ceiling. A capacity expiry that does
+happen while still globally paced is recorded as
+`capacity_unavailable_quota_paced` and stays retryable, the one exception to
+`_record_terminal_failure`'s blanket non-retryable rule for runner reasons.
+
+When no candidate has room for even one VM, `GcpBatchRunner._place` no longer
+creates an unbound Batch job to wait SCHEDULED (ticket 183, removing
+`_unbound_position`): a global-quota bind waits for the next wave exactly
+like the stall-mover above, and a genuine regional exhaustion refuses
+promptly with `placement_no_capacity`, retryable, naming the binding metric
+(`ge_core.gcp_batch.placement.binding_metric`).
+
+`GcpBatchHandle`'s `capacity_acquired_at` (183) marks when a VM was secured —
+at the reservation hold for reserve-then-run, or at Batch's own `RUNNING`
+event for on-demand, which has no earlier signal — distinct from `running_at`
+(container boot). `ge_api.services.sandbox_stage` reports this as two run
+stages, `acquiring_capacity` and `booting`, replacing the old single
+`scheduled` stage.
+
 ## Recovery and diagnosis
 
 - A default lease lasts 300 seconds (`WorkerSettings.lease_seconds`); expired
@@ -91,6 +147,20 @@ for current submission arguments. The web run detail links an exact job using
   queue status as proof that a model was reached.
 - Ordinary job retries are diagnosed through the worker and persisted lineage.
   Temporal Web is for the workflows actually registered with Temporal.
+- 182: a runner's `failure_retryable` is narrowed, never trusted verbatim.
+  `_record_terminal_failure` consults `ge_core.retry_policy.RETRY_POLICY_REGISTRY`
+  (also consumed by `run_group_retries.py`) keyed by `(failure_reason,
+  failure_stage)`; `capacity_unavailable` is registered for both the agent
+  and grader phases. A grader-stage `capacity_unavailable` retry regrades the
+  job's retained agent output only when `retained_output_ref` is present and
+  the source structurally backs exactly one slot (one target, one sample) --
+  older records, a multi-slot source, and anything else missing the digest
+  take the ordinary per-slot agent replacement path instead. When it applies,
+  the GCP Batch adapter's `submit()` starts the replacement already in the
+  grader phase, referencing the digest (`RunHandle.retained_output_ref`,
+  persisted as `job_submissions.retained_output_ref`) and the id of the job
+  whose CAS directory layout it uses, so the VM resolves the correct
+  retained trial rather than its own (Macroscope PR 244 review).
 
 ## Evidence limits
 

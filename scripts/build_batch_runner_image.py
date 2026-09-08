@@ -24,6 +24,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from ge_core.gcp_batch.manifest import manifest_schema_hash
 from ge_core.harbor.pin import HarborPin
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +46,9 @@ class BuildInputs:
     harbor_wheel: str
     rewardkit_wheel: str
     ge_core_wheel: str
+    #: 187: baked as OCI labels so a worker can preflight-refuse a stale image.
+    manifest_schema: str
+    ge_core_version: str
     tag: str
     provider: str = "gcpbatch"
 
@@ -54,6 +58,8 @@ class BuildInputs:
             "REWARDKIT_WHEEL": self.rewardkit_wheel,
             "GE_CORE_WHEEL": self.ge_core_wheel,
             "HARBOR_COMMIT": self.harbor_commit,
+            "GE_MANIFEST_SCHEMA": self.manifest_schema,
+            "GE_CORE_VERSION": self.ge_core_version,
         }
 
     def docker_command(
@@ -92,9 +98,16 @@ def declared_harbor_spec() -> str:
 
     data = tomllib.loads((GE_CORE / "pyproject.toml").read_text())
     for spec in data["project"]["dependencies"]:
-        if spec.split("@", 1)[0].strip() == "harbor":
+        if spec.split("@", 1)[0].split("[", 1)[0].strip() == "harbor":
             return spec
     raise PinMismatch("ge-core declares no harbor dependency")
+
+
+def ge_core_version() -> str:
+    import tomllib
+
+    data = tomllib.loads((GE_CORE / "pyproject.toml").read_text())
+    return str(data["project"]["version"])
 
 
 def stage(stage_dir: Path = STAGE_DIR) -> BuildInputs:
@@ -172,6 +185,8 @@ def stage(stage_dir: Path = STAGE_DIR) -> BuildInputs:
             harbor_wheel=wheels["harbor"],
             rewardkit_wheel=wheels["harbor_rewardkit"],
             ge_core_wheel=wheels["ge_core"],
+            manifest_schema=manifest_schema_hash(),
+            ge_core_version=ge_core_version(),
             tag="",
         )
     except KeyError as exc:

@@ -10,19 +10,20 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-09-04T23:27:59Z"
+timestamp: "2026-09-07T17:05:19Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
   - ".notes/planning/cloud-provider.md"
   - ".notes/tickets/functional/138-run-flow-architecture.md"
+  - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
   - resource: "packages/ge-core/src/ge_core/config.py"
   - resource: "services/api/src/ge_api/services/sandbox.py"
   - resource: "services/api/src/ge_api/services/task_runtime_backfill.py"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-04T23:27:59Z"
-  method: "automated-schema-check"
+  by: "claude/ticket-187-runner-preflight"
+  at: "2026-09-07T17:04:45Z"
+  method: "source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -118,6 +119,48 @@ This compatibility behavior is necessary while the database and authoritative in
 Set `GE_GCPBATCH__REQUIRE_TASK_RUNTIME_METADATA=true` to restore fail-closed enforcement. In strict mode, missing fields produce `task runtime metadata is not indexed`; any backfill must run from an artifact-capable ingestion environment.
 
 Strict mode should become the default only after all active catalog tasks are indexed during ingestion, deployment can verify complete coverage, and missing-index counts are observable. Until those conditions hold, the derived index is an optional optimization rather than an admission boundary.
+
+## Grader-Only Regrade of a Foreign Job's Output (ticket 182)
+
+A run-group retry for a `capacity_unavailable` failure in the grader phase
+must not re-run the agent phase: its output is already retained -- but only
+when the source structurally backs exactly one slot (one target, one
+sample), since Harbor's regrade action reprocesses every trial the source
+tree contains and there is no verified per-trial selector to narrow it
+further; a multi-slot source takes the ordinary agent-replacement path
+instead (`_is_grader_regrade`). `submit()` detects a request whose
+`harbor_job_config` has no `agents` and whose `source_jobs[].path` names a
+`cas:<digest>:<job_id>` scheme (rather than the in-job
+`SOURCE_PATH_PLACEHOLDER`) and routes to `_submit_grading_only`, which:
+
+1. Writes only the grader-phase manifest, with `source_output_digest` and
+   `source_job_id` set from the parsed reference, and `source_jobs`
+   rewritten to the normal `SOURCE_PATH_PLACEHOLDER` the VM already knows
+   how to resolve. The `job_id` component is load-bearing, not incidental:
+   the retained tree's own directory layout is `jobs/<job that first
+   archived it>`, and a replacement's `job_id` is a fresh UUID that never
+   matches it, so `resolve_job_config` and `run_phase` (VM-side) resolve
+   the source path against `manifest.source_job_id or manifest.job_id`
+   rather than always `manifest.job_id` (Macroscope PR 244 review --
+   omitting this made every regrade fail setup with "agent output has no
+   job result").
+2. Merges sandbox images through the same reserved-name collision check
+   (`sidecar_local_name`, platform images) a normal submit applies, so a
+   regrade cannot silently replace the egress sidecar or a platform image.
+3. Constructs the `GcpBatchHandle` already in the grader phase, with a
+   synthetic `agent` `PhaseRecord` carrying only the retained `output_digest`
+   plus `regrade_source_job_id` (the id that digest's layout actually uses)
+   -- the same state a normal job reaches once its own agent phase
+   completes, so placement (KTD5/KTD10/KTD13) needs no changes to place it.
+
+The agent phase is never placed for such a job. `RunHandle.retained_output_ref`
+(`cas:<digest>:<job_id>`) is populated from `typed.agent.output_digest` and
+`typed.regrade_source_job_id or typed.job_id` by the shared `_run_handle()`
+helper whenever an agent phase has completed, so a later grader-stage
+failure always has a durable, correctly-attributed reference to regrade --
+not just a locally materialized directory a different worker instance
+cannot reach, and not a job id that silently drifts across a chain of
+regrades.
 
 ## Security Invariants and Scrubber Guarantees
 

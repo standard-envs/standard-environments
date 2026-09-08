@@ -53,6 +53,7 @@ from ge_api.db.tables import (
     JobSubmission,
     Trial,
     TrialReward,
+    User,
     UserCredential,
     ValidityGateRun,
 )
@@ -93,7 +94,9 @@ from ge_core.config import GcpBatchSettings, RunnerEnvironment
 from ge_core.gcp_batch.placement import (
     EligibleCandidate,
     as_eligible,
+    binding_metric,
     group_eligible_candidates,
+    quota_paced_payload,
     try_list,
 )
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
@@ -138,6 +141,7 @@ from ge_core.ports.secrets import SecretNotFound
 from ge_core.retry_policy import (
     agent_failure_is_retryable,
     grading_failure_is_retryable,
+    retryable_per_policy,
 )
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
@@ -169,6 +173,7 @@ class GatewayUnreachableFromLane(RuntimeError):
 
 
 logger = logging.getLogger(__name__)
+_OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
 _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0
@@ -193,6 +198,9 @@ def _checkpoint_runner_classification(job: JobSubmission, current: RunHandle) ->
     """Persist the runner's terminal classification with the terminal checkpoint.
 
     Without it a restart before `_record_terminal_failure` loses the reason."""
+    # 182: retained regardless of outcome, so a restart never loses it.
+    if current.retained_output_ref is not None:
+        job.retained_output_ref = current.retained_output_ref
     if current.failure_reason is None:
         return
     if current.failure_stage in ("agent", "grader"):
@@ -210,6 +218,7 @@ def _terminal_handle_from_row(job: JobSubmission, handle: RunHandle) -> RunHandl
             "failure_stage": job.failure_stage,
             "failure_reason": job.failure_reason,
             "failure_retryable": job.failure_retryable,
+            "retained_output_ref": job.retained_output_ref,
         }
     )
 
@@ -368,7 +377,13 @@ def apply_provider_metadata(job: JobSubmission, metadata: dict[str, Any]) -> Non
         row.external_uid = record.get("uid")
         row.state = record.get("state")
         row.machine_type = metadata.get("machine_type")
-        for name in ("created_at", "scheduled_at", "running_at", "ended_at"):
+        for name in (
+            "created_at",
+            "scheduled_at",
+            "running_at",
+            "capacity_acquired_at",
+            "ended_at",
+        ):
             raw = record.get(name)
             setattr(row, name, datetime.fromisoformat(raw) if raw else None)
         row.harbor_status = record.get("harbor_status")
@@ -798,22 +813,34 @@ class JobService:
 
     def _group_eligible_from(
         self, job: JobSubmission, runner: JobRunner
-    ) -> Callable[[int, int], Awaitable[EligibleCandidate | None]]:
-        """First candidate at or after `start` with headroom for `vm_count` VMs,
-        carrying the machine type that headroom was sized on (Macroscope r2)."""
+    ) -> Callable[
+        [int, int, int | None],
+        Awaitable[tuple[EligibleCandidate | None, str | None, float, float]],
+    ]:
+        """Capacity-ranked pick at or after `start`, keeping a still-viable
+        `prefer_index` on routine re-checks; on a miss, `binding_metric`'s verdict."""
         settings = self._services.settings.gcpbatch
         kwargs = job.environment_kwargs or {}
         requested = _requested_machine_type(kwargs)
         provisioning = _provisioning_model(kwargs, settings)
 
-        async def pick(start: int, vm_count: int) -> EligibleCandidate | None:
+        async def pick(
+            start: int, vm_count: int, prefer_index: int | None = None
+        ) -> tuple[EligibleCandidate | None, str | None, float, float]:
             capacity_client = getattr(runner, "capacity_client", None)
             capacity = await capacity_client() if capacity_client is not None else None
             if capacity is None:
                 if not 0 <= start < len(settings.placements):
-                    return None
+                    return None, None, 0.0, 0.0
                 candidate = settings.placements[start]
-                return as_eligible(start, candidate, try_list(candidate, requested)[0])
+                return (
+                    as_eligible(
+                        start, candidate, try_list(candidate, requested)[0], vm_count
+                    ),
+                    None,
+                    0.0,
+                    0.0,
+                )
             eligible = await group_eligible_candidates(
                 settings,
                 capacity,
@@ -821,7 +848,20 @@ class JobService:
                 vm_count=vm_count,
                 provisioning_model=provisioning,
             )
-            return next((e for e in eligible if e.index >= start), None)
+            if prefer_index is not None:
+                current = next((e for e in eligible if e.index == prefer_index), None)
+                if current is not None:
+                    return current, None, 0.0, 0.0
+            found = next((e for e in eligible if e.index >= start), None)
+            if found is not None:
+                return found, None, 0.0, 0.0
+            binding = await binding_metric(
+                settings,
+                capacity,
+                requested_machine_type=requested,
+                provisioning_model=provisioning,
+            )
+            return None, binding.metric, binding.headroom, binding.limit
 
         return pick
 
@@ -886,6 +926,7 @@ class JobService:
                     region=first.region,
                     zone=first.zones[0] if first.zones else None,
                     machine_type=first.machine_type,
+                    quota_paced=quota_paced_payload(first, vm_count),
                 )
                 # A concurrent first sibling may have won the seed: its row rules.
                 decided, decided_machine_type = (
@@ -958,7 +999,9 @@ class JobService:
         if eligible:
             return eligible[0]
         first = settings.placements[0]
-        return as_eligible(0, first, try_list(first, requested_machine_type)[0])
+        return as_eligible(
+            0, first, try_list(first, requested_machine_type)[0], vm_count
+        )
 
     def _runner_for(self, job: JobSubmission) -> JobRunner:
         """The runner registered for this job's environment.
@@ -1102,6 +1145,18 @@ class JobService:
                 cancellation_attempts.add(job.job_id)
             await self._finish_cancellation(session, job)
             return job
+        # Suspension stops queued execution and spend; terminal on the first
+        # claim, without charging a launch attempt (Codex + Devin, PR 239).
+        if await self._owner_suspended(session, job):
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=_OWNER_INACTIVE_ERROR,
+                failure_reason="owner_inactive",
+                failure_retryable=False,
+                failure_stage=_retry_failure_stage(job),
+            )
+            return job
 
         # Image composition shares the durable queue and lease protocol, but it
         # is platform build work, not a Harbor run. It therefore dispatches
@@ -1109,13 +1164,15 @@ class JobService:
         if job.kind == IMAGE_BUILD_KIND:
 
             async def image_cancel_requested() -> bool:
+                # A suspended submitter cancels the build too (Macroscope, PR 239).
                 async with self._sessionmaker() as cancellation_session:
                     requested = await cancellation_session.scalar(
                         sa.select(JobSubmission.cancel_requested_at).where(
                             JobSubmission.job_id == job.job_id
                         )
                     )
-                return requested is not None
+                    suspended = await self._owner_suspended(cancellation_session, job)
+                return requested is not None or suspended
 
             terminal_stream_state: LiveStreamState | None = None
             try:
@@ -1347,6 +1404,22 @@ class JobService:
         try:
             if self._placement_observer(job, runner) is not None:
                 spec = await self._with_placement_candidate(session, job, runner, spec)
+            # Materialisation, credentials and placement take long enough for a
+            # suspension to land; recheck right before the side effect (CodeRabbit).
+            if await self._owner_suspended(session, job):
+                # A prepared gateway route is released by the terminal sweep; the
+                # regrade wrapper has no sweep, so discard it here.
+                await self._discard_grading_retry_wrapper(job)
+                await store.fail_unstarted_launch(
+                    session,
+                    job,
+                    error=_OWNER_INACTIVE_ERROR,
+                    failure_reason="owner_inactive",
+                    failure_retryable=False,
+                    failure_stage=_retry_failure_stage(job),
+                )
+                await session.commit()
+                return job
             handle = await self._with_observer(job, runner, runner.submit, spec)
         except PlacementDecisionUnresolvable as exc:
             await self._nack(
@@ -1410,6 +1483,14 @@ class JobService:
         # handle first, then observe that intent and let this owning worker
         # cancel the just-launched runtime without waiting for another tick.
         await session.refresh(job, attribute_names=["cancel_requested_at"])
+        if job.cancel_requested_at is None and await self._owner_suspended(
+            session, job
+        ):
+            # A suspension committed during runner.submit is a platform cancel
+            # of the just-launched runtime (Macroscope, PR 239).
+            job.cancel_requested_at = datetime.now(UTC)
+            job.last_error = _OWNER_INACTIVE_ERROR
+            await session.flush()
         if job.cancel_requested_at is not None:
             if cancellation_attempts is not None:
                 cancellation_attempts.add(job.job_id)
@@ -1421,6 +1502,14 @@ class JobService:
             handle.output_dir,
         )
         return job
+
+    @staticmethod
+    async def _owner_suspended(session: AsyncSession, job: JobSubmission) -> bool:
+        """Fresh read of the durable owner row; a missing row is not a suspension."""
+        if job.submitted_by is None:
+            return False
+        owner = await session.get(User, job.submitted_by, populate_existing=True)
+        return owner is not None and not owner.is_active
 
     async def _nack(
         self,
@@ -2248,8 +2337,11 @@ class JobService:
         if current.status is not RunStatus.FAILED:
             return
         if current.failure_reason is not None:
-            # Phase A keeps runner reasons non-retryable (164 KTD11, U15); a job
-            # demoted by its attempts (166) keeps the attempt's retryability.
+            # A job demoted by its own attempts (166) keeps Harbor's attempt
+            # classification verbatim -- a different vocabulary and trust
+            # boundary than a runner's infrastructure-failure reason. For an
+            # undemoted runner reason, 182's registry decides retryability;
+            # the runner may only narrow it, never widen past the registry.
             job.failure_stage = (
                 current.failure_stage
                 if current.failure_stage in ("agent", "grader")
@@ -2258,8 +2350,10 @@ class JobService:
             job.failure_reason = current.failure_reason
             job.failure_retryable = (
                 current.failure_retryable
-                if (demoted or job.environment == RunnerEnvironment.AWSBATCH.value)
-                else False
+                if demoted
+                else retryable_per_policy(
+                    job.failure_reason, job.failure_stage, current.failure_retryable
+                )
             )
             return
         if job.kind != HARBOR_RUN_KIND:
@@ -3157,6 +3251,11 @@ class JobService:
                 cap_remote = 0
                 if remote:
                     running_remote = await store.running_count(
+                        session, kinds=self._settings.kinds, environments=remote
+                    )
+                    # fr39K: a no-job quota wait holds no lane slot, so one
+                    # contributor's paced group cannot starve the shared cap.
+                    running_remote -= await store.quota_waiting_count(
                         session, kinds=self._settings.kinds, environments=remote
                     )
                     cap_remote = max(

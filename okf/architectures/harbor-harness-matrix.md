@@ -10,16 +10,16 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-05T21:25:57Z"
+timestamp: "2026-09-08T19:56:25+00:00"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-05T21:25:57Z"
-  method: "source review and retained live gateway canary"
+  by: "codex/harness-enablement"
+  at: "2026-09-08T19:56:25+00:00"
+  method: "source-bound registry tests, scoped credential tests, local gateway and MCP canaries; per-route evidence and remaining blockers in the route matrix"
   status: pass
-stale_after: "2027-08-29"
+stale_after: "2027-03-07"
 related:
   - "okf/architectures/oidc-byok-vaulting.md"
   - "okf/architectures/self-hosted-model-relay.md"
@@ -42,6 +42,14 @@ covers:
   - "services/api/src/ge_api/services/model_catalogs.py"
   - "services/api/src/ge_api/services/agents.py"
   - "web/src/components/agent-selector.tsx"
+  - "web/src/components/openrouter-model-combobox.tsx"
+  - "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
+  - "packages/ge-core/src/ge_core/adapters/model_catalogs.py"
+  - "packages/ge-core/src/ge_core/models/model_providers.py"
+  - "packages/ge-core/src/ge_core/models/model_shapes.py"
+  - "services/api/src/ge_api/deps.py"
+  - "services/api/src/ge_api/routers/settings.py"
+  - "services/api/src/ge_api/settings.py"
 ---
 
 # Harbor Harness and Provider Matrix Architecture
@@ -70,11 +78,36 @@ selects runnable credentials by provider and skips live CLI enumeration when the
 caller lacks a runnable subscription credential. After provider I/O, it rechecks
 API-key credential health and removes catalog models if the credential was revoked.
 
+**Direct-API-key catalogs (ticket 191), extended to OAuth (ticket 192).**
+Three provider rows enumerate live over HTTP rather than a local CLI probe:
+`claude-code` (`GET api.anthropic.com/v1/models`), `openai` (`GET
+api.openai.com/v1/models`, feeds `qwen-coder`), and `google` (`GET
+generativelanguage.googleapis.com/v1beta/models`, feeds `gemini-cli`).
+`claude-code` no longer reads the local `claude /model` CLI: its catalog
+resolves a runnable Anthropic credential independent of the credential the run
+itself launches with -- an API key when the caller holds one (`x-api-key`),
+otherwise (192) the caller's own OAuth subscription credential (`Authorization:
+Bearer` plus `anthropic-beta: oauth-2025-04-20`), so an Anthropic API key is no
+longer required anywhere in the path. `AnthropicModelsCatalog.SUPPORTS_OAUTH`
+is the opt-in flag; `openai` and `google` have not reviewed the header shape
+and still refuse a non-API-key credential with `platform_key_missing`. `openai`/
+`google` are new `access_mode=API_KEY` rows with no `harness`, so the roster's
+credential-path fallback (previously `settings.credential_model_catalogs`,
+now empty by default) resolves them by `(credential_provider, kind)` instead.
+Each source is TTL-cached (`GE_API_CATALOG_REFRESH_DAYS`, default 7) in
+`ge_core.adapters.provider_http_catalogs`, with a `POST
+/settings/credentials/catalogs/refresh` action to clear the cache early. A
+provider with neither a platform key nor a caller credential returns an empty
+catalog with `reason=platform_key_missing` (a supplied-but-unusable credential
+stays `credential_unusable`), rendered by `harness-routing.ts`'s
+`catalogUnavailableReasonLabel`. The refresh action is admin-only.
+
 The [retained route matrix](../research/harbor-gateway-route-matrix.md) and
 [gateway proof ledger](../research/gateway-smokes.json) contain dated evidence.
 They do not prove an untested model, a changed harness revision, or a different
 execution lane works. Refresh/proof commands are explicit operations; this
-source reconciliation did not run them or make paid model calls.
+follow-up uses explicit local canaries against free gateway models, with outcomes
+retained separately from historical records.
 
 ## Bounded OpenRouter roster and combobox (ticket 169)
 
@@ -131,3 +164,60 @@ the caller is then admitted for that harness through
 Until a proof is retained the roster offers no self-hosted alias for that
 harness and the settings page says so; the launcher disables the harness
 with its reason.
+
+## Model selection feedback
+
+The model picker keeps a separate **Selected model** summary with the full model
+name and ID. A live-only selection retains its last known display name while
+other result pages load; current catalog names refresh it. The name cache resets
+when the caller, harness, or selected ID changes and never supplies routing or
+availability facts. Disabled options announce their effective catalog refusal
+reason as well as rendering it visually. The selected result carries a checkmark and selected label; hovering
+or moving keyboard focus uses a neutral highlight and does not change the target
+until click or Enter. Search and Free only filter the results, while the summary
+continues to show the actual target, including a paid target hidden by Free only.
+Unavailable harness names stay compact in the native dropdown; the adjacent
+**Harness compatibility** disclosure retains the server's full refusal and route
+facts. These display changes do not change launch admission or credential routing.
+
+Model route labels use the roster provider name. Unpriced native API-key models
+say **metered by the provider**; other unpriced options say **pricing unavailable**
+rather than assuming a subscription. A usable alternate route suppresses a
+refusal left over from a failed route; disabled rows retain their current reason.
+
+
+## Harness enablement and task MCP tools (2026-09-08)
+
+The Harbor patch adds scoped key and endpoint handoff for Hermes, Kimi CLI,
+Cline, Terminus 2, Computer 1, and DSPy RLM. It also repairs the SWE-agent
+workspace, MiMo provider SDK, and OpenHands installation. Native subscription
+control planes remain separate from model endpoints. Copilot, Cursor, and
+Rovo Dev now respect scoped credential precedence, but their GE native account
+and catalog integrations still need implementation and live acceptance.
+
+NeMo discovers the task's declared MCP tools through NAT MCP function groups
+(stdio, SSE, or streamable HTTP) and uses a tool-calling workflow when those
+servers exist. Tasks without MCP retain the original chat workflow. No default
+shell tool is added. OpenClaw now installs the Node 24 runtime required by its
+current CLI. DSPy remains a host-side RLM with task-environment bridge tools;
+its scratch Python filesystem cannot produce task artifacts. Its optional DSPy
+dependency and pinned Deno interpreter are included in the Batch runner image.
+
+Gateway channel rows carry runtime-specific constraints: NeMo retains the
+LiteLLM provider prefix while preserving the exact gateway model, Kimi Code
+bounds output tokens to leave room for input, and SWE-agent disables its local
+price-table limits for gateway runs because that table lacks gateway aliases.
+The platform gateway remains responsible for metering and budget enforcement.
+
+`cli/example/demo-mcp` supplies a real stdio MCP server with a `write_csv` tool.
+Acceptance checks both the copied CSV and invocation marker, then inspects the
+agent trace. A CLI exit code or a completed trial alone is insufficient. A route
+proof is exact to the pinned Harbor source and model; changing the pin requires
+new proofs. Historical ledger rows remain readable using their original mapping,
+so a changed model prefix cannot invalidate every other row. Only proofs matching
+the current pin can enable routes. This canary
+checks integration, not general benchmark quality or every model's capability.
+
+No database migration is introduced. Deployment requires the updated Python
+lockfile, API/worker services, and a rebuilt Batch runner image. A local image
+build does not constitute a cloud rollout.

@@ -672,12 +672,13 @@ RetrySpendCeiling = Annotated[
 
 
 class RunGroupAutomaticRetryPolicy(BaseModel):
-    """Extra run authority frozen when the group is submitted."""
+    """Extra retry spend beyond the launch's own attempts, frozen at submit. 194:
+    `None` derives launch cost x `max_retries`; an explicit `0` adds nothing."""
 
     model_config = ConfigDict(extra="forbid")
 
-    max_retries: int = Field(default=0, ge=0, le=8)
-    spend_ceiling_usd: RetrySpendCeiling = Decimal(0)
+    max_retries: int = Field(default=1, ge=0, le=8)
+    spend_ceiling_usd: RetrySpendCeiling | None = None
 
 
 class RunGroupAutomaticRetryPolicyRead(BaseModel):
@@ -762,7 +763,8 @@ class RunGroupChildRead(BaseModel):
     #: The one current execution behind `status`; None when several are current.
     current_job_id: UUID | None = None
     status: RunStatus
-    #: What a running child is doing right now (placing, scheduled, running, grading).
+    #: What a running child is doing right now (placing, acquiring capacity,
+    #: booting, running, or grading).
     stage: SandboxStage | None = None
     error: str | None = None
 
@@ -772,7 +774,10 @@ class RunGroupProgressRead(BaseModel):
     running_count: int = Field(ge=0)
     #: Partition of `running_count` by sandbox stage; docker jobs count as running.
     placing_count: int = Field(default=0, ge=0)
-    scheduled_count: int = Field(default=0, ge=0)
+    #: Waiting on quota or a reservation; no VM secured yet (183).
+    acquiring_capacity_count: int = Field(default=0, ge=0)
+    #: A VM is secured and booting; the container has not started (183).
+    booting_count: int = Field(default=0, ge=0)
     grading_count: int = Field(default=0, ge=0)
     terminal_count: int = Field(ge=0)
     succeeded_count: int = Field(ge=0)
@@ -829,6 +834,19 @@ class RunGroupCohortRead(BaseModel):
     members: list[RunGroupCohortMemberRead]
 
 
+class RunGroupQuotaPacedRead(BaseModel):
+    """The placement decision cannot yet take every sibling at once (180);
+    `headroom`/`limit` are in `metric`'s unit (fobSq)."""
+
+    metric: str | None
+    headroom: float
+    limit: float
+    wave_size: int = Field(ge=0)
+    group_size: int = Field(ge=1)
+    #: GCP console quotas page filtered to `metric`, when a project is known.
+    quota_console_url: str | None = None
+
+
 class RunGroupRead(BaseModel):
     parallelism: int | None = None
     group_id: UUID
@@ -853,6 +871,8 @@ class RunGroupRead(BaseModel):
     elapsed_seconds: float | None
     cost_usd: float | None
     harbor_aggregates: list[RunGroupHarborAggregateRead]
+    #: Null when the group's placement decision has a full fit, or none yet (180).
+    quota_paced: RunGroupQuotaPacedRead | None = None
 
 
 class OperatorRetryReason(StrEnum):
@@ -860,15 +880,20 @@ class OperatorRetryReason(StrEnum):
     TRANSIENT_PROVIDER_5XX = SystemErrorKind.TRANSIENT_PROVIDER_5XX
     SANDBOX_STARTUP_LOSS = SystemErrorKind.SANDBOX_STARTUP_LOSS
     WORKER_LEASE_LOSS = SystemErrorKind.WORKER_LEASE_LOSS
+    CAPACITY_UNAVAILABLE = SystemErrorKind.CAPACITY_UNAVAILABLE
 
 
 class RunGroupOperatorRetryRequest(BaseModel):
-    """Select typed failed slots under one explicit operator authority."""
+    """Select typed failed slots under one explicit operator authority.
+
+    182: omitting `reason_codes` is "retry retryable failures" -- every
+    registry-retryable reason currently present in the group is selected.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     idempotency_key: str = Field(min_length=1, max_length=200)
-    reason_codes: list[OperatorRetryReason] = Field(min_length=1, max_length=4)
+    reason_codes: list[OperatorRetryReason] | None = Field(default=None, max_length=5)
     max_replacements: int = Field(ge=1, le=256)
     spend_ceiling_usd: RetrySpendCeiling
 
@@ -881,9 +906,13 @@ class RunGroupOperatorRetryRequest(BaseModel):
 
     @field_validator("reason_codes")
     @classmethod
-    def reasons_are_unique(
-        cls, value: list[OperatorRetryReason]
-    ) -> list[OperatorRetryReason]:
+    def reasons_are_nonempty_and_unique(
+        cls, value: list[OperatorRetryReason] | None
+    ) -> list[OperatorRetryReason] | None:
+        if value is None:
+            return value
+        if not value:
+            raise ValueError("reason_codes must be omitted or nonempty")
         if len(value) != len(set(value)):
             raise ValueError("reason_codes must be unique")
         return value
@@ -1139,6 +1168,16 @@ class TaskTreeRead(BaseModel):
 # publication exists and silently merges two the moment a second lands.
 
 
+class DatasetFacetValue(ORMModel):
+    value: str
+    benchmark_count: int
+
+
+class DatasetFacets(ORMModel):
+    domains: list[DatasetFacetValue]
+    categories: list[DatasetFacetValue]
+
+
 class DatasetRead(ORMModel):
     """One canonical publication, as a list row.
 
@@ -1154,6 +1193,7 @@ class DatasetRead(ORMModel):
     version: str
     task_count: int
     scored_run_count: int
+    matching_task_count: int | None = None
     description: str | None
     license_expression: str
     source_revision_kind: str
@@ -1166,6 +1206,7 @@ class DatasetPage(Page[DatasetRead]):
     """A page stamped with the benchmark library's current ordering digest."""
 
     order_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    filtering_supported: Literal[True] = True
 
 
 class DatasetComponentRead(ORMModel):
@@ -1432,6 +1473,9 @@ class TrialRead(ORMModel):
     agent_version: str | None
     model_name: str | None
     model_provider: str | None
+    #: The CLI's own resolved model, e.g. `claude-sonnet-5` for a requested
+    #: `anthropic/sonnet` alias; `None` when the trajectory did not carry one.
+    resolved_model_name: str | None = None
     credential_source: CredentialSource
     verifier_environment_mode: str | None
     exception_type: str | None
@@ -1944,6 +1988,12 @@ class AgentCatalogModelRead(BaseModel):
     is_free: bool
     available: bool
     availability_reason: CatalogUnavailableReason | None = None
+
+
+class CatalogRefreshRead(BaseModel):
+    """Acknowledges an operator "refresh now" request (191)."""
+
+    cleared: list[str]
 
 
 class AgentModelCatalogRead(BaseModel):

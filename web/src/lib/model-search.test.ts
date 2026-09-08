@@ -241,6 +241,34 @@ describe("directModelOptions", () => {
       }),
     ]);
   });
+
+  it("contributes nothing for a gateway-proven row (193): platformModelOptions owns it", () => {
+    const agent = openRouterAgent({
+      credentialProvider: undefined,
+      modelCatalog: {
+        state: "gateway_proven",
+        choices: ["acme/model"],
+        freshness: "fresh",
+        models: [
+          {
+            providerModelId: "acme/model",
+            harborModelName: "openrouter/acme/model",
+            displayName: "Acme Model",
+            contextLength: 1000,
+            inputModalities: [],
+            outputModalities: [],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: true,
+            available: true,
+          },
+        ],
+      },
+    });
+
+    expect(directModelOptions(agent)).toEqual([]);
+  });
 });
 
 describe("platformModelOptions", () => {

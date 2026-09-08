@@ -1954,6 +1954,23 @@
         "title": "CatalogFreshness",
         "type": "string"
       },
+      "CatalogRefreshRead": {
+        "description": "Acknowledges an operator \"refresh now\" request (191).",
+        "properties": {
+          "cleared": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cleared",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cleared"
+        ],
+        "title": "CatalogRefreshRead",
+        "type": "object"
+      },
       "CatalogUnavailableReason": {
         "enum": [
           "credential_unusable",
@@ -1964,7 +1981,9 @@
           "invalid_response",
           "response_too_large",
           "connector_replaced",
-          "cache_expired"
+          "cache_expired",
+          "platform_key_missing",
+          "platform_key_unusable"
         ],
         "title": "CatalogUnavailableReason",
         "type": "string"
@@ -2680,6 +2699,17 @@
             "title": "Manifest Format",
             "type": "string"
           },
+          "matching_task_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matching Task Count"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -2774,9 +2804,57 @@
         "title": "DatasetDetail",
         "type": "object"
       },
+      "DatasetFacetValue": {
+        "properties": {
+          "benchmark_count": {
+            "title": "Benchmark Count",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "benchmark_count"
+        ],
+        "title": "DatasetFacetValue",
+        "type": "object"
+      },
+      "DatasetFacets": {
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetFacetValue"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetFacetValue"
+            },
+            "title": "Domains",
+            "type": "array"
+          }
+        },
+        "required": [
+          "domains",
+          "categories"
+        ],
+        "title": "DatasetFacets",
+        "type": "object"
+      },
       "DatasetPage": {
         "description": "A page stamped with the benchmark library's current ordering digest.",
         "properties": {
+          "filtering_supported": {
+            "const": true,
+            "default": true,
+            "title": "Filtering Supported",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/DatasetRead"
@@ -3207,6 +3285,17 @@
           "license_expression": {
             "title": "License Expression",
             "type": "string"
+          },
+          "matching_task_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matching Task Count"
           },
           "name": {
             "title": "Name",
@@ -6823,7 +6912,8 @@
           "rate_limit",
           "transient_provider_5xx",
           "sandbox_startup_loss",
-          "worker_lease_loss"
+          "worker_lease_loss",
+          "capacity_unavailable"
         ],
         "title": "OperatorRetryReason",
         "type": "string"
@@ -7200,6 +7290,43 @@
         "title": "Page[TrialRead]",
         "type": "object"
       },
+      "Principal": {
+        "description": "The authenticated caller.\n\nThis is the only identity object application code sees. It carries no\nprovider detail -- a route that branches on how the user authenticated is\na route that will need rewriting when the provider changes.",
+        "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/Capability"
+            },
+            "title": "Capabilities",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "role"
+        ],
+        "title": "Principal",
+        "type": "object"
+      },
       "PrincipalRead": {
         "description": "Who the server thinks you are.\n\nReturned by `/health/whoami` because with a dev-header identity (D2) the\nsingle most common confusion is acting as the wrong fixture user.",
         "properties": {
@@ -7235,6 +7362,76 @@
           "capabilities"
         ],
         "title": "PrincipalRead",
+        "type": "object"
+      },
+      "ProjectedTranscriptAgent": {
+        "properties": {
+          "extra": {
+            "additionalProperties": true,
+            "title": "Extra",
+            "type": "object"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "model_name",
+          "extra"
+        ],
+        "title": "ProjectedTranscriptAgent",
+        "type": "object"
+      },
+      "ProjectedTranscriptRead": {
+        "description": "An ATIF-shaped document re-folded from the raw transcript (181):\nthe retained-trial counterpart of the live projector's output.",
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/ProjectedTranscriptAgent"
+          },
+          "schema_version": {
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema_version",
+          "agent",
+          "steps"
+        ],
+        "title": "ProjectedTranscriptRead",
         "type": "object"
       },
       "QualityCheckCriterionRead": {
@@ -7708,10 +7905,10 @@
       },
       "RunGroupAutomaticRetryPolicy": {
         "additionalProperties": false,
-        "description": "Extra run authority frozen when the group is submitted.",
+        "description": "Extra retry spend beyond the launch's own attempts, frozen at submit. 194:\n`None` derives launch cost x `max_retries`; an explicit `0` adds nothing.",
         "properties": {
           "max_retries": {
-            "default": 0,
+            "default": 1,
             "maximum": 8.0,
             "minimum": 0.0,
             "title": "Max Retries",
@@ -7726,9 +7923,11 @@
               {
                 "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,12}|(?=[\\d.]{1,21}0*$)\\d{0,12}\\.\\d{0,8}0*$)",
                 "type": "string"
+              },
+              {
+                "type": "null"
               }
             ],
-            "default": "0",
             "title": "Spend Ceiling Usd"
           }
         },
@@ -8199,7 +8398,7 @@
       },
       "RunGroupOperatorRetryRequest": {
         "additionalProperties": false,
-        "description": "Select typed failed slots under one explicit operator authority.",
+        "description": "Select typed failed slots under one explicit operator authority.\n\n182: omitting `reason_codes` is \"retry retryable failures\" -- every\nregistry-retryable reason currently present in the group is selected.",
         "properties": {
           "idempotency_key": {
             "maxLength": 200,
@@ -8214,13 +8413,19 @@
             "type": "integer"
           },
           "reason_codes": {
-            "items": {
-              "$ref": "#/components/schemas/OperatorRetryReason"
-            },
-            "maxItems": 4,
-            "minItems": 1,
-            "title": "Reason Codes",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OperatorRetryReason"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Codes"
           },
           "spend_ceiling_usd": {
             "anyOf": [
@@ -8238,7 +8443,6 @@
         },
         "required": [
           "idempotency_key",
-          "reason_codes",
           "max_replacements",
           "spend_ceiling_usd"
         ],
@@ -8279,6 +8483,18 @@
       },
       "RunGroupProgressRead": {
         "properties": {
+          "acquiring_capacity_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Acquiring Capacity Count",
+            "type": "integer"
+          },
+          "booting_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Booting Count",
+            "type": "integer"
+          },
           "cancelled_count": {
             "minimum": 0.0,
             "title": "Cancelled Count",
@@ -8311,12 +8527,6 @@
             "title": "Running Count",
             "type": "integer"
           },
-          "scheduled_count": {
-            "default": 0,
-            "minimum": 0.0,
-            "title": "Scheduled Count",
-            "type": "integer"
-          },
           "succeeded_count": {
             "minimum": 0.0,
             "title": "Succeeded Count",
@@ -8337,6 +8547,60 @@
           "cancelled_count"
         ],
         "title": "RunGroupProgressRead",
+        "type": "object"
+      },
+      "RunGroupQuotaPacedRead": {
+        "description": "The placement decision cannot yet take every sibling at once (180);\n`headroom`/`limit` are in `metric`'s unit (fobSq).",
+        "properties": {
+          "group_size": {
+            "minimum": 1.0,
+            "title": "Group Size",
+            "type": "integer"
+          },
+          "headroom": {
+            "title": "Headroom",
+            "type": "number"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "number"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric"
+          },
+          "quota_console_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota Console Url"
+          },
+          "wave_size": {
+            "minimum": 0.0,
+            "title": "Wave Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "metric",
+          "headroom",
+          "limit",
+          "wave_size",
+          "group_size"
+        ],
+        "title": "RunGroupQuotaPacedRead",
         "type": "object"
       },
       "RunGroupRead": {
@@ -8437,6 +8701,16 @@
           },
           "progress": {
             "$ref": "#/components/schemas/RunGroupProgressRead"
+          },
+          "quota_paced": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunGroupQuotaPacedRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "root_error": {
             "anyOf": [
@@ -9126,7 +9400,8 @@
       "SandboxStage": {
         "enum": [
           "placing",
-          "scheduled",
+          "acquiring_capacity",
+          "booting",
           "running",
           "grading"
         ],
@@ -9581,6 +9856,7 @@
           "transient_provider_5xx",
           "sandbox_startup_loss",
           "worker_lease_loss",
+          "capacity_unavailable",
           "authentication_failure",
           "configuration_failure",
           "schema_failure",
@@ -11139,6 +11415,17 @@
             "title": "Redacted",
             "type": "boolean"
           },
+          "resolved_model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Model Name"
+          },
           "reward": {
             "anyOf": [
               {
@@ -11560,6 +11847,17 @@
             "default": false,
             "title": "Redacted",
             "type": "boolean"
+          },
+          "resolved_model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Model Name"
           },
           "reward": {
             "anyOf": [
@@ -13543,6 +13841,46 @@
             }
           },
           {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Domain",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Category",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search_tasks",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Search Tasks",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "x-dev-user",
             "required": false,
@@ -13582,6 +13920,95 @@
           }
         },
         "summary": "List canonical dataset publications",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/facets": {
+      "get": {
+        "operationId": "datasetFacets",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Domain",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Category",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search_tasks",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Search Tasks",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetFacets"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dataset Facets",
         "tags": [
           "datasets"
         ]
@@ -15628,6 +16055,72 @@
         ]
       }
     },
+    "/identity/current": {
+      "get": {
+        "operationId": "getCurrentIdentity",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Principal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Current Identity",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
     "/jobs": {
       "post": {
         "description": "Queue one job. It is durable the moment this returns.\n\n**Visibility decides who can run what**, rather than a second rule invented\nhere. A caller who cannot see a task gets the same 404 every other route\ngives them, so \"does not exist\" and \"is not yours\" stay indistinguishable\n(007) -- and a caller who *can* see it may run it. That is the deliberate\ndifference from `POST /tasks/{id}/gate`, which is author-or-admin: a gate\nrun writes a verdict onto someone else's task, and this writes trials that\nbelong to the person who asked for them.\n\nThe runner is the security boundary behind that rule (ticket 022). Harbor\nreceives a fixed bootstrap environment, then exact pairs from the reviewed\n`job_env` selector registry,\nthen only the platform/vault credential layers. A contributor-controlled\n`${VAR}` therefore cannot read AWS, GitHub, database, SSH-agent, or provider\nstate exported by the worker host; a required absent name fails Harbor's\npreflight before task execution. Narrowing this route to author-or-admin\nwould not provide that property -- the author is the easiest exfiltration\npath -- so the boundary remains at process launch where every task phase\nshares it.\n\nNothing is launched here. The worker claims the row, materialises the\nbundle, and starts Harbor -- see `ge_worker.service.claim_and_launch`.",
@@ -17346,6 +17839,18 @@
             }
           },
           {
+            "description": "Only successful runs with complete authoritative grades",
+            "in": "query",
+            "name": "graded_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only successful runs with complete authoritative grades",
+              "title": "Graded Only",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Harness name, as the run was configured",
             "in": "query",
             "name": "agent",
@@ -17776,6 +18281,77 @@
           }
         },
         "summary": "Store a provider credential",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/credentials/catalogs/refresh": {
+      "post": {
+        "description": "Drop the platform-wide cache so the next read re-fetches (191). Admin only:\neach call spends shared provider quota (CodeRabbit, PR 262).",
+        "operationId": "refreshCredentialCatalog",
+        "parameters": [
+          {
+            "description": "A live-enumerated provider id, e.g. `claude-code`, `openai`, `google`; omitted clears every cached catalog.",
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A live-enumerated provider id, e.g. `claude-code`, `openai`, `google`; omitted clears every cached catalog.",
+              "title": "Provider"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRefreshRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "The named provider has no refreshable catalog."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh a live provider model catalog now, ahead of its TTL",
         "tags": [
           "settings"
         ]
@@ -20399,6 +20975,66 @@
           }
         },
         "summary": "Traces and retained outputs this trial produced",
+        "tags": [
+          "trials"
+        ]
+      }
+    },
+    "/trials/{trial_id}/artifacts/projected-transcript": {
+      "get": {
+        "description": "A retained trial's raw transcript, re-folded for an unreadably large\nsealed trajectory (181). Declared before the greedy `{name:path}` route.",
+        "operationId": "getTrialProjectedTranscript",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trial_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Trial Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectedTranscriptRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Re-fold an oversize single-step transcript (181)",
         "tags": [
           "trials"
         ]

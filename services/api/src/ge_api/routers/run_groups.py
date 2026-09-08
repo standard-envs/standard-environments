@@ -461,7 +461,11 @@ async def retry_run_group_route(
             group_id,
             principal,
             idempotency_key=body.idempotency_key,
-            reason_codes=tuple(SystemErrorKind(reason) for reason in body.reason_codes),
+            reason_codes=(
+                tuple(SystemErrorKind(reason) for reason in body.reason_codes)
+                if body.reason_codes is not None
+                else None
+            ),
             max_replacements=body.max_replacements,
             spend_ceiling_usd=body.spend_ceiling_usd,
             now=datetime.now(UTC),

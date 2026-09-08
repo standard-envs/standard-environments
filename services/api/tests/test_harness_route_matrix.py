@@ -60,11 +60,18 @@ _ROUTING_CLASS_CASES = [
         "credentialless/credentialless",
     ),
     (
-        "hermes",
+        "copilot-cli",
         HarnessRoutingClass.UNPROVEN,
-        HarnessRoutingMechanism.AGENT_ENV,
+        HarnessRoutingMechanism.UNDETERMINED,
         False,
-        "process environment, which the platform credential channel never",
+        "no base-URL seam",
+    ),
+    (
+        "hermes",
+        HarnessRoutingClass.ADAPTER_ROUTING,
+        HarnessRoutingMechanism.AGENT_ENV,
+        True,
+        None,
     ),
 ]
 

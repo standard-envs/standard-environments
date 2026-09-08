@@ -541,6 +541,118 @@ def test_raw_transcript_survives_a_publisher_restart_without_replay(
     ]
 
 
+_GOOSE_FIXTURE = (
+    Path(__file__).parents[3]
+    / "packages"
+    / "ge-core"
+    / "tests"
+    / "fixtures"
+    / "goose-1.49-stream.jsonl"
+)
+
+
+def test_goose_agent_streams_folded_steps_not_raw_json_lines(tmp_path: Path) -> None:
+    """Registry selection (181): goose gets folded ATIF steps, not raw JSON.
+
+    A turn only leaves the live preview once the *next* turn's message id
+    proves it is finished, so the fixture's trailing turn stays pending until
+    another turn (or the sealed trajectory, at completion) confirms it.
+    """
+    trial, transcript = _raw_trial(tmp_path, agent="goose")
+    lines = _GOOSE_FIXTURE.read_text().splitlines()
+    publisher = LiveTrialPublisher()
+    job_id = uuid4()
+
+    # Everything up to (not including) the final turn: the first turn's tool
+    # calls and responses are all present, but nothing has signalled it is
+    # over yet, so it must not appear as a step (folding, not line-echoing).
+    transcript.write_text("\n".join(lines[:-1]) + "\n")
+    mid = publisher.publish(trial, job_id=job_id, agent_name="goose")
+    assert mid.state is LiveStreamState.RUNNING
+    mid_steps = read_steps(trial)
+    assert all("{" not in step["message"] for step in mid_steps if step["message"])
+    assert [step["source"] for step in mid_steps] == ["system"] * len(mid_steps)
+
+    # The final turn's message id arrives: that alone proves the first turn
+    # is complete and flushes it, folded, as one step.
+    with transcript.open("a") as stream:
+        stream.write(lines[-1] + "\n")
+    final = publisher.publish(trial, job_id=job_id, agent_name="goose")
+    final_steps = read_steps(trial)
+    assert final.last_step_id == len(final_steps)
+    turn = final_steps[-1]
+    assert turn["source"] == "agent"
+    assert "understanding the task" in turn["message"]
+    assert "I'll start by exploring the workspace" in turn["message"]
+    assert [call["function_name"] for call in turn["tool_calls"]] == [
+        "filesystem_server__list_files",
+        "filesystem_server__search_files",
+        "filesystem_server__search_files",
+    ]
+    results = {
+        r["source_call_id"]: r["content"] for r in turn["observation"]["results"]
+    }
+    assert results["call_f6284d1f9a3e4e9c95d50492"].startswith("[tool error] ")
+    assert "permission denied" in results["call_f6284d1f9a3e4e9c95d50492"]
+
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.model_name == "openrouter/inclusionai/ling-3.0-flash-fin:free"
+
+
+def test_goose_publisher_restart_resumes_without_replaying_folded_steps(
+    tmp_path: Path,
+) -> None:
+    trial, transcript = _raw_trial(tmp_path, agent="goose")
+    lines = _GOOSE_FIXTURE.read_text().splitlines()
+    transcript.write_text("\n".join(lines) + "\n")
+    job_id = uuid4()
+    LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="goose")
+    before = read_steps(trial)
+
+    recovered = LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="goose")
+
+    assert recovered.last_step_id == len(before)
+    assert read_steps(trial) == before
+
+
+def test_goose_restart_mid_turn_neither_duplicates_nor_drops_banner_steps(
+    tmp_path: Path,
+) -> None:
+    """A goose turn boundary both closes the old turn and opens the next,
+    unlike Codex's separate boundary events (181) -- restarting while a
+    banner line's own step is the most recent commit, or while the first
+    turn is still mid-accumulation, must not replay or skip anything."""
+    trial, transcript = _raw_trial(tmp_path, agent="goose")
+    lines = _GOOSE_FIXTURE.read_text().splitlines()
+    job_id = uuid4()
+
+    # Cut off partway through the first turn's thinking deltas: no turn has
+    # flushed yet, only the five banner lines have their own committed steps.
+    transcript.write_text("\n".join(lines[:9]) + "\n")
+    partial = LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="goose")
+    assert partial.last_step_id == 5
+    assert len(read_steps(trial)) == 5
+
+    with transcript.open("a") as stream:
+        stream.write("\n".join(lines[9:]) + "\n")
+    recovered = LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="goose")
+
+    steps = read_steps(trial)
+    assert recovered.last_step_id == len(steps) == 6
+    banner_messages = [step["message"] for step in steps[:5]]
+    assert banner_messages[0] == "Loading recipe: harbor-task"
+    assert banner_messages[1] == "Description: harbor task recipe"
+    assert "new session" in banner_messages[2]
+    assert banner_messages[3] == "   \\____)    20260905_1 · /app"
+    assert banner_messages[4] == "     L L     goose is ready"
+    assert "understanding the task" in steps[5]["message"]
+
+    idempotent = LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="goose")
+    assert idempotent.last_step_id == 6
+    assert read_steps(trial) == steps
+
+
 def test_verifier_transition_waits_for_split_utf8_agent_output(tmp_path: Path) -> None:
     trial, transcript = _raw_trial(tmp_path)
     transcript.write_text("agent output")

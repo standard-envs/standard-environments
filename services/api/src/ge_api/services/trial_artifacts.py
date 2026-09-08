@@ -39,10 +39,14 @@ import os
 import re
 import stat
 import tarfile
-from collections.abc import Iterator
+import threading
+from collections import OrderedDict
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -51,7 +55,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services.visibility import public_task_trial_clause
+from ge_core.codex_projection import TailLimitError
+from ge_core.harbor.reward_details import (
+    merge_reward_detail_document,
+)
 from ge_core.live_trajectory import safe_trial_directory
+from ge_core.native_projection_registry import (
+    SAME_FILE_PROJECTED_AGENTS,
+    incremental_projector_for,
+)
 from ge_core.ports.identity import Principal
 from ge_core.scrubber import scrub
 
@@ -68,6 +80,10 @@ MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 #: A file larger than this is not a trace we are willing to stat, open, and
 #: seek through on an API worker thread.
 MAX_SOURCE_BYTES = 512 * 1024 * 1024
+
+#: Largest raw transcript this API will fully read and re-fold (181). Above
+#: this, a retained trial keeps its existing tail-and-download-link view.
+MAX_PROJECTABLE_TRANSCRIPT_BYTES = 32 * 1024 * 1024
 
 MAX_OUTPUT_MANIFEST_BYTES = 1024 * 1024
 MAX_OUTPUT_ARCHIVE_BYTES = 256 * 1024 * 1024
@@ -144,6 +160,22 @@ class TrialOutputMemberContent(BaseModel):
     size_bytes: int
     truncated: bool
     text: str
+
+
+class ProjectedTranscriptAgent(BaseModel):
+    name: str
+    version: str | None
+    model_name: str | None
+    extra: dict[str, Any]
+
+
+class ProjectedTranscriptRead(BaseModel):
+    """An ATIF-shaped document re-folded from the raw transcript (181):
+    the retained-trial counterpart of the live projector's output."""
+
+    schema_version: str
+    agent: ProjectedTranscriptAgent
+    steps: list[dict[str, Any]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -649,6 +681,261 @@ def read_artifact(
     )
 
 
+def project_oversized_transcript(
+    trial_dir: Path, agent_name: str
+) -> ProjectedTranscriptRead | None:
+    """Re-fold `agent/<name>.txt` when the sealed trajectory is one oversize agent
+    step (181); ``None`` covers every way this trial does not qualify."""
+    if not _AGENT_NAME.fullmatch(agent_name):
+        return None
+    if agent_name not in SAME_FILE_PROJECTED_AGENTS:
+        return None
+    projector = incremental_projector_for(agent_name)
+    if projector is None:
+        return None
+    transcript = _Entry(
+        name=f"agent/{agent_name}.txt",
+        kind="agent-transcript",
+        root=trial_dir,
+        segments=("agent",),
+        filename=f"{agent_name}.txt",
+    )
+    trajectory_identity = _entry_identity(_TRAJECTORY_ENTRY(trial_dir))
+    if trajectory_identity is None:
+        return None
+    opened = _open_entry(transcript)
+    if opened is None:
+        return None
+    descriptor, file_stat = opened
+    cache_key = (
+        str(trial_dir),
+        trajectory_identity,
+        (file_stat.st_size, file_stat.st_mtime_ns),
+    )
+    try:
+        cached = _PROJECTION_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+        # Cache miss only: the sealed document is read and parsed once per identity.
+        if not _single_oversize_agent_step(trial_dir):
+            return None
+        if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
+            return None
+        payload = _read_exact(descriptor, file_stat)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    if payload is None:
+        return None
+    try:
+        text = payload.decode("utf-8")  # strict: altered evidence is no evidence
+    except UnicodeDecodeError:
+        return None
+    # JSONL delimits on "\n" only; U+2028/2029 inside a JSON string is data.
+    lines = [line for line in text.split("\n") if line]
+    try:
+        projection = projector.feed(lines, finalize=True)
+    except (TailLimitError, ValueError, RecursionError):
+        return None  # an unprojectable log keeps the tail-and-download view
+    if not projection.steps:
+        return None  # nothing recognized: the bounded tail beats an empty fold
+    # Scrub the kilobytes that leave the server, not the megabytes read (PR 243).
+    projected = ProjectedTranscriptRead(
+        schema_version="ATIF-v1.7-preview",
+        agent=ProjectedTranscriptAgent(**_scrub_document(projection.agent)),
+        steps=[_scrub_step(step) for step in projection.steps],
+    )
+    _PROJECTION_CACHE.put(cache_key, projected)
+    return projected
+
+
+def _TRAJECTORY_ENTRY(trial_dir: Path) -> _Entry:
+    return _Entry(
+        name="agent/trajectory.json",
+        kind="agent-trajectory",
+        root=trial_dir,
+        segments=("agent",),
+        filename="trajectory.json",
+    )
+
+
+def _entry_identity(entry: _Entry) -> tuple[int, int] | None:
+    """(size, mtime_ns) of an artifact without reading it; None when absent."""
+    opened = _open_entry(entry)
+    if opened is None:
+        return None
+    descriptor, file_stat = opened
+    os.close(descriptor)
+    return (file_stat.st_size, file_stat.st_mtime_ns)
+
+
+def _scrub_step(step: dict[str, Any]) -> dict[str, Any]:
+    """Scrub every text that can carry agent-printed secrets in one ATIF step."""
+    return _scrub_document(step)
+
+
+def _scrub_document(document: dict[str, Any]) -> dict[str, Any]:
+    scrubbed = json.loads(scrub(json.dumps(document, ensure_ascii=False)))
+    return scrubbed if isinstance(scrubbed, dict) else document
+
+
+_CacheKey = tuple[str, tuple[int, int], tuple[int, int]]
+
+
+#: Process-local projection cache budget, by serialized size (PR 243, Macroscope).
+MAX_PROJECTION_CACHE_BYTES = 64 * 1024 * 1024
+
+
+class _ProjectionCache:
+    """Small process-local LRU keyed by artifact identity and bounded by bytes."""
+
+    def __init__(
+        self, capacity: int = 16, max_bytes: int = MAX_PROJECTION_CACHE_BYTES
+    ) -> None:
+        self._capacity = capacity
+        self._max_bytes = max_bytes
+        self._bytes = 0
+        self._lock = threading.Lock()
+        self._items: OrderedDict[_CacheKey, tuple[ProjectedTranscriptRead, int]] = (
+            OrderedDict()
+        )
+
+    def get(self, key: _CacheKey) -> ProjectedTranscriptRead | None:
+        with self._lock:
+            hit = self._items.get(key)
+            if hit is None:
+                return None
+            self._items.move_to_end(key)
+            return hit[0]
+
+    def put(self, key: _CacheKey, value: ProjectedTranscriptRead) -> None:
+        size = len(value.model_dump_json())
+        if size > self._max_bytes:
+            return  # too large to be worth pinning in memory
+        with self._lock:
+            previous = self._items.pop(key, None)
+            if previous is not None:
+                self._bytes -= previous[1]
+            self._items[key] = (value, size)
+            self._bytes += size
+            while len(self._items) > self._capacity or self._bytes > self._max_bytes:
+                _, (_, evicted) = self._items.popitem(last=False)
+                self._bytes -= evicted
+
+    @property
+    def size_bytes(self) -> int:
+        return self._bytes
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+            self._bytes = 0
+
+
+_PROJECTION_CACHE = _ProjectionCache()
+
+
+def _single_oversize_agent_step(trial_dir: Path) -> bool:
+    """Cheaply confirm the sealed trajectory is the shape this fallback is
+    for, without loading a document the client already cannot render."""
+    entry = _Entry(
+        name="agent/trajectory.json",
+        kind="agent-trajectory",
+        root=trial_dir,
+        segments=("agent",),
+        filename="trajectory.json",
+    )
+    opened = _open_entry(entry)
+    if opened is None:
+        return False
+    descriptor, file_stat = opened
+    try:
+        if file_stat.st_size <= MAX_ARTIFACT_BYTES:
+            return False
+        if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
+            return False  # fail closed: the shape cannot be established cheaply
+        payload = _read_exact(descriptor, file_stat)
+    except OSError:
+        return False
+    finally:
+        os.close(descriptor)
+    if payload is None:
+        return False
+    try:
+        document = json.loads(payload)
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+        return False
+    steps = document.get("steps") if isinstance(document, dict) else None
+    return (
+        isinstance(steps, list)
+        and len(steps) == 1
+        and isinstance(steps[0], dict)
+        and steps[0].get("source") == "agent"
+    )
+
+
+#: A terminal SSE fallback never ships one string past this (PR 243).
+MAX_FALLBACK_STEP_CHARS = 64_000
+#: Nor the whole serialized document past this; steps are elided to fit.
+MAX_FALLBACK_TOTAL_CHARS = 1_000_000
+
+
+def bound_trajectory(trajectory: dict[str, Any]) -> dict[str, Any]:
+    """Bound every string, then the whole document, of a sealed trajectory so the
+    SSE terminal event stays small when no projection is available (PR 243)."""
+    bounded = _bound_value(trajectory)
+    steps = bounded.get("steps")
+    if not isinstance(steps, list):
+        steps = []
+    keep = len(steps)
+    while (
+        _serialized_length({**bounded, "steps": _elide(steps, keep)})
+        > MAX_FALLBACK_TOTAL_CHARS
+    ):
+        if keep == 0:
+            return {**bounded, "steps": _elide(steps, 0)[:1]}
+        keep = keep // 2
+    return {**bounded, "steps": _elide(steps, keep)}
+
+
+def _elide(steps: list[Any], keep: int) -> list[Any]:
+    if keep >= len(steps):
+        return steps
+    head = steps[: max(keep - 1, 0)]
+    hidden = len(steps) - len(head)
+    marker = {
+        "step_id": (head[-1].get("step_id", 0) + 1)
+        if head and isinstance(head[-1], dict)
+        else 1,
+        "source": "system",
+        "message": f"… {hidden:,} more steps not shown; download the trace for them",
+    }
+    return [*head, marker]
+
+
+def _serialized_length(document: dict[str, Any]) -> int:
+    return len(json.dumps(document, ensure_ascii=False, separators=(",", ":")))
+
+
+def _bound_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return _cut_text(value) if len(value) > MAX_FALLBACK_STEP_CHARS else value
+    if isinstance(value, dict):
+        return {key: _bound_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_bound_value(item) for item in value]
+    return value
+
+
+def _cut_text(text: str) -> str:
+    hidden = len(text) - MAX_FALLBACK_STEP_CHARS
+    return (
+        f"{text[:MAX_FALLBACK_STEP_CHARS]}\n… {hidden:,} more characters not shown; "
+        "download the trace for the rest."
+    )
+
+
 def download_filename(trial_id: UUID, name: str) -> str:
     """`<trial>-agent-trajectory.json`: two trials' trajectories must not
     collide in one download directory."""
@@ -905,3 +1192,108 @@ def _drop_partial_prefix(payload: bytes) -> bytes:
         if payload[offset] & 0xC0 != 0x80:
             return payload[offset:]
     return payload
+
+
+def read_retained_reward_details(
+    resolved: ResolvedTrialArtifacts,
+    *,
+    validate: Callable[[], bool] | None = None,
+) -> dict[str, Any] | None:
+    """Read bounded root/step evidence; refuse incomplete or unsafe collections."""
+    collected: dict[str, Any] = {}
+    remaining = MAX_ARTIFACT_BYTES
+    identities: dict[tuple[str, ...], tuple[int, ...]] = {}
+
+    def identity(info: os.stat_result) -> tuple[int, ...]:
+        return (
+            info.st_dev,
+            info.st_ino,
+            info.st_mode,
+            info.st_nlink,
+            info.st_size,
+            info.st_mtime_ns,
+            info.st_ctime_ns,
+        )
+
+    @contextmanager
+    def open_directory(parent: int | None, name: str | Path) -> Iterator[int]:
+        descriptor = os.open(name, _directory_flags(), dir_fd=parent)
+        try:
+            _safe_directory(descriptor)
+            yield descriptor
+        finally:
+            os.close(descriptor)
+
+    def read_detail(parent: int, prefix: str | None, *, optional: bool) -> None:
+        nonlocal remaining
+        try:
+            with open_directory(parent, "verifier") as verifier:
+                descriptor = os.open(
+                    "reward-details.json", _file_flags(), dir_fd=verifier
+                )
+        except FileNotFoundError:
+            if optional:
+                return
+            raise
+        try:
+            file_stat = os.fstat(descriptor)
+            _safe_file(file_stat)
+            if file_stat.st_size > remaining:
+                raise ValueError("reward details exceed the collection limit")
+            payload = _read_exact(descriptor, file_stat)
+        finally:
+            os.close(descriptor)
+        if payload is None:
+            raise ValueError("reward details changed while reading")
+        segments = ("steps", prefix, "verifier") if prefix else ("verifier",)
+        identities[segments] = identity(file_stat)
+        remaining -= len(payload)
+        document = json.loads(scrub(payload.decode("utf-8")))
+        if not isinstance(document, dict):
+            raise ValueError("reward details must be an object")
+        merge_reward_detail_document(collected, document, prefix)
+
+    def finish(root: int) -> dict[str, Any] | None:
+        if validate is not None and not validate():
+            return None
+        for segments, expected in identities.items():
+            with ExitStack() as stack:
+                parent = root
+                for segment in segments:
+                    parent = stack.enter_context(open_directory(parent, segment))
+                descriptor = os.open(
+                    "reward-details.json", _file_flags(), dir_fd=parent
+                )
+                try:
+                    if identity(os.fstat(descriptor)) != expected:
+                        return None
+                finally:
+                    os.close(descriptor)
+        return collected or None
+
+    try:
+        _require_descriptor_traversal()
+        with open_directory(None, resolved.trial_dir) as root:
+            read_detail(root, None, optional=True)
+            try:
+                steps = os.open("steps", _directory_flags(), dir_fd=root)
+            except FileNotFoundError:
+                return finish(root)
+            try:
+                _safe_directory(steps)
+                names: list[str] = []
+                with os.scandir(steps) as entries:
+                    for entry in entries:
+                        if len(names) >= 1_000 or not entry.is_dir(
+                            follow_symlinks=False
+                        ):
+                            raise ValueError("unsafe or oversized step directory")
+                        names.append(entry.name)
+                for name in sorted(names):
+                    with open_directory(steps, name) as step:
+                        read_detail(step, name, optional=False)
+            finally:
+                os.close(steps)
+            return finish(root)
+    except (OSError, ValueError, RecursionError):
+        return None

@@ -172,3 +172,49 @@ class ContributorDomain(Base):
         primary_key=True,
     )
     domain: Mapped[str] = mapped_column(sa.Text, primary_key=True, index=True)
+
+
+class IdentityDeletion(Base):
+    """Durable provider tombstones, including subjects that have never signed in."""
+
+    __tablename__ = "identity_deletions"
+    provider: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    subject: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    event_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    deleted_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False
+    )
+    recorded_at: Mapped[datetime] = created_at()
+
+
+class IdentityEventCursor(Base):
+    """The last committed deletion event for one configured provider environment."""
+
+    __tablename__ = "identity_event_cursors"
+    provider: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    event_id: Mapped[str | None] = mapped_column(sa.Text)
+    checked_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False
+    )
+
+
+class ApiKey(Base):
+    """A durable API key (SPEC 402): `prefix` is the only clear part stored;
+    `key_hash` is sha256(salt + secret) and the secret never reaches this table."""
+
+    __tablename__ = "api_keys"
+
+    prefix: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    salt: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    key_hash: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    label: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = created_at()
+    last_used_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))

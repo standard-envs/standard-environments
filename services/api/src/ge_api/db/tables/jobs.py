@@ -160,6 +160,8 @@ class JobProviderPhase(Base):
     created_at: Mapped[datetime | None] = mapped_column(Timestamp)
     scheduled_at: Mapped[datetime | None] = mapped_column(Timestamp)
     running_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: When a VM was secured, distinct from `running_at`'s container boot (183).
+    capacity_acquired_at: Mapped[datetime | None] = mapped_column(Timestamp)
     ended_at: Mapped[datetime | None] = mapped_column(Timestamp)
     harbor_status: Mapped[str | None] = mapped_column(sa.Text)
     harbor_exit_code: Mapped[int | None] = mapped_column(sa.Integer)
@@ -260,6 +262,9 @@ class JobSubmission(Base):
         index=True,
     )
     source_evidence_digest: Mapped[str | None] = mapped_column(sa.Text)
+    #: 182: a durable digest this job retained (e.g. a completed agent phase),
+    #: so a grader-stage retry can regrade it instead of re-running the agent.
+    retained_output_ref: Mapped[str | None] = mapped_column(sa.Text)
     status: Mapped[RunStatus] = mapped_column(
         pg_enum(RunStatus, "run_status"),
         nullable=False,

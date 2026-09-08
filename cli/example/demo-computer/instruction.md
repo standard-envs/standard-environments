@@ -1,0 +1,1 @@
+Open file:///app/click_calibration.html in the browser. Click Complete check. Read the confirmation text displayed on the page and report it exactly in your final answer, including the generated code. Use computer interactions.

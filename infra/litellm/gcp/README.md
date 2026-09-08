@@ -60,5 +60,8 @@ control plane under `GE_METER__LITELLM_RETIRED_GATEWAYS` until they close.
 
 ## Tear down
 
-`terraform destroy` removes everything including the database (no backups,
-`deletion_protection = false`).
+The database has Terraform and Cloud SQL API deletion protection. An intentional
+teardown requires a separately reviewed change disabling both protections before
+destroying infrastructure. Backups remain disabled in this POC configuration; deletion
+protection does not supply recovery. See the [gateway runbook](../../../okf/runbooks/platform-gateway-cloud-run.md#7-authbyok-hardening-and-recovery-gates)
+for the remaining recovery and management-isolation gates.

@@ -1,0 +1,15 @@
+import { authkitProxy } from "@workos-inc/authkit-nextjs";
+import { NextResponse, NextRequest, type NextFetchEvent } from "next/server";
+
+import { workosEnabled, authConfiguration } from "@/lib/auth-config";
+
+export function proxy(request: NextRequest, event: NextFetchEvent) {
+  if (!workosEnabled()) return NextResponse.next();
+  const { origin } = authConfiguration();
+  const headers = new Headers(request.headers);
+  headers.set("x-ge-return-to", `${request.nextUrl.pathname}${request.nextUrl.search}`);
+  const authRequest = new NextRequest(request, { headers });
+  return authkitProxy({ redirectUri: `${origin}/auth/callback` })(authRequest, event);
+}
+
+export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"] };

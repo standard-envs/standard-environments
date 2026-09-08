@@ -10,7 +10,8 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import cast
+from decimal import Decimal
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -32,6 +33,7 @@ from ge_api.db.tables import (
     RunGroupAttemptSlot,
     RunGroupEnv,
     RunGroupJob,
+    RunGroupPlacementDecision,
     RunGroupSampleOrdinal,
     RunGroupTarget,
     RunGroupTask,
@@ -51,6 +53,7 @@ from ge_api.schemas import (
     RunGroupComparisonFingerprintRead,
     RunGroupHarborAggregateRead,
     RunGroupProgressRead,
+    RunGroupQuotaPacedRead,
     RunGroupRead,
     RunGroupSubmitRequest,
     RunGroupSubsetSelection,
@@ -69,6 +72,7 @@ from ge_core.comparison_fingerprint import (
     ModelIdentity,
     build_comparison_fingerprint,
 )
+from ge_core.gcp_batch.placement import UNKNOWN_METRIC
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
     NO_ANSWER,
@@ -262,6 +266,21 @@ def _group_comparison_fingerprint(
             ),
         )
     )
+
+
+def _default_retry_spend_ceiling_usd(
+    jobs: list[JobSubmission], snapshot: ExecutionSnapshot, max_retries: int
+) -> Decimal:
+    """194: the automatic ceiling is extra retry spend beyond the launch's own
+    attempts, so an omitted one is the launch estimate times `max_retries`."""
+    del snapshot  # slots x per-slot cost is the job estimate; no denominator needed
+    total = Decimal(0)
+    for job in jobs:
+        if job.estimated_usd is not None:
+            total += Decimal(str(job.estimated_usd))
+        elif job.model_route is not None:
+            total += job.model_route.total_estimated_usd
+    return Decimal(0) if total == 0 else total * Decimal(max_retries)
 
 
 def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
@@ -570,7 +589,13 @@ async def finalize_run_group(
         total_task_count=prepared.total_task_count,
         target_count=len(snapshot.targets),
         retry_max_retries=body.run.automatic_retry.max_retries,
-        retry_spend_ceiling_usd=body.run.automatic_retry.spend_ceiling_usd,
+        retry_spend_ceiling_usd=(
+            body.run.automatic_retry.spend_ceiling_usd
+            if body.run.automatic_retry.spend_ceiling_usd is not None
+            else _default_retry_spend_ceiling_usd(
+                jobs, snapshot, body.run.automatic_retry.max_retries
+            )
+        ),
         planned_trial_count=(
             len(prepared.tasks) * len(snapshot.targets) * snapshot.n_attempts
         ),
@@ -1157,6 +1182,32 @@ async def _run_group_reads(
         .group_by(RunGroupJob.group_id, RunGroupJob.task_id)
         .subquery()
     )
+    quota_paced_rows = await session.execute(
+        sa.select(
+            RunGroupPlacementDecision.group_id,
+            RunGroupPlacementDecision.quota_paced_metric,
+            RunGroupPlacementDecision.quota_paced_headroom,
+            RunGroupPlacementDecision.quota_paced_limit,
+            RunGroupPlacementDecision.quota_paced_wave_size,
+            RunGroupPlacementDecision.quota_paced_group_size,
+        ).where(RunGroupPlacementDecision.group_id.in_(group_ids))
+    )
+    quota_paced_by_group: dict[UUID, dict[str, Any] | None] = {
+        group_id: (
+            None
+            if group_size is None
+            else {
+                "metric": metric,
+                "headroom": headroom,
+                "limit": limit,
+                "wave_size": wave_size,
+                "group_size": group_size,
+            }
+        )
+        for group_id, metric, headroom, limit, wave_size, group_size in (
+            quota_paced_rows
+        )
+    }
     children = await session.execute(
         sa.select(
             current_jobs.c.group_id,
@@ -1411,6 +1462,7 @@ async def _run_group_reads(
                 if all(child.is_durably_terminal for child in by_group[group.group_id])
                 else []
             ),
+            quota_paced=_quota_paced(group, quota_paced_by_group.get(group.group_id)),
         )
         for group in groups
     ]
@@ -1490,6 +1542,38 @@ def _harbor_aggregates(
     return aggregates
 
 
+def _quota_console_url(project_id: str | None, metric: str) -> str | None:
+    """The GCP quotas console filtered to `metric`, when the project is known."""
+    if not project_id:
+        return None
+    return (
+        "https://console.cloud.google.com/iam-admin/quotas"
+        f"?project={project_id}&metric=compute.googleapis.com%2F{metric}"
+    )
+
+
+def _quota_paced(
+    group: RunGroup, quota_paced: dict[str, Any] | None
+) -> RunGroupQuotaPacedRead | None:
+    """The group's placement decision as a wave-pacing badge; None on a full
+    fit, or before any decision exists (180)."""
+    if quota_paced is None:
+        return None
+    metric = quota_paced.get("metric")
+    return RunGroupQuotaPacedRead(
+        metric=metric,
+        headroom=quota_paced["headroom"],
+        limit=quota_paced["limit"],
+        wave_size=quota_paced["wave_size"],
+        group_size=quota_paced["group_size"],
+        quota_console_url=(
+            _quota_console_url(group.sandbox_project_id, metric)
+            if metric is not None and metric != UNKNOWN_METRIC
+            else None
+        ),
+    )
+
+
 def _progress(children: list[RunGroupChildRead]) -> RunGroupProgressRead:
     counts = {status: 0 for status in RunStatus}
     for child in children:
@@ -1500,7 +1584,8 @@ def _progress(children: list[RunGroupChildRead]) -> RunGroupProgressRead:
         queued_count=counts[RunStatus.PENDING],
         running_count=counts[RunStatus.RUNNING],
         placing_count=stages.count(SandboxStage.PLACING),
-        scheduled_count=stages.count(SandboxStage.SCHEDULED),
+        acquiring_capacity_count=stages.count(SandboxStage.ACQUIRING_CAPACITY),
+        booting_count=stages.count(SandboxStage.BOOTING),
         grading_count=stages.count(SandboxStage.GRADING),
         terminal_count=terminal_count,
         succeeded_count=counts[RunStatus.SUCCEEDED],

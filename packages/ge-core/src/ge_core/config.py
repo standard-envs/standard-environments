@@ -145,6 +145,7 @@ class IdentitySettings(BaseModel):
     api_key_prefix: str = "ge-sk-"  # CLI/CI auth, provider-independent
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
+    workos_client_id: str | None = None
     #: **The private-by-default switch** (D17, R1/R25). Read only by
     #: `ge_core.models.task.default_visibility_for_new_tasks`, which is the one
     #: place in the system that answers "what visibility does a newly created
@@ -164,6 +165,13 @@ class IdentitySettings(BaseModel):
     #: importing `ge_core.models`, which would be an import cycle -- the value
     #: is coerced and validated at the single point of use.
     default_task_visibility: str | None = None
+
+    @field_validator("api_key_prefix")
+    @classmethod
+    def _prefix_not_empty(cls, value: str) -> str:
+        if not value:
+            raise ValueError("api_key_prefix must not be empty (SPEC 402)")
+        return value
 
 
 class RunnerSettings(BaseModel):

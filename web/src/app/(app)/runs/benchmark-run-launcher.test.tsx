@@ -33,6 +33,7 @@ const EMPTY_GROUP_DETAIL = {
   elapsedSeconds: null,
   costUsd: null,
   harborAggregates: [],
+  quotaPaced: null,
 } as const;
 
 function runGroup(overrides: Partial<RunGroup> = {}): RunGroup {
@@ -55,7 +56,8 @@ function runGroup(overrides: Partial<RunGroup> = {}): RunGroup {
       queuedCount: 1,
       runningCount: 0,
       placingCount: 0,
-      scheduledCount: 0,
+      acquiringCapacityCount: 0,
+      bootingCount: 0,
       gradingCount: 0,
       terminalCount: 0,
       succeededCount: 0,
@@ -257,9 +259,13 @@ describe("BenchmarkRunLauncher", () => {
       screen.getByRole("combobox", { name: "Harness" }),
       "grok-build",
     );
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "grok-build model" }),
-      "inclusionai/ling-3.0-flash-fin:free",
+    // A gateway-only row (no BYO credential path) now uses the same
+    // live-searchable combobox junie's credential path does (193).
+    await user.click(screen.getByRole("combobox", { name: "grok-build model" }));
+    await user.click(
+      await screen.findByRole("option", {
+        name: /inclusionai\/ling-3\.0-flash-fin:free/,
+      }),
     );
 
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
@@ -332,7 +338,7 @@ describe("BenchmarkRunLauncher", () => {
     ]);
   });
 
-  it("stacks the compact launcher from Harness through Launch and renders its chosen model once", async () => {
+  it("stacks the launcher from Harness through Launch with one model option and an explicit selection", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -357,7 +363,8 @@ describe("BenchmarkRunLauncher", () => {
 
     await user.selectOptions(harness, "aider");
 
-    expect(within(launcher).getAllByText(/vendor\/model/)).toHaveLength(1);
+    expect(within(launcher).getAllByRole("option", { name: /vendor\/model/ })).toHaveLength(1);
+    expect(within(launcher).getByRole("status", { name: "aider model selection" })).toHaveTextContent("vendor/model");
     const model = within(launcher).getByRole("combobox", { name: "aider model" });
     const credential = within(launcher).getByTitle(`Credential ${CREDENTIAL_ID}`);
     const judge = within(launcher).getByRole("combobox", { name: "judge" });
@@ -393,6 +400,8 @@ describe("BenchmarkRunLauncher", () => {
       ).size,
     ).toBe(7);
     harness.focus();
+    await user.tab();
+    expect(within(launcher).getByText("Harness compatibility")).toHaveFocus();
     await user.tab();
     expect(model).toHaveFocus();
   });
@@ -571,7 +580,8 @@ describe("BenchmarkRunLauncher", () => {
         queuedCount: 3,
         runningCount: 0,
         placingCount: 0,
-        scheduledCount: 0,
+        acquiringCapacityCount: 0,
+        bootingCount: 0,
         gradingCount: 0,
         terminalCount: 0,
         succeededCount: 0,
@@ -618,6 +628,46 @@ describe("BenchmarkRunLauncher", () => {
         taskIds: [task(1).id, task(2).id, task(3).id],
       },
       run: { nAttempts: 4 },
+    });
+  });
+
+  it("defaults automatic retries to 1 and sends a changed budget explicitly", async () => {
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const submit = vi
+      .spyOn(runGroupsApi, "submitRunGroup")
+      .mockResolvedValue(runGroup({ nAttempts: 1 }));
+    const user = userEvent.setup();
+    renderLauncher();
+
+    expect(await screen.findByText("1 of 1 tasks selected")).toBeVisible();
+    expect(
+      screen.getByRole("combobox", { name: "Automatic retries" }),
+    ).toHaveValue("1");
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Automatic retries" }),
+      "3",
+    );
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0]).toMatchObject({
+      run: { automaticRetryMaxRetries: 3 },
     });
   });
 
@@ -673,13 +723,13 @@ describe("BenchmarkRunLauncher", () => {
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     view.rerender(controlled(2));
     await act(async () => resolveFirst(runGroup({ selectedTaskCount: 1 })));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("status", { name: "" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
     view.rerender(controlled(3));
     await act(async () => rejectSecond(new Error("old selection failed")));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("status", { name: "" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -930,7 +980,8 @@ describe("BenchmarkRunLauncher", () => {
         queuedCount: 1,
         runningCount: 0,
         placingCount: 0,
-        scheduledCount: 0,
+        acquiringCapacityCount: 0,
+        bootingCount: 0,
         gradingCount: 0,
         terminalCount: 0,
         succeededCount: 0,
@@ -1384,7 +1435,8 @@ describe("BenchmarkRunLauncher", () => {
         queuedCount: 1,
         runningCount: 0,
         placingCount: 0,
-        scheduledCount: 0,
+        acquiringCapacityCount: 0,
+        bootingCount: 0,
         gradingCount: 0,
         terminalCount: 0,
         succeededCount: 0,
@@ -1405,7 +1457,7 @@ describe("BenchmarkRunLauncher", () => {
     );
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
-    expect(await screen.findByRole("status")).toHaveTextContent(
+    expect(await screen.findByRole("status", { name: "" })).toHaveTextContent(
       "63e9790c-66c5-489b-90de-09fe18ed07fa launched",
     );
     expect(screen.getByRole("link", { name: "Open run group" })).toHaveAttribute(
@@ -1458,7 +1510,8 @@ describe("BenchmarkRunLauncher", () => {
         queuedCount: 1,
         runningCount: 0,
         placingCount: 0,
-        scheduledCount: 0,
+        acquiringCapacityCount: 0,
+        bootingCount: 0,
         gradingCount: 0,
         terminalCount: 0,
         succeededCount: 0,
@@ -1608,7 +1661,8 @@ describe("BenchmarkRunLauncher", () => {
           queuedCount: 1,
           runningCount: 0,
           placingCount: 0,
-          scheduledCount: 0,
+          acquiringCapacityCount: 0,
+          bootingCount: 0,
           gradingCount: 0,
           terminalCount: 0,
           succeededCount: 0,
@@ -1650,7 +1704,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(await screen.findByText("2 of 2 tasks selected")).toBeVisible();
     expect(screen.getByRole("radio", { name: "All tasks" })).toBeChecked();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status", { name: "" })).not.toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Rounds" })).toHaveValue("1");
     expect(screen.getByRole("combobox", { name: "judge" })).toHaveValue("");
     expect(screen.getByRole("radio", { name: "Local Docker" })).not.toBeChecked();
@@ -1751,7 +1805,8 @@ describe("BenchmarkRunLauncher", () => {
         queuedCount: 1,
         runningCount: 0,
         placingCount: 0,
-        scheduledCount: 0,
+        acquiringCapacityCount: 0,
+        bootingCount: 0,
         gradingCount: 0,
         terminalCount: 0,
         succeededCount: 0,
@@ -1759,7 +1814,7 @@ describe("BenchmarkRunLauncher", () => {
         cancelledCount: 0,
       },
     });
-    expect(await screen.findByRole("status")).toHaveTextContent("launched");
+    expect(await screen.findByRole("status", { name: "" })).toHaveTextContent("launched");
   });
 
   it("browses beyond 500 tasks and selects a later task as an explicit subset", async () => {
@@ -1803,7 +1858,8 @@ describe("BenchmarkRunLauncher", () => {
         queuedCount: 1,
         runningCount: 0,
         placingCount: 0,
-        scheduledCount: 0,
+        acquiringCapacityCount: 0,
+        bootingCount: 0,
         gradingCount: 0,
         terminalCount: 0,
         succeededCount: 0,
@@ -1904,7 +1960,8 @@ describe("BenchmarkRunLauncher", () => {
           queuedCount: 3,
           runningCount: 0,
           placingCount: 0,
-          scheduledCount: 0,
+          acquiringCapacityCount: 0,
+          bootingCount: 0,
           gradingCount: 0,
           terminalCount: 0,
           succeededCount: 0,

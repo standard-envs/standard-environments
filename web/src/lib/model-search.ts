@@ -69,12 +69,14 @@ export function idOnlyOption(id: string, route: ModelRoute): OpenRouterModelOpti
   return { providerModelId: id, displayName: id, available: true, routes: [route] };
 }
 
-/** The embedded OpenRouter catalog, gated like `agentOffersModel`: a
- *  non-"fresh" catalog offers nothing selectable (ticket 169 §2). */
+/** The embedded direct catalog, gated like `agentOffersModel` (169 §2); a
+ *  gateway-proven row's catalog is platform-owned, so it is never "direct" (193). */
 export function directModelOptions(
   agent: AgentRosterEntry,
 ): readonly OpenRouterModelOption[] {
-  if (agent.state !== "available") return [];
+  if (agent.state !== "available" || agent.modelCatalog.state === "gateway_proven") {
+    return [];
+  }
   if (agent.modelCatalog.models) {
     const catalogFresh = agent.modelCatalog.freshness === "fresh";
     return agent.modelCatalog.models.map((model) => {

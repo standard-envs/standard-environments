@@ -98,6 +98,8 @@ from ge_api.db.tables.identity import (
     Contributor,
     ContributorDomain,
     Identity,
+    IdentityDeletion,
+    IdentityEventCursor,
     User,
     UserCapability,
 )
@@ -209,6 +211,8 @@ __all__ = [
     "GateHistoryTrial",
     "GtGrade",
     "Identity",
+    "IdentityDeletion",
+    "IdentityEventCursor",
     "HintCurvePoint",
     "HintCurvePointEvidence",
     "HintCurveRun",

@@ -70,6 +70,10 @@ async def list_runs_route(
     grouped: Annotated[
         bool | None, Query(description="Whether a run belongs to a run group")
     ] = None,
+    graded_only: Annotated[
+        bool,
+        Query(description="Only successful runs with complete authoritative grades"),
+    ] = False,
     agent: Annotated[
         str | None, Query(description="Harness name, as the run was configured")
     ] = None,
@@ -130,6 +134,7 @@ async def list_runs_route(
         task_id=task_id,
         dataset_id=dataset,
         grouped=grouped,
+        graded_only=graded_only,
         agent=agent,
         submitted_by=submitted_by,
         q=q,

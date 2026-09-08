@@ -139,7 +139,7 @@ describe("RunsSurface in-progress aggregation", () => {
   it("shows a live run's sandbox stage instead of a blanket running", async () => {
     vi.spyOn(runsApi, "fetchActiveRuns").mockResolvedValue(
       pageOf([
-        run({ jobId: "a", status: "running", stage: "scheduled", trialIds: [] }),
+        run({ jobId: "a", status: "running", stage: "acquiring_capacity", trialIds: [] }),
         run({
           jobId: "b",
           status: "running",
@@ -152,7 +152,7 @@ describe("RunsSurface in-progress aggregation", () => {
 
     renderRuns();
 
-    expect(await screen.findByText("scheduled")).toBeInTheDocument();
+    expect(await screen.findByText("acquiring_capacity")).toBeInTheDocument();
     expect(screen.getByText("grading")).toBeInTheDocument();
     // The status filter still lists "running" as an option; no chip says it.
     const chips = screen
@@ -429,8 +429,20 @@ describe("RunsSurface table", () => {
         "worker: image pull failed for ghcr.io/ge/verifier",
       ),
     ).toBeInTheDocument();
-    // An ungraded run is a dash, never a failing zero.
+    // An error is explicit, never a failing zero.
+    expect(screen.getByRole("cell", { name: "error" })).toBeInTheDocument();
     expect(screen.queryByText("0.00")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { status: "succeeded" as const, reward: null, label: "not graded" },
+    { status: "cancelled" as const, reward: null, label: "not graded" },
+    { status: "failed" as const, reward: 0, label: "error" },
+    { status: "succeeded" as const, reward: 0, label: "0.00" },
+  ])("labels $status with reward $reward as $label", async ({ status, reward, label }) => {
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({ status, reward })]));
+    renderRuns();
+    expect(await screen.findByRole("cell", { name: label })).toBeInTheDocument();
   });
 
   it("routes a finished run to its ingested trial", async () => {

@@ -11,18 +11,18 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-09-05T18:48:12Z"
+timestamp: "2026-09-08T00:38:51Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
   - "services/api/src/ge_api/services/credentials.py"
   - "services/api/src/ge_api/services/run_group_retries.py"
   - "services/worker/src/ge_worker/service.py"
-  - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
+  - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-05T18:48:12Z"
-  method: "automated-schema-check plus the ticket-166 refresh, sweep, preflight and retry tests; re-attested after ticket 170 added read-only candidate-credential listing helpers, which touch no refresh, sweep, preflight, or retry path"
+  by: "claude/controller-191"
+  at: "2026-09-08T00:38:51Z"
+  method: "PR 262 round six: credentials.py touched only to make credential_requirements_for_agents public (rename); refresh behaviour unchanged; then as before: automated-schema-check plus the ticket-166 refresh, sweep, preflight and retry tests; re-attested after ticket 170 added read-only candidate-credential listing helpers, which touch no refresh, sweep, preflight, or retry path; re-attested again for ticket 182's grader-only regrade replacement, which narrows the replacement's credential set to JUDGE without changing reresolve_for_retry itself"
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -36,6 +36,10 @@ depends_on:
 ## Status
 
 Accepted. Closes SPEC 5.3c's open question (ticket 101 spec gap 3): refresh.
+
+Decision 4 (automatic retry credential substitution) is superseded by
+[ADR-0009](adr-0009-explicit-credential-retry.md). The historical decision below
+is preserved; platform-owned same-identity refresh remains a separate decision.
 
 ## Date
 
@@ -81,7 +85,11 @@ not touch.
    while it is runnable and otherwise substitutes the user's current default
    of the same provider and kind (`reresolve_for_retry`), refusing by name
    when none exists. Pinning the exact row made every retry after a
-   re-registration fail on the revoked one.
+   re-registration fail on the revoked one. Ticket 182's grader-only regrade
+   replacement (a `capacity_unavailable` failure in the grader phase) still
+   calls `reresolve_for_retry` across every bound role, but keeps only the
+   `JUDGE` credential on the replacement -- the agent never runs, so an
+   agent-role credential has nothing to authorize.
 
 ## Alternatives considered
 

@@ -14,7 +14,10 @@ from ge_core.ports.runner import RunStatus
 
 class SandboxStage(StrEnum):
     PLACING = "placing"
-    SCHEDULED = "scheduled"
+    #: Waiting on quota or a reservation; no VM secured yet (183).
+    ACQUIRING_CAPACITY = "acquiring_capacity"
+    #: A VM is secured and Batch is booting it; the container has not started.
+    BOOTING = "booting"
     RUNNING = "running"
     GRADING = "grading"
 
@@ -22,7 +25,8 @@ class SandboxStage(StrEnum):
 #: Earliest first: a task with several live jobs reports the least advanced one.
 STAGE_ORDER = (
     SandboxStage.PLACING,
-    SandboxStage.SCHEDULED,
+    SandboxStage.ACQUIRING_CAPACITY,
+    SandboxStage.BOOTING,
     SandboxStage.RUNNING,
     SandboxStage.GRADING,
 )
@@ -55,9 +59,16 @@ def sandbox_stage(
     if handle.phase is BatchPhase.GRADER:
         return SandboxStage.GRADING
     if handle.agent.job_name is None:
+        # frvNx: a quota wait with no Batch job is capacity acquisition, not placing.
+        if handle.agent.quota_held_at is not None:
+            return SandboxStage.ACQUIRING_CAPACITY
         return SandboxStage.PLACING
     if handle.agent.state in _NOT_YET_RUNNING:
-        return SandboxStage.SCHEDULED
+        # A reservation hold (or, for on-demand, Batch's own RUNNING event)
+        # marks capacity secured; only reserve-then-run sees this pre-RUNNING.
+        if handle.agent.capacity_acquired_at is not None:
+            return SandboxStage.BOOTING
+        return SandboxStage.ACQUIRING_CAPACITY
     return SandboxStage.RUNNING
 
 

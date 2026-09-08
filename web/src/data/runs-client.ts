@@ -32,9 +32,7 @@
 
 import { z } from "zod";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
+import { API_BASE_URL } from "@/lib/api-base";
 
 /**
  * Every query-parameter name the server owns, in one place.
@@ -47,6 +45,7 @@ export const RUN_PARAM = {
   taskId: "task_id",
   dataset: "dataset",
   grouped: "grouped",
+  gradedOnly: "graded_only",
   agent: "agent",
   since: "since",
   submittedBy: "submitted_by",
@@ -99,7 +98,7 @@ const runWireSchema = z.object({
   models: z.array(z.string()).default([]),
   status: runStatusSchema,
   stage: z
-    .enum(["placing", "scheduled", "running", "grading"])
+    .enum(["placing", "acquiring_capacity", "booting", "running", "grading"])
     .nullable()
     .optional()
     .default(null),
@@ -150,9 +149,15 @@ export interface Run {
   readonly model: string | null;
   readonly status: RunStatus;
   /** What a running job is doing right now; null unless it is running. */
-  readonly stage?: "placing" | "scheduled" | "running" | "grading" | null;
+  readonly stage?:
+    | "placing"
+    | "acquiring_capacity"
+    | "booting"
+    | "running"
+    | "grading"
+    | null;
   readonly cancelRequestedAt: string | null;
-  /** Null is an ungraded run. It is drawn as a dash, never as a failing 0.00. */
+  /** Null is an ungraded run. Display it as not graded, never as a failing 0.00. */
   readonly reward: number | null;
   readonly costUsd: number | null;
   readonly lastError: string | null;
@@ -183,6 +188,7 @@ export interface RunQuery {
   readonly taskId?: string;
   readonly dataset?: string;
   readonly grouped?: boolean;
+  readonly gradedOnly?: boolean;
   readonly agent?: string;
   readonly since?: string;
   readonly submittedBy?: string;
@@ -306,6 +312,7 @@ export function runQueryString(query: RunQuery): string {
   if (query.grouped !== undefined) {
     params.set(RUN_PARAM.grouped, String(query.grouped));
   }
+  if (query.gradedOnly) params.set(RUN_PARAM.gradedOnly, "true");
   if (query.agent) params.set(RUN_PARAM.agent, query.agent);
   if (query.since) params.set(RUN_PARAM.since, query.since);
   if (query.submittedBy) params.set(RUN_PARAM.submittedBy, query.submittedBy);

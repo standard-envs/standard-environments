@@ -378,6 +378,12 @@ async def fail_exhausted_image_build(
     """Keep a terminally expired queue row and its build spec in one state."""
     if job.kind != IMAGE_BUILD_KIND or job.attempts < job.max_attempts:
         return
+    await _fail_pending_image_build_spec(session, job, error=error)
+
+
+async def _fail_pending_image_build_spec(
+    session: AsyncSession, job: JobSubmission, *, error: str
+) -> None:
     try:
         row = await _load_spec_row(session, job)
     except ImageBuildJobError:
@@ -460,7 +466,7 @@ async def process_image_build(
             raise store.StaleLease(
                 f"image_build job {job.job_id} lost its lease while composing"
             )
-        if job.cancel_requested_at is not None:
+        if job.cancel_requested_at is not None or await cancel_requested():
             await store.ack(session, job, status=RunStatus.CANCELLED)
             return LiveStreamState.CANCELLED
 
@@ -479,7 +485,8 @@ async def process_image_build(
             raise store.StaleLease(
                 f"image_build job {job.job_id} lost its lease while cancelling"
             ) from None
-        if job.cancel_requested_at is None:
+        # The composer also stops for a suspended submitter (Codex, PR 239).
+        if job.cancel_requested_at is None and not await cancel_requested():
             raise
         await store.ack(session, job, status=RunStatus.CANCELLED)
         return LiveStreamState.CANCELLED
