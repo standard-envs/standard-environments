@@ -10,14 +10,14 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-07T22:51:10Z"
+timestamp: "2026-09-08T03:28:18Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "claude/controller-191"
-  at: "2026-09-07T22:51:10Z"
-  method: "source review after PR 262 findings (platform_key_missing reason, admin-only refresh, honest cleared list); then as before: source review; re-attested and extended for ticket 191 (openai and google direct-API-key provider rows, claude-code's catalog moved from the local CLI probe to a direct Anthropic /v1/models fetch)"
+  by: "claude/lane-192"
+  at: "2026-09-08T03:28:18Z"
+  method: "source review for ticket 192 (AnthropicModelsCatalog accepts an oauth_subscription credential via Bearer + anthropic-beta, gated by a SUPPORTS_OAUTH class flag; credential_scope falls back to a runnable OAuth credential when the caller holds no API key; corrected the prose claiming an Anthropic API key is required); then as before: source review after PR 262 findings (platform_key_missing reason, admin-only refresh, honest cleared list); then as before: source review; re-attested and extended for ticket 191 (openai and google direct-API-key provider rows, claude-code's catalog moved from the local CLI probe to a direct Anthropic /v1/models fetch)"
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -77,15 +77,20 @@ selects runnable credentials by provider and skips live CLI enumeration when the
 caller lacks a runnable subscription credential. After provider I/O, it rechecks
 API-key credential health and removes catalog models if the credential was revoked.
 
-**Direct-API-key catalogs (ticket 191).** Three provider rows enumerate live
-over HTTP rather than a local CLI probe: `claude-code` (`GET
-api.anthropic.com/v1/models`), `openai` (`GET api.openai.com/v1/models`, feeds
-`qwen-coder`), and `google` (`GET generativelanguage.googleapis.com/v1beta/models`,
-feeds `gemini-cli`). `claude-code` no longer reads the local `claude /model`
-CLI: its catalog resolves a runnable Anthropic API-key credential independent
-of the credential the run itself launches with, so an OAuth-subscription launch
-and an API-key launch see the identical fetched list. `openai`/`google` are
-new `access_mode=API_KEY` rows with no `harness`, so the roster's
+**Direct-API-key catalogs (ticket 191), extended to OAuth (ticket 192).**
+Three provider rows enumerate live over HTTP rather than a local CLI probe:
+`claude-code` (`GET api.anthropic.com/v1/models`), `openai` (`GET
+api.openai.com/v1/models`, feeds `qwen-coder`), and `google` (`GET
+generativelanguage.googleapis.com/v1beta/models`, feeds `gemini-cli`).
+`claude-code` no longer reads the local `claude /model` CLI: its catalog
+resolves a runnable Anthropic credential independent of the credential the run
+itself launches with -- an API key when the caller holds one (`x-api-key`),
+otherwise (192) the caller's own OAuth subscription credential (`Authorization:
+Bearer` plus `anthropic-beta: oauth-2025-04-20`), so an Anthropic API key is no
+longer required anywhere in the path. `AnthropicModelsCatalog.SUPPORTS_OAUTH`
+is the opt-in flag; `openai` and `google` have not reviewed the header shape
+and still refuse a non-API-key credential with `platform_key_missing`. `openai`/
+`google` are new `access_mode=API_KEY` rows with no `harness`, so the roster's
 credential-path fallback (previously `settings.credential_model_catalogs`,
 now empty by default) resolves them by `(credential_provider, kind)` instead.
 Each source is TTL-cached (`GE_API_CATALOG_REFRESH_DAYS`, default 7) in

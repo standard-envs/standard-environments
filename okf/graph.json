@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T02:36:50.613940+00:00",
+    "extracted_at": "2026-09-08T03:29:05.814194+00:00",
     "root_path": ".",
     "node_count": 202,
     "edge_count": 600,
@@ -360,7 +360,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cbdafc3f4d62fb7d7fb63bc616313897e074c18537efaf1d5a254a07c9ce24c0",
+        "sha256": "4acde806dc790ed5b55527a8e13b9d166f9c73a63827493078795cce2a34d20e",
         "word_count": 3596,
         "verified_count": 1,
         "generated": {
@@ -416,13 +416,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-07T22:51:10Z",
+      "timestamp": "2026-09-08T03:28:18Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e099976b6d8adf752ab3bf355cf581846ca6f5213c80a185c9555465e780791f",
-        "word_count": 892,
+        "sha256": "fda0cb714280ec014ee2060aa478bc8d773241b1a7f36971a3630ad651275cec",
+        "word_count": 942,
         "verified_count": 1
       }
     },
@@ -7276,7 +7276,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 99,
+        "line_number": 104,
         "raw_target": "../research/harbor-gateway-route-matrix.md"
       }
     },
@@ -7290,7 +7290,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 99,
+        "line_number": 104,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
