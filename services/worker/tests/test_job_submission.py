@@ -2501,22 +2501,30 @@ async def test_a_suspension_committed_during_submit_cancels_the_launched_run(
 
 
 async def test_a_suspension_committed_after_claim_and_before_submit_is_refused(
-    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+    engine, session, ingested_task, bundle_storage, tmp_path, monkeypatch
 ) -> None:
-    """CodeRabbit (PR 239): a suspension landing after the claim-time check but
-    before `runner.submit` must refuse the launch, not spend it."""
+    """CodeRabbit (PR 239): a suspension committed by another session after the
+    claim-time check but before `runner.submit` refuses the launch, not spends it."""
     import ge_worker.service as service_module
     from ge_worker.service import _OWNER_INACTIVE_ERROR
+
+    # The owner row is committed outside the test transaction so an "admin"
+    # session can suspend it mid-launch, the way the API would (Codex, PR 273).
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"suspended-prelaunch-{uuid4()}"
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
 
     real_prepare_task_job = service_module.prepare_task_job
 
     async def suspending_prepare_task_job(job, *, storage, bundle_root):
         await real_prepare_task_job(job, storage=storage, bundle_root=bundle_root)
-        await session.execute(
-            sa.update(User)
-            .where(User.user_id == "dev-contributor")
-            .values(is_active=False)
-        )
+        async with factory() as admin:
+            await admin.execute(
+                sa.update(User).where(User.user_id == user_id).values(is_active=False)
+            )
+            await admin.commit()
 
     monkeypatch.setattr(service_module, "prepare_task_job", suspending_prepare_task_job)
 
@@ -2532,7 +2540,7 @@ async def test_a_suspension_committed_after_claim_and_before_submit_is_refused(
         bundle_root=data_dir / "bundles",
         model_catalogs=[],
         agents=["nop"],
-        submitted_by="dev-contributor",
+        submitted_by=user_id,
         estimated_usd=0.0,
     )
     await session.commit()
