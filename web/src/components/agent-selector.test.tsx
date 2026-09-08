@@ -362,6 +362,49 @@ describe("AgentSelector", () => {
     ]);
   });
 
+  it("uses the live-search combobox for a gateway-only row with no BYO credential path (193)", () => {
+    const ling = "inclusionai/ling-3.0-flash-sante:free";
+    const goose: AgentRosterEntry = {
+      name: "goose",
+      state: "available",
+      credentialProvider: undefined,
+      credentialKinds: [],
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["openai"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${ling}`,
+      },
+      modelCatalog: {
+        state: "gateway_proven",
+        choices: [`openrouter/${ling}`],
+        freshness: "fresh",
+        models: [model(ling, { free: true })],
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [`openrouter/${ling}`],
+        freshness: "fresh",
+        models: [model(ling, { free: true })],
+      },
+    };
+    const target: RunTargetSelection = {
+      harness: "goose",
+      providerModelId: ling,
+      gateway: "litellm",
+    };
+
+    renderSelector([goose], [target]);
+
+    // Present only when `OpenRouterModelCombobox` renders (agent-selector's
+    // multi-select fallback carries no results listbox at all).
+    expect(
+      screen.getByRole("listbox", { name: "goose model results" }),
+    ).toBeInTheDocument();
+  });
+
   it("adds a second dual-route harness on the selected gateway model", async () => {
     const shared = "openai/gpt-oss-120b:free";
     const gatewayCatalog = {

@@ -70,11 +70,15 @@ export function idOnlyOption(id: string, route: ModelRoute): OpenRouterModelOpti
 }
 
 /** The embedded OpenRouter catalog, gated like `agentOffersModel`: a
- *  non-"fresh" catalog offers nothing selectable (ticket 169 §2). */
+ *  non-"fresh" catalog offers nothing selectable (ticket 169 §2). A
+ *  gateway-proven row's `modelCatalog` IS its platform catalog (193) --
+ *  `platformModelOptions` already covers it, so this never doubles it as "direct". */
 export function directModelOptions(
   agent: AgentRosterEntry,
 ): readonly OpenRouterModelOption[] {
-  if (agent.state !== "available") return [];
+  if (agent.state !== "available" || agent.modelCatalog.state === "gateway_proven") {
+    return [];
+  }
   if (agent.modelCatalog.models) {
     const catalogFresh = agent.modelCatalog.freshness === "fresh";
     return agent.modelCatalog.models.map((model) => {

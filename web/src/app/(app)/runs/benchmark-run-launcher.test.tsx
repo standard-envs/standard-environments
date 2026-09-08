@@ -258,9 +258,13 @@ describe("BenchmarkRunLauncher", () => {
       screen.getByRole("combobox", { name: "Harness" }),
       "grok-build",
     );
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "grok-build model" }),
-      "inclusionai/ling-3.0-flash-fin:free",
+    // A gateway-only row (no BYO credential path) now uses the same
+    // live-searchable combobox junie's credential path does (193).
+    await user.click(screen.getByRole("combobox", { name: "grok-build model" }));
+    await user.click(
+      await screen.findByRole("option", {
+        name: /inclusionai\/ling-3\.0-flash-fin:free/,
+      }),
     );
 
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();

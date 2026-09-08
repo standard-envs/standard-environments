@@ -335,6 +335,53 @@ describe("OpenRouterModelCombobox", () => {
     );
   });
 
+  it("labels a gateway-only row's live search results platform, not direct (193)", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [model("inclusionai/ling-3.0-flash-sante:free")],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 409,
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          name: "goose",
+          credentialProvider: undefined,
+          modelCatalog: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "unavailable",
+          },
+        })}
+        value=""
+        onSelect={onSelect}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await user.type(
+      screen.getByRole("combobox", { name: "goose model" }),
+      "ling-3.0-flash-sante",
+    );
+    const option = await screen.findByRole("option", {
+      name: /ling-3\.0-flash-sante/,
+    });
+    await user.click(option);
+
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerModelId: "inclusionai/ling-3.0-flash-sante:free",
+        routes: ["platform"],
+      }),
+    );
+  });
+
   it("clears the typed query on Escape", async () => {
     const user = userEvent.setup();
     render(

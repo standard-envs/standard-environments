@@ -194,6 +194,12 @@ export function OpenRouterModelCombobox({
       });
   }, [fetcher, isLoadingMore, liveItemsCurrent, currentLiveKey, query, freeOnly, liveItems.length]);
 
+  // A gateway-only row (no native OpenRouter credential path) searches the
+  // same platform catalog junie's own credential does (193): the live page
+  // overlays as "platform", never mislabeled "direct".
+  const liveRoute: ModelRoute =
+    agent.credentialProvider === "openrouter" ? "direct" : "platform";
+
   // Every loaded live page is an overlay merged onto the embedded catalog,
   // never a replacement -- a live-only pick still shows up (ticket 169 §2).
   const directOptions = useMemo(() => {
@@ -209,10 +215,10 @@ export function OpenRouterModelCombobox({
       }));
     }
     const overlay = liveItems.map((model) =>
-      catalogModelToOption(model, "direct", liveResult?.freshness),
+      catalogModelToOption(model, liveRoute, liveResult?.freshness),
     );
     return mergeModelOptions(embedded, overlay);
-  }, [fetcher, liveItems, liveError, liveResult, agent]);
+  }, [fetcher, liveItems, liveError, liveResult, agent, liveRoute]);
 
   const merged = useMemo(() => {
     const base = mergeModelOptions(directOptions, platformModelOptions(agent));
@@ -276,11 +282,11 @@ export function OpenRouterModelCombobox({
     (!pinnedFromSelfHosted && value
       ? liveDirectBlocked
         ? {
-            ...idOnlyOption(value, "direct"),
+            ...idOnlyOption(value, liveRoute),
             available: false,
             availabilityReason: liveResult?.reason,
           }
-        : idOnlyOption(value, "direct")
+        : idOnlyOption(value, liveRoute)
       : undefined);
   const pinnedOpenRouterVisible = Boolean(
     pinnedOpenRouter &&
