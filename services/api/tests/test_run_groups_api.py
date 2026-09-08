@@ -80,7 +80,13 @@ from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.model_gateway import GatewayKind
 from ge_core.ports.runner import RunStatus
-from ge_core.retry_policy import SystemErrorKind
+from ge_core.retry_policy import (
+    RetryClassification,
+    RetryDisposition,
+    RetryScheduleReason,
+    SystemErrorKind,
+    decide_retry_schedule,
+)
 
 USER = "dev-contributor"
 
@@ -837,9 +843,14 @@ async def test_submission_freezes_explicit_automatic_retry_authority(
     assert stored.retry_spend_ceiling_usd == Decimal("1.25")
 
 
-async def test_submission_defaults_to_no_automatic_retry_spend(
+async def test_submission_defaults_to_one_automatic_retry(
     client, session, users
 ) -> None:
+    """194: the default budget is 1 (principal ruling 2026-09-08), not 0.
+
+    `nop` is a free harness, so the derived ceiling (scope item 2) is still 0
+    -- a $0 job needs no spend authority to retry once.
+    """
     dataset_id, tasks = await _benchmark(session, count=1)
 
     response = await client.post(
@@ -850,7 +861,7 @@ async def test_submission_defaults_to_no_automatic_retry_spend(
 
     assert response.status_code == 202, response.text
     assert response.json()["automatic_retry"] == {
-        "max_retries": 0,
+        "max_retries": 1,
         "spend_ceiling_usd": "0",
     }
 
@@ -905,6 +916,11 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     group = await session.get(RunGroup, UUID(created.json()["group_id"]))
     assert group is not None
     group.request_digest = legacy_digest
+    # 194: the pre-154 backfill shape the legacy-digest fallback recognizes is
+    # 0/0 (the migration's server_default), not today's default (max_retries
+    # 1, a derived ceiling) -- simulate a genuinely pre-154 row.
+    group.retry_max_retries = 0
+    group.retry_spend_ceiling_usd = Decimal(0)
     await session.flush()
 
     replay = await client.post("/run-groups", json=request, headers=as_user(USER))
@@ -1006,40 +1022,134 @@ async def test_automatic_retry_replaces_each_current_failed_slot_once(
     assert child["current_job_id"] == str(current.job_id)
 
 
-async def test_automatic_retry_records_zero_authority_without_rescanning(
+async def test_default_automatic_retry_budget_schedules_exactly_one_retry(
     client, session, users
 ) -> None:
+    """194: default `max_retries` is 1 (principal ruling 2026-09-08) -- a
+    rate-limited attempt gets one scheduled replacement, and the replacement's
+    own rate-limit failure exhausts the frozen budget.
+    """
     dataset_id, tasks = await _benchmark(session, count=1)
-    request = _request(dataset_id, tasks, key="automatic-retry-no-authority")
+    request = _request(dataset_id, tasks, key="automatic-retry-default-budget")
     run = request["run"]
     assert isinstance(run, dict)
     run["n_attempts"] = 1
     response = await client.post("/run-groups", json=request, headers=as_user(USER))
     assert response.status_code == 202, response.text
+    assert response.json()["automatic_retry"]["max_retries"] == 1
     source_id = UUID(response.json()["children"][0]["job_id"])
     source = await session.get(JobSubmission, source_id)
     assert source is not None
+    # Shape matches the worker's own failure writes (ge_worker/store.py).
     source.status = RunStatus.FAILED
     source.failure_stage = "agent"
-    source.failure_reason = "runner_transport"
+    source.failure_reason = "rate_limit"
     source.failure_retryable = True
 
     first = await schedule_automatic_run_group_retries(
         session, now=datetime.now(UTC), limit=10
     )
-    second = await schedule_automatic_run_group_retries(
-        session, now=datetime.now(UTC), limit=10
-    )
 
-    assert (first.evaluated, first.created, first.exhausted) == (1, 0, 1)
-    assert (second.evaluated, second.created, second.exhausted) == (0, 0, 0)
-    execution = await session.scalar(
+    assert (first.evaluated, first.created, first.exhausted) == (1, 1, 0)
+    source_execution = await session.scalar(
         sa.select(RunGroupAttemptExecution).where(
             RunGroupAttemptExecution.job_id == source_id
         )
     )
-    assert execution is not None
-    assert execution.automatic_retry_decision == "retry_count_exhausted"
+    assert source_execution is not None
+    assert source_execution.automatic_retry_decision == "scheduled"
+    current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
+    assert current is not None and current.job_id != source_id
+    replacement = await session.get(JobSubmission, current.job_id)
+    assert replacement is not None
+    replacement.status = RunStatus.FAILED
+    replacement.failure_stage = "agent"
+    replacement.failure_reason = "rate_limit"
+    replacement.failure_retryable = True
+
+    second = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC) + timedelta(seconds=1), limit=10
+    )
+
+    assert (second.evaluated, second.created, second.exhausted) == (1, 0, 1)
+    replacement_execution = await session.scalar(
+        sa.select(RunGroupAttemptExecution).where(
+            RunGroupAttemptExecution.job_id == current.job_id
+        )
+    )
+    assert replacement_execution is not None
+    assert replacement_execution.automatic_retry_decision == "retry_count_exhausted"
+
+
+def test_default_retry_spend_ceiling_derives_a_positive_budget_from_launch_cost() -> (
+    None
+):
+    """194 scope item 2, direction 2: an omitted ceiling must not stay 0 when
+    the launch itself costs money -- 0 would refuse the one retry outright.
+    Same per-slot math as `_estimated_slot_spend`: $2.00 / (1 target x 2
+    attempts) = $1.00 per attempt, x max_retries=1.
+    """
+    job = JobSubmission(estimated_usd=2.0)
+    snapshot = run_groups_service.ExecutionSnapshot(
+        targets=(("aider", "vendor/model"),),
+        credentials=(),
+        env=(),
+        gateway=None,
+        n_attempts=2,
+        environment="docker",
+        sandbox_project_id=None,
+        sandbox_region=None,
+        sandbox_machine_type=None,
+        sandbox_provisioning_model=None,
+    )
+
+    ceiling = run_groups_service._default_retry_spend_ceiling_usd(
+        [job], snapshot, max_retries=1
+    )
+
+    assert ceiling == Decimal("1.00")
+    # And direction 1: that derived, positive ceiling actually permits the
+    # retry a bare 0 would have refused (the reported bug).
+    schedule = decide_retry_schedule(
+        RetryClassification(
+            RetryDisposition.RETRY_ELIGIBLE, SystemErrorKind.RATE_LIMIT
+        ),
+        retry_attempt_count=0,
+        max_retries=1,
+        cumulative_spend_usd=Decimal(0),
+        estimated_next_spend_usd=Decimal("1.00"),
+        spend_ceiling_usd=ceiling,
+        base_delay=timedelta(seconds=10),
+        max_delay=timedelta(minutes=5),
+        jitter=timedelta(0),
+        now=datetime.now(UTC),
+    )
+    assert schedule.reason is RetryScheduleReason.SCHEDULED
+
+
+def test_default_retry_spend_ceiling_stays_zero_for_a_free_launch() -> None:
+    """194: a $0 job (e.g. a credentialless harness) derives a $0 ceiling --
+    no magic non-zero floor is invented where the launch truly costs nothing.
+    """
+    job = JobSubmission(estimated_usd=None)
+    snapshot = run_groups_service.ExecutionSnapshot(
+        targets=(("nop", None),),
+        credentials=(),
+        env=(),
+        gateway=None,
+        n_attempts=1,
+        environment="docker",
+        sandbox_project_id=None,
+        sandbox_region=None,
+        sandbox_machine_type=None,
+        sandbox_provisioning_model=None,
+    )
+
+    ceiling = run_groups_service._default_retry_spend_ceiling_usd(
+        [job], snapshot, max_retries=1
+    )
+
+    assert ceiling == Decimal(0)
 
 
 async def test_operator_retry_can_replace_an_eligible_slot_after_automatic_exhaustion(
@@ -1048,7 +1158,15 @@ async def test_operator_retry_can_replace_an_eligible_slot_after_automatic_exhau
     dataset_id, tasks = await _benchmark(session, count=1)
     created = await client.post(
         "/run-groups",
-        json=_request(dataset_id, tasks, key="operator-retry-exhausted"),
+        # 194: max_retries=0 is an explicit choice here (the exhausted
+        # precondition this test needs), not the platform default anymore.
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="operator-retry-exhausted",
+            max_retries=0,
+            spend_ceiling="0",
+        ),
         headers=as_user(USER),
     )
     assert created.status_code == 202, created.text
@@ -1565,7 +1683,15 @@ async def test_operator_retry_selects_only_requested_retryable_reasons(
     dataset_id, tasks = await _benchmark(session, count=3)
     created = await client.post(
         "/run-groups",
-        json=_request(dataset_id, tasks, key="operator-retry-filter"),
+        # 194: max_retries=0 is an explicit choice here (the exhausted
+        # precondition this test needs), not the platform default anymore.
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="operator-retry-filter",
+            max_retries=0,
+            spend_ceiling="0",
+        ),
         headers=as_user(USER),
     )
     assert created.status_code == 202, created.text
@@ -6040,7 +6166,15 @@ async def test_operator_retry_without_reason_codes_retries_every_registered_fail
     dataset_id, tasks = await _benchmark(session, count=2)
     created = await client.post(
         "/run-groups",
-        json=_request(dataset_id, tasks, key="operator-retry-one-click"),
+        # 194: max_retries=0 is an explicit choice here (the exhausted
+        # precondition this test needs), not the platform default anymore.
+        json=_request_with_retry(
+            dataset_id,
+            tasks,
+            key="operator-retry-one-click",
+            max_retries=0,
+            spend_ceiling="0",
+        ),
         headers=as_user(USER),
     )
     assert created.status_code == 202, created.text
