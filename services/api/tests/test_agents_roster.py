@@ -33,6 +33,7 @@ from ge_api.testing import InertOpenRouterGateway as _NoOpenRouterGateway
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.harbor import harness_registry
+from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.harness_registry import HarnessRegistryRefresh, HarnessRegistryView
 from ge_core.models.credential import (
     CredentialHealth,
@@ -346,14 +347,21 @@ async def test_no_credentials_keeps_only_credentialless_agents_available(
     roster = page["items"]
     assert page == {
         "items": roster,
-        "total": len(AgentFactory._AGENT_MAP),
+        "total": len(AgentFactory._AGENT_MAP) + len(CUSTOM_AGENT_BINDINGS),
         "limit": 50,
         "offset": 0,
     }
-    assert len(roster) == len(AgentFactory._AGENT_MAP)
+    assert len(roster) == len(AgentFactory._AGENT_MAP) + len(CUSTOM_AGENT_BINDINGS)
     assert {entry["name"] for entry in roster} == {
         name.value for name in AgentFactory._AGENT_MAP
-    }
+    } | {binding.name for binding in CUSTOM_AGENT_BINDINGS}
+    custom_rows = [
+        entry for entry in roster if entry.get("origin") == "benchmark_native"
+    ]
+    assert len(custom_rows) == len(CUSTOM_AGENT_BINDINGS)
+    assert all(
+        entry["state"] == "unavailable" and entry["reason"] for entry in custom_rows
+    )
     by_name = {entry["name"]: entry for entry in roster}
     available = {
         name for name, entry in by_name.items() if entry["state"] == "available"
@@ -1736,7 +1744,7 @@ async def test_factory_import_failure_returns_the_pinned_api_roster(
     assert all(response.status_code == 200 for response in responses)
     assert [entry["name"] for entry in responses[0].json()["items"]] == list(
         HARBOR_0_22_NATIVE_AGENT_NAMES
-    )
+    ) + [binding.name for binding in CUSTOM_AGENT_BINDINGS]
     by_name = {entry["name"]: entry for entry in responses[0].json()["items"]}
     assert by_name["nop"]["state"] == "available"
     assert by_name["codex"]["state"] == "unavailable"
@@ -1782,7 +1790,9 @@ async def test_roster_page_is_bounded_and_reports_the_unpaged_total(
     # invariant that made this line wrong once: live discovery and the offline
     # fallback have to name the same roster. A Harbor bump that adds an agent
     # moves both, and a bump that moves only one is the bug worth catching.
-    assert page["total"] == len(HARBOR_0_22_NATIVE_AGENT_NAMES)
+    assert page["total"] == len(HARBOR_0_22_NATIVE_AGENT_NAMES) + len(
+        CUSTOM_AGENT_BINDINGS
+    )
     assert page["limit"] == 2
     assert page["offset"] == 1
     assert [item["name"] for item in page["items"]] == ["nop", "acp"]

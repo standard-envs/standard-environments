@@ -1,0 +1,222 @@
+"""Opt-in actual upstream-loop tests using an isolated frozen runtime.
+
+Set GE_ARCHIPELAGO_TEST_PYTHON and GE_ARCHIPELAGO_TEST_SOURCE after syncing
+upstream's frozen lock into a temporary directory. Only transports are mocked;
+the runner, loops, finalization, truncation and error handling are native.
+"""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from ge_core.benchmark_agents import archipelago_runner
+
+PROBE = r"""
+import argparse, asyncio, importlib, importlib.util, json, sys
+from pathlib import Path
+from litellm import ModelResponse
+from mcp.types import CallToolResult, TextContent
+
+runner_path, directory, variant, max_steps = sys.argv[1:]
+module = importlib.import_module("runner.agents." + variant + ".main")
+calls = 0
+mode = max_steps
+
+class Client:
+    def __init__(self, *args, **kwargs):
+        self.session = self
+    async def __aenter__(self):
+        return self
+    async def __aexit__(self, *args):
+        pass
+
+async def tools(*args, **kwargs):
+    return [{"type": "function", "function": {
+        "name": "echo", "description": "fixture",
+        "parameters": {"type": "object", "properties": {}}}}]
+
+async def tool(*args, **kwargs):
+    call = args[1]
+    if call.id == "bad":
+        raise RuntimeError("fixture tool failure")
+    return CallToolResult(content=[TextContent(type="text", text="x" * 2000)])
+
+async def completion(*args, **kwargs):
+    global calls
+    calls += 1
+    if mode == "timeout":
+        await asyncio.sleep(20)
+    message = {"role": "assistant", "content": "done"}
+    if variant == "react_toolbelt_agent":
+        message["tool_calls"] = [{"id": "final", "type": "function", "function": {
+            "name": "final_answer",
+            "arguments": json.dumps({"answer": "done", "status": "completed"})}}]
+    elif variant != "singleshot_agent" and calls == 1:
+        message["tool_calls"] = [{"id": identity, "type": "function",
+            "function": {"name": "echo", "arguments": "{}"}}
+            for identity in ("good", "bad")]
+    return ModelResponse(model="openai/gpt-4o", choices=[{
+        "index": 0, "message": message,
+        "finish_reason": "tool_calls" if message.get("tool_calls") else "stop"}],
+        usage={"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14})
+
+async def responses(*args, **kwargs):
+    return {"output": [{"type": "message", "content": [
+        {"type": "output_text", "text": "done"}]}],
+        "usage": {"input_tokens": 10, "output_tokens": 4}}
+
+module.FastMCPClient = Client
+module.load_mcp_tools = tools
+module.call_openai_tool = tool
+module.generate_response = completion
+module.call_responses_api = responses
+initial = [{"role": "user", "content": "task"}]
+if max_steps == "resum":
+    resum = importlib.import_module("runner.agents.react_toolbelt_agent.resum")
+    resum.get_model_info = lambda model: {"max_input_tokens": 100}
+    async def summary(*args, **kwargs):
+        return ModelResponse(model="openai/gpt-4o", choices=[{
+            "index": 0, "message": {"role": "assistant",
+            "content": "Compressed fixture history"}, "finish_reason": "stop"}])
+    resum.generate_response = summary
+    initial = [{"role": "user", "content": "Long prior fixture context " * 100}
+               for _ in range(12)]
+    max_steps = "3"
+if mode == "timeout":
+    max_steps = "3"
+payload = {"trajectory_id": "fixture", "initial_messages": initial,
+    "mcp_gateway_url": "http://fixture.invalid/mcp", "mcp_gateway_auth_token": None,
+    "orchestrator_model": "openai/gpt-4o", "orchestrator_extra_args": {},
+    "agent_config_values": {"max_steps": int(max_steps), "max_output_chars": 60}}
+path = Path(directory)
+path.mkdir(exist_ok=True)
+(path / "input.json").write_text(json.dumps(payload))
+spec = importlib.util.spec_from_file_location("ge_native_runner", runner_path)
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+exit_code = asyncio.run(runner.execute(argparse.Namespace(
+    input=str(path / "input.json"), output_dir=directory,
+    variant=variant, timeout=0.02 if mode == "timeout" else 10)))
+print(json.dumps({"exit_code": exit_code, "calls": calls}))
+"""
+
+
+@pytest.mark.parametrize("variant", archipelago_runner.VARIANTS)
+def test_actual_upstream_loop_through_boundary_runner(tmp_path, variant):
+    python = os.environ.get("GE_ARCHIPELAGO_TEST_PYTHON")
+    source = os.environ.get("GE_ARCHIPELAGO_TEST_SOURCE")
+    if not python or not source:
+        pytest.skip("requires an isolated frozen Archipelago runtime")
+    result = subprocess.run(
+        [
+            python,
+            "-c",
+            PROBE,
+            str(Path(archipelago_runner.__file__)),
+            str(tmp_path),
+            variant,
+            "3",
+        ],
+        env={**os.environ, "PYTHONPATH": source},
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=True,
+    )
+    native = json.loads((tmp_path / "native.json").read_text())
+    assert native["status"] == "completed", native
+    assert json.loads(result.stdout)["exit_code"] == 0
+    assert native["usage"]["prompt_tokens"] >= 10
+    if variant in ("loop_agent", "loop_truncated_tools_agent"):
+        messages = [m for m in native["messages"] if m["role"] == "tool"]
+        assert len(messages) == 2
+        assert "fixture tool failure" in messages[1]["content"]
+        if variant == "loop_truncated_tools_agent":
+            assert len(messages[0]["content"]) < 2000
+
+
+def test_actual_loop_step_exhaustion_is_failure(tmp_path):
+    python = os.environ.get("GE_ARCHIPELAGO_TEST_PYTHON")
+    source = os.environ.get("GE_ARCHIPELAGO_TEST_SOURCE")
+    if not python or not source:
+        pytest.skip("requires an isolated frozen Archipelago runtime")
+    subprocess.run(
+        [
+            python,
+            "-c",
+            PROBE,
+            str(Path(archipelago_runner.__file__)),
+            str(tmp_path),
+            "loop_agent",
+            "1",
+        ],
+        env={**os.environ, "PYTHONPATH": source},
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=True,
+    )
+    native = json.loads((tmp_path / "native.json").read_text())
+    assert native["status"] == "failed"
+
+
+def test_actual_react_resum_trigger_retains_native_history(tmp_path):
+    python = os.environ.get("GE_ARCHIPELAGO_TEST_PYTHON")
+    source = os.environ.get("GE_ARCHIPELAGO_TEST_SOURCE")
+    if not python or not source:
+        pytest.skip("requires an isolated frozen Archipelago runtime")
+    subprocess.run(
+        [
+            python,
+            "-c",
+            PROBE,
+            str(Path(archipelago_runner.__file__)),
+            str(tmp_path),
+            "react_toolbelt_agent",
+            "resum",
+        ],
+        env={**os.environ, "PYTHONPATH": source},
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=True,
+    )
+    native = json.loads((tmp_path / "native.json").read_text())
+    assert native["status"] == "completed"
+    assert native["usage"]["compaction_count"] == 1
+    assert (
+        sum(
+            "Long prior fixture context" in str(m.get("content"))
+            for m in native["messages"]
+        )
+        == 12
+    )
+
+
+def test_outer_timeout_is_distinct_even_when_native_catches_cancellation(tmp_path):
+    python = os.environ.get("GE_ARCHIPELAGO_TEST_PYTHON")
+    source = os.environ.get("GE_ARCHIPELAGO_TEST_SOURCE")
+    if not python or not source:
+        pytest.skip("requires an isolated frozen Archipelago runtime")
+    subprocess.run(
+        [
+            python,
+            "-c",
+            PROBE,
+            str(Path(archipelago_runner.__file__)),
+            str(tmp_path),
+            "loop_agent",
+            "timeout",
+        ],
+        env={**os.environ, "PYTHONPATH": source},
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=True,
+    )
+    native = json.loads((tmp_path / "native.json").read_text())
+    assert native["runtime_status"] == "timeout"
+    assert native["status"] == "cancelled"

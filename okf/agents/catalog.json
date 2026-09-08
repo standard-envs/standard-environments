@@ -1,0 +1,481 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "id": "archipelago-loop",
+      "name": "Archipelago Loop",
+      "family": "archipelago",
+      "origin": "benchmark_native",
+      "description": "Loop with MCP tools, step limits and provider usage accounting.",
+      "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
+      "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
+      "source_paths": [
+        "agents/runner/agents/loop_agent/main.py"
+      ],
+      "license": "Apache-2.0",
+      "benchmark_ids": [
+        "apex-agents"
+      ],
+      "status": "adapting",
+      "blockers": [
+        "Pinned runtime packaging and representative Harbor trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "Python 3.13 isolated runner",
+        "Task-scoped MCP endpoints",
+        "LiteLLM model route"
+      ],
+      "evidence": [
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py"
+      ],
+      "docs_path": "okf/agents/archipelago.md"
+    },
+    {
+      "id": "archipelago-loop-truncated-tools",
+      "name": "Archipelago Truncated Tools Loop",
+      "family": "archipelago",
+      "origin": "benchmark_native",
+      "description": "Loop variant that truncates tool results before the next model turn.",
+      "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
+      "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
+      "source_paths": [
+        "agents/runner/agents/loop_truncated_tools_agent/main.py"
+      ],
+      "license": "Apache-2.0",
+      "benchmark_ids": [
+        "apex-agents"
+      ],
+      "status": "adapting",
+      "blockers": [
+        "Pinned runtime packaging and truncation parity trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "Python 3.13 isolated runner",
+        "Task-scoped MCP endpoints",
+        "LiteLLM model route"
+      ],
+      "evidence": [
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py"
+      ],
+      "docs_path": "okf/agents/archipelago.md"
+    },
+    {
+      "id": "archipelago-react-toolbelt",
+      "name": "Archipelago ReAct Toolbelt",
+      "family": "archipelago",
+      "origin": "benchmark_native",
+      "description": "Dynamic tool discovery, task planning and context summarization with explicit final-answer termination.",
+      "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
+      "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
+      "source_paths": [
+        "agents/runner/agents/react_toolbelt_agent/main.py",
+        "agents/runner/agents/react_toolbelt_agent/tools.py",
+        "agents/runner/agents/react_toolbelt_agent/resum.py"
+      ],
+      "license": "Apache-2.0",
+      "benchmark_ids": [
+        "apex-agents"
+      ],
+      "status": "adapting",
+      "blockers": [
+        "Pinned runtime packaging and toolbelt/summarization parity trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "Python 3.13 isolated runner",
+        "Task-scoped MCP endpoints",
+        "LiteLLM model route"
+      ],
+      "evidence": [
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py"
+      ],
+      "docs_path": "okf/agents/archipelago.md"
+    },
+    {
+      "id": "archipelago-singleshot",
+      "name": "Archipelago Singleshot",
+      "family": "archipelago",
+      "origin": "benchmark_native",
+      "description": "One Chat Completions request, with no local iterative tool-execution loop.",
+      "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
+      "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
+      "source_paths": [
+        "agents/runner/agents/singleshot_agent/main.py"
+      ],
+      "license": "Apache-2.0",
+      "benchmark_ids": [
+        "apex-agents"
+      ],
+      "status": "adapting",
+      "blockers": [
+        "Pinned runtime packaging and representative Harbor trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "Python 3.13 isolated runner",
+        "Chat Completions-compatible model route"
+      ],
+      "evidence": [
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py"
+      ],
+      "docs_path": "okf/agents/archipelago.md"
+    },
+    {
+      "id": "archipelago-responses",
+      "name": "Archipelago Responses",
+      "family": "archipelago",
+      "origin": "benchmark_native",
+      "description": "One Responses API request with output normalization, annotations and optional provider-hosted tools.",
+      "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
+      "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
+      "source_paths": [
+        "agents/runner/agents/responses_agent/main.py",
+        "agents/runner/agents/responses_agent/conversion.py"
+      ],
+      "license": "Apache-2.0",
+      "benchmark_ids": [
+        "apex-agents"
+      ],
+      "status": "adapting",
+      "blockers": [
+        "Upstream implementation is absent from AGENT_REGISTRY; GE must bind it explicitly.",
+        "Pinned runtime packaging and representative Harbor trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "Python 3.13 isolated runner",
+        "Responses-compatible model route"
+      ],
+      "evidence": [
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py"
+      ],
+      "docs_path": "okf/agents/archipelago.md"
+    },
+    {
+      "id": "handbook-openhands",
+      "name": "Handbook OpenHands",
+      "family": "handbook",
+      "origin": "benchmark_native",
+      "description": "Benchmark-specific Harbor agent that runs an OpenHands SDK loop inside the task container.",
+      "upstream_url": "https://github.com/surge-ai/handbook",
+      "upstream_revision": "86505865fefe4c0565298ec7380498beb87a9049",
+      "source_paths": [
+        "agent_harness/src/agent_harness/openhands_agent.py",
+        "agent_harness/src/agent_harness/openhands_runner.py"
+      ],
+      "license": "Apache-2.0",
+      "benchmark_ids": [
+        "handbook"
+      ],
+      "status": "adapting",
+      "blockers": [
+        "Container prerequisites and model-route behavior need representative GE Harbor trial evidence."
+      ],
+      "runtime_requirements": [
+        "Python >=3.12 host adapter",
+        "Single-container Handbook task",
+        "In-container OpenHands runner and isolated SDK environment",
+        "Syntara MCP proxy"
+      ],
+      "evidence": [
+        "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_agent.py",
+        "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_runner.py"
+      ],
+      "docs_path": "okf/agents/handbook.md"
+    },
+    {
+      "id": "mcp-atlas-reference",
+      "name": "MCP Atlas Reference",
+      "family": "mcp-atlas",
+      "origin": "benchmark_native",
+      "description": "TypeScript multi-turn MCP agent with a separate sandbox client and configurable budgets.",
+      "upstream_url": "https://github.com/scaleapi/mcp-atlas",
+      "upstream_revision": "f24ba3fb0bfa484c86acb28431fad6d7282455f9",
+      "source_paths": [
+        "services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts",
+        "services/agent-harness/src/mcp-agent/handler.ts",
+        "services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts"
+      ],
+      "license": "MIT",
+      "benchmark_ids": [
+        "mcp-atlas"
+      ],
+      "status": "discovered",
+      "blockers": [
+        "Harbor sandbox bridge and runtime trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "Pinned Node.js/TypeScript harness",
+        "MCP Atlas sandbox API",
+        "OpenAI-compatible model route"
+      ],
+      "evidence": [
+        "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts",
+        "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/handler.ts",
+        "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts",
+        "2026-09-08: GitHub immutable tree comparison matched 20 tracked blobs under services/agent-harness/ and LICENSE to the local archive."
+      ],
+      "docs_path": "okf/agents/mcp-atlas.md"
+    },
+    {
+      "id": "enterpriseops-react",
+      "name": "EnterpriseOps ReAct",
+      "family": "enterpriseops",
+      "origin": "benchmark_native",
+      "description": "Reason-act-observe loop routing tools to EnterpriseOps gym servers.",
+      "upstream_url": "https://github.com/ServiceNow/EnterpriseOps-Gym",
+      "upstream_revision": "271f2c357f763376997dfd16807fcde2474ae41b",
+      "source_paths": [
+        "orchestrators/react.py",
+        "orchestrators/base.py"
+      ],
+      "license": "Apache-2.0",
+      "benchmark_ids": [
+        "enterpriseops-gym"
+      ],
+      "status": "discovered",
+      "blockers": [
+        "Harbor environment bridge and runtime trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "Pinned Python runtime with LangChain",
+        "EnterpriseOps MCP gym servers",
+        "LLM client configuration"
+      ],
+      "evidence": [
+        "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/react.py",
+        "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/base.py",
+        "2026-09-08: GitHub immutable tree comparison matched 12 tracked blobs under orchestrators/, benchmark/, pyproject.toml and LICENSE to the local archive."
+      ],
+      "docs_path": "okf/agents/enterpriseops.md"
+    },
+    {
+      "id": "enterpriseops-planner-react",
+      "name": "EnterpriseOps Planner ReAct",
+      "family": "enterpriseops",
+      "origin": "benchmark_native",
+      "description": "Planner model produces an execution plan followed by a ReAct executor.",
+      "upstream_url": "https://github.com/ServiceNow/EnterpriseOps-Gym",
+      "upstream_revision": "271f2c357f763376997dfd16807fcde2474ae41b",
+      "source_paths": [
+        "orchestrators/planner_react.py"
+      ],
+      "license": "Apache-2.0",
+      "benchmark_ids": [
+        "enterpriseops-gym"
+      ],
+      "status": "discovered",
+      "blockers": [
+        "Planner/executor usage accounting and Harbor trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "Pinned Python runtime with LangChain",
+        "EnterpriseOps MCP gym servers",
+        "Planner and executor model routes"
+      ],
+      "evidence": [
+        "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/planner_react.py",
+        "2026-09-08: GitHub immutable tree comparison matched 12 tracked blobs under orchestrators/, benchmark/, pyproject.toml and LICENSE to the local archive."
+      ],
+      "docs_path": "okf/agents/enterpriseops.md"
+    },
+    {
+      "id": "enterpriseops-decomposing-planner",
+      "name": "EnterpriseOps Decomposing Planner",
+      "family": "enterpriseops",
+      "origin": "benchmark_native",
+      "description": "Sequential subtask agents share working memory and aggregate their outputs.",
+      "upstream_url": "https://github.com/ServiceNow/EnterpriseOps-Gym",
+      "upstream_revision": "271f2c357f763376997dfd16807fcde2474ae41b",
+      "source_paths": [
+        "orchestrators/decomposing_planner.py"
+      ],
+      "license": "Apache-2.0",
+      "benchmark_ids": [
+        "enterpriseops-gym"
+      ],
+      "status": "discovered",
+      "blockers": [
+        "Subtask memory, aggregate usage and Harbor trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "Pinned Python runtime with LangChain",
+        "EnterpriseOps MCP gym servers",
+        "Planner and executor model routes"
+      ],
+      "evidence": [
+        "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/decomposing_planner.py",
+        "2026-09-08: GitHub immutable tree comparison matched 12 tracked blobs under orchestrators/, benchmark/, pyproject.toml and LICENSE to the local archive."
+      ],
+      "docs_path": "okf/agents/enterpriseops.md"
+    },
+    {
+      "id": "fm-bench-llm",
+      "name": "FM-Bench LLMAgent",
+      "family": "fm-bench",
+      "origin": "benchmark_native",
+      "description": "Fresh conversation at each game decision stop, with notebook retrieval, tool execution and spend limits.",
+      "upstream_url": "https://github.com/Analogy-AI/fm-bench",
+      "upstream_revision": "271323ba6b70f9295b4cbd30923c80b0202c71ce",
+      "source_paths": [
+        "runner/llm_agent.py",
+        "runner/memory.py",
+        "runner/costs.py"
+      ],
+      "license": "Apache-2.0",
+      "benchmark_ids": [
+        "fm-bench"
+      ],
+      "status": "discovered",
+      "blockers": [
+        "Harbor game lifecycle bridge and decision-stop/spend-cap parity trials are pending."
+      ],
+      "runtime_requirements": [
+        "FM-Bench Python game engine",
+        "Model provider adapter",
+        "Game state and notebook persistence"
+      ],
+      "evidence": [
+        "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/llm_agent.py",
+        "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/memory.py",
+        "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/costs.py"
+      ],
+      "docs_path": "okf/agents/fm-bench.md"
+    },
+    {
+      "id": "ale-claw",
+      "name": "ALE Claw",
+      "family": "agents-last-exam",
+      "origin": "benchmark_native",
+      "description": "Computer-use agent with mutable context compaction, memory flushing and delegated tools.",
+      "upstream_url": "https://github.com/rdi-berkeley/agents-last-exam",
+      "upstream_revision": "75a3f866535946b67f9a57e4f158eb30ad50be8a",
+      "source_paths": [
+        "ale_run/agents/ale_claw/harness/agent_loop.py",
+        "ale_run/agents/ale_claw/harness/model/unified_loop.py"
+      ],
+      "license": "Apache-2.0 (code; task data has separate LICENSE-DATA)",
+      "benchmark_ids": [
+        "agents-last-exam"
+      ],
+      "status": "discovered",
+      "blockers": [
+        "Harbor desktop observation/action bridge and runtime trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "ALE computer environment and desktop lifecycle",
+        "Pinned CUA/OpenClaw-derived runtime dependencies",
+        "Multimodal model route"
+      ],
+      "evidence": [
+        "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py",
+        "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/model/unified_loop.py"
+      ],
+      "docs_path": "okf/agents/agents-last-exam.md"
+    },
+    {
+      "id": "osworld-reference",
+      "name": "OSWorld Reference Agent",
+      "family": "osworld",
+      "origin": "benchmark_native",
+      "description": "Reference desktop agent using screenshots, accessibility trees and structured desktop actions.",
+      "upstream_url": "https://github.com/xlang-ai/OSWorld-V2",
+      "upstream_revision": "bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d",
+      "source_paths": [
+        "mm_agents/agent.py",
+        "mm_agents/prompts.py"
+      ],
+      "license": "Apache-2.0",
+      "benchmark_ids": [
+        "osworld-v2"
+      ],
+      "status": "blocked",
+      "blockers": [
+        "Acquisition metadata says gated task classes and assets are not mirrored.",
+        "Harbor desktop bridge and runtime trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "OSWorld desktop VM/QEMU lifecycle",
+        "Desktop observation and action API",
+        "Multimodal model route",
+        "Gated OSWorld v2 task and asset datasets"
+      ],
+      "evidence": [
+        "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/agent.py",
+        "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/prompts.py"
+      ],
+      "docs_path": "okf/agents/osworld.md"
+    },
+    {
+      "id": "kramabench-dsguru",
+      "name": "KramaBench DS-Guru",
+      "family": "kramabench",
+      "origin": "benchmark_native",
+      "description": "Dataset-aware code-generation baseline with retries and execution of generated analysis.",
+      "upstream_url": "https://github.com/mitdbg/Kramabench",
+      "upstream_revision": "b2e0d77540263f8b6119f977fe79a8c4386b5a02",
+      "source_paths": [
+        "systems/dsguru/baseline_system.py",
+        "systems/dsguru/baseline_system_variations.py"
+      ],
+      "license": "Unresolved: no root code license in inspected archive",
+      "benchmark_ids": [
+        "kramabench"
+      ],
+      "status": "blocked",
+      "blockers": [
+        "Code reuse terms remain unresolved; data license metadata does not establish a code license.",
+        "Harbor adapter and runtime trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "KramaBench Python runtime",
+        "Sandboxed generated-code execution",
+        "Benchmark datasets and model route"
+      ],
+      "evidence": [
+        "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system.py",
+        "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system_variations.py"
+      ],
+      "docs_path": "okf/agents/kramabench.md"
+    },
+    {
+      "id": "kramabench-smolagents",
+      "name": "KramaBench Smolagents Variants",
+      "family": "kramabench",
+      "origin": "benchmark_native",
+      "description": "Benchmark-specific DeepResearch, Reflexion and PDT agents extending a bundled Smolagents implementation.",
+      "upstream_url": "https://github.com/mitdbg/Kramabench",
+      "upstream_revision": "b2e0d77540263f8b6119f977fe79a8c4386b5a02",
+      "source_paths": [
+        "systems/smolagents/deepresearch.py",
+        "systems/smolagents/reflexion.py",
+        "systems/smolagents/pdt.py"
+      ],
+      "license": "Unresolved: no root code license in inspected archive",
+      "benchmark_ids": [
+        "kramabench"
+      ],
+      "status": "blocked",
+      "blockers": [
+        "Code reuse terms remain unresolved; data license metadata does not establish a code license.",
+        "Each variant requires a separate behavior-preserving adapter and trial evidence."
+      ],
+      "runtime_requirements": [
+        "KramaBench Python runtime and bundled Smolagents",
+        "Sandboxed generated-code execution",
+        "Benchmark datasets and model routes"
+      ],
+      "evidence": [
+        "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/deepresearch.py",
+        "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/reflexion.py",
+        "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/pdt.py"
+      ],
+      "docs_path": "okf/agents/kramabench.md",
+      "variants": [
+        "DeepResearch",
+        "Reflexion",
+        "PDT"
+      ]
+    }
+  ]
+}

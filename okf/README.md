@@ -67,6 +67,13 @@ need the reconciliation explicitly recorded in the triage ledger.
 
 ## Knowledge Base Domains
 
+### [Agents and harnesses](agents/README.md)
+
+Benchmark-authored agent implementations, source provenance, integration status,
+and Harbor compatibility evidence. Start with the [source survey](agents/survey.md)
+and [integration runbook](agents/integration.md). The site catalog and native
+launch roster distinguish discovered source from validated execution support.
+
 ### 1. [Architectures](architectures/)
 System blueprints, component topologies, and runtime data flows:
 - [General Environments Threat Model](architectures/security-threat-model.md)

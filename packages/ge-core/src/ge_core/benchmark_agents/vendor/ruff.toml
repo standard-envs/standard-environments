@@ -1,0 +1,2 @@
+# Benchmark fidelity requires byte-identical upstream source.
+exclude = ["handbook_openhands_agent.py"]

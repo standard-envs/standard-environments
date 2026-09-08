@@ -336,7 +336,12 @@ export function AgentSelector({
                 ? "add another harness…"
                 : "add harness…"}
           </option>
-          {addable.map(({ agent, reason }) => (
+          {[
+            { origin: "harbor_native", label: "Harbor built-in" },
+            { origin: "benchmark_native", label: "Benchmark-native" },
+          ].map((group) => {
+            const members = addable.filter(({ agent }) => (agent.origin ?? "harbor_native") === group.origin);
+            return members.length > 0 ? <optgroup key={group.origin} label={group.label}>{members.map(({ agent, reason }) => (
             <option
               key={agent.name}
               value={agent.name}
@@ -346,7 +351,8 @@ export function AgentSelector({
               {agent.name}
               {reason ? ` — ${agent.state === "unavailable" ? "unavailable" : reason}` : ""}
             </option>
-          ))}
+          ))}</optgroup> : null;
+          })}
         </select>
       </div>
       {addable.length > 0 ? (

@@ -10,6 +10,17 @@ import { AgentSelector } from "./agent-selector";
 const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
 const OTHER_CREDENTIAL_ID = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
 
+it("groups benchmark-native harnesses while preserving unavailable reasons", () => {
+  render(<AgentSelector agents={[
+    runtimeDefaultAgent("codex"),
+    { ...runtimeDefaultAgent("archipelago/loop"), origin: "benchmark_native", state: "unavailable", reason: "Validation pending" },
+  ]} targets={[]} onTargetsChange={vi.fn()} />);
+  expect(within(screen.getByRole("group", { name: "Harbor built-in" })).getByRole("option", { name: "codex" })).toBeEnabled();
+  const option = within(screen.getByRole("group", { name: "Benchmark-native" })).getByRole("option");
+  expect(option).toBeDisabled();
+  expect(option).toHaveAttribute("title", "Validation pending");
+});
+
 function model(
   providerModelId: string,
   options: {

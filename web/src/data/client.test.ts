@@ -585,6 +585,8 @@ describe("fetchAgentRoster", () => {
           items: [
             {
               name: "codex",
+              origin: "harbor_native",
+              catalog_id: "harbor/codex",
               state: "available",
               credential_provider: "openai",
               credential_kinds: ["oauth_subscription", "api_key"],
@@ -675,6 +677,8 @@ describe("fetchAgentRoster", () => {
     expect(page.items).toEqual([
       {
         name: "codex",
+        origin: "harbor_native",
+        catalogId: "harbor/codex",
         state: "available",
         credentialProvider: "openai",
         credentialKinds: ["oauth_subscription", "api_key"],

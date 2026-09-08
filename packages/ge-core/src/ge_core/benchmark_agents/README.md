@@ -1,0 +1,98 @@
+# Benchmark-native Harbor adapters
+
+These adapters are **unvalidated** until actual Harbor trials produce evidence
+for a benchmark, environment image and model route. Unit tests exercise the
+boundary contract; they do not establish benchmark compatibility.
+
+## Archipelago
+
+Build `install_archipelago.sh` into a Linux task image with git, uv and Python
+3.13 available. It fetches immutable upstream revision
+`5782671c5bfefb154fd13210b21705feb29e38f0`, installs its frozen dependency lock
+into `/opt/ge-agents/archipelago/source/agents/.venv`, and verifies all five
+entrypoints import. The source checkout remains in the image because upstream
+packaging does not include all runner subpackages. No local HDD paths or
+upstream dependencies are required in the GE worker. The task image digest,
+including the interpreter and uv toolchain, must be pinned in validation
+evidence; the recipe alone does not pin the base image or platform toolchain.
+
+Harbor custom import paths are
+`ge_core.benchmark_agents.archipelago:ArchipelagoLoopAgent`,
+`ArchipelagoTruncatedToolsAgent`, `ArchipelagoReactToolbeltAgent`,
+`ArchipelagoSingleshotAgent`, and `ArchipelagoResponsesAgent` (same module).
+Responses is a direct adapter to shipped upstream code absent from its registry.
+No agent implementation or native defaults are copied or approximated.
+
+Pass `agent_config_values` and `orchestrator_extra_args` as Harbor agent kwargs
+to retain upstream settings, plus optional `system_prompt` and `timeout_sec`
+(default 10,800 seconds). Harbor instruction becomes the final initial user
+message. Existing native timeout, step, truncation, compaction, accounting and
+termination behavior remains upstream's responsibility. The outer timeout also
+bounds native code that exceeds its internal limits.
+
+Loop, Truncated Tools and ReAct require exactly one `streamable-http` MCP server
+in Harbor task configuration, or an explicit multiplexed `mcp_gateway_url` /
+`GE_ARCHIPELAGO_MCP_GATEWAY_URL`. The URL must resolve from inside the task
+container. The adapter does not create the benchmark environment or aggregate
+stdio/SSE servers. Singleshot and Responses remain single API requests.
+
+Use `extra_env` for explicit trial provider credentials. Ambient worker
+credentials and unrelated trial environment variables are never forwarded.
+`OPENAI_API_BASE` or `OPENAI_BASE_URL`
+with `OPENAI_API_KEY` maps to upstream's explicit LiteLLM proxy route; upstream
+`LITELLM_PROXY_API_BASE` / `LITELLM_PROXY_API_KEY` are also supported. MCP bearer
+and tenancy use `GE_ARCHIPELAGO_MCP_AUTH_TOKEN` and
+`GE_ARCHIPELAGO_MCP_ACTOR_ID`. Credentials are never placed in command text or
+uploaded input JSON. Native logs/artifacts redact environment API keys/tokens.
+
+Outputs include native JSON/logs, validated ATIF `trajectory.json`, final answer
+when upstream emits one, and available token/cost counters in `AgentContext`.
+Multimodal content is preserved as JSON text in ATIF and natively in native JSON.
+Tool observations retain call associations. Failed/error/cancelled native runs
+raise instead of being reported as successful. Cancellation sends SIGTERM to the
+dedicated remote process group and attempts artifact collection for 25 seconds;
+Harbor environment teardown remains the final cleanup boundary. If upstream is
+interrupted before returning, native logs retain progress but token counters and
+the full partial conversation may be unavailable.
+
+Runtime setup deliberately fails if the pinned environment is missing. This
+prevents undeclared network installs or source upgrades during trials. Packaging
+and live benchmark/model trials are still required before roster admission.
+
+## Handbook OpenHands
+
+`ge_core.benchmark_agents.handbook:HandbookOpenHandsAgent` delegates setup and run
+to the verbatim upstream Harbor adapter from revision
+`86505865fefe4c0565298ec7380498beb87a9049`. The copy and Apache-2.0 license are in
+`vendor/`; the byte-identity test prevents accidental changes to that source.
+GE supplies scoped credentials through an environment shim, pins the runner,
+and adds remote cancellation handling. The upstream OpenHands loop is unchanged.
+
+Run `install_handbook.sh` during the benchmark's single-container image build,
+with its adjacent `handbook-requirements.txt` present. This fetches the pinned
+runner and installs SDK 1.28.1 using GE's frozen transitive resolution from the
+upstream cutoff of 2026-06-17. Pin the final image digest for interpreter,
+toolchain and wheel integrity. The installer does not supply Syntara itself:
+the image must include `/app/scripts/start.sh`, and each task must contain
+`system_prompt.md` beside its `environment/` directory. Compose topologies and
+alternate agent log roots remain unsupported by upstream.
+
+The native artifact named `trajectory.json` is a summary, with a separate human
+readable transcript; it contains no event-level tool chronology. Consequently
+this adapter does **not** claim ATIF support. Usage, termination reasons and
+the final answer are preserved. Converting the native OpenHands state into a
+complete ATIF trajectory remains an integration follow-up before claiming that
+capability. No live Handbook benchmark trial has been validated.
+
+## Verification performed
+
+Frozen Archipelago dependency installation and all five native entrypoint
+imports passed in an isolated temporary Python environment. Native-loop probes
+run every variant through the boundary runner with model/MCP transports mocked,
+covering multiple tool calls, a tool failure, truncation, step exhaustion and
+actual ReSum compaction. These probes run with `GE_ARCHIPELAGO_TEST_PYTHON` and
+`GE_ARCHIPELAGO_TEST_SOURCE`; ordinary unit tests skip that optional integration
+probe when the isolated upstream environment is absent. Handbook SDK 1.28.1
+installation and pinned runner import also passed in a separate environment.
+These checks establish packaging/adapter feasibility, not a live task/model
+compatibility claim.

@@ -19,6 +19,146 @@
         "title": "AgentAvailability",
         "type": "string"
       },
+      "AgentCatalog": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCatalogItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "schema_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "AgentCatalog",
+        "type": "object"
+      },
+      "AgentCatalogItem": {
+        "additionalProperties": false,
+        "properties": {
+          "benchmark_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Benchmark Ids",
+            "type": "array"
+          },
+          "blockers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "docs_path": {
+            "title": "Docs Path",
+            "type": "string"
+          },
+          "evidence": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "family": {
+            "title": "Family",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9-]*$",
+            "title": "Id",
+            "type": "string"
+          },
+          "license": {
+            "title": "License",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "benchmark_native",
+              "harbor_native"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "runtime_requirements": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Runtime Requirements",
+            "type": "array"
+          },
+          "source_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Paths",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "discovered",
+              "adapting",
+              "validated",
+              "blocked"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "upstream_revision": {
+            "title": "Upstream Revision",
+            "type": "string"
+          },
+          "upstream_url": {
+            "title": "Upstream Url",
+            "type": "string"
+          },
+          "variants": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Variants",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "family",
+          "origin",
+          "description",
+          "upstream_url",
+          "upstream_revision",
+          "source_paths",
+          "license",
+          "benchmark_ids",
+          "status",
+          "blockers",
+          "runtime_requirements",
+          "evidence",
+          "docs_path"
+        ],
+        "title": "AgentCatalogItem",
+        "type": "object"
+      },
       "AgentCatalogModelRead": {
         "properties": {
           "availability_reason": {
@@ -373,6 +513,17 @@
       "AgentRosterRead": {
         "description": "One native agent resolved against the caller's credential metadata.",
         "properties": {
+          "catalog_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Id"
+          },
           "credential_kinds": {
             "items": {
               "$ref": "#/components/schemas/CredentialKind"
@@ -405,6 +556,15 @@
           },
           "name": {
             "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "default": "harbor_native",
+            "enum": [
+              "harbor_native",
+              "benchmark_native"
+            ],
+            "title": "Origin",
             "type": "string"
           },
           "reason": {
@@ -12560,6 +12720,55 @@
           }
         },
         "summary": "List native Harbor agents and caller-specific availability",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
+    "/agents/catalog": {
+      "get": {
+        "operationId": "agentCatalog",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCatalog"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List agent provenance and integration status",
         "tags": [
           "agents"
         ]

@@ -1,6 +1,13 @@
 {
   "version": 1,
   "required": [
+    "packages/ge-core/src/ge_core/agent_catalog.py",
+    "packages/ge-core/src/ge_core/benchmark_agents/**",
+    "packages/ge-core/src/ge_core/harbor/custom_agents.py",
+    "services/api/src/ge_api/services/agent_catalog.py",
+    "web/src/app/(app)/agents/**",
+    "web/src/data/agent-catalog-*.ts",
+    "scripts/agents/**",
     "infra/litellm/gcp/**",
     "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py",
     "packages/ge-core/src/ge_core/adapters/litellm*.py",

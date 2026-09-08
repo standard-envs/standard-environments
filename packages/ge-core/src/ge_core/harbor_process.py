@@ -239,6 +239,9 @@ def main() -> int:
         config = yaml.safe_load(args.config.read_text())
         if not isinstance(config, dict):
             raise ValueError("job config is not a mapping")
+        from ge_core.harbor.custom_agents import bind_custom_agents
+
+        config = bind_custom_agents(config)
         agent_env = _load_channel(args.agent_channel)
         verifier_env = _load_channel(args.verifier_channel)
         _inject_channels(config, agent_env, verifier_env)

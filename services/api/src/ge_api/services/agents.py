@@ -27,6 +27,8 @@ from ge_api.services.credentials import (
 from ge_api.services.model_catalogs import credential_scope, surface_catalogs
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.agent_catalog import load_agent_catalog
+from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
 from ge_core.harbor.provider_support import (
     HARBOR_PINNED_VERSION,
@@ -464,6 +466,32 @@ async def list_agent_roster(
                     registry_row,
                     registry=harness_registry,
                     evidence_error=evidence_error,
+                ),
+            )
+        )
+    # Keep implemented custom adapters visible without interpreting catalog
+    # prose or a credential as execution proof. Native discovery stays intact.
+    catalog = {item.id: item for item in load_agent_catalog().items}
+    for binding in CUSTOM_AGENT_BINDINGS:
+        item = catalog[binding.name]
+        rows.append(
+            AgentRosterRead(
+                name=binding.name,
+                origin="benchmark_native",
+                catalog_id=item.id,
+                state=AgentAvailability.UNAVAILABLE,
+                credential_provider=None,
+                credential_kinds=[],
+                satisfying_credential_id=None,
+                satisfying_credential_source=None,
+                reason=binding.admission_blocker,
+                model_catalog=AgentModelCatalogRead(
+                    state=ModelCatalogState.UNKNOWN, choices=[]
+                ),
+                routing=_routing_facts(
+                    harness_registry.row_for(binding.name),
+                    registry=harness_registry,
+                    evidence_error=binding.admission_blocker,
                 ),
             )
         )

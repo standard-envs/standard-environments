@@ -383,6 +383,8 @@ export interface HarnessRouting {
 
 export interface AgentRosterEntry {
   readonly name: string;
+  readonly origin?: "benchmark_native" | "harbor_native";
+  readonly catalogId?: string;
   readonly state: "available" | "unavailable";
   readonly credentialProvider?: CredentialProvider;
   readonly credentialKinds: readonly CredentialKind[];

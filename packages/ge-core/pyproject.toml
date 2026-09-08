@@ -89,6 +89,9 @@ allow-direct-references = true
 [tool.hatch.build.targets.wheel]
 packages = ["src/ge_core"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"../../okf/agents/catalog.json" = "ge_core/data/agent_catalog.json"
+
 [dependency-groups]
 dev = [
     "pytest==9.1.1",

@@ -37,6 +37,12 @@ covers:
 
 # Run Submission and Durable Run Groups
 
+Benchmark-native catalog adapters are refused at submission and explicit retry
+before credential or spend preparation until retained compatibility evidence is
+available. API agent selections also reject Python import paths: approved custom
+names resolve server-side at the Harbor process boundary. See the
+[agents integration runbook](../agents/integration.md) for runtime prerequisites.
+
 ## Implemented boundary (source checked 2026-09-05)
 
 Benchmark task selection is prospective execution; Runs is retained history.

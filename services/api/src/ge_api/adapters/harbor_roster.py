@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from functools import lru_cache
 from time import monotonic as _monotonic
 
+from ge_core.harbor.custom_agents import custom_agent_binding
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.provider_support import (
     HARBOR_MODEL_NAME_SEPARATOR,
@@ -236,6 +237,9 @@ def credential_requirement_for_agent(
     *,
     definitions: Mapping[str, NativeAgentDefinition] | None = None,
 ) -> tuple[CredentialProvider, frozenset[CredentialKind]] | None:
+    custom = custom_agent_binding(name)
+    if custom is not None and custom.admission_blocker:
+        raise AgentCredentialMappingUnavailable(custom.admission_blocker)
     if definitions is None:
         definitions = {item.name: item for item in native_agent_definitions()}
     definition = definitions.get(name)

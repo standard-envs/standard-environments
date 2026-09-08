@@ -4,15 +4,16 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T17:28:36.608627+00:00",
+    "extracted_at": "2026-09-08T17:59:16.676065+00:00",
     "root_path": ".",
-    "node_count": 207,
-    "edge_count": 607,
-    "density": 0.014235,
+    "node_count": 252,
+    "edge_count": 740,
+    "density": 0.011699,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
       "adrs",
+      "agents",
       "architectures",
       "codebase",
       "datasets",
@@ -46,8 +47,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "89ef9b204202f77612bdcb59c70022a247e5df1745098ff142850b608c83a352",
-        "word_count": 785,
+        "sha256": "ffb2f7bbfb31f937ee65204de1f5b64c685bb8c934e48588ea42d08ce9ffc9e8",
+        "word_count": 822,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-index-sync",
@@ -281,6 +282,347 @@
       }
     },
     {
+      "id": "okf/agents/README.md",
+      "label": "Agents and harnesses",
+      "concept_type": "index",
+      "file_type": "okf_index",
+      "domain": "agents",
+      "source_file": "okf/agents/README.md",
+      "status": "draft",
+      "tags": [
+        "agents",
+        "harbor",
+        "benchmark-native"
+      ],
+      "description": "Maintained provenance and compatibility catalog for benchmark-native agents alongside Harbor's built-in harnesses.",
+      "resource": null,
+      "timestamp": "2026-09-08T18:00:00Z",
+      "stale_after": "2026-12-08T18:00:00Z",
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "25deab4ece202231c0b1908009814c547747a189569080c462c02320ee228bf8",
+        "word_count": 287,
+        "verified_count": 0,
+        "generated": {
+          "by": "process:benchmark-native-harness-survey",
+          "at": "2026-09-08T18:00:00Z",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
+      "id": "okf/agents/agents-last-exam.md",
+      "label": "ALE Claw",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "agents",
+      "source_file": "okf/agents/agents-last-exam.md",
+      "status": "draft",
+      "tags": [
+        "agents",
+        "harbor",
+        "benchmark-native"
+      ],
+      "description": "Source evidence, compatibility requirements and integration status for ALE Claw.",
+      "resource": null,
+      "timestamp": "2026-09-08T18:00:00Z",
+      "stale_after": "2026-12-08T18:00:00Z",
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "73b6e71a5443cfab311a81f13f620027a9483289ab8843df90a6be4ff802ce7d",
+        "word_count": 163,
+        "verified_count": 0,
+        "generated": {
+          "by": "process:benchmark-native-harness-survey",
+          "at": "2026-09-08T18:00:00Z",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
+      "id": "okf/agents/archipelago.md",
+      "label": "Archipelago agents",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "agents",
+      "source_file": "okf/agents/archipelago.md",
+      "status": "draft",
+      "tags": [
+        "agents",
+        "harbor",
+        "benchmark-native"
+      ],
+      "description": "Source evidence, compatibility requirements and integration status for Archipelago agents.",
+      "resource": null,
+      "timestamp": "2026-09-08T18:00:00Z",
+      "stale_after": "2026-12-08T18:00:00Z",
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "f85cdb29cc9830d1d53b3b62c37ce247ed4ee6d54e9b400c3e1208cec946a2f0",
+        "word_count": 243,
+        "verified_count": 0,
+        "generated": {
+          "by": "process:benchmark-native-harness-survey",
+          "at": "2026-09-08T18:00:00Z",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
+      "id": "okf/agents/enterpriseops.md",
+      "label": "EnterpriseOps orchestrators",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "agents",
+      "source_file": "okf/agents/enterpriseops.md",
+      "status": "draft",
+      "tags": [
+        "agents",
+        "harbor",
+        "benchmark-native"
+      ],
+      "description": "Source evidence, compatibility requirements and integration status for EnterpriseOps orchestrators.",
+      "resource": null,
+      "timestamp": "2026-09-08T18:00:00Z",
+      "stale_after": "2026-12-08T18:00:00Z",
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "598fa4bba640e6cc9f8c5b73dd2267b49ecc3f8a8523e594d8a0a1753a25ef96",
+        "word_count": 233,
+        "verified_count": 0,
+        "generated": {
+          "by": "process:benchmark-native-harness-survey",
+          "at": "2026-09-08T18:00:00Z",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
+      "id": "okf/agents/fm-bench.md",
+      "label": "FM-Bench LLMAgent",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "agents",
+      "source_file": "okf/agents/fm-bench.md",
+      "status": "draft",
+      "tags": [
+        "agents",
+        "harbor",
+        "benchmark-native"
+      ],
+      "description": "Source evidence, compatibility requirements and integration status for FM-Bench LLMAgent.",
+      "resource": null,
+      "timestamp": "2026-09-08T18:00:00Z",
+      "stale_after": "2026-12-08T18:00:00Z",
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "cdee7edef902f5872d8cb428319f0b28834b5a7daecfdf069fef078c9ccc76b3",
+        "word_count": 173,
+        "verified_count": 0,
+        "generated": {
+          "by": "process:benchmark-native-harness-survey",
+          "at": "2026-09-08T18:00:00Z",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
+      "id": "okf/agents/handbook.md",
+      "label": "Handbook OpenHands",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "agents",
+      "source_file": "okf/agents/handbook.md",
+      "status": "draft",
+      "tags": [
+        "agents",
+        "harbor",
+        "benchmark-native"
+      ],
+      "description": "Source evidence, compatibility requirements and integration status for Handbook OpenHands.",
+      "resource": null,
+      "timestamp": "2026-09-08T18:00:00Z",
+      "stale_after": "2026-12-08T18:00:00Z",
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "5bd8cef776ecc71ecb0797c0a798f661b9b710d3550827a76d1b65c4c56411d3",
+        "word_count": 144,
+        "verified_count": 0,
+        "generated": {
+          "by": "process:benchmark-native-harness-survey",
+          "at": "2026-09-08T18:00:00Z",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
+      "id": "okf/agents/integration.md",
+      "label": "Benchmark-native harness integration",
+      "concept_type": "runbook",
+      "file_type": "okf_concept",
+      "domain": "agents",
+      "source_file": "okf/agents/integration.md",
+      "status": "draft",
+      "tags": [
+        "agents",
+        "harbor",
+        "benchmark-native"
+      ],
+      "description": "Procedure for preserving upstream agent behavior while adapting and validating it through Harbor.",
+      "resource": null,
+      "timestamp": "2026-09-08T18:00:00Z",
+      "stale_after": "2026-12-08T18:00:00Z",
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "2a30514e87af57358e4517b1aa74a0cf5480be461d160a8a5eba3a33a213eec4",
+        "word_count": 547,
+        "verified_count": 0,
+        "generated": {
+          "by": "process:benchmark-native-harness-survey",
+          "at": "2026-09-08T18:00:00Z",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
+      "id": "okf/agents/kramabench.md",
+      "label": "KramaBench candidate agents",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "agents",
+      "source_file": "okf/agents/kramabench.md",
+      "status": "draft",
+      "tags": [
+        "agents",
+        "harbor",
+        "benchmark-native"
+      ],
+      "description": "Source evidence, compatibility requirements and integration status for KramaBench candidate agents.",
+      "resource": null,
+      "timestamp": "2026-09-08T18:00:00Z",
+      "stale_after": "2026-12-08T18:00:00Z",
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "a7097ed7ac145cbcb5b297a5b561a470d34d16316c9b73e41d417ab632334941",
+        "word_count": 175,
+        "verified_count": 0,
+        "generated": {
+          "by": "process:benchmark-native-harness-survey",
+          "at": "2026-09-08T18:00:00Z",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
+      "id": "okf/agents/mcp-atlas.md",
+      "label": "MCP Atlas reference harness",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "agents",
+      "source_file": "okf/agents/mcp-atlas.md",
+      "status": "draft",
+      "tags": [
+        "agents",
+        "harbor",
+        "benchmark-native"
+      ],
+      "description": "Source evidence, compatibility requirements and integration status for MCP Atlas reference harness.",
+      "resource": null,
+      "timestamp": "2026-09-08T18:00:00Z",
+      "stale_after": "2026-12-08T18:00:00Z",
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "dd5dec842f7e94cdb0fbc5f60ac9bcdde8d197a08e0351ae6a4131e05f91147c",
+        "word_count": 200,
+        "verified_count": 0,
+        "generated": {
+          "by": "process:benchmark-native-harness-survey",
+          "at": "2026-09-08T18:00:00Z",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
+      "id": "okf/agents/osworld.md",
+      "label": "OSWorld reference agent",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "agents",
+      "source_file": "okf/agents/osworld.md",
+      "status": "draft",
+      "tags": [
+        "agents",
+        "harbor",
+        "benchmark-native"
+      ],
+      "description": "Source evidence, compatibility requirements and integration status for OSWorld reference agent.",
+      "resource": null,
+      "timestamp": "2026-09-08T18:00:00Z",
+      "stale_after": "2026-12-08T18:00:00Z",
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "434893fbece2f4a2a9ebc3790befe5b8cb1093a483083efbeca3d1812ee5b08b",
+        "word_count": 157,
+        "verified_count": 0,
+        "generated": {
+          "by": "process:benchmark-native-harness-survey",
+          "at": "2026-09-08T18:00:00Z",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
+      "id": "okf/agents/survey.md",
+      "label": "Benchmark-native source survey",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "agents",
+      "source_file": "okf/agents/survey.md",
+      "status": "draft",
+      "tags": [
+        "agents",
+        "harbor",
+        "benchmark-native"
+      ],
+      "description": "Bounded inventory of original source acquisitions, candidate agents, exclusions and unresolved review work.",
+      "resource": null,
+      "timestamp": "2026-09-08T18:00:00Z",
+      "stale_after": "2026-12-08T18:00:00Z",
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "bac4605b36585924f279731729ed08c24c49ed1bd4cffa13cc6cba7ac8bbdb77",
+        "word_count": 1013,
+        "verified_count": 0,
+        "generated": {
+          "by": "process:benchmark-native-harness-survey",
+          "at": "2026-09-08T18:00:00Z",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
       "id": "okf/architectures/content-addressed-storage.md",
       "label": "Content-Addressed Storage Architecture",
       "concept_type": "architecture",
@@ -421,8 +763,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "505c5222fa9b327df331e1f02deb31e6f2ebaf91d4ed151943762da7b789640f",
-        "word_count": 1146,
+        "sha256": "3cc1c5108d7710055083c2961aa1b754d57fbe234d8167cc06bdf336f0e06163",
+        "word_count": 1259,
         "verified_count": 1
       }
     },
@@ -446,8 +788,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f16b1690758595739880e990bddb1a1b54ba718d79d28b76e797ef0ff31aab62",
-        "word_count": 596,
+        "sha256": "6be939c905626e360cadad37eaa9fd970fa1e3b96fbb71952d7981a9e9ebc6f1",
+        "word_count": 641,
         "verified_count": 1
       }
     },
@@ -555,8 +897,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7e6ad7b961094e75e65cfb563cf96f99d7dafbf834cfa1b2ba0ce65c85d78609",
-        "word_count": 728,
+        "sha256": "23f5c924f3a45907938461b2b30a1131ff2fd9fb457ef0fbcf6f7f48cb78db46",
+        "word_count": 775,
         "verified_count": 1
       }
     },
@@ -1424,8 +1766,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7e5c4585f25020c3c9b933828f46f60dca62dfdd23f79521d3410918c0c236b8",
-        "word_count": 802,
+        "sha256": "ea8d08ffab80ac79603fdfbc738cb86284af1b7d60b27b5fa4f787f6bf7fc2e1",
+        "word_count": 891,
         "verified_count": 1
       }
     },
@@ -2235,6 +2577,652 @@
         "codebase"
       ],
       "description": "Referenced target: services/api/src/ge_api/services/run_group_retries.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/agents/catalog.json",
+      "label": "Catalog",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "agents",
+      "source_file": "okf/agents/catalog.json",
+      "status": "unverified",
+      "tags": [
+        "agents"
+      ],
+      "description": "Referenced target: okf/agents/catalog.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "scripts/agents/inventory.py",
+      "label": "Inventory",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "scripts/agents/inventory.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: scripts/agents/inventory.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py",
+      "label": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/model/unified_loop.py",
+      "label": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/model/unified_loop.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/model/unified_loop.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/model/unified_loop.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py",
+      "label": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py",
+      "label": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py",
+      "label": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py",
+      "label": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py",
+      "label": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py",
+      "label": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py",
+      "label": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py",
+      "label": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/react.py",
+      "label": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/react.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/react.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/react.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/base.py",
+      "label": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/base.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/base.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/base.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/planner_react.py",
+      "label": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/planner_react.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/planner_react.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/planner_react.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/ServiceNow/EnterpriseOps-Gym",
+      "label": "https://github.com/ServiceNow/EnterpriseOps-Gym",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/ServiceNow/EnterpriseOps-Gym",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/ServiceNow/EnterpriseOps-Gym",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/decomposing_planner.py",
+      "label": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/decomposing_planner.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/decomposing_planner.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/decomposing_planner.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/llm_agent.py",
+      "label": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/llm_agent.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/llm_agent.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/llm_agent.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/memory.py",
+      "label": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/memory.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/memory.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/memory.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/costs.py",
+      "label": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/costs.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/costs.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/costs.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_agent.py",
+      "label": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_agent.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_agent.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_agent.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_runner.py",
+      "label": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_runner.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_runner.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_runner.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/agents/survey.json",
+      "label": "Survey",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "agents",
+      "source_file": "okf/agents/survey.json",
+      "status": "unverified",
+      "tags": [
+        "agents"
+      ],
+      "description": "Referenced target: okf/agents/survey.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system.py",
+      "label": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system_variations.py",
+      "label": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system_variations.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system_variations.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system_variations.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/deepresearch.py",
+      "label": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/deepresearch.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/deepresearch.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/deepresearch.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/reflexion.py",
+      "label": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/reflexion.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/reflexion.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/reflexion.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/pdt.py",
+      "label": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/pdt.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/pdt.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/pdt.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts",
+      "label": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/handler.ts",
+      "label": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/handler.ts",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/handler.ts",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/handler.ts",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts",
+      "label": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/scaleapi/mcp-atlas",
+      "label": "https://github.com/scaleapi/mcp-atlas",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/scaleapi/mcp-atlas",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/scaleapi/mcp-atlas",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/agent.py",
+      "label": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/agent.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/agent.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/agent.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/prompts.py",
+      "label": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/prompts.py",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/prompts.py",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/prompts.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -4468,6 +5456,106 @@
   ],
   "links": [
     {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/agents-last-exam.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/archipelago.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/enterpriseops.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/fm-bench.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/handbook.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/integration.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/kramabench.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/mcp-atlas.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/osworld.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/survey.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
       "source": "okf/README.md",
       "target": "docs/benchmark-onboarding.md",
       "relation": "sources_from",
@@ -4742,6 +5830,48 @@
     },
     {
       "source": "okf/README.md",
+      "target": "okf/agents/README.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Agents and harnesses",
+        "line_number": 70,
+        "raw_target": "agents/README.md"
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/agents/survey.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source survey",
+        "line_number": 72,
+        "raw_target": "agents/survey.md"
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/agents/integration.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "integration runbook",
+        "line_number": 72,
+        "raw_target": "agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/README.md",
       "target": "okf/architectures",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -4750,7 +5880,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectures",
-        "line_number": 70,
+        "line_number": 77,
         "raw_target": "architectures/"
       }
     },
@@ -4764,7 +5894,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "General Environments Threat Model",
-        "line_number": 72,
+        "line_number": 79,
         "raw_target": "architectures/security-threat-model.md"
       }
     },
@@ -4778,7 +5908,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Conversion and Import Boundary Architecture",
-        "line_number": 73,
+        "line_number": 80,
         "raw_target": "architectures/conversion-import-boundary.md"
       }
     },
@@ -4792,7 +5922,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Two-VM GCP Batch Execution Architecture",
-        "line_number": 74,
+        "line_number": 81,
         "raw_target": "architectures/two-vm-gcp-batch.md"
       }
     },
@@ -4806,7 +5936,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Run Outcome Classification",
-        "line_number": 75,
+        "line_number": 82,
         "raw_target": "architectures/run-outcome-classification.md"
       }
     },
@@ -4820,7 +5950,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harbor Harness and Provider Matrix Architecture",
-        "line_number": 76,
+        "line_number": 83,
         "raw_target": "architectures/harbor-harness-matrix.md"
       }
     },
@@ -4834,7 +5964,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Self-Hosted Model Relay Architecture",
-        "line_number": 77,
+        "line_number": 84,
         "raw_target": "architectures/self-hosted-model-relay.md"
       }
     },
@@ -4848,7 +5978,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Content-Addressed Storage Architecture",
-        "line_number": 78,
+        "line_number": 85,
         "raw_target": "architectures/content-addressed-storage.md"
       }
     },
@@ -4862,7 +5992,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OIDC and BYOK Credential Vaulting Architecture",
-        "line_number": 79,
+        "line_number": 86,
         "raw_target": "architectures/oidc-byok-vaulting.md"
       }
     },
@@ -4876,7 +6006,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Temporal Workflow Orchestration Architecture",
-        "line_number": 80,
+        "line_number": 87,
         "raw_target": "architectures/temporal-orchestration.md"
       }
     },
@@ -4890,7 +6020,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "UI Lab and Workbench Console Architecture",
-        "line_number": 81,
+        "line_number": 88,
         "raw_target": "architectures/ui-lab-consoles.md"
       }
     },
@@ -4904,7 +6034,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Loading Pipeline Architecture",
-        "line_number": 82,
+        "line_number": 89,
         "raw_target": "architectures/dataset-loading-pipeline.md"
       }
     },
@@ -4918,7 +6048,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Platform Gateway Architecture",
-        "line_number": 83,
+        "line_number": 90,
         "raw_target": "architectures/platform-gateway.md"
       }
     },
@@ -4932,7 +6062,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "GCP Control Plane Architecture",
-        "line_number": 84,
+        "line_number": 91,
         "raw_target": "architectures/gcp-control-plane.md"
       }
     },
@@ -4946,7 +6076,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectural Decision Records (ADRs)",
-        "line_number": 86,
+        "line_number": 93,
         "raw_target": "adrs/"
       }
     },
@@ -4960,7 +6090,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0001: Separate Dataset Conversion from Harbor Import",
-        "line_number": 88,
+        "line_number": 95,
         "raw_target": "adrs/adr-0001-conversion-import-boundary.md"
       }
     },
@@ -4974,7 +6104,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0002: Content-Addressed Storage and Immutable Task Bundles",
-        "line_number": 89,
+        "line_number": 96,
         "raw_target": "adrs/adr-0002-content-addressed-task-store.md"
       }
     },
@@ -4988,7 +6118,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0003: Provider-Neutral Model Gateway and Credential Isolation",
-        "line_number": 90,
+        "line_number": 97,
         "raw_target": "adrs/adr-0003-provider-neutral-model-gateway.md"
       }
     },
@@ -5002,7 +6132,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0004: Two-VM Isolated Execution Topology on GCP Batch",
-        "line_number": 91,
+        "line_number": 98,
         "raw_target": "adrs/adr-0004-two-vm-isolated-execution.md"
       }
     },
@@ -5016,7 +6146,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0005: Temporal Workflow Engine for Long-Running Operations",
-        "line_number": 92,
+        "line_number": 99,
         "raw_target": "adrs/adr-0005-temporal-workflow-orchestration.md"
       }
     },
@@ -5030,7 +6160,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay",
-        "line_number": 93,
+        "line_number": 100,
         "raw_target": "adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
       }
     },
@@ -5044,7 +6174,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0007: The Platform LiteLLM Gateway Runs on Cloud Run with a Cloud SQL Key Store",
-        "line_number": 94,
+        "line_number": 101,
         "raw_target": "adrs/adr-0007-platform-gateway-on-cloud-run.md"
       }
     },
@@ -5058,7 +6188,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008: Subscription Tokens in the Vault Are Refreshed by the Platform",
-        "line_number": 95,
+        "line_number": 102,
         "raw_target": "adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -5072,7 +6202,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbooks",
-        "line_number": 97,
+        "line_number": 104,
         "raw_target": "runbooks/"
       }
     },
@@ -5086,7 +6216,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Benchmark Onboarding onto GCP Batch",
-        "line_number": 99,
+        "line_number": 106,
         "raw_target": "runbooks/benchmark-onboarding.md"
       }
     },
@@ -5100,7 +6230,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Beast RewardKit Wheel Validation",
-        "line_number": 100,
+        "line_number": 107,
         "raw_target": "runbooks/beast-wheel-validation.md"
       }
     },
@@ -5114,7 +6244,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Task Execution through the Internal Worker Queue",
-        "line_number": 101,
+        "line_number": 108,
         "raw_target": "runbooks/worker-loop.md"
       }
     },
@@ -5128,7 +6258,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review",
-        "line_number": 102,
+        "line_number": 109,
         "raw_target": "runbooks/agent-and-review.md"
       }
     },
@@ -5142,7 +6272,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Archipelago Skills and Tools Checksum Validation",
-        "line_number": 103,
+        "line_number": 110,
         "raw_target": "runbooks/archipelago-checksum-validation.md"
       }
     },
@@ -5156,7 +6286,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Connect a Self-Hosted Model Server",
-        "line_number": 104,
+        "line_number": 111,
         "raw_target": "runbooks/connect-self-hosted-server.md"
       }
     },
@@ -5170,7 +6300,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Relay Operations",
-        "line_number": 105,
+        "line_number": 112,
         "raw_target": "runbooks/relay-operations.md"
       }
     },
@@ -5184,7 +6314,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Isolated Worktree Dev Stack for Real Trials",
-        "line_number": 106,
+        "line_number": 113,
         "raw_target": "runbooks/isolated-worktree-dev-stack.md"
       }
     },
@@ -5198,7 +6328,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Platform Gateway on Cloud Run",
-        "line_number": 107,
+        "line_number": 114,
         "raw_target": "runbooks/platform-gateway-cloud-run.md"
       }
     },
@@ -5212,7 +6342,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: GE Development Database Cloud SQL Cutover",
-        "line_number": 108,
+        "line_number": 115,
         "raw_target": "runbooks/cloud-sql-database-cutover.md"
       }
     },
@@ -5226,7 +6356,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Datasets",
-        "line_number": 110,
+        "line_number": 117,
         "raw_target": "datasets/"
       }
     },
@@ -5240,7 +6370,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Canonical Harbor Task Shape Specification",
-        "line_number": 112,
+        "line_number": 119,
         "raw_target": "datasets/harbor-task-shape.md"
       }
     },
@@ -5254,7 +6384,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Taxonomy and Publication Pipeline",
-        "line_number": 113,
+        "line_number": 120,
         "raw_target": "datasets/dataset-taxonomy-publication.md"
       }
     },
@@ -5268,7 +6398,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Supported Benchmark Suites and Corpus Inventory",
-        "line_number": 114,
+        "line_number": 121,
         "raw_target": "datasets/benchmark-suites.md"
       }
     },
@@ -5282,7 +6412,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "APEX Benchmark Adapter and Conversion Specification",
-        "line_number": 115,
+        "line_number": 122,
         "raw_target": "datasets/apex-adapter.md"
       }
     },
@@ -5296,7 +6426,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research",
-        "line_number": 117,
+        "line_number": 124,
         "raw_target": "research/"
       }
     },
@@ -5310,7 +6440,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies",
-        "line_number": 119,
+        "line_number": 126,
         "raw_target": "research/sandbox-providers-and-byok.md"
       }
     },
@@ -5324,7 +6454,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Task Artifacts to Composed Images Gap Matrix",
-        "line_number": 120,
+        "line_number": 127,
         "raw_target": "research/ticket-133-task-artifact-gap-matrix.md"
       }
     },
@@ -5338,7 +6468,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Run and Trial Metadata Inventory and Capture Design",
-        "line_number": 121,
+        "line_number": 128,
         "raw_target": "research/ticket-143-metadata-capture.md"
       }
     },
@@ -5352,7 +6482,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Endpoints and Hugging Face Probes",
-        "line_number": 122,
+        "line_number": 129,
         "raw_target": "research/ticket-144-local-endpoint-hf-probes.md"
       }
     },
@@ -5366,7 +6496,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)",
-        "line_number": 123,
+        "line_number": 130,
         "raw_target": "research/local-model-server-facts.md"
       }
     },
@@ -5380,7 +6510,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Relay and Tunnel Options for Self-Hosted Model Servers",
-        "line_number": 124,
+        "line_number": 131,
         "raw_target": "research/relay-and-tunnel-options.md"
       }
     },
@@ -5394,7 +6524,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: S4 Acceptance Trials and Model-Agent Journey Verification",
-        "line_number": 125,
+        "line_number": 132,
         "raw_target": "research/acceptance-trials.md"
       }
     },
@@ -5408,7 +6538,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Milestone Ticket History and Monorepo Roadmap Reconciliation",
-        "line_number": 126,
+        "line_number": 133,
         "raw_target": "research/milestone-ticket-history.md"
       }
     },
@@ -5422,7 +6552,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schemas",
-        "line_number": 128,
+        "line_number": 135,
         "raw_target": "schemas/"
       }
     },
@@ -5436,7 +6566,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor task.toml Specification",
-        "line_number": 130,
+        "line_number": 137,
         "raw_target": "schemas/task-toml.md"
       }
     },
@@ -5450,7 +6580,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor Dataset Manifest v1 Specification",
-        "line_number": 131,
+        "line_number": 138,
         "raw_target": "schemas/harbor-dataset-manifest-v1.md"
       }
     },
@@ -5464,7 +6594,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: CTRF and RewardKit Evaluation Results Specification",
-        "line_number": 132,
+        "line_number": 139,
         "raw_target": "schemas/ctrf-test-results.md"
       }
     },
@@ -5478,7 +6608,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Agent Roster and Harness Interface Contract",
-        "line_number": 133,
+        "line_number": 140,
         "raw_target": "schemas/agent-roster.md"
       }
     },
@@ -5492,7 +6622,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Graphify Structural Knowledge Graph Specification",
-        "line_number": 135,
+        "line_number": 142,
         "raw_target": "schemas/graphify-knowledge-graph.md"
       }
     },
@@ -6412,6 +7542,1492 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/architectures/oidc-byok-vaulting.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "scripts/agents/inventory.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "scripts/agents/inventory.py"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/README.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/architectures/harbor-harness-matrix.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/schemas/agent-roster.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/schemas/agent-roster.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/integration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/survey.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/survey.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/archipelago.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/archipelago.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/handbook.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/handbook.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/mcp-atlas.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/mcp-atlas.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/enterpriseops.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/enterpriseops.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/fm-bench.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/fm-bench.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/agents-last-exam.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/agents-last-exam.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/osworld.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/osworld.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/kramabench.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/kramabench.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "The catalog",
+        "line_number": 45,
+        "raw_target": "catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/survey.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source survey",
+        "line_number": 47,
+        "raw_target": "survey.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/integration.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "integration runbook",
+        "line_number": 47,
+        "raw_target": "integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/archipelago.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Archipelago",
+        "line_number": 49,
+        "raw_target": "archipelago.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/handbook.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Handbook",
+        "line_number": 49,
+        "raw_target": "handbook.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/mcp-atlas.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "MCP Atlas",
+        "line_number": 49,
+        "raw_target": "mcp-atlas.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/enterpriseops.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "EnterpriseOps",
+        "line_number": 49,
+        "raw_target": "enterpriseops.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/fm-bench.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "FM-Bench",
+        "line_number": 49,
+        "raw_target": "fm-bench.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/agents-last-exam.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "ALE Claw",
+        "line_number": 49,
+        "raw_target": "agents-last-exam.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/osworld.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "OSWorld",
+        "line_number": 49,
+        "raw_target": "osworld.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/kramabench.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "KramaBench",
+        "line_number": 49,
+        "raw_target": "kramabench.md"
+      }
+    },
+    {
+      "source": "okf/agents/agents-last-exam.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/agents-last-exam.md",
+      "target": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py"
+      }
+    },
+    {
+      "source": "okf/agents/agents-last-exam.md",
+      "target": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/model/unified_loop.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/model/unified_loop.py"
+      }
+    },
+    {
+      "source": "okf/agents/agents-last-exam.md",
+      "target": "okf/agents/README.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/agents-last-exam.md",
+      "target": "okf/agents/integration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/agents-last-exam.md",
+      "target": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "harness/agent_loop.py",
+        "line_number": 42,
+        "raw_target": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py"
+      }
+    },
+    {
+      "source": "okf/agents/agents-last-exam.md",
+      "target": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/model/unified_loop.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "model/unified_loop.py",
+        "line_number": 43,
+        "raw_target": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/model/unified_loop.py"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "okf/agents/README.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "okf/agents/integration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "loop_agent/main.py",
+        "line_number": 47,
+        "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "loop_truncated_tools_agent/main.py",
+        "line_number": 48,
+        "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "react_toolbelt_agent/main.py",
+        "line_number": 49,
+        "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "react_toolbelt_agent/tools.py",
+        "line_number": 50,
+        "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "react_toolbelt_agent/resum.py",
+        "line_number": 51,
+        "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "singleshot_agent/main.py",
+        "line_number": 52,
+        "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "responses_agent/main.py",
+        "line_number": 53,
+        "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
+      "target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "responses_agent/conversion.py",
+        "line_number": 54,
+        "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py"
+      }
+    },
+    {
+      "source": "okf/agents/enterpriseops.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/enterpriseops.md",
+      "target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/react.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/react.py"
+      }
+    },
+    {
+      "source": "okf/agents/enterpriseops.md",
+      "target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/base.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/base.py"
+      }
+    },
+    {
+      "source": "okf/agents/enterpriseops.md",
+      "target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/planner_react.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/planner_react.py"
+      }
+    },
+    {
+      "source": "okf/agents/enterpriseops.md",
+      "target": "okf/agents/README.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/enterpriseops.md",
+      "target": "okf/agents/integration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/enterpriseops.md",
+      "target": "https://github.com/ServiceNow/EnterpriseOps-Gym",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "EnterpriseOps-Gym repository",
+        "line_number": 29,
+        "raw_target": "https://github.com/ServiceNow/EnterpriseOps-Gym"
+      }
+    },
+    {
+      "source": "okf/agents/enterpriseops.md",
+      "target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/react.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "orchestrators/react.py",
+        "line_number": 45,
+        "raw_target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/react.py"
+      }
+    },
+    {
+      "source": "okf/agents/enterpriseops.md",
+      "target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/base.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "orchestrators/base.py",
+        "line_number": 46,
+        "raw_target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/base.py"
+      }
+    },
+    {
+      "source": "okf/agents/enterpriseops.md",
+      "target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/planner_react.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "orchestrators/planner_react.py",
+        "line_number": 47,
+        "raw_target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/planner_react.py"
+      }
+    },
+    {
+      "source": "okf/agents/enterpriseops.md",
+      "target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/decomposing_planner.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "orchestrators/decomposing_planner.py",
+        "line_number": 48,
+        "raw_target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/decomposing_planner.py"
+      }
+    },
+    {
+      "source": "okf/agents/fm-bench.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/fm-bench.md",
+      "target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/llm_agent.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/llm_agent.py"
+      }
+    },
+    {
+      "source": "okf/agents/fm-bench.md",
+      "target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/memory.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/memory.py"
+      }
+    },
+    {
+      "source": "okf/agents/fm-bench.md",
+      "target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/costs.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/costs.py"
+      }
+    },
+    {
+      "source": "okf/agents/fm-bench.md",
+      "target": "okf/agents/README.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/fm-bench.md",
+      "target": "okf/agents/integration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/fm-bench.md",
+      "target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/llm_agent.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "runner/llm_agent.py",
+        "line_number": 43,
+        "raw_target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/llm_agent.py"
+      }
+    },
+    {
+      "source": "okf/agents/fm-bench.md",
+      "target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/memory.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "runner/memory.py",
+        "line_number": 44,
+        "raw_target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/memory.py"
+      }
+    },
+    {
+      "source": "okf/agents/fm-bench.md",
+      "target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/costs.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "runner/costs.py",
+        "line_number": 45,
+        "raw_target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/costs.py"
+      }
+    },
+    {
+      "source": "okf/agents/handbook.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/handbook.md",
+      "target": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_agent.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_agent.py"
+      }
+    },
+    {
+      "source": "okf/agents/handbook.md",
+      "target": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_runner.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_runner.py"
+      }
+    },
+    {
+      "source": "okf/agents/handbook.md",
+      "target": "okf/agents/README.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/handbook.md",
+      "target": "okf/agents/integration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/handbook.md",
+      "target": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_agent.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "agent_harness/openhands_agent.py",
+        "line_number": 42,
+        "raw_target": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_agent.py"
+      }
+    },
+    {
+      "source": "okf/agents/handbook.md",
+      "target": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_runner.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "agent_harness/openhands_runner.py",
+        "line_number": 43,
+        "raw_target": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_runner.py"
+      }
+    },
+    {
+      "source": "okf/agents/integration.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/integration.md",
+      "target": "scripts/agents/inventory.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "scripts/agents/inventory.py"
+      }
+    },
+    {
+      "source": "okf/agents/integration.md",
+      "target": "okf/agents/README.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/integration.md",
+      "target": "okf/agents/survey.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/survey.md"
+      }
+    },
+    {
+      "source": "okf/agents/integration.md",
+      "target": "okf/architectures/harbor-harness-matrix.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
+    },
+    {
+      "source": "okf/agents/integration.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "catalog.json",
+        "line_number": 37,
+        "raw_target": "catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/integration.md",
+      "target": "okf/agents/survey.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "survey.json",
+        "line_number": 68,
+        "raw_target": "survey.json"
+      }
+    },
+    {
+      "source": "okf/agents/kramabench.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/kramabench.md",
+      "target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system.py"
+      }
+    },
+    {
+      "source": "okf/agents/kramabench.md",
+      "target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system_variations.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system_variations.py"
+      }
+    },
+    {
+      "source": "okf/agents/kramabench.md",
+      "target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/deepresearch.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/deepresearch.py"
+      }
+    },
+    {
+      "source": "okf/agents/kramabench.md",
+      "target": "okf/agents/README.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/kramabench.md",
+      "target": "okf/agents/integration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/kramabench.md",
+      "target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "dsguru/baseline_system.py",
+        "line_number": 44,
+        "raw_target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system.py"
+      }
+    },
+    {
+      "source": "okf/agents/kramabench.md",
+      "target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system_variations.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "dsguru/baseline_system_variations.py",
+        "line_number": 45,
+        "raw_target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system_variations.py"
+      }
+    },
+    {
+      "source": "okf/agents/kramabench.md",
+      "target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/deepresearch.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "smolagents/deepresearch.py",
+        "line_number": 46,
+        "raw_target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/deepresearch.py"
+      }
+    },
+    {
+      "source": "okf/agents/kramabench.md",
+      "target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/reflexion.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "smolagents/reflexion.py",
+        "line_number": 47,
+        "raw_target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/reflexion.py"
+      }
+    },
+    {
+      "source": "okf/agents/kramabench.md",
+      "target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/pdt.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "smolagents/pdt.py",
+        "line_number": 48,
+        "raw_target": "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/pdt.py"
+      }
+    },
+    {
+      "source": "okf/agents/mcp-atlas.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/mcp-atlas.md",
+      "target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts"
+      }
+    },
+    {
+      "source": "okf/agents/mcp-atlas.md",
+      "target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/handler.ts",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/handler.ts"
+      }
+    },
+    {
+      "source": "okf/agents/mcp-atlas.md",
+      "target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts"
+      }
+    },
+    {
+      "source": "okf/agents/mcp-atlas.md",
+      "target": "okf/agents/README.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/mcp-atlas.md",
+      "target": "okf/agents/integration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/mcp-atlas.md",
+      "target": "https://github.com/scaleapi/mcp-atlas",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "MCP Atlas repository",
+        "line_number": 29,
+        "raw_target": "https://github.com/scaleapi/mcp-atlas"
+      }
+    },
+    {
+      "source": "okf/agents/mcp-atlas.md",
+      "target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "agent-evals/agent-eval.ts",
+        "line_number": 43,
+        "raw_target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts"
+      }
+    },
+    {
+      "source": "okf/agents/mcp-atlas.md",
+      "target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/handler.ts",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "mcp-agent/handler.ts",
+        "line_number": 44,
+        "raw_target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/handler.ts"
+      }
+    },
+    {
+      "source": "okf/agents/mcp-atlas.md",
+      "target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "mcp-client/sandbox-client.ts",
+        "line_number": 45,
+        "raw_target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts"
+      }
+    },
+    {
+      "source": "okf/agents/osworld.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/osworld.md",
+      "target": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/agent.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/agent.py"
+      }
+    },
+    {
+      "source": "okf/agents/osworld.md",
+      "target": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/prompts.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/prompts.py"
+      }
+    },
+    {
+      "source": "okf/agents/osworld.md",
+      "target": "okf/agents/README.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/osworld.md",
+      "target": "okf/agents/integration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/osworld.md",
+      "target": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/agent.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "mm_agents/agent.py",
+        "line_number": 42,
+        "raw_target": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/agent.py"
+      }
+    },
+    {
+      "source": "okf/agents/osworld.md",
+      "target": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/prompts.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "mm_agents/prompts.py",
+        "line_number": 43,
+        "raw_target": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/prompts.py"
+      }
+    },
+    {
+      "source": "okf/agents/survey.md",
+      "target": "okf/agents/survey.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/survey.json"
+      }
+    },
+    {
+      "source": "okf/agents/survey.md",
+      "target": "scripts/agents/inventory.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "scripts/agents/inventory.py"
+      }
+    },
+    {
+      "source": "okf/agents/survey.md",
+      "target": "okf/agents/README.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/survey.md",
+      "target": "okf/agents/integration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/survey.md",
+      "target": "okf/agents/survey.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "survey.json",
+        "line_number": 29,
+        "raw_target": "survey.json"
+      }
+    },
+    {
+      "source": "okf/agents/survey.md",
+      "target": "scripts/agents/inventory.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "the read-only inventory script",
+        "line_number": 90,
+        "raw_target": "../../scripts/agents/inventory.py"
+      }
+    },
+    {
+      "source": "okf/agents/survey.md",
+      "target": "okf/agents/integration.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "the integration runbook",
+        "line_number": 92,
+        "raw_target": "integration.md"
       }
     },
     {
@@ -7378,6 +9994,20 @@
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
+      "target": "okf/agents/README.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "agent catalog",
+        "line_number": 59,
+        "raw_target": "../agents/README.md"
+      }
+    },
+    {
+      "source": "okf/architectures/harbor-harness-matrix.md",
       "target": "okf/research/harbor-gateway-route-matrix.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -7386,7 +10016,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 105,
+        "line_number": 120,
         "raw_target": "../research/harbor-gateway-route-matrix.md"
       }
     },
@@ -7400,7 +10030,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 105,
+        "line_number": 120,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -7418,6 +10048,20 @@
     },
     {
       "source": "okf/architectures/knowledge-integrity.md",
+      "target": "okf/agents/README.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "agents catalog",
+        "line_number": 22,
+        "raw_target": "../agents/README.md"
+      }
+    },
+    {
+      "source": "okf/architectures/knowledge-integrity.md",
       "target": "okf/research/okf-freshness-triage.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -7426,7 +10070,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "freshness triage",
-        "line_number": 94,
+        "line_number": 100,
         "raw_target": "../research/okf-freshness-triage.md"
       }
     },
@@ -7988,6 +10632,20 @@
     },
     {
       "source": "okf/architectures/run-submission.md",
+      "target": "okf/agents/integration.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "agents integration runbook",
+        "line_number": 40,
+        "raw_target": "../agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/architectures/run-submission.md",
       "target": "okf/architectures/run-outcome-classification.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -7996,7 +10654,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 127,
+        "line_number": 133,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -8010,7 +10668,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 128,
+        "line_number": 134,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
@@ -8024,7 +10682,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 129,
+        "line_number": 135,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -8038,7 +10696,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 129,
+        "line_number": 135,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -11578,6 +14236,20 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/architectures/self-hosted-model-relay.md"
+      }
+    },
+    {
+      "source": "okf/schemas/agent-roster.md",
+      "target": "okf/agents/README.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "catalog",
+        "line_number": 78,
+        "raw_target": "../agents/README.md"
       }
     },
     {

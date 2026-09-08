@@ -1,0 +1,64 @@
+---
+type: index
+title: "Agents and harnesses"
+description: "Maintained provenance and compatibility catalog for benchmark-native agents alongside Harbor's built-in harnesses."
+tags:
+  - agents
+  - harbor
+  - benchmark-native
+status: draft
+sources:
+  - resource: "okf/agents/catalog.json"
+  - resource: "scripts/agents/inventory.py"
+generated:
+  by: "process:benchmark-native-harness-survey"
+  at: "2026-09-08T18:00:00Z"
+stale_after: "2026-12-08T18:00:00Z"
+related:
+  - "okf/README.md"
+  - "okf/architectures/harbor-harness-matrix.md"
+  - "okf/schemas/agent-roster.md"
+  - "okf/agents/integration.md"
+  - "okf/agents/survey.md"
+  - "okf/agents/archipelago.md"
+  - "okf/agents/handbook.md"
+  - "okf/agents/mcp-atlas.md"
+  - "okf/agents/enterpriseops.md"
+  - "okf/agents/fm-bench.md"
+  - "okf/agents/agents-last-exam.md"
+  - "okf/agents/osworld.md"
+  - "okf/agents/kramabench.md"
+depends_on: []
+implements: []
+supersedes: []
+covers:
+  - "okf/agents/catalog.json"
+  - "scripts/agents/**"
+  - "packages/ge-core/src/ge_core/agent_catalog.py"
+  - "services/api/src/ge_api/services/agent_catalog.py"
+  - "web/src/app/(app)/agents/**"
+  - "web/src/data/agent-catalog-*.ts"
+---
+
+# Agents and harnesses
+
+This section records agents supplied by benchmark authors and the work required to run them through Harbor. [The catalog](catalog.json) is the maintained machine-readable source for the site's benchmark-native records. Harbor's installed factory remains the authority for built-in identifiers; those records are discovered at runtime rather than copied here.
+
+Start with the [source survey](survey.md) for coverage and unresolved candidates. Follow the [integration runbook](integration.md) when adapting a source implementation, changing a runtime pin or promoting its status.
+
+| Wave | Family | Intended behavior |
+| --- | --- | --- |
+| 1 | [Archipelago](archipelago.md) | Five separately identified implementations, including single-request variants |
+| 1 | [Handbook](handbook.md) | Existing benchmark-specific Harbor OpenHands agent |
+| 2 | [MCP Atlas](mcp-atlas.md) | TypeScript MCP loop and sandbox API |
+| 2 | [EnterpriseOps](enterpriseops.md) | ReAct, planner-ReAct and decomposing planner |
+| 3 | [FM-Bench](fm-bench.md) | Game decision stops, memory and spend limits |
+| 4 | [ALE Claw](agents-last-exam.md) | Desktop actions, compaction and memory |
+| 4 | [OSWorld](osworld.md) | Desktop observations and actions |
+| Blocked | [KramaBench](kramabench.md) | DS-Guru and benchmark-specific Smolagents variants; unresolved code reuse terms |
+
+## Status and authority
+
+`discovered` means source has been identified; `adapting` means integration work has begun; `blocked` means a concrete prerequisite is unresolved; `validated` requires retained representative runtime evidence. A source inspection, passing unit tests or successful import is insufficient to mark an agent validated.
+
+Catalog status is distinct from launch availability. The approved server-side adapter registry, supported task pairing, runtime prerequisites and caller's model credentials determine admission. All initial benchmark-native entries still lack representative GE Harbor trial evidence. Family pages explain source behavior and integration requirements; they do not claim deployment or runtime success.

@@ -1,0 +1,70 @@
+---
+type: runbook
+title: "Benchmark-native harness integration"
+description: "Procedure for preserving upstream agent behavior while adapting and validating it through Harbor."
+tags:
+  - agents
+  - harbor
+  - benchmark-native
+status: draft
+sources:
+  - resource: "okf/agents/catalog.json"
+  - resource: "scripts/agents/inventory.py"
+generated:
+  by: "process:benchmark-native-harness-survey"
+  at: "2026-09-08T18:00:00Z"
+stale_after: "2026-12-08T18:00:00Z"
+related:
+  - "okf/agents/README.md"
+  - "okf/agents/survey.md"
+  - "okf/architectures/harbor-harness-matrix.md"
+depends_on: []
+implements: []
+supersedes: []
+covers:
+  - "packages/ge-core/src/ge_core/benchmark_agents/**"
+  - "packages/ge-core/src/ge_core/harbor/custom_agents.py"
+  - "packages/ge-core/src/ge_core/harbor_process.py"
+---
+
+# Benchmark-native harness integration
+
+Use this runbook when adding an adapter, updating an upstream pin, changing an environment bridge or promoting a catalog record. Read the corresponding family page before choosing runtime boundaries.
+
+## Establish reproducible provenance
+
+1. Locate the original repository using acquisition metadata or its Git remote. Identify the agent entrypoint and distinguish its loop from environment runners, graders, bundled dependencies and configurations of existing agents.
+2. Record a full commit SHA, license evidence and exact source entrypoints in [catalog.json](catalog.json). Compare the source to that immutable revision and record local modifications. A URL using `main` is discovery evidence only. Missing SHA or unresolved code reuse terms stays an explicit blocker.
+3. Package upstream source and dependencies from immutable inputs. Preserve upstream notices and lockfiles; use an isolated runtime where requirements conflict with the worker. Runtime execution must not depend on workstation HDD paths.
+
+This stage is complete when another worker can reproduce the inspected source and dependencies without the survey machine.
+
+## Bind the task and agent lifecycle
+
+Harbor owns environment creation, task timeout, cancellation, artifact collection and verification. A lightweight approved adapter imports or invokes the pinned upstream runtime, maps the task instruction and explicitly supported environment endpoints, and collects its result. The client selects a namespaced catalog identity; server-owned code resolves its approved import path.
+
+Preserve prompts, tool names and descriptions, observation formats, loop budgets, truncation, summarization, planning, memory and stopping rules. Keep task-specific behavior in an explicit environment bridge. Single-request agents remain described as single-request agents. A benchmark association in the catalog is not a claim of universal task compatibility.
+
+Resolve credentials from the selected platform route and pass only the required values to the isolated runtime. Preserve model wire protocol requirements: a Chat Completions endpoint alone does not establish Responses API support.
+
+This stage is complete when deterministic fixtures demonstrate the same relevant decisions, tool calls and stopping behavior as the pinned source, and missing prerequisites produce actionable errors.
+
+## Retain evidence and promote availability
+
+Collect native traces, normalized Harbor trajectory, provider usage, final answer and failure information. For planner or delegated agents, include component traces and total usage. Keep timeout, cancellation, model failure and task failure distinguishable. Artifacts must identify adapter revision, upstream revision, environment image/task revision and model route.
+
+Run representative Harbor trials for every variant and declared initial environment/model pairing. Exercise multiple tools, tool failure, cancellation, limits and final-answer termination; add truncation, summarization, notebook/game transitions or desktop actions where relevant. Verify actual grader execution and inspect retained artifacts. A benchmark score alone cannot prove a correct integration.
+
+Update the catalog evidence and status only when these checks pass. The launch registry must also verify compatibility, runtime availability and caller credentials. Deploying a catalog page does not promote an unproven adapter.
+
+## Maintain the catalog
+
+Rerun the read-only survey after adding source acquisitions:
+
+```bash
+python scripts/agents/inventory.py --data-root /path/to/datasets/data --arco-root /path/to/datasets/arco
+```
+
+Review the emitted JSON against [survey.json](survey.json); update dispositions and the semantic-review ledger deliberately. The command never edits the maintained catalog or source archives. New filename matches are candidates to inspect, not automatically new harnesses.
+
+When source, catalog, registry or adapter code changes, update the corresponding OKF concept, run graph and freshness checks, and review change-impact coverage. Keep stale proof visible until replaced; do not automatically follow upstream branches.

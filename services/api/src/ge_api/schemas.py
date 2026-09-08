@@ -2044,6 +2044,8 @@ class AgentRosterRead(BaseModel):
     """One native agent resolved against the caller's credential metadata."""
 
     name: str
+    origin: Literal["harbor_native", "benchmark_native"] = "harbor_native"
+    catalog_id: str | None = None
     state: AgentAvailability
     credential_provider: CredentialProvider | None
     credential_kinds: list[CredentialKind]

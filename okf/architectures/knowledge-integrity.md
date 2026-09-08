@@ -19,6 +19,12 @@ verified:
 
 # OKF Integrity and Maintenance
 
+The [agents catalog](../agents/README.md) is maintained from source evidence and
+packaged into the API runtime. Coverage policy now governs its discovery script,
+adapter bindings, runtime adapters, API catalog service, and site catalog. Survey
+completeness and runtime validation are recorded separately; catalog status never
+grants execution permission.
+
 ## Authority and evidence
 
 OKF is an internal navigation and architecture layer. `.notes` is the owner's

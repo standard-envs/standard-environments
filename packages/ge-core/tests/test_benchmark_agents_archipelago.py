@@ -1,0 +1,158 @@
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from harbor.models.agent.context import AgentContext
+from harbor.models.task.config import MCPServerConfig
+from harbor.models.trajectories.trajectory import Trajectory
+
+from ge_core.benchmark_agents.archipelago import (
+    ArchipelagoLoopAgent,
+    ArchipelagoResponsesAgent,
+    native_to_atif,
+)
+
+
+def test_conversion_keeps_tool_results_with_their_calls():
+    native = {
+        "status": "completed",
+        "messages": [
+            {"role": "user", "content": "Do the task"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {"id": "a", "function": {"name": "read", "arguments": '{"x": 1}'}},
+                    {
+                        "id": "b",
+                        "function": {"name": "write", "arguments": "malformed"},
+                    },
+                ],
+            },
+            {"role": "tool", "tool_call_id": "b", "content": "failed"},
+            {"role": "tool", "tool_call_id": "a", "content": "value"},
+            {"role": "assistant", "content": "done"},
+        ],
+    }
+    trajectory = Trajectory.model_validate(
+        native_to_atif(native, "test", "model", "session")
+    )
+    assert len(trajectory.steps) == 3
+    assert [r.source_call_id for r in trajectory.steps[1].observation.results] == [
+        "b",
+        "a",
+    ]
+    assert trajectory.steps[1].tool_calls[1].extra["raw_arguments"] == "malformed"
+
+
+def test_gateway_requires_one_streamable_http_endpoint(tmp_path):
+    agent = ArchipelagoLoopAgent(logs_dir=tmp_path, model_name="openai/model")
+    with pytest.raises(ValueError, match="streamable-http"):
+        agent.build_input("task")
+    agent.mcp_servers = [
+        MCPServerConfig(
+            name="gateway", transport="streamable-http", url="http://gateway/mcp"
+        )
+    ]
+    assert agent.build_input("task")["mcp_gateway_url"] == "http://gateway/mcp"
+    agent.mcp_servers.append(agent.mcp_servers[0])
+    with pytest.raises(ValueError, match="exactly one"):
+        agent.build_input("task")
+
+
+def test_single_request_accepts_no_gateway_and_preserves_config(tmp_path):
+    agent = ArchipelagoResponsesAgent(
+        logs_dir=tmp_path,
+        model_name="openai/model",
+        agent_config_values={"max_steps": 7},
+        system_prompt="System",
+    )
+    payload = agent.build_input("Task")
+    assert payload["initial_messages"] == [
+        {"role": "system", "content": "System"},
+        {"role": "user", "content": "Task"},
+    ]
+    assert payload["agent_config_values"] == {"max_steps": 7}
+    assert payload["mcp_gateway_url"] is None
+
+
+def test_runtime_uses_only_explicit_trial_credentials(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ambient-host-key")
+    agent = ArchipelagoResponsesAgent(
+        logs_dir=tmp_path,
+        model_name="openai/model",
+        extra_env={
+            "OPENAI_API_KEY": "trial-key",
+            "OPENAI_API_BASE": "http://proxy/v1",
+            "AWS_SECRET_ACCESS_KEY": "unrelated",
+        },
+    )
+    runtime = agent._runtime_env()
+    assert runtime["ANTHROPIC_API_KEY"] == ""
+    assert "AWS_SECRET_ACCESS_KEY" not in runtime
+    assert runtime["LITELLM_PROXY_API_KEY"] == "trial-key"
+    assert runtime["LITELLM_PROXY_API_BASE"] == "http://proxy/v1"
+
+
+class Environment:
+    def __init__(self, native=None, cancel=False):
+        self.native = native
+        self.cancel = cancel
+        self.commands = []
+        self.uploads = {}
+
+    async def exec(self, command, **kwargs):
+        self.commands.append((command, kwargs))
+        if " --input " in command and self.cancel:
+            raise asyncio.CancelledError
+        return SimpleNamespace(return_code=0, stdout="", stderr="")
+
+    async def upload_file(self, source_path, target_path):
+        self.uploads[target_path] = Path(source_path).read_text()
+
+    async def download_file(self, source_path, target_path):
+        if source_path.endswith("native.json") and self.native:
+            Path(target_path).write_text(json.dumps(self.native))
+        else:
+            raise FileNotFoundError(source_path)
+
+
+@pytest.mark.asyncio
+async def test_failed_native_status_is_not_success_and_keeps_usage(tmp_path):
+    agent = ArchipelagoResponsesAgent(logs_dir=tmp_path, model_name="openai/model")
+    environment = Environment(
+        {
+            "status": "failed",
+            "messages": [{"role": "user", "content": "task"}],
+            "usage": {"prompt_tokens": 23, "completion_tokens": 5},
+        }
+    )
+    context = AgentContext()
+    with pytest.raises(RuntimeError, match="failed"):
+        await agent.run("task", environment, context)
+    assert context.n_input_tokens == 23
+    assert context.n_output_tokens == 5
+    assert (tmp_path / "trajectory.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_cancellation_stops_remote_run_and_does_not_swallow_cancel(tmp_path):
+    agent = ArchipelagoResponsesAgent(
+        logs_dir=tmp_path,
+        model_name="openai/model",
+        extra_env={"OPENAI_API_KEY": "sk-test-private-credential"},
+    )
+    environment = Environment(cancel=True)
+    with pytest.raises(asyncio.CancelledError):
+        await agent.run("task", environment, AgentContext())
+    assert any(" --cancel " in command for command, _ in environment.commands)
+    assert all(
+        "sk-test-private-credential" not in text
+        for text in environment.uploads.values()
+    )
+    assert all(
+        "sk-test-private-credential" not in command
+        for command, _ in environment.commands
+    )

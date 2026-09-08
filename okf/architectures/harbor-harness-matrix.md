@@ -54,6 +54,21 @@ covers:
 
 # Harbor Harness and Provider Matrix Architecture
 
+## Benchmark-native extension
+
+The [agent catalog](../agents/README.md) records upstream benchmark implementations
+separately from native Harbor factory entries. `GET /agents/catalog` combines
+that maintained inventory with native discovery; its status is documentation,
+not execution authority. The canonical JSON is packaged into the ge-core wheel.
+
+`ge_core.harbor.custom_agents` owns the approved namespaced import bindings.
+The Harbor process resolves these only after GE's immutable model-route checks,
+retaining the public name in configuration and run identity. The initial six
+bindings (five Archipelago variants and Handbook OpenHands) remain unavailable
+in the roster and are refused by credential admission pending retained trials.
+Changing catalog status cannot enable a run. Runtime recipes, required task
+shapes, and outstanding evidence are described in the integration runbook.
+
 ## Implemented contract (source checked 2026-09-05)
 
 Harbor's installed factory, pinned revision, provider declarations, and retained

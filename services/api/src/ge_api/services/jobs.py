@@ -95,6 +95,7 @@ from ge_api.services.visibility import visible_to
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.batch_evidence import strict_tree_digest
+from ge_core.harbor.custom_agents import assert_api_agents_admitted
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.models.credential import (
@@ -513,6 +514,10 @@ async def retry_agent_job(
         raise JobSubmissionRefused("the original attempt has no run scope")
 
     agents, models = config_agents(source.harbor_job_config)
+    try:
+        assert_api_agents_admitted(agents)
+    except ValueError as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
     if not agents:
         raise JobSubmissionRefused(
             "the original attempt has no frozen agent configuration"
@@ -1455,6 +1460,12 @@ async def submit_task_job(
     run_group_id: UUID | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version."""
+    try:
+        assert_api_agents_admitted(
+            [*agents, *(target.harness for target in targets or ())]
+        )
+    except ValueError as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
     normalized_targets = tuple(targets or ())
     if normalized_targets and (agents or models):
         raise JobSubmissionRefused(

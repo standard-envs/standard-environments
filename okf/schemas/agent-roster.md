@@ -11,6 +11,8 @@ tags:
   - api-contract
 timestamp: "2026-09-08T14:00:00Z"
 status: stable
+covers:
+  - "services/api/src/ge_api/schemas.py"
 sources:
   - "docs/harbor-harness-provider-matrix.md"
   - "services/api/openapi.json"
@@ -38,7 +40,7 @@ supersedes:
 
 ## Contract Overview
 
-`GET /agents` resolves every native Harbor 0.21 harness against the caller's
+`GET /agents` resolves every native harness in the pinned Harbor 0.22 runtime against the caller's
 credential metadata and the retained harness registry. It returns availability,
 an actionable refusal reason, a model catalog, and source-backed routing facts.
 
@@ -66,6 +68,17 @@ missing gateway lifecycle configuration, stale evidence, or a moved source
 proof keeps the harness unavailable outright.
 
 ## Example Gateway-Proven Item
+
+`GET /agents/catalog` returns `{schema_version: 1, items: [...]}` with stable
+catalog IDs, origin (`harbor_native` or `benchmark_native`), upstream source and
+revision, license evidence, benchmark associations, requirements, blockers,
+documentation paths, and integration status. It uses the same identity dependency
+as the roster, but does not consult caller credentials or authorize execution.
+
+Roster entries gain additive `origin` and optional `catalog_id` fields. The
+initial benchmark-native adapters are shown as unavailable with a retained-proof
+reason. Catalog status and caller-specific launch availability are independent.
+See the [catalog](../agents/README.md) for source records and maintenance.
 
 ```json
 {

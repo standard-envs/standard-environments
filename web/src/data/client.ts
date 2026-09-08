@@ -314,6 +314,8 @@ const harnessRoutingWireSchema = z.object({
 const agentRosterWireSchema = z
   .object({
     name: z.string().min(1),
+    origin: z.enum(["benchmark_native", "harbor_native"]).nullish(),
+    catalog_id: z.string().nullish(),
     state: z.enum(["available", "unavailable"]),
     credential_provider: credentialProviderWireSchema.nullable(),
     credential_kinds: z.array(credentialKindWireSchema),
@@ -908,6 +910,8 @@ export async function fetchAgentRoster(
     ...wire,
     items: wire.items.map((agent) => ({
       name: agent.name,
+      ...(agent.origin ? { origin: agent.origin } : {}),
+      ...(agent.catalog_id ? { catalogId: agent.catalog_id } : {}),
       state: agent.state,
       ...(agent.credential_provider
         ? { credentialProvider: agent.credential_provider }
