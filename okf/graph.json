@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T17:29:43.458017+00:00",
+    "extracted_at": "2026-09-08T17:46:15.721548+00:00",
     "root_path": ".",
     "node_count": 241,
     "edge_count": 690,
@@ -522,13 +522,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-08T14:00:00Z",
+      "timestamp": "2026-09-08T17:10:13Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "981c1bc4eba92645183d0bac7424bf828495d4551797b41832c474822f9fd39b",
-        "word_count": 942,
+        "sha256": "505c5222fa9b327df331e1f02deb31e6f2ebaf91d4ed151943762da7b789640f",
+        "word_count": 1146,
         "verified_count": 1
       }
     },
@@ -967,13 +967,13 @@
       ],
       "description": "One row per installed Harbor CLI adapter: which platform-gateway route is source-proven with a retained exact-model smoke, and which is blocked by a precise source-bound reason.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-02T20:00:00Z",
+      "timestamp": "2026-09-08T17:10:13Z",
       "stale_after": "2027-09-02T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1c04c60d7d3de92999e4970c79b26e3897cf9b7323cf128cb4214d16a377687e",
-        "word_count": 1469,
+        "sha256": "06070575147ab8d95d5a80f4719ab140044e32aecc4a2020ccf2631a7a816cf6",
+        "word_count": 2042,
         "verified_count": 1
       }
     },
@@ -8873,7 +8873,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 104,
+        "line_number": 105,
         "raw_target": "../research/harbor-gateway-route-matrix.md"
       }
     },
@@ -8887,7 +8887,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 104,
+        "line_number": 105,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
