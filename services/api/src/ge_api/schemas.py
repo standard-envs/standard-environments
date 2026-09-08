@@ -1156,6 +1156,16 @@ class TaskTreeRead(BaseModel):
 # publication exists and silently merges two the moment a second lands.
 
 
+class DatasetFacetValue(ORMModel):
+    value: str
+    benchmark_count: int
+
+
+class DatasetFacets(ORMModel):
+    domains: list[DatasetFacetValue]
+    categories: list[DatasetFacetValue]
+
+
 class DatasetRead(ORMModel):
     """One canonical publication, as a list row.
 
@@ -1171,6 +1181,7 @@ class DatasetRead(ORMModel):
     version: str
     task_count: int
     scored_run_count: int
+    matching_task_count: int | None = None
     description: str | None
     license_expression: str
     source_revision_kind: str
@@ -1183,6 +1194,7 @@ class DatasetPage(Page[DatasetRead]):
     """A page stamped with the benchmark library's current ordering digest."""
 
     order_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    filtering_supported: Literal[True] = True
 
 
 class DatasetComponentRead(ORMModel):

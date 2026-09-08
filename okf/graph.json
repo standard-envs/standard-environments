@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T04:06:38.202593+00:00",
+    "extracted_at": "2026-09-08T14:13:20.740571+00:00",
     "root_path": ".",
-    "node_count": 202,
-    "edge_count": 600,
-    "density": 0.014778,
+    "node_count": 205,
+    "edge_count": 603,
+    "density": 0.014419,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -779,13 +779,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-08T14:13:20Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cc70813e7c1ebc204d5164beeadbdb804c249263fbfd158ab467457df074665f",
-        "word_count": 239,
+        "sha256": "58fa6955cbc309a6f5116c38012380b26f1d26812e1c97836aa4ebfa15b2e8e2",
+        "word_count": 580,
         "verified_count": 1
       }
     },
@@ -3565,6 +3565,63 @@
         "legacy"
       ],
       "description": "Referenced target: .notes/planning/117-beast-native-publish-spec.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/dataset_filters.py",
+      "label": "Dataset Filters",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/dataset_filters.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/dataset_filters.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/dataset_reads.py",
+      "label": "Dataset Reads",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/dataset_reads.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/dataset_reads.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "web/src/app/(app)/benchmarks/benchmark-filters.tsx",
+      "label": "Benchmark Filters",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "web/src/app/(app)/benchmarks/benchmark-filters.tsx",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: web/src/app/(app)/benchmarks/benchmark-filters.tsx",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -9370,6 +9427,42 @@
       "weight": 1.0,
       "metadata": {
         "raw_target": ".notes/planning/117-beast-native-publish-spec.md"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "services/api/src/ge_api/services/dataset_filters.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/dataset_filters.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "services/api/src/ge_api/services/dataset_reads.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/dataset_reads.py"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "web/src/app/(app)/benchmarks/benchmark-filters.tsx",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "web/src/app/(app)/benchmarks/benchmark-filters.tsx"
       }
     },
     {
