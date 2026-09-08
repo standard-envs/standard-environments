@@ -279,9 +279,11 @@ async def test_a_cancelled_first_jwks_fetch_does_not_hold_the_refresh_backoff(
     """Macroscope (PR 239): a request cancelled mid-fetch (client disconnect) must
     not leave every other login failing for the 30-second backoff window."""
     stall = asyncio.Event()
+    entered = asyncio.Event()
     serve_keys = False
 
     async def handler(request):
+        entered.set()
         if not serve_keys:
             await stall.wait()
         return None  # setup_identity serves the real JWKS for a None result
@@ -289,7 +291,7 @@ async def test_a_cancelled_first_jwks_fetch_does_not_hold_the_refresh_backoff(
     identity, _, _ = setup_identity(signing_key, handler=handler)
     bearer = {"Authorization": f"Bearer {token(signing_key)}"}
     first = asyncio.create_task(identity.authenticate(bearer))
-    await asyncio.sleep(0.05)
+    await entered.wait()  # CodeRabbit (PR 239): cancel once the fetch is in flight
     first.cancel()
     with pytest.raises(asyncio.CancelledError):
         await first
