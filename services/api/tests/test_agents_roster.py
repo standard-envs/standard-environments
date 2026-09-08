@@ -15,6 +15,7 @@ import json
 import threading
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -1992,13 +1993,23 @@ async def test_agy_is_never_offered_under_an_api_key(
     )
 
 
-def _platform_claude_service(handler):
-    """191 round-2 finding 1: the real Anthropic adapter over a fake
-    transport, wired with an operator platform key -- so caching and the
-    HTTP call count are the production path's, not a stand-in's."""
+#: 192: a real recorded `GET /v1/models` response, obtained with the Claude
+#: Code OAuth token -- 11 models, extra fields (capabilities, created_at,
+#: max_input_tokens, max_tokens) ignored by the parser.
+_ANTHROPIC_OAUTH_FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / ".notes/tickets/functional/fixtures/anthropic-v1-models-oauth-2026-09-08.json"
+)
+
+
+def _claude_http_service(handler, *, catalog_keys=None):
+    """191 round-2 finding 1, extended by 192: the real Anthropic adapter over
+    a fake transport -- so caching and the HTTP call count are the production
+    path's, not a stand-in's. `catalog_keys={}` (192) exercises no platform
+    key at all, so an OAuth-only caller must enumerate with their own credential."""
     from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
 
-    def platform_claude(provider, secret_store, *, refresh_seconds, platform_key):
+    def claude_adapter(provider, secret_store, *, refresh_seconds, platform_key):
         del secret_store
         return AnthropicModelsCatalog(
             provider,
@@ -2011,9 +2022,55 @@ def _platform_claude_service(handler):
     return build_model_catalog_service(
         object(),
         secret_store=_FakeSecretStore(),
-        http_adapters={"claude-code": platform_claude},
-        catalog_keys={CredentialProvider.ANTHROPIC: "sk-ant-operator"},
+        http_adapters={"claude-code": claude_adapter},
+        catalog_keys=(
+            {CredentialProvider.ANTHROPIC: "sk-ant-operator"}
+            if catalog_keys is None
+            else catalog_keys
+        ),
     )
+
+
+#: Kept as the pre-192 name so existing call sites below need no edits.
+_platform_claude_service = _claude_http_service
+
+
+async def test_oauth_only_user_with_no_platform_key_sees_the_recorded_list(
+    api_app,
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """192: an OAuth-only caller, no platform key anywhere, still sees the 11
+    live Anthropic models -- enumerated with their own OAuth credential."""
+    from ge_api.deps import get_model_catalogs
+
+    await _register(
+        client,
+        users,
+        provider="anthropic",
+        kind="oauth_subscription",
+        label="claude subscription",
+        secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=_ANTHROPIC_OAUTH_FIXTURE.read_bytes())
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: _claude_http_service(
+        handler, catalog_keys={}
+    )
+    try:
+        response = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    fixture = json.loads(_ANTHROPIC_OAUTH_FIXTURE.read_bytes())
+    assert by_name["claude-code"]["state"] == "available"
+    assert by_name["claude-code"]["model_catalog"]["choices"] == [
+        f"anthropic/{item['id']}" for item in fixture["data"]
+    ]
+    assert len(by_name["claude-code"]["model_catalog"]["choices"]) == 11
 
 
 async def test_oauth_subscription_only_user_sees_the_platform_fetched_list(

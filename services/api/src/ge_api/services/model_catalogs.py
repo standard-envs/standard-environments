@@ -91,11 +91,15 @@ def credential_scope(
                 for credential in credentials
             ):
                 cli_ready.add(provider.id)
-            if provider.id in HTTP_CATALOG_ADAPTERS and (
-                CredentialKind.API_KEY in provider.credential_kinds
+            adapter = HTTP_CATALOG_ADAPTERS.get(provider.id)
+            if (
+                adapter is not None
+                and CredentialKind.API_KEY in provider.credential_kinds
             ):
                 # A direct-HTTP-fetch subscription-CLI provider (191, e.g.
-                # `claude-code`) falls back to its own API-key credential.
+                # `claude-code`) falls back to its own API-key credential, or
+                # -- when the adapter supports it (192) -- its own OAuth
+                # credential if it holds no API key at all.
                 runnable_api_key = [
                     credential
                     for credential in credentials
@@ -104,6 +108,15 @@ def credential_scope(
                     and credential_health(credential) in RUNNABLE_HEALTH
                 ]
                 selected = preferred_credential(runnable_api_key)
+                if not runnable_api_key and adapter.SUPPORTS_OAUTH:
+                    runnable_oauth = [
+                        credential
+                        for credential in credentials
+                        if credential.provider is provider.credential_provider
+                        and credential.kind is CredentialKind.OAUTH_SUBSCRIPTION
+                        and credential_health(credential) in RUNNABLE_HEALTH
+                    ]
+                    selected = preferred_credential(runnable_oauth)
                 if selected is not None:
                     held[provider.id] = selected
             continue

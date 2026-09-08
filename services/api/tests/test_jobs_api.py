@@ -4045,6 +4045,81 @@ async def test_oauth_launch_enumerates_with_the_users_api_key_not_the_oauth_blob
     assert seen == [api_key]
 
 
+#: 192: a real recorded `GET /v1/models` response, obtained with the Claude
+#: Code OAuth token -- 11 models, extra fields ignored by the parser.
+_ANTHROPIC_OAUTH_FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / ".notes/tickets/functional/fixtures/anthropic-v1-models-oauth-2026-09-08.json"
+)
+
+
+async def test_explicit_model_oauth_only_launch_is_admitted_with_no_platform_key(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """192: an OAuth-only caller (no platform key, no API key at all) launches
+    claude-code with an explicit model; enumeration authenticates with Bearer,
+    never x-api-key."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    oauth_secret = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    seen_authorization: list[str | None] = []
+    seen_api_key: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_authorization.append(request.headers.get("authorization"))
+        seen_api_key.append(request.headers.get("x-api-key"))
+        return httpx.Response(200, content=_ANTHROPIC_OAUTH_FIXTURE.read_bytes())
+
+    def claude(provider, secret_store, *, refresh_seconds, platform_key):
+        return AnthropicModelsCatalog(
+            provider,
+            secret_store,
+            refresh_seconds=refresh_seconds,
+            transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            platform_key=platform_key,
+        )
+
+    service = build_model_catalog_service(
+        object(),
+        secret_store=api_app.state.services.secrets,
+        http_adapters={"claude-code": claude},
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        created = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "anthropic",
+                "kind": "oauth_subscription",
+                "label": "claude sub only",
+                "secret": oauth_secret,
+            },
+            headers=as_user("dev-contributor"),
+        )
+        assert created.status_code == 201, created.text
+        credential_id = created.json()["credential_id"]
+
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["claude-code"],
+                "credential_id": credential_id,
+                "models": ["anthropic/claude-sonnet-5"],
+            },
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 202, response.text
+    assert f"Bearer {oauth_secret}" in seen_authorization
+    assert all(key is None for key in seen_api_key)
+
+
 async def test_explicit_api_key_launch_enumerates_with_the_selected_key(
     client, api_app, session, task, tmp_path
 ) -> None:
