@@ -1994,8 +1994,7 @@ async def test_agy_is_never_offered_under_an_api_key(
 
 
 #: 192: a real recorded `GET /v1/models` response, obtained with the Claude
-#: Code OAuth token -- 11 models, extra fields (capabilities, created_at,
-#: max_input_tokens, max_tokens) ignored by the parser.
+#: Code OAuth token -- 11 models; extra fields are ignored by the parser.
 _ANTHROPIC_OAUTH_FIXTURE = (
     Path(__file__).resolve().parents[3]
     / ".notes/tickets/functional/fixtures/anthropic-v1-models-oauth-2026-09-08.json"
@@ -2003,10 +2002,8 @@ _ANTHROPIC_OAUTH_FIXTURE = (
 
 
 def _claude_http_service(handler, *, catalog_keys=None):
-    """191 round-2 finding 1, extended by 192: the real Anthropic adapter over
-    a fake transport -- so caching and the HTTP call count are the production
-    path's, not a stand-in's. `catalog_keys={}` (192) exercises no platform
-    key at all, so an OAuth-only caller must enumerate with their own credential."""
+    """191/192: the real Anthropic adapter over a fake transport, so caching
+    and header shape are the production path's; `catalog_keys={}` means none."""
     from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
 
     def claude_adapter(provider, secret_store, *, refresh_seconds, platform_key):

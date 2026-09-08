@@ -4056,9 +4056,8 @@ _ANTHROPIC_OAUTH_FIXTURE = (
 async def test_explicit_model_oauth_only_launch_is_admitted_with_no_platform_key(
     client, api_app, session, task, tmp_path
 ) -> None:
-    """192: an OAuth-only caller (no platform key, no API key at all) launches
-    claude-code with an explicit model; enumeration authenticates with Bearer,
-    never x-api-key."""
+    """192: an OAuth-only caller with no platform key launches claude-code on
+    an explicit model; enumeration authenticates with Bearer, not x-api-key."""
     from ge_api.deps import get_model_catalogs
     from ge_core.adapters.model_catalogs import build_model_catalog_service
     from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog

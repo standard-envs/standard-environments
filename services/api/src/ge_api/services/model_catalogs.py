@@ -96,10 +96,8 @@ def credential_scope(
                 adapter is not None
                 and CredentialKind.API_KEY in provider.credential_kinds
             ):
-                # A direct-HTTP-fetch subscription-CLI provider (191, e.g.
-                # `claude-code`) falls back to its own API-key credential, or
-                # -- when the adapter supports it (192) -- its own OAuth
-                # credential if it holds no API key at all.
+                # A direct-HTTP-fetch subscription-CLI provider (191) falls
+                # back to its own API key, or (192) OAuth credential if none.
                 runnable_api_key = [
                     credential
                     for credential in credentials
