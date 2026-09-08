@@ -716,7 +716,7 @@ def test_gateway_enqueue_agrees_with_the_pinned_harness_support_table() -> None:
     for harness in ("grok-build", "deerflow", "trae-agent"):
         assert _harbor_compatible(harness, "openrouter/stealth/ox-alpha"), harness
     assert not _harbor_compatible("goose", "openrouter/stealth/ox-alpha")
-    assert not _harbor_compatible("kimi-cli", "openrouter/stealth/ox-alpha")
+    assert _harbor_compatible("kimi-cli", "openrouter/stealth/ox-alpha")
     assert not _harbor_compatible("not-a-harbor-agent", "openrouter/stealth/ox-alpha")
 
 

@@ -95,7 +95,7 @@ def declared_harbor_spec() -> str:
 
     data = tomllib.loads((GE_CORE / "pyproject.toml").read_text())
     for spec in data["project"]["dependencies"]:
-        if spec.split("@", 1)[0].strip() == "harbor":
+        if spec.split("@", 1)[0].split("[", 1)[0].strip() == "harbor":
             return spec
     raise PinMismatch("ge-core declares no harbor dependency")
 

@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T20:35:45.928972+00:00",
+    "extracted_at": "2026-09-08T20:19:58.452509+00:00",
     "root_path": ".",
-    "node_count": 254,
-    "edge_count": 706,
-    "density": 0.010986,
+    "node_count": 278,
+    "edge_count": 730,
+    "density": 0.00948,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -325,14 +325,14 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-08T20:15:00Z",
+      "timestamp": "2026-09-05T00:00:00Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
-      "trust_tier": "machine_confirmed",
+      "trust_tier": "unverified",
       "metadata": {
-        "sha256": "cdc91a84f8db69f3c8bdcaadcfd4ffb2387066cd3071ec355dabe8d9e1bc6589",
+        "sha256": "097e27870284d6a07475b6c37190ada4879da3b8814ef8aecf5d883e4485eae5",
         "word_count": 4890,
-        "verified_count": 1
+        "verified_count": 0
       }
     },
     {
@@ -351,14 +351,14 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-08T20:15:00Z",
+      "timestamp": "2026-09-05T00:00:00Z",
       "stale_after": null,
       "is_stale": false,
-      "trust_tier": "machine_confirmed",
+      "trust_tier": "unverified",
       "metadata": {
-        "sha256": "815490feaef588d4d6fffc524c279edf521422fe8f96ebfdb410620b4ed7d05e",
+        "sha256": "ca4fc43c7bd6e97aac4b74469fcb10f4e8329f4b40d9dfa2864dc023cd42c54a",
         "word_count": 762,
-        "verified_count": 1
+        "verified_count": 0
       }
     },
     {
@@ -377,14 +377,14 @@
       ],
       "description": "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation.",
       "resource": null,
-      "timestamp": "2026-09-08T20:15:00Z",
+      "timestamp": "2026-09-05T00:00:00Z",
       "stale_after": null,
       "is_stale": false,
-      "trust_tier": "machine_confirmed",
+      "trust_tier": "unverified",
       "metadata": {
-        "sha256": "de8f01b2c1f5a847e3da46e5bc9ba01f026884a91ff57185a342c19f08761c5e",
+        "sha256": "a2a73841048fc2dcd84e0e7818aa33a234d8c9fce83d700c495312964da286fb",
         "word_count": 1851,
-        "verified_count": 1
+        "verified_count": 0
       }
     },
     {
@@ -523,13 +523,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-08T17:10:13Z",
+      "timestamp": "2026-09-08T19:56:25Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "505c5222fa9b327df331e1f02deb31e6f2ebaf91d4ed151943762da7b789640f",
-        "word_count": 1146,
+        "sha256": "42e39355c7ccd0033c439b18b5afd26c0ed28f8cc996b330e44e01dafb9fe2ee",
+        "word_count": 1486,
         "verified_count": 1
       }
     },
@@ -690,7 +690,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a9d466862d93d8032ede2e210c63550d5f020b47aea9a919f91d5b29988d469c",
+        "sha256": "aaeb36971f89c79fa52512b9d71bcd3c9c8b158b3b6e1adde55de57dfb1cb75d",
         "word_count": 5205,
         "verified_count": 1,
         "generated": {
@@ -919,8 +919,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5d2792eda93d5cbcf086b9a38a59d934d7486476e728d7da06fc2089e03917f9",
-        "word_count": 337,
+        "sha256": "25414ff572230695245f671a91f176f1d9654931be0348faa20df1818a3f341d",
+        "word_count": 420,
         "verified_count": 1
       }
     },
@@ -968,13 +968,13 @@
       ],
       "description": "One row per installed Harbor CLI adapter: which platform-gateway route is source-proven with a retained exact-model smoke, and which is blocked by a precise source-bound reason.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-08T17:10:13Z",
+      "timestamp": "2026-09-08T19:56:25Z",
       "stale_after": "2027-09-02T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "06070575147ab8d95d5a80f4719ab140044e32aecc4a2020ccf2631a7a816cf6",
-        "word_count": 2042,
+        "sha256": "b2d962a54cc9bd509b5117202c12ef99ce59c67f680f3100a183b4df5b7c09cb",
+        "word_count": 3053,
         "verified_count": 1
       }
     },
@@ -1525,14 +1525,14 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-08T21:05:00Z",
+      "timestamp": "2026-09-08T16:58:40Z",
       "stale_after": null,
       "is_stale": false,
-      "trust_tier": "machine_confirmed",
+      "trust_tier": "unverified",
       "metadata": {
-        "sha256": "0ee2ade9c1e8d0f94ee56f7d633fa83a5b63f5393e7d336fb72b14952df206b1",
-        "word_count": 1772,
-        "verified_count": 1
+        "sha256": "dde1c2205e75a56ae6e8aee7039974d52be7994034c31d857e58c613f452ec4a",
+        "word_count": 1177,
+        "verified_count": 0
       }
     },
     {
@@ -1551,14 +1551,14 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-08T20:15:00Z",
+      "timestamp": "2026-09-08T19:20:38Z",
       "stale_after": null,
       "is_stale": false,
-      "trust_tier": "machine_confirmed",
+      "trust_tier": "unverified",
       "metadata": {
-        "sha256": "be641ce2bc6c4460bc0d1eb529ac11c6841ea3c9deba73bac9692557cad36000",
+        "sha256": "9545810cdad35766be036320ed97221e3b60f8663a16095f67e8214f0e8c1827",
         "word_count": 773,
-        "verified_count": 1
+        "verified_count": 0
       }
     },
     {
@@ -4321,6 +4321,519 @@
       "metadata": {}
     },
     {
+      "id": "okf/research/harness-enablement-evidence/manifest.json",
+      "label": "Manifest",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/manifest.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/manifest.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/aider/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/aider/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/aider/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/claude-code/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/claude-code/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/claude-code/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/cline-cli/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/cline-cli/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/cline-cli/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/codex/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/codex/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/codex/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/computer-1/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/computer-1/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/computer-1/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/deerflow/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/deerflow/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/deerflow/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/dspy-rlm/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/dspy-rlm/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/dspy-rlm/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/goose/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/goose/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/goose/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/grok-build/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/grok-build/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/grok-build/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/hermes/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/hermes/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/hermes/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/kimi-cli/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/kimi-cli/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/kimi-cli/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/kimi-code/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/kimi-code/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/kimi-code/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/mcode/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/mcode/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/mcode/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/mimo/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/mimo/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/mimo/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/mini-swe-agent/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/mini-swe-agent/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/mini-swe-agent/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/nemo-agent/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/nemo-agent/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/nemo-agent/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/openclaw/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/openclaw/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/openclaw/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/opencode/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/opencode/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/opencode/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/openhands/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/openhands/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/openhands/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/openhands-sdk/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/openhands-sdk/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/openhands-sdk/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/pi/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/pi/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/pi/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/qwen-coder/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/qwen-coder/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/qwen-coder/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/swe-agent/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/swe-agent/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/swe-agent/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/terminus-2/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/terminus-2/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/terminus-2/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/trae-agent/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/trae-agent/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/trae-agent/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/harness-enablement-evidence/vibe/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/harness-enablement-evidence/vibe/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/harness-enablement-evidence/vibe/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "packages/ge-core/tests/test_self_hosted_probe.py",
       "label": "Test Self Hosted Probe",
       "concept_type": "SourceCode",
@@ -4891,44 +5404,6 @@
       "metadata": {}
     },
     {
-      "id": "services/api/src/ge_api/services/api_keys.py",
-      "label": "Api Keys",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "services/api/src/ge_api/services/api_keys.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: services/api/src/ge_api/services/api_keys.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "packages/ge-core/src/ge_core/adapters/api_key_identity.py",
-      "label": "Api Key Identity",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "packages/ge-core/src/ge_core/adapters/api_key_identity.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/api_key_identity.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
       "id": "services/api/src/ge_api/routers/identity.py",
       "label": "Identity",
       "concept_type": "SourceCode",
@@ -5168,25 +5643,6 @@
         "codebase"
       ],
       "description": "Referenced target: services/api/migrations/versions/20260905_0100_workos_identity_lifecycle.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "services/api/migrations/versions/20260908_0100_api_keys.py",
-      "label": "20260908 0100 Api Keys",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "services/api/migrations/versions/20260908_0100_api_keys.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: services/api/migrations/versions/20260908_0100_api_keys.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -7766,7 +8222,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "multi-PR implementation plan",
-        "line_number": 49,
+        "line_number": 44,
         "raw_target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
       }
     },
@@ -7780,7 +8236,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "user flows",
-        "line_number": 53,
+        "line_number": 48,
         "raw_target": "auth-byok-user-flows.md"
       }
     },
@@ -7794,7 +8250,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "review ledger",
-        "line_number": 72,
+        "line_number": 67,
         "raw_target": "auth-byok-spec-review.md"
       }
     },
@@ -7808,7 +8264,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Key context",
-        "line_number": 555,
+        "line_number": 550,
         "raw_target": "https://workos.com/docs/vault/key-context"
       }
     },
@@ -7822,7 +8278,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "API-key providers",
-        "line_number": 558,
+        "line_number": 553,
         "raw_target": "https://workos.com/docs/pipes/api-keys"
       }
     },
@@ -7836,7 +8292,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Relay",
-        "line_number": 558,
+        "line_number": 553,
         "raw_target": "https://workos.com/docs/pipes/relay"
       }
     },
@@ -7850,7 +8306,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Pricing",
-        "line_number": 561,
+        "line_number": 556,
         "raw_target": "https://cloud.google.com/secret-manager/pricing"
       }
     },
@@ -7864,7 +8320,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Virtual keys",
-        "line_number": 564,
+        "line_number": 559,
         "raw_target": "https://docs.litellm.ai/docs/proxy/virtual_keys"
       }
     },
@@ -7878,7 +8334,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "encryption",
-        "line_number": 564,
+        "line_number": 559,
         "raw_target": "https://docs.litellm.ai/docs/proxy/security_encryption_faq"
       }
     },
@@ -7892,7 +8348,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "WorkOS sessions",
-        "line_number": 567,
+        "line_number": 562,
         "raw_target": "https://workos.com/docs/authkit/sessions"
       }
     },
@@ -7906,7 +8362,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "reauthentication",
-        "line_number": 567,
+        "line_number": 562,
         "raw_target": "https://workos.com/docs/authkit/reauthentication"
       }
     },
@@ -7920,7 +8376,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Vault",
-        "line_number": 567,
+        "line_number": 562,
         "raw_target": "https://workos.com/docs/vault"
       }
     },
@@ -7934,7 +8390,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Pipes",
-        "line_number": 567,
+        "line_number": 562,
         "raw_target": "https://workos.com/docs/pipes"
       }
     },
@@ -7948,7 +8404,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP sessions",
-        "line_number": 567,
+        "line_number": 562,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
       }
     },
@@ -7962,7 +8418,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Anthropic credential conditions",
-        "line_number": 567,
+        "line_number": 562,
         "raw_target": "https://code.claude.com/docs/en/legal-and-compliance"
       }
     },
@@ -7976,7 +8432,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Codex authentication",
-        "line_number": 567,
+        "line_number": 562,
         "raw_target": "https://developers.openai.com/codex/auth"
       }
     },
@@ -8050,7 +8506,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "specification",
-        "line_number": 27,
+        "line_number": 22,
         "raw_target": "auth-byok-run-security-spec.md"
       }
     },
@@ -8064,7 +8520,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "user flows",
-        "line_number": 31,
+        "line_number": 26,
         "raw_target": "auth-byok-user-flows.md"
       }
     },
@@ -8078,7 +8534,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "multi-PR plan",
-        "line_number": 39,
+        "line_number": 34,
         "raw_target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
       }
     },
@@ -8152,7 +8608,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "multi-PR implementation plan",
-        "line_number": 31,
+        "line_number": 26,
         "raw_target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
       }
     },
@@ -11488,7 +11944,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "task-toml.md",
-        "line_number": 62,
+        "line_number": 64,
         "raw_target": "../schemas/task-toml.md"
       }
     },
@@ -11658,6 +12114,398 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/architectures/harbor-harness-matrix.md"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/manifest.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "acceptance manifest",
+        "line_number": 155,
+        "raw_target": "harness-enablement-evidence/manifest.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/gateway-smokes.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "current proof ledger",
+        "line_number": 155,
+        "raw_target": "gateway-smokes.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/aider/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "9239cce6-fc7d-450b-80b4-c39d9f768f82",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/aider/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/claude-code/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "8847caa1-07ba-4273-8ab6-9a9e78177aee",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/claude-code/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/cline-cli/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "11721d2d-a098-49db-bff6-16685b6645c3",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/cline-cli/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/codex/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "b21094a4-f773-444c-a8bf-5e36a36fe2bd",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/codex/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/computer-1/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "6c849d7e-cfd8-46c7-8019-c7588d7a00f8",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/computer-1/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/deerflow/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "a3227197-d071-462e-aa31-eb52fb94d4ed",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/deerflow/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/dspy-rlm/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "81eb60ad-5f5f-4959-b6e7-29c8f1cadada",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/dspy-rlm/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/goose/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "01b044e3-0b38-4602-8767-8025ed3f04c5",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/goose/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/grok-build/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "d67e7211-8e95-4af0-8906-a696a48c24c7",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/grok-build/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/hermes/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "d8fa1fd9-bd13-460a-9d6b-624837797213",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/hermes/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/kimi-cli/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "ab1f721c-4852-4826-a1da-929c1c425966",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/kimi-cli/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/kimi-code/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "f445f3df-5732-4f2b-8513-e232067eb9c9",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/kimi-code/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/mcode/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "a852b318-b67b-49c9-b9ef-9acbad397ddd",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/mcode/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/mimo/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "73afb332-b9bd-4a0e-ac91-b3c624d8b121",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/mimo/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/mini-swe-agent/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "2c525003-f453-4de4-b849-c27d2d3f84d4",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/mini-swe-agent/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/nemo-agent/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "8ba211c7-2d4d-45ae-9021-585f141ca5d3",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/nemo-agent/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/openclaw/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "771f2f0e-903f-4865-8329-23e8abe64e48",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/openclaw/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/opencode/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "86a66589-3731-4953-9f7f-227cc02adafa",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/opencode/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/openhands/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "6293858a-df6f-4f89-a415-d5139835576e",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/openhands/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/openhands-sdk/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "a729f3d6-e7d4-49f4-a245-52bde1021caf",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/openhands-sdk/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/pi/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "f5d5bc80-569c-41a4-a3b3-fe1e61f319be",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/pi/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/qwen-coder/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "878b3e96-a831-417a-8946-34c30447a1ac",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/qwen-coder/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/swe-agent/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "c831acdb-4ae2-433a-b18e-0c7e853630d8",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/swe-agent/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/terminus-2/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "f3a7c1fd-5294-4eff-9410-71b294e31c07",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/terminus-2/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/trae-agent/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "a7b6ce4b-d415-4927-a4e7-c12a6516cbff",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/trae-agent/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/harness-enablement-evidence/vibe/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "075997c8-5c59-4869-81af-cd318b23331b",
+        "line_number": 165,
+        "raw_target": "harness-enablement-evidence/vibe/result.json"
       }
     },
     {
@@ -13268,30 +14116,6 @@
     },
     {
       "source": "okf/runbooks/workos-auth-foundation.md",
-      "target": "services/api/src/ge_api/services/api_keys.py",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "services/api/src/ge_api/services/api_keys.py"
-      }
-    },
-    {
-      "source": "okf/runbooks/workos-auth-foundation.md",
-      "target": "packages/ge-core/src/ge_core/adapters/api_key_identity.py",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
-      }
-    },
-    {
-      "source": "okf/runbooks/workos-auth-foundation.md",
       "target": "services/api/src/ge_api/routers/identity.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -13496,18 +14320,6 @@
     },
     {
       "source": "okf/runbooks/workos-identity-lifecycle.md",
-      "target": "services/api/src/ge_api/services/api_keys.py",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "services/api/src/ge_api/services/api_keys.py"
-      }
-    },
-    {
-      "source": "okf/runbooks/workos-identity-lifecycle.md",
       "target": "services/api/src/ge_api/db/tables/identity.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -13540,18 +14352,6 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "services/api/migrations/versions/20260905_0100_workos_identity_lifecycle.py"
-      }
-    },
-    {
-      "source": "okf/runbooks/workos-identity-lifecycle.md",
-      "target": "services/api/migrations/versions/20260908_0100_api_keys.py",
-      "relation": "sources_from",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.9,
-      "provenance": "frontmatter:sources",
-      "weight": 0.9,
-      "metadata": {
-        "raw_target": "services/api/migrations/versions/20260908_0100_api_keys.py"
       }
     },
     {

@@ -89,9 +89,9 @@ def test_refresh_rebuilds_v3_snapshot_before_gateway_preflight_reuses_it(
         "codex", "openrouter/inclusionai/ling-3.0-flash-fin:free"
     )
     assert plan.harbor_model == "openai/openrouter/inclusionai/ling-3.0-flash-fin:free"
-    with pytest.raises(ValueError, match="process environment"):
+    with pytest.raises(ValueError, match="no base-URL seam"):
         result.view().gateway_smoke_plan(
-            "hermes", "openrouter/inclusionai/ling-3.0-flash-fin:free"
+            "copilot-cli", "openrouter/inclusionai/ling-3.0-flash-fin:free"
         )
 
 
@@ -359,9 +359,9 @@ def test_discovery_retains_route_mechanism_separately_from_credential_channel() 
     assert by_name["aider"]["routing_mechanism"] == "resolved_model_connection"
     assert by_name["grok-build"]["classification"] == "adapter-routing"
     assert by_name["grok-build"]["routing_mechanism"] == "agent_env"
-    assert by_name["hermes"]["classification"] == "unproven"
-    assert by_name["terminus-2"]["routing_mechanism"] == "direct_litellm"
-    assert by_name["computer-1"]["routing_mechanism"] == "direct_litellm"
+    assert by_name["hermes"]["classification"] == "adapter-routing"
+    assert by_name["terminus-2"]["routing_mechanism"] == "resolved_model_connection"
+    assert by_name["computer-1"]["routing_mechanism"] == "resolved_model_connection"
 
 
 def test_discovery_retains_source_protocol_but_not_an_unrun_smoke() -> None:
@@ -414,10 +414,10 @@ def test_gateway_blockers_are_dropped_when_their_source_evidence_moves(
 
     def moved(module: str) -> str:
         source = original(module)
-        if module == "harbor.agents.installed.hermes":
+        if module == "harbor.agents.installed.copilot_cli":
             return source.replace(
-                'os.environ.get("OPENROUTER_API_KEY")',
-                'self._get_env("OPENROUTER_API_KEY")',
+                'self._get_env("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")',
+                "None",
             )
         return source
 
@@ -425,9 +425,9 @@ def test_gateway_blockers_are_dropped_when_their_source_evidence_moves(
     with local_litellm_model_cost_map():
         rederived = provider_support.rederive_harness_provider_support()
 
-    assert PINNED_HARNESS_PROVIDER_SUPPORT["hermes"].gateway_blocker is not None
-    assert rederived["hermes"].gateway_blocker is None
-    assert rederived["hermes"] != PINNED_HARNESS_PROVIDER_SUPPORT["hermes"]
+    assert PINNED_HARNESS_PROVIDER_SUPPORT["copilot-cli"].gateway_blocker is not None
+    assert rederived["copilot-cli"].gateway_blocker is None
+    assert rederived["copilot-cli"] != PINNED_HARNESS_PROVIDER_SUPPORT["copilot-cli"]
 
 
 def test_codex_enters_the_gateway_workflow_on_the_forked_pin(
@@ -457,7 +457,7 @@ def test_codex_enters_the_gateway_workflow_on_the_forked_pin(
             f"openrouter/{_LING}",
             {"openrouter_base_url"},
         ),
-        ("nemo-agent", "LITELLM_API_KEY", f"openai/{_LING}", {"llm_type"}),
+        ("nemo-agent", "LITELLM_API_KEY", f"openai/openai/{_LING}", {"llm_type"}),
         ("grok-build", "OPENAI_API_KEY", f"openai/{_LING}", {"grok_config"}),
         ("vibe", "OPENAI_API_KEY", f"openai/{_LING}", set()),
         ("openhands-sdk", "LLM_API_KEY", f"openai/{_LING}", set()),
@@ -822,3 +822,63 @@ def test_an_old_pin_local_proof_does_not_shadow_a_current_seed_proof(
     goose = result.view().by_name()["goose"]
     assert goose.gateway_smoke_proven is True
     assert goose.gateway_smoke_model == _LING
+
+
+@pytest.mark.parametrize(
+    "name", ["hermes", "kimi-cli", "cline-cli", "terminus-2", "computer-1", "dspy-rlm"]
+)
+def test_scoped_routes_bootstrap_but_require_runtime_proof(name, fresh_registry_time):
+    snapshot = discover_harness_registry(generated_at=fresh_registry_time)
+    view = HarnessRegistryView.from_snapshot(snapshot)
+    plan = view.gateway_smoke_plan(name, _LING)
+    assert plan.harbor_model == f"openai/{_LING}"
+    with pytest.raises(ValueError, match="awaiting a retained"):
+        view.platform_litellm_plan((name,), _LING)
+
+
+@pytest.mark.parametrize("name", ["terminus-2", "computer-1", "dspy-rlm"])
+def test_host_client_credential_handoff_drift_rejects_route(name, monkeypatch):
+    row = PINNED_HARNESS_PROVIDER_SUPPORT[name]
+    original = provider_support._module_source
+
+    def moved(module):
+        source = original(module)
+        if module == row.module:
+            return source.replace('"api_key"', '"wrong_key"')
+        return source
+
+    monkeypatch.setattr(provider_support, "_module_source", moved)
+    with local_litellm_model_cost_map():
+        derived = provider_support.rederive_harness_provider_support()[name]
+    assert derived.gateway_protocol is GatewayProtocol.UNPROVEN
+    assert derived.accepted_providers == frozenset()
+
+
+def test_historical_model_mapping_does_not_poison_new_proofs(tmp_path: Path):
+    path = tmp_path / "gateway-smokes.json"
+    goose = _goose_smoke_proof(
+        source_sha256=PINNED_HARNESS_PROVIDER_SUPPORT["goose"].source_sha256
+    )
+    historical = replace(
+        goose,
+        harness="nemo-agent",
+        harbor_source={
+            **goose.harbor_source,
+            "installed_harbor_commit": "a" * 40,
+            "harbor_pin": "https://github.com/davidbzyk/harbor-patches@" + "a" * 40,
+        },
+        harbor_model=f"openai/{_LING}",
+    )
+    record_gateway_smoke_proof(path, historical)
+    record_gateway_smoke_proof(path, goose)
+    proofs, digest = harness_registry._read_gateway_smoke_proofs(path)
+    assert digest is not None
+    assert historical in proofs
+    result = refresh_harness_registry(
+        tmp_path / "harnesses.json", smoke_proof_path=path, force=True
+    )
+    rows = {row["name"]: row for row in result.snapshot["harnesses"]}
+    assert rows["goose"]["gateway_smoke_proven"] is True
+    assert rows["nemo-agent"]["gateway_smoke_proven"] is False
+    with pytest.raises(ValueError, match="model mapping is incoherent"):
+        replace(historical, harbor_source=goose.harbor_source)

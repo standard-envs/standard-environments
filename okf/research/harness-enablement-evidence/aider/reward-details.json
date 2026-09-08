@@ -1,0 +1,52 @@
+{
+  "reward": {
+    "score": 1.0,
+    "criteria": [
+      {
+        "name": "file_exists:summary.csv",
+        "value": 1.0,
+        "raw": true,
+        "weight": 1.0,
+        "description": "Check that summary.csv exists in the workspace"
+      },
+      {
+        "name": "header-region",
+        "value": 1.0,
+        "raw": true,
+        "weight": 1.0,
+        "description": "summary.csv[A1] exact_match expected=Region min=None max=None"
+      },
+      {
+        "name": "header-revenue",
+        "value": 1.0,
+        "raw": true,
+        "weight": 1.0,
+        "description": "summary.csv[B1] exact_match expected=Revenue min=None max=None"
+      },
+      {
+        "name": "north-revenue",
+        "value": 1.0,
+        "raw": true,
+        "weight": 1.0,
+        "description": "summary.csv[B2] equals_number expected=1200.5 min=None max=None"
+      },
+      {
+        "name": "revenues-above-900",
+        "value": 1.0,
+        "raw": 1.0,
+        "weight": 2.0,
+        "description": "summary.csv[B2:B4] greater_than expected=None min=900 max=None"
+      },
+      {
+        "name": "row-count",
+        "value": 1.0,
+        "raw": true,
+        "weight": 1.0,
+        "description": "summary.csv row count equals_number 4"
+      }
+    ],
+    "kind": "programmatic",
+    "status": "scored",
+    "attempts": 1
+  }
+}
