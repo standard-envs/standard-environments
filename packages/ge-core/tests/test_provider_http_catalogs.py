@@ -8,6 +8,7 @@ change and passes after it.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from uuid import uuid4
 
 import httpx
@@ -47,20 +48,34 @@ class _SecretStore:
         raise NotImplementedError
 
 
-def _credential(provider: CredentialProvider) -> ModelCredentialRef:
+def _credential(
+    provider: CredentialProvider, *, kind: CredentialKind = CredentialKind.API_KEY
+) -> ModelCredentialRef:
     return ModelCredentialRef(
         credential_id=uuid4(),
         owner_id="dev-contributor",
         provider=provider,
-        kind=CredentialKind.API_KEY,
+        kind=kind,
         secret_ref="vault/ref",
         health=CredentialHealth.VALID,
-        source=CredentialSource.BYO_API_KEY,
+        source=(
+            CredentialSource.BYO_OAUTH
+            if kind is CredentialKind.OAUTH_SUBSCRIPTION
+            else CredentialSource.BYO_API_KEY
+        ),
     )
 
 
 def _client(handler) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+#: 192: a real recorded `GET /v1/models` response, obtained with the Claude
+#: Code OAuth token (ticket 192 fixture) -- 11 models, extra fields ignored.
+_ANTHROPIC_OAUTH_FIXTURE = (
+    Path(__file__).resolve().parents[3]
+    / ".notes/tickets/functional/fixtures/anthropic-v1-models-oauth-2026-09-08.json"
+)
 
 
 # --- Anthropic: fixture shape cited from the lane-191 brief (a recorded
@@ -570,10 +585,88 @@ async def test_google_models_without_a_methods_list_are_not_offered() -> None:
     assert [m.provider_model_id for m in result.models] == ["gemini-3.1-pro"]
 
 
-async def test_a_subscription_credential_never_enumerates() -> None:
-    """Codex P1: an OAuth blob must not travel as x-api-key; only an API key may."""
-    from dataclasses import replace
+async def test_anthropic_oauth_credential_never_travels_as_x_api_key() -> None:
+    """Codex P1 (191), still true after 192: an OAuth blob must never be sent
+    as x-api-key -- it authenticates as a Bearer token instead (below)."""
+    seen_headers: dict[str, str] = {}
 
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.update(request.headers)
+        return httpx.Response(200, content=_ANTHROPIC_OAUTH_FIXTURE.read_bytes())
+
+    provider = MODEL_PROVIDERS["claude-code"]
+    catalog = AnthropicModelsCatalog(
+        provider, _SecretStore("sk-ant-oat01-live"), transport=_client(handler)
+    )
+    oauth = _credential(
+        CredentialProvider.ANTHROPIC, kind=CredentialKind.OAUTH_SUBSCRIPTION
+    )
+    result = await catalog.list_models(oauth, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert "x-api-key" not in seen_headers
+    assert result.reason is None
+
+
+async def test_anthropic_oauth_credential_enumerates_with_bearer_and_beta_header() -> (
+    None
+):
+    """192: an OAuth subscription credential authenticates with a Bearer token
+    plus the OAuth beta header; models parsed from the recorded live fixture."""
+    seen_headers: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.update(request.headers)
+        return httpx.Response(200, content=_ANTHROPIC_OAUTH_FIXTURE.read_bytes())
+
+    provider = MODEL_PROVIDERS["claude-code"]
+    catalog = AnthropicModelsCatalog(
+        provider, _SecretStore("sk-ant-oat01-live"), transport=_client(handler)
+    )
+    oauth = _credential(
+        CredentialProvider.ANTHROPIC, kind=CredentialKind.OAUTH_SUBSCRIPTION
+    )
+    result = await catalog.list_models(oauth, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert seen_headers["authorization"] == "Bearer sk-ant-oat01-live"
+    assert seen_headers["anthropic-beta"] == "oauth-2025-04-20"
+    assert seen_headers["anthropic-version"]
+    assert result.freshness is CatalogFreshness.FRESH
+    fixture = json.loads(_ANTHROPIC_OAUTH_FIXTURE.read_bytes())
+    assert [m.provider_model_id for m in result.models] == [
+        item["id"] for item in fixture["data"]
+    ]
+    assert len(result.models) == 11
+
+
+async def test_anthropic_api_key_credential_still_uses_x_api_key_not_bearer() -> None:
+    """192: an API-key credential keeps the pre-192 header shape unchanged."""
+    seen_headers: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_headers.update(request.headers)
+        return httpx.Response(
+            200,
+            content=_anthropic_page(["claude-sonnet-5"], has_more=False, last_id=None),
+        )
+
+    provider = MODEL_PROVIDERS["claude-code"]
+    catalog = AnthropicModelsCatalog(
+        provider, _SecretStore("sk-ant-live"), transport=_client(handler)
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.ANTHROPIC),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert seen_headers["x-api-key"] == "sk-ant-live"
+    assert "authorization" not in seen_headers
+    assert "anthropic-beta" not in seen_headers
+    assert [m.provider_model_id for m in result.models] == ["claude-sonnet-5"]
+
+
+async def test_openai_adapter_still_refuses_an_oauth_credential() -> None:
+    """192 scope: only an adapter that opts in (`SUPPORTS_OAUTH`) accepts an
+    OAuth credential; OpenAI has not reviewed the header shape and refuses."""
     calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -581,15 +674,12 @@ async def test_a_subscription_credential_never_enumerates() -> None:
         calls += 1
         return httpx.Response(401, content=b"{}")
 
-    provider = MODEL_PROVIDERS["claude-code"]
-    catalog = AnthropicModelsCatalog(
-        provider, _SecretStore(), transport=_client(handler)
-    )
-    oauth = replace(
-        _credential(CredentialProvider.ANTHROPIC),
-        kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        source=CredentialSource.BYO_OAUTH,
+    provider = MODEL_PROVIDERS["openai"]
+    catalog = OpenAIModelsCatalog(provider, _SecretStore(), transport=_client(handler))
+    oauth = _credential(
+        CredentialProvider.OPENAI, kind=CredentialKind.OAUTH_SUBSCRIPTION
     )
     result = await catalog.list_models(oauth, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
     assert result.reason is CatalogUnavailableReason.PLATFORM_KEY_MISSING
     assert calls == 0
