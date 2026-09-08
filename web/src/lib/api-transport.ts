@@ -5,9 +5,8 @@ const requestHeaders = ["accept", "content-type", "range", "if-none-match", "if-
 const responseHeaders = ["content-type", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified", "retry-after"];
 
 /**
- * Forwards a browser request to the GE API with one server-attached identity
- * header, never one the browser sent (ticket 403). `authHeader` is the only
- * difference between the OIDC and dev-header bridges below.
+ * Forwards a browser request with one server-attached identity header (403);
+ * `authHeader` is the only difference between the OIDC and dev-header bridges.
  */
 async function forwardIdentifiedRequest(
   request: Request, path: string[],
@@ -86,10 +85,8 @@ export async function forwardAuthenticatedRequest(
 }
 
 /**
- * Dev bridge (ticket 403, local-only per `Settings.dev_header_is_local_only`):
- * the browser never sets `X-Dev-User` -- the selected dev fixture travels as
- * a plain cookie the role switcher writes, and only this server-side hop
- * turns it into the header `DevHeaderIdentity` reads.
+ * Dev bridge (403, local-only): the role switcher's cookie becomes `X-Dev-User`
+ * here, server-side; the browser never sets the header itself.
  */
 export async function forwardDevHeaderRequest(
   request: Request, path: string[],

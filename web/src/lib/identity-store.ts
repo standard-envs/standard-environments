@@ -19,10 +19,8 @@ import type { Identity, Role } from "@/contracts";
 export const STORAGE_KEY = "ge.dev-identity";
 
 /**
- * Read by the `/api/ge` dev-header bridge (ticket 403), which attaches
- * `X-Dev-User` server-side so the browser never sends it. Not a secret --
- * `dev_header` identity is local-only (`Settings.dev_header_is_local_only`)
- * and the value is just which fixture principal to be.
+ * Read by the `/api/ge` dev bridge (403), which attaches `X-Dev-User` server-side.
+ * Not a secret: dev_header identity is local-only and names a fixture principal.
  */
 export const DEV_USER_COOKIE = "ge-dev-user";
 
