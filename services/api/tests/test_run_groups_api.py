@@ -6248,6 +6248,9 @@ async def test_partial_http_retry_retains_credential_diagnosis_for_skipped_sourc
     dataset_id, tasks = await _benchmark(session, count=2)
     request = _request(dataset_id, tasks, key="partial-credential-recovery")
     request["run"]["n_attempts"] = 1
+    # 194: the default budget is 1 now; this test is about the operator path
+    # after automatic exhaustion, so it opts out of automatic retries explicitly.
+    request["run"]["automatic_retry"] = {"max_retries": 0, "spend_ceiling_usd": "0"}
     created = await client.post("/run-groups", json=request, headers=as_user(USER))
     assert created.status_code == 202, created.text
     group_id = UUID(created.json()["group_id"])
