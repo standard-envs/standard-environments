@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import stat
 import sys
 import textwrap
@@ -338,8 +339,9 @@ async def test_configured_harbor_loads_one_stable_stdlib_shim_by_state_path_only
             "plugin_kwargs": capture["plugin_kwargs"],
         }
     ).lower()
+    # Whole words only: a checkout path such as `...-default-...` contains "fault".
     assert not any(
-        label in selector_surface
+        re.search(rf"(?<![a-z]){re.escape(label)}(?![a-z])", selector_surface)
         for label in (
             "missing",
             "corrupt",
