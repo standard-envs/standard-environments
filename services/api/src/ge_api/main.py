@@ -58,6 +58,7 @@ from ge_api.routers import (
 from ge_api.routers import (
     settings as settings_router,
 )
+from ge_api.services.api_keys import ApiKeyRepository
 from ge_api.services.authoring import (
     AuthoringActionRefused,
     AuthoringConflict,
@@ -153,9 +154,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.api_settings = api_settings
     app.state.sessionmaker = get_sessionmaker(api_settings)
+    principal_repository = DatabasePrincipalRepository(app.state.sessionmaker)
     app.state.services = build_services(
         core_settings,
-        principal_repository=DatabasePrincipalRepository(app.state.sessionmaker),
+        principal_repository=principal_repository,
+        api_key_authenticator=ApiKeyRepository(
+            app.state.sessionmaker,
+            principal_repository,
+            key_prefix=core_settings.identity.api_key_prefix,
+        ),
     )
     app.state.model_catalogs = build_model_catalog_service(
         app.state.services.model_gateway,

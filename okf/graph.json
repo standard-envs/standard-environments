@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T20:19:58.452509+00:00",
+    "extracted_at": "2026-09-08T21:02:46.812742+00:00",
     "root_path": ".",
-    "node_count": 278,
-    "edge_count": 730,
-    "density": 0.00948,
+    "node_count": 281,
+    "edge_count": 734,
+    "density": 0.009329,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -325,14 +325,14 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-05T00:00:00Z",
+      "timestamp": "2026-09-08T20:15:00Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
-      "trust_tier": "unverified",
+      "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "097e27870284d6a07475b6c37190ada4879da3b8814ef8aecf5d883e4485eae5",
+        "sha256": "cdc91a84f8db69f3c8bdcaadcfd4ffb2387066cd3071ec355dabe8d9e1bc6589",
         "word_count": 4890,
-        "verified_count": 0
+        "verified_count": 1
       }
     },
     {
@@ -351,14 +351,14 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-05T00:00:00Z",
+      "timestamp": "2026-09-08T20:15:00Z",
       "stale_after": null,
       "is_stale": false,
-      "trust_tier": "unverified",
+      "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ca4fc43c7bd6e97aac4b74469fcb10f4e8329f4b40d9dfa2864dc023cd42c54a",
+        "sha256": "815490feaef588d4d6fffc524c279edf521422fe8f96ebfdb410620b4ed7d05e",
         "word_count": 762,
-        "verified_count": 0
+        "verified_count": 1
       }
     },
     {
@@ -377,14 +377,14 @@
       ],
       "description": "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation.",
       "resource": null,
-      "timestamp": "2026-09-05T00:00:00Z",
+      "timestamp": "2026-09-08T20:15:00Z",
       "stale_after": null,
       "is_stale": false,
-      "trust_tier": "unverified",
+      "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a2a73841048fc2dcd84e0e7818aa33a234d8c9fce83d700c495312964da286fb",
+        "sha256": "de8f01b2c1f5a847e3da46e5bc9ba01f026884a91ff57185a342c19f08761c5e",
         "word_count": 1851,
-        "verified_count": 0
+        "verified_count": 1
       }
     },
     {
@@ -690,7 +690,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "aaeb36971f89c79fa52512b9d71bcd3c9c8b158b3b6e1adde55de57dfb1cb75d",
+        "sha256": "a9d466862d93d8032ede2e210c63550d5f020b47aea9a919f91d5b29988d469c",
         "word_count": 5205,
         "verified_count": 1,
         "generated": {
@@ -1525,14 +1525,14 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-08T16:58:40Z",
+      "timestamp": "2026-09-08T22:10:00Z",
       "stale_after": null,
       "is_stale": false,
-      "trust_tier": "unverified",
+      "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dde1c2205e75a56ae6e8aee7039974d52be7994034c31d857e58c613f452ec4a",
-        "word_count": 1177,
-        "verified_count": 0
+        "sha256": "44f2d5210beb2d65a26926e4be82fc6b741a13e7b6118774e0d5149888682e3a",
+        "word_count": 1974,
+        "verified_count": 1
       }
     },
     {
@@ -1551,14 +1551,14 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-08T19:20:38Z",
+      "timestamp": "2026-09-08T20:15:00Z",
       "stale_after": null,
       "is_stale": false,
-      "trust_tier": "unverified",
+      "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9545810cdad35766be036320ed97221e3b60f8663a16095f67e8214f0e8c1827",
+        "sha256": "be641ce2bc6c4460bc0d1eb529ac11c6841ea3c9deba73bac9692557cad36000",
         "word_count": 773,
-        "verified_count": 0
+        "verified_count": 1
       }
     },
     {
@@ -5404,6 +5404,44 @@
       "metadata": {}
     },
     {
+      "id": "services/api/src/ge_api/services/api_keys.py",
+      "label": "Api Keys",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/api_keys.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/api_keys.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/api_key_identity.py",
+      "label": "Api Key Identity",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/api_key_identity.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/api_key_identity.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "services/api/src/ge_api/routers/identity.py",
       "label": "Identity",
       "concept_type": "SourceCode",
@@ -5643,6 +5681,25 @@
         "codebase"
       ],
       "description": "Referenced target: services/api/migrations/versions/20260905_0100_workos_identity_lifecycle.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/migrations/versions/20260908_0100_api_keys.py",
+      "label": "20260908 0100 Api Keys",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/migrations/versions/20260908_0100_api_keys.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/migrations/versions/20260908_0100_api_keys.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -8222,7 +8279,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "multi-PR implementation plan",
-        "line_number": 44,
+        "line_number": 49,
         "raw_target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
       }
     },
@@ -8236,7 +8293,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "user flows",
-        "line_number": 48,
+        "line_number": 53,
         "raw_target": "auth-byok-user-flows.md"
       }
     },
@@ -8250,7 +8307,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "review ledger",
-        "line_number": 67,
+        "line_number": 72,
         "raw_target": "auth-byok-spec-review.md"
       }
     },
@@ -8264,7 +8321,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Key context",
-        "line_number": 550,
+        "line_number": 555,
         "raw_target": "https://workos.com/docs/vault/key-context"
       }
     },
@@ -8278,7 +8335,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "API-key providers",
-        "line_number": 553,
+        "line_number": 558,
         "raw_target": "https://workos.com/docs/pipes/api-keys"
       }
     },
@@ -8292,7 +8349,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Relay",
-        "line_number": 553,
+        "line_number": 558,
         "raw_target": "https://workos.com/docs/pipes/relay"
       }
     },
@@ -8306,7 +8363,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Pricing",
-        "line_number": 556,
+        "line_number": 561,
         "raw_target": "https://cloud.google.com/secret-manager/pricing"
       }
     },
@@ -8320,7 +8377,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Virtual keys",
-        "line_number": 559,
+        "line_number": 564,
         "raw_target": "https://docs.litellm.ai/docs/proxy/virtual_keys"
       }
     },
@@ -8334,7 +8391,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "encryption",
-        "line_number": 559,
+        "line_number": 564,
         "raw_target": "https://docs.litellm.ai/docs/proxy/security_encryption_faq"
       }
     },
@@ -8348,7 +8405,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "WorkOS sessions",
-        "line_number": 562,
+        "line_number": 567,
         "raw_target": "https://workos.com/docs/authkit/sessions"
       }
     },
@@ -8362,7 +8419,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "reauthentication",
-        "line_number": 562,
+        "line_number": 567,
         "raw_target": "https://workos.com/docs/authkit/reauthentication"
       }
     },
@@ -8376,7 +8433,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Vault",
-        "line_number": 562,
+        "line_number": 567,
         "raw_target": "https://workos.com/docs/vault"
       }
     },
@@ -8390,7 +8447,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Pipes",
-        "line_number": 562,
+        "line_number": 567,
         "raw_target": "https://workos.com/docs/pipes"
       }
     },
@@ -8404,7 +8461,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OWASP sessions",
-        "line_number": 562,
+        "line_number": 567,
         "raw_target": "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
       }
     },
@@ -8418,7 +8475,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Anthropic credential conditions",
-        "line_number": 562,
+        "line_number": 567,
         "raw_target": "https://code.claude.com/docs/en/legal-and-compliance"
       }
     },
@@ -8432,7 +8489,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Codex authentication",
-        "line_number": 562,
+        "line_number": 567,
         "raw_target": "https://developers.openai.com/codex/auth"
       }
     },
@@ -8506,7 +8563,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "specification",
-        "line_number": 22,
+        "line_number": 27,
         "raw_target": "auth-byok-run-security-spec.md"
       }
     },
@@ -8520,7 +8577,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "user flows",
-        "line_number": 26,
+        "line_number": 31,
         "raw_target": "auth-byok-user-flows.md"
       }
     },
@@ -8534,7 +8591,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "multi-PR plan",
-        "line_number": 34,
+        "line_number": 39,
         "raw_target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
       }
     },
@@ -8608,7 +8665,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "multi-PR implementation plan",
-        "line_number": 26,
+        "line_number": 31,
         "raw_target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
       }
     },
@@ -14116,6 +14173,30 @@
     },
     {
       "source": "okf/runbooks/workos-auth-foundation.md",
+      "target": "services/api/src/ge_api/services/api_keys.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/api_keys.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-auth-foundation.md",
+      "target": "packages/ge-core/src/ge_core/adapters/api_key_identity.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-auth-foundation.md",
       "target": "services/api/src/ge_api/routers/identity.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -14320,6 +14401,18 @@
     },
     {
       "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "services/api/src/ge_api/services/api_keys.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/api_keys.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
       "target": "services/api/src/ge_api/db/tables/identity.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -14352,6 +14445,18 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "services/api/migrations/versions/20260905_0100_workos_identity_lifecycle.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "services/api/migrations/versions/20260908_0100_api_keys.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/migrations/versions/20260908_0100_api_keys.py"
       }
     },
     {

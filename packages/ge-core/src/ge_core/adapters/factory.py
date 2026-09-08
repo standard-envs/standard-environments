@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 import google.cloud.storage as storage
 from google.oauth2 import service_account
 
+from ge_core.adapters.api_key_identity import ApiKeyIdentity
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
 from ge_core.adapters.gcp_batch_runner import GcpBatchClients, GcpBatchRunner
@@ -45,7 +46,11 @@ from ge_core.config import (
 )
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
-from ge_core.ports.identity import IdentityProvider, PrincipalRepository
+from ge_core.ports.identity import (
+    ApiKeyAuthenticator,
+    IdentityProvider,
+    PrincipalRepository,
+)
 from ge_core.ports.meter import CostMeter
 from ge_core.ports.model_gateway import ModelGateway
 from ge_core.ports.queue import JobQueue
@@ -77,15 +82,22 @@ def build_object_storage(settings: Settings) -> ObjectStorage:
 
 
 def build_identity_provider(
-    settings: Settings, repository: PrincipalRepository | None = None
+    settings: Settings,
+    repository: PrincipalRepository | None = None,
+    api_keys: ApiKeyAuthenticator | None = None,
 ) -> IdentityProvider:
     match settings.identity.backend:
         case IdentityBackend.DEV_HEADER:
+            # `dev_identity.py` owns its own guessable local key scheme
+            # (SPEC D2); durable keys are an OIDC-backend concern (402).
             return DevHeaderIdentity(settings.identity)
         case IdentityBackend.OIDC:
             if repository is None:
                 raise ValueError("OIDC requires a durable principal repository")
-            return OidcIdentity(settings.identity, repository)
+            base = OidcIdentity(settings.identity, repository)
+            if api_keys is None:
+                return base
+            return ApiKeyIdentity(base, api_keys, settings.identity.api_key_prefix)
 
 
 def build_job_runner(settings: Settings) -> JobRunner:
@@ -278,6 +290,7 @@ def build_services(
     settings: Settings | None = None,
     *,
     principal_repository: PrincipalRepository | None = None,
+    api_key_authenticator: ApiKeyAuthenticator | None = None,
 ) -> Services:
     resolved = settings or get_settings()
     secrets = build_secret_store(resolved)
@@ -309,7 +322,9 @@ def build_services(
     return Services(
         settings=resolved,
         storage=build_object_storage(resolved),
-        identity=build_identity_provider(resolved, principal_repository),
+        identity=build_identity_provider(
+            resolved, principal_repository, api_key_authenticator
+        ),
         runner=build_job_runner(resolved),
         queue=build_job_queue(resolved),
         meter=build_cost_meter(resolved),
