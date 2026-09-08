@@ -269,7 +269,7 @@ async def test_committed_revoke_on_replica_a_closes_replica_b_stream_immediately
 
     monkeypatch.setattr(main_module, "get_sessionmaker", lambda *_args: factory)
     monkeypatch.setattr(
-        main_module, "build_services", lambda *_args, principal_repository: services
+        main_module, "build_services", lambda *_args, **_kwargs: services
     )
     monkeypatch.setattr(main_module, "dispose_engine", no_dispose)
 
