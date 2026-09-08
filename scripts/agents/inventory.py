@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """Read-only, bounded source survey; emits JSON to stdout for review.
-
-This inspects acquisition roots, not every task's bundled dependencies. No
-repositories are fetched and no source trees or catalog files are modified.
+Inspect acquisition roots without fetching repositories or modifying sources.
 """
 
 from __future__ import annotations

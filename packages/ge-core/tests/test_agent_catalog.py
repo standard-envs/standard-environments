@@ -67,6 +67,10 @@ def test_approved_bindings_use_harbor_factory_without_losing_identity(tmp_path):
     from harbor.models.trial.config import AgentConfig
 
     for binding in CUSTOM_AGENT_BINDINGS:
+        record = next(
+            item for item in load_agent_catalog().items if item.id == binding.name
+        )
+        assert record.upstream_revision == binding.upstream_revision
         entry = bind_custom_agents(
             {
                 "agents": [

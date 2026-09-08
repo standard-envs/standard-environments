@@ -31,11 +31,13 @@ The code license is Apache-2.0; task data has separate `LICENSE-DATA` terms. The
 
 Integration wave 4 requires a desktop observation/action bridge, computer lifecycle ownership, image retention and coordinate behavior, memory state, and cancellation that stops delegated work. Validate retained transcripts and component usage before enabling a supported task pairing. No Harbor runtime proof has been recorded.
 
+The [deployer execution seam](../../packages/ge-core/src/ge_core/benchmark_agents/ale_claw.py) covers lifecycle and native artifact parsing with a fake deployer. It is not a full Harbor adapter or a native CUA trial. Native trajectories use ALE-v1.0 (ATIF-inspired), not Harbor ATIF; an explicit converter is still required. The [environment contract](../../packages/ge-core/src/ge_core/benchmark_agents/ale_claw_README.md) records the missing computer/deployer, immutable image and desktop fixtures.
+
 ## Catalog identities
 
 | Identifier | Name | Status |
 | --- | --- | --- |
-| `ale-claw` | ALE Claw | discovered |
+| `ale-claw` | ALE Claw | blocked |
 
 ## Reviewed source entrypoints
 

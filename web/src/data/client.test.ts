@@ -752,6 +752,32 @@ describe("fetchAgentRoster", () => {
     });
   });
 
+  it("loads every roster page when custom harnesses exceed the native page", async () => {
+    const { fetchAgentRoster } = await import("./client");
+    const row = (name: string) => ({
+      name, state: "unavailable", credential_provider: null, credential_kinds: [],
+      satisfying_credential_id: null, satisfying_credential_source: null,
+      reason: "awaiting validation", model_catalog: { state: "unknown", choices: [] },
+      routing: { classification: "unproven", routing_mechanism: "undetermined",
+        accepted_providers: [], model_name_separator: null,
+        credential_channel: "undetermined", source_sha256: null, gateway_blocker: null,
+        gateway_smoke_proven: false, gateway_smoke_model: null,
+        evidence_freshness: "unavailable", evidence_error: "no proof" },
+    });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        items: [row("native")], total: 2, limit: 1, offset: 0,
+      })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        items: [row("mcp-atlas")], total: 2, limit: 1, offset: 1,
+      }))));
+    const page = await fetchAgentRoster("dev-contributor");
+    expect(page.items.map((item) => item.name)).toEqual(["native", "mcp-atlas"]);
+    expect(fetch).toHaveBeenLastCalledWith("http://localhost:8000/agents?limit=1&offset=1", {
+      method: "GET", headers: { "X-Dev-User": "dev-contributor" }, signal: undefined,
+    });
+  });
+
   it("still loads the roster when the operator's key was rejected (PR 262)", async () => {
     vi.stubGlobal(
       "fetch",

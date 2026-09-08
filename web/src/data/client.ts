@@ -906,9 +906,27 @@ export async function fetchAgentRoster(
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
   const wire = agentRosterPageWireSchema.parse(payload);
+  // Custom families can take the roster past the server's default page size.
+  // Never silently hide the last harness or publish a partially fetched roster.
+  const items = [...wire.items];
+  let offset = wire.offset + wire.items.length;
+  while (offset < wire.total) {
+    const next = await fetch(`${API_BASE_URL}/agents?limit=${wire.limit}&offset=${offset}`, {
+      method: "GET", headers: { "X-Dev-User": devUserId }, signal,
+    });
+    const payload: unknown = await next.json().catch(() => null);
+    if (!next.ok) throw new Error(jobErrorDetail(payload, next.status));
+    const page = agentRosterPageWireSchema.parse(payload);
+    if (page.offset !== offset || page.total !== wire.total || page.items.length === 0) {
+      throw new Error("The agent roster changed while loading; retry the request.");
+    }
+    items.push(...page.items);
+    offset += page.items.length;
+  }
   return {
     ...wire,
-    items: wire.items.map((agent) => ({
+    limit: Math.max(wire.limit, items.length),
+    items: items.map((agent) => ({
       name: agent.name,
       ...(agent.origin ? { origin: agent.origin } : {}),
       ...(agent.catalog_id ? { catalogId: agent.catalog_id } : {}),

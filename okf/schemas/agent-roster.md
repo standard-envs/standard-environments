@@ -80,6 +80,11 @@ initial benchmark-native adapters are shown as unavailable with a retained-proof
 reason. Catalog status and caller-specific launch availability are independent.
 See the [catalog](../agents/README.md) for source records and maintenance.
 
+The roster remains paginated: callers must consume every page when building a
+complete selector. The web client follows `limit` and `offset` until `total` is
+reached and refuses inconsistent pages. Ten custom bindings extend the 41 native
+Harbor rows beyond the default 50-item page; they must not disappear silently.
+
 ```json
 {
   "name": "goose",

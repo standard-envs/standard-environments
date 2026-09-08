@@ -339,7 +339,9 @@ async def test_no_credentials_keeps_only_credentialless_agents_available(
     monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "true")
     from harbor.agents.factory import AgentFactory
 
-    response = await client.get("/agents", headers=as_user(users["contributor"]))
+    response = await client.get(
+        "/agents?limit=200", headers=as_user(users["contributor"])
+    )
 
     assert response.status_code == 200, response.text
     _assert_private_roster(response)
@@ -348,7 +350,7 @@ async def test_no_credentials_keeps_only_credentialless_agents_available(
     assert page == {
         "items": roster,
         "total": len(AgentFactory._AGENT_MAP) + len(CUSTOM_AGENT_BINDINGS),
-        "limit": 50,
+        "limit": 200,
         "offset": 0,
     }
     assert len(roster) == len(AgentFactory._AGENT_MAP) + len(CUSTOM_AGENT_BINDINGS)
@@ -1734,7 +1736,7 @@ async def test_factory_import_failure_returns_the_pinned_api_roster(
     monkeypatch.setattr(builtins, "__import__", fail_factory)
     try:
         responses = [
-            await client.get("/agents", headers=as_user(users["contributor"]))
+            await client.get("/agents?limit=200", headers=as_user(users["contributor"]))
             for _ in range(2)
         ]
     finally:

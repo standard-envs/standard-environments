@@ -32,11 +32,13 @@ The spend cap is evaluated after response tool calls are executed and logged. A 
 
 Integration wave 3 needs a game lifecycle bridge, persistent state and notebook artifacts, and explicit model-price configuration. Acceptance requires comparing decision-stop transitions and spend-cap behavior against the pinned source. No Harbor runtime proof has been recorded.
 
+The [native execution seam](../../packages/ge-core/src/ge_core/benchmark_agents/fm_bench.py) preserves frozen settings, resume checks, recorder output and committed actions at the spend cap. Its actual native Game/LLMAgent/RunRecorder fixture passes with a mocked model transport. This is not a Harbor `BaseAgent`: the [environment contract](../../packages/ge-core/src/ge_core/benchmark_agents/fm_bench_README.md) still requires a task-owned game factory, pinned runtime, snapshot ownership and verifier integration.
+
 ## Catalog identities
 
 | Identifier | Name | Status |
 | --- | --- | --- |
-| `fm-bench-llm` | FM-Bench LLMAgent | discovered |
+| `fm-bench-llm` | FM-Bench LLMAgent | blocked |
 
 ## Reviewed source entrypoints
 

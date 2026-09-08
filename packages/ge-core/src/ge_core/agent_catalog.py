@@ -42,11 +42,8 @@ class AgentCatalog(BaseModel):
 
 
 def load_agent_catalog() -> AgentCatalog:
-    """Read wheel data, or the canonical OKF file in an editable checkout.
-
-    No working-directory lookup or external source checkout is needed in a
-    deployed service. Missing or malformed data fails visibly, never as an
-    apparently empty successful inventory.
+    """Read wheel data or canonical editable-checkout data, never external sources.
+    Missing/malformed data fails visibly rather than returning an empty catalog.
     """
     packaged = files("ge_core").joinpath("data/agent_catalog.json")
     if packaged.is_file():

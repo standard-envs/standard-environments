@@ -96,3 +96,27 @@ probe when the isolated upstream environment is absent. Handbook SDK 1.28.1
 installation and pinned runner import also passed in a separate environment.
 These checks establish packaging/adapter feasibility, not a live task/model
 compatibility claim.
+
+## EnterpriseOps and MCP Atlas
+
+The three EnterpriseOps orchestrators and Atlas TypeScript loop now have
+`BaseAgent` adapters and immutable-source installation recipes in this package.
+See the maintained [EnterpriseOps](../../../../../okf/agents/enterpriseops.md)
+and [Atlas](../../../../../okf/agents/mcp-atlas.md) pages for task-owned service,
+database/image and scoped credential requirements. The recipes do not create
+benchmark environments, and no model route is enabled merely by installing them.
+
+Actual pinned-runtime probes cover EnterpriseOps tool routing, planning and
+shared subtask memory, plus Atlas tool execution and native limit failure.
+Set `GE_ENTERPRISEOPS_TEST_PYTHON`, `GE_ENTERPRISEOPS_TEST_SOURCE` and
+`GE_ATLAS_TEST_SOURCE` when running their matching tests. Atlas requires the
+upstream Node project to have been installed and built first. All transports in
+these probes are deterministic local fixtures, not live benchmark/model proof.
+
+## Game and desktop seams
+
+FM-Bench, ALE Claw and OSWorld helpers are **not** Harbor `BaseAgent` adapters.
+Their adjacent `*_README.md` files specify the missing task-owned environment
+contracts, dependency/image packaging and native-to-Harbor artifact gaps.
+They intentionally have no launch registry bindings. Do not select them in a
+Harbor config until full lifecycle integration and representative trials exist.

@@ -1,8 +1,5 @@
 """Approved custom-agent bindings, independent of discovery metadata.
-
-Harbor supports a stable display name together with an import path. Resolve
-bindings at the execution boundary so persisted GE identities and model-route
-comparisons continue to use names, just as native Harbor jobs do.
+Resolve execution imports without changing persisted names or model-route checks.
 """
 
 from collections.abc import Iterable
@@ -24,27 +21,49 @@ _PENDING_PROOF = (
     "Benchmark-native adapter awaits retained benchmark/environment and model-route "
     "validation. See the Agents & harnesses catalog."
 )
-CUSTOM_AGENT_BINDINGS = tuple(
-    CustomAgentBinding(
-        name=f"archipelago-{name}",
-        import_path=f"ge_core.benchmark_agents.archipelago:{class_name}",
-        upstream_revision=_ARCHIPELAGO_REVISION,
-        admission_blocker=_PENDING_PROOF,
+CUSTOM_AGENT_BINDINGS = (
+    tuple(
+        CustomAgentBinding(
+            name=f"archipelago-{name}",
+            import_path=f"ge_core.benchmark_agents.archipelago:{class_name}",
+            upstream_revision=_ARCHIPELAGO_REVISION,
+            admission_blocker=_PENDING_PROOF,
+        )
+        for name, class_name in (
+            ("loop", "ArchipelagoLoopAgent"),
+            ("loop-truncated-tools", "ArchipelagoTruncatedToolsAgent"),
+            ("react-toolbelt", "ArchipelagoReactToolbeltAgent"),
+            ("singleshot", "ArchipelagoSingleshotAgent"),
+            ("responses", "ArchipelagoResponsesAgent"),
+        )
     )
-    for name, class_name in (
-        ("loop", "ArchipelagoLoopAgent"),
-        ("loop-truncated-tools", "ArchipelagoTruncatedToolsAgent"),
-        ("react-toolbelt", "ArchipelagoReactToolbeltAgent"),
-        ("singleshot", "ArchipelagoSingleshotAgent"),
-        ("responses", "ArchipelagoResponsesAgent"),
+    + (
+        CustomAgentBinding(
+            name="handbook-openhands",
+            import_path="ge_core.benchmark_agents.handbook:HandbookOpenHandsAgent",
+            upstream_revision="86505865fefe4c0565298ec7380498beb87a9049",
+            admission_blocker=_PENDING_PROOF,
+        ),
+        CustomAgentBinding(
+            name="mcp-atlas-reference",
+            import_path="ge_core.benchmark_agents.atlas:MCPAtlasAgent",
+            upstream_revision="f24ba3fb0bfa484c86acb28431fad6d7282455f9",
+            admission_blocker=_PENDING_PROOF,
+        ),
     )
-) + (
-    CustomAgentBinding(
-        name="handbook-openhands",
-        import_path="ge_core.benchmark_agents.handbook:HandbookOpenHandsAgent",
-        upstream_revision="86505865fefe4c0565298ec7380498beb87a9049",
-        admission_blocker=_PENDING_PROOF,
-    ),
+    + tuple(
+        CustomAgentBinding(
+            name=f"enterpriseops-{name}",
+            import_path=f"ge_core.benchmark_agents.enterpriseops:{class_name}",
+            upstream_revision="271f2c357f763376997dfd16807fcde2474ae41b",
+            admission_blocker=_PENDING_PROOF,
+        )
+        for name, class_name in (
+            ("react", "EnterpriseOpsReactAgent"),
+            ("planner-react", "EnterpriseOpsPlannerReactAgent"),
+            ("decomposing-planner", "EnterpriseOpsDecomposingPlannerAgent"),
+        )
+    )
 )
 
 
@@ -64,10 +83,7 @@ def assert_api_agents_admitted(names: Iterable[str]) -> None:
 
 def bind_custom_agents(config: dict[str, Any]) -> dict[str, Any]:
     """Return an execution copy with approved import paths resolved.
-
-    Explicit custom import paths remain supported for trusted Harbor CLI
-    workflows. A catalog name can never be redirected to another implementation.
-    API admission independently refuses unvalidated custom catalog identities.
+    Trusted CLI paths remain supported; catalog identities cannot be redirected.
     """
     result = deepcopy(config)
     for entry in result.get("agents") or []:

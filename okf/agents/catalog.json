@@ -18,7 +18,7 @@
       ],
       "status": "adapting",
       "blockers": [
-        "Pinned runtime packaging and representative Harbor trial evidence are pending."
+        "Representative Harbor trials with a retained task image and model route are pending; a pinned install recipe and deterministic native probes exist."
       ],
       "runtime_requirements": [
         "Python 3.13 isolated runner",
@@ -47,7 +47,7 @@
       ],
       "status": "adapting",
       "blockers": [
-        "Pinned runtime packaging and truncation parity trial evidence are pending."
+        "Representative Harbor trial evidence is pending; pinned runtime installation and native truncation fixtures pass."
       ],
       "runtime_requirements": [
         "Python 3.13 isolated runner",
@@ -78,7 +78,7 @@
       ],
       "status": "adapting",
       "blockers": [
-        "Pinned runtime packaging and toolbelt/summarization parity trial evidence are pending."
+        "Representative Harbor trial evidence is pending; pinned runtime installation and native toolbelt/summarization fixtures pass."
       ],
       "runtime_requirements": [
         "Python 3.13 isolated runner",
@@ -109,7 +109,7 @@
       ],
       "status": "adapting",
       "blockers": [
-        "Pinned runtime packaging and representative Harbor trial evidence are pending."
+        "Representative Harbor trials with a retained task image and model route are pending; a pinned install recipe and deterministic native probes exist."
       ],
       "runtime_requirements": [
         "Python 3.13 isolated runner",
@@ -138,8 +138,7 @@
       ],
       "status": "adapting",
       "blockers": [
-        "Upstream implementation is absent from AGENT_REGISTRY; GE must bind it explicitly.",
-        "Pinned runtime packaging and representative Harbor trial evidence are pending."
+        "Representative Harbor trials on a Responses-capable model route are pending; GE explicitly binds the upstream implementation omitted from AGENT_REGISTRY."
       ],
       "runtime_requirements": [
         "Python 3.13 isolated runner",
@@ -200,9 +199,10 @@
       "benchmark_ids": [
         "mcp-atlas"
       ],
-      "status": "discovered",
+      "status": "adapting",
       "blockers": [
-        "Harbor sandbox bridge and runtime trial evidence are pending."
+        "Task-owned native sandbox service, retained image and representative Harbor trial evidence are pending.",
+        "Pinned upstream npm lock reports 13 audit findings, including 8 high; dependency review/remediation remains pending."
       ],
       "runtime_requirements": [
         "Pinned Node.js/TypeScript harness",
@@ -233,9 +233,9 @@
       "benchmark_ids": [
         "enterpriseops-gym"
       ],
-      "status": "discovered",
+      "status": "adapting",
       "blockers": [
-        "Harbor environment bridge and runtime trial evidence are pending."
+        "Task-owned gym databases, system policy, retained image and representative Harbor trial evidence are pending."
       ],
       "runtime_requirements": [
         "Pinned Python runtime with LangChain",
@@ -264,9 +264,9 @@
       "benchmark_ids": [
         "enterpriseops-gym"
       ],
-      "status": "discovered",
+      "status": "adapting",
       "blockers": [
-        "Planner/executor usage accounting and Harbor trial evidence are pending."
+        "Task-owned gym databases and representative Harbor trial evidence, including complete planner/executor usage accounting, are pending."
       ],
       "runtime_requirements": [
         "Pinned Python runtime with LangChain",
@@ -294,9 +294,9 @@
       "benchmark_ids": [
         "enterpriseops-gym"
       ],
-      "status": "discovered",
+      "status": "adapting",
       "blockers": [
-        "Subtask memory, aggregate usage and Harbor trial evidence are pending."
+        "Task-owned gym databases and representative Harbor trial evidence, including aggregate usage, are pending; deterministic native subtask-memory fixtures pass."
       ],
       "runtime_requirements": [
         "Pinned Python runtime with LangChain",
@@ -326,9 +326,9 @@
       "benchmark_ids": [
         "fm-bench"
       ],
-      "status": "discovered",
+      "status": "blocked",
       "blockers": [
-        "Harbor game lifecycle bridge and decision-stop/spend-cap parity trials are pending."
+        "Task-owned game factory, isolated runtime and full Harbor lifecycle adapter are missing; only the native execution seam and deterministic spend-cap fixtures are implemented."
       ],
       "runtime_requirements": [
         "FM-Bench Python game engine",
@@ -358,9 +358,10 @@
       "benchmark_ids": [
         "agents-last-exam"
       ],
-      "status": "discovered",
+      "status": "blocked",
       "blockers": [
-        "Harbor desktop observation/action bridge and runtime trial evidence are pending."
+        "Task-owned computer/deployer bridge, pinned image and full Harbor adapter are missing; lifecycle seam tests use a fake deployer.",
+        "Native ALE-v1.0 trajectories are not Harbor ATIF; an explicit converter is required."
       ],
       "runtime_requirements": [
         "ALE computer environment and desktop lifecycle",
@@ -392,7 +393,8 @@
       "status": "blocked",
       "blockers": [
         "Acquisition metadata says gated task classes and assets are not mirrored.",
-        "Harbor desktop bridge and runtime trial evidence are pending."
+        "Harbor desktop bridge and runtime trial evidence are pending; only the native prediction/action seam is implemented.",
+        "Pinned computer_13 PromptAgent construction fails with KeyError on unescaped prompt braces; the pyautogui native fixture passes."
       ],
       "runtime_requirements": [
         "OSWorld desktop VM/QEMU lifecycle",
@@ -476,6 +478,363 @@
         "Reflexion",
         "PDT"
       ]
+    },
+    {
+      "id": "apex-swe-integration",
+      "name": "APEX-SWE Integration Loop",
+      "family": "apex-swe",
+      "origin": "benchmark_native",
+      "description": "Original LiteLLM text-tool loop with terminal snapshots, optional todo state, XML completion and step/time limits.",
+      "upstream_url": "https://github.com/Mercor-Intelligence/apex-swe",
+      "upstream_revision": "7cfa580dd59704ff15cf558bda80257c23b6cb04",
+      "source_paths": [
+        "integration/src/harness/multi_step_runner.py"
+      ],
+      "license": "MIT",
+      "benchmark_ids": [
+        "apex-swe"
+      ],
+      "status": "discovered",
+      "blockers": [
+        "Harbor-owned Docker/terminal bridge must replace upstream lifecycle orchestration.",
+        "Pinned package and representative Harbor trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "Python isolated runner",
+        "Task terminal and service/MCP endpoints",
+        "LiteLLM model route"
+      ],
+      "evidence": [
+        "https://github.com/Mercor-Intelligence/apex-swe/blob/7cfa580dd59704ff15cf558bda80257c23b6cb04/integration/src/harness/multi_step_runner.py"
+      ],
+      "docs_path": "okf/agents/discoveries.md"
+    },
+    {
+      "id": "enterprisebench-react",
+      "name": "EnterpriseBench ReAct",
+      "family": "enterprisebench",
+      "origin": "benchmark_native",
+      "description": "LangGraph think/action/observe/clarify/final loop with benchmark tool parsing and argument correction.",
+      "upstream_url": "https://github.com/ast-fri/EnterpriseBench",
+      "upstream_revision": "6b3c501763645cbe1d7f314c6481643f6cd0c52e",
+      "source_paths": [
+        "Evaluate/graph.py",
+        "Evaluate/client.py"
+      ],
+      "license": "MIT",
+      "benchmark_ids": [
+        "enterprisebench"
+      ],
+      "status": "discovered",
+      "blockers": [
+        "Bridge local EnterpriseBench tool wrappers and clarification behavior to Harbor task services.",
+        "Isolate provider dependencies and replace hardcoded model defaults; no Harbor trial evidence yet."
+      ],
+      "runtime_requirements": [
+        "Python LangGraph/LangChain runtime",
+        "EnterpriseBench local tool schema/runtime",
+        "Configured model and clarification route"
+      ],
+      "evidence": [
+        "https://github.com/ast-fri/EnterpriseBench/blob/6b3c501763645cbe1d7f314c6481643f6cd0c52e/Evaluate/graph.py",
+        "https://github.com/ast-fri/EnterpriseBench/blob/6b3c501763645cbe1d7f314c6481643f6cd0c52e/Evaluate/client.py"
+      ],
+      "docs_path": "okf/agents/discoveries.md"
+    },
+    {
+      "id": "mcp-atlas-lhaw-python",
+      "name": "MCP Atlas LHAW Python Loop",
+      "family": "mcp-atlas-lhaw",
+      "origin": "benchmark_native",
+      "description": "Python LiteLLM MCP tool loop and optional simulated-user clarification, distinct from the TypeScript Atlas harness.",
+      "upstream_url": "https://github.com/scaleapi/mcp-atlas",
+      "upstream_revision": "5e39dbe398fefccd1590e4f8b2c71a47bca11ec1",
+      "source_paths": [
+        "services/mcp_eval/mcp_completion/agent_eval.py",
+        "services/mcp_eval/mcp_completion/user_tool.py"
+      ],
+      "license": "MIT",
+      "benchmark_ids": [
+        "lhaw"
+      ],
+      "status": "discovered",
+      "blockers": [
+        "Preserve user-context privacy, simulator usage and MCP endpoint ownership.",
+        "Pin isolated dependencies and validate Harbor parity before enabling launches."
+      ],
+      "runtime_requirements": [
+        "Python LiteLLM runtime",
+        "MCP client/sandbox service",
+        "Optional task-scoped user simulator"
+      ],
+      "evidence": [
+        "https://github.com/scaleapi/mcp-atlas/blob/5e39dbe398fefccd1590e4f8b2c71a47bca11ec1/services/mcp_eval/mcp_completion/agent_eval.py",
+        "https://github.com/scaleapi/mcp-atlas/blob/5e39dbe398fefccd1590e4f8b2c71a47bca11ec1/services/mcp_eval/mcp_completion/user_tool.py"
+      ],
+      "docs_path": "okf/agents/discoveries.md"
+    },
+    {
+      "id": "kc-bench-llm",
+      "name": "KC-Bench Policy Agent",
+      "family": "kc-bench",
+      "origin": "benchmark_native",
+      "description": "tau2-derived policy-conditioned message/tool agent with dual-control simulated-user orchestration.",
+      "upstream_url": "https://github.com/ASTAR123/KC-Bench",
+      "upstream_revision": "adf93de16d5fe5d21e77aa715f5f8abc27066b0b",
+      "source_paths": [
+        "src/kc/agent/llm_agent.py",
+        "src/kc/orchestrator/orchestrator.py",
+        "pyproject.toml"
+      ],
+      "license": "MIT declared in pyproject.toml; inherited tau2 provenance unresolved",
+      "benchmark_ids": [
+        "kc-bench"
+      ],
+      "status": "blocked",
+      "blockers": [
+        "Compare tau2 fork and resolve inherited license notices; root LICENSE is absent.",
+        "Bridge dual-control simulator/environment lifecycle; exclude ground-truth agent that receives expected actions."
+      ],
+      "runtime_requirements": [
+        "Python kc/tau2 runtime",
+        "Domain policy and stateful tools",
+        "Isolated simulated-user model route"
+      ],
+      "evidence": [
+        "https://github.com/ASTAR123/KC-Bench/blob/adf93de16d5fe5d21e77aa715f5f8abc27066b0b/src/kc/agent/llm_agent.py",
+        "https://github.com/ASTAR123/KC-Bench/blob/adf93de16d5fe5d21e77aa715f5f8abc27066b0b/src/kc/orchestrator/orchestrator.py",
+        "https://github.com/ASTAR123/KC-Bench/blob/adf93de16d5fe5d21e77aa715f5f8abc27066b0b/pyproject.toml"
+      ],
+      "docs_path": "okf/agents/discoveries.md"
+    },
+    {
+      "id": "swe-gate-scaffolds",
+      "name": "SWE-Gate Editing Scaffolds",
+      "family": "swe-gate",
+      "origin": "benchmark_native",
+      "description": "Shared editing-agent runtime with mini/live SWE, DeepSWE/R2EGym and significantly modified experimental OpenHands behaviors.",
+      "upstream_url": "https://github.com/DeepSoftwareAnalytics/SWE-Gate",
+      "upstream_revision": "5f303b30dd53af3499d05558cfd82eda641be22b",
+      "source_paths": [
+        "scripts/agent_runtime/inference/agenthub/agent/agent.py",
+        "scripts/agent_runtime/inference/README.md"
+      ],
+      "license": "Unresolved; no root license file found",
+      "benchmark_ids": [
+        "swe-gate"
+      ],
+      "status": "blocked",
+      "blockers": [
+        "Resolve code reuse terms and upstream scaffold deltas before packaging.",
+        "Bridge /testbed execution and budget/termination semantics separately for each scaffold; no runtime evidence yet."
+      ],
+      "runtime_requirements": [
+        "Isolated Python agenthub runtime",
+        "Task editing environment mounted at /testbed",
+        "LiteLLM route"
+      ],
+      "evidence": [
+        "https://github.com/DeepSoftwareAnalytics/SWE-Gate/blob/5f303b30dd53af3499d05558cfd82eda641be22b/scripts/agent_runtime/inference/agenthub/agent/agent.py",
+        "https://github.com/DeepSoftwareAnalytics/SWE-Gate/blob/5f303b30dd53af3499d05558cfd82eda641be22b/scripts/agent_runtime/inference/README.md"
+      ],
+      "docs_path": "okf/agents/discoveries.md",
+      "variants": [
+        "mini_swe_agent",
+        "live_swe_agent",
+        "r2egym",
+        "openhands"
+      ]
+    },
+    {
+      "id": "hil-bench-swe-agent",
+      "name": "HiL-Bench SWE-agent",
+      "family": "hil-bench",
+      "origin": "benchmark_native",
+      "description": "SWE-agent variant with SQL environment and task-scoped ask_human clarification service.",
+      "upstream_url": "https://github.com/hilbenchauthors/hil-bench",
+      "upstream_revision": "352d14c861f2531949dfa91848d4b2fe46b8a247",
+      "source_paths": [
+        "SWE-agent/sweagent/environment/sql_env.py",
+        "SWE-agent/tools/ask_human/bin/ask_human"
+      ],
+      "license": "Unresolved fork licensing; root license file absent",
+      "benchmark_ids": [
+        "hil-bench"
+      ],
+      "status": "blocked",
+      "blockers": [
+        "Audit bundled SWE-agent fork provenance and license notices.",
+        "Bridge clarification judge and task identifiers; validate SQL and SWE modes with separate service state."
+      ],
+      "runtime_requirements": [
+        "Bundled SWE-agent runtime",
+        "SQL/SWE task environment",
+        "Task-scoped ask_human judge service"
+      ],
+      "evidence": [
+        "https://github.com/hilbenchauthors/hil-bench/blob/352d14c861f2531949dfa91848d4b2fe46b8a247/SWE-agent/sweagent/environment/sql_env.py",
+        "https://github.com/hilbenchauthors/hil-bench/blob/352d14c861f2531949dfa91848d4b2fe46b8a247/SWE-agent/tools/ask_human/bin/ask_human"
+      ],
+      "docs_path": "okf/agents/discoveries.md"
+    },
+    {
+      "id": "lhtb-continuation",
+      "name": "LHTB Continue Until Timeout",
+      "family": "lhtb",
+      "origin": "benchmark_native",
+      "description": "Harbor lifecycle variant that retries the agent after binary verifier rejection until pass or timeout, with verifier artifact isolation.",
+      "upstream_url": "https://github.com/zli12321/LHTB",
+      "upstream_revision": "",
+      "source_paths": [
+        "harbor/skills/apply-lhtb-patches/PATCH.md",
+        "README.md"
+      ],
+      "license": "Apache-2.0",
+      "benchmark_ids": [
+        "lhtb"
+      ],
+      "status": "blocked",
+      "blockers": [
+        "Acquisition lacks an upstream revision; ancestor datasets Git HEAD is not a source pin.",
+        "Requires pinned Harbor lifecycle integration and verification of process freezing, artifact isolation, binary feedback and continuation semantics; cannot be a plain BaseAgent wrapper."
+      ],
+      "runtime_requirements": [
+        "Compatible patched Harbor lifecycle",
+        "Resumable agent",
+        "Isolated interim verifier and host-only artifacts"
+      ],
+      "evidence": [
+        "https://github.com/zli12321/LHTB"
+      ],
+      "docs_path": "okf/agents/discoveries.md"
+    },
+    {
+      "id": "critpt-cortex-solver",
+      "name": "CritPt Cortex Solver",
+      "family": "critpt",
+      "origin": "benchmark_native",
+      "description": "Inspect solver composition for main/subproblems, sequential or golden-context histories, optional parsing generation and result artifacts.",
+      "upstream_url": "https://github.com/CritPt-Benchmark/CritPt",
+      "upstream_revision": "17c2545c302762d2f2d644d923ea4c301605cb08",
+      "source_paths": [
+        "src/critpt/generation/solver.py",
+        "src/critpt/generation/solve_with_parse.py"
+      ],
+      "license": "Unresolved; no root license file found",
+      "benchmark_ids": [
+        "critpt"
+      ],
+      "status": "blocked",
+      "blockers": [
+        "Resolve code reuse terms before packaging.",
+        "Map notebook/problem metadata and parsing mode explicitly; golden-context settings require separate comparable modes and no leakage into ordinary tasks."
+      ],
+      "runtime_requirements": [
+        "Inspect AI runtime",
+        "CritPt problem/notebook metadata",
+        "Model generation and optional tool routes"
+      ],
+      "evidence": [
+        "https://github.com/CritPt-Benchmark/CritPt/blob/17c2545c302762d2f2d644d923ea4c301605cb08/src/critpt/generation/solver.py",
+        "https://github.com/CritPt-Benchmark/CritPt/blob/17c2545c302762d2f2d644d923ea4c301605cb08/src/critpt/generation/solve_with_parse.py"
+      ],
+      "docs_path": "okf/agents/discoveries.md"
+    },
+    {
+      "id": "aspi-agentdojo-pipeline",
+      "name": "ASPI AgentDojo Pipeline",
+      "family": "aspi",
+      "origin": "benchmark_native",
+      "description": "AgentDojo benchmark orchestration with clarification phases, replayed environment state and controlled user/tool injection conditions.",
+      "upstream_url": "https://github.com/scaleapi/aspi",
+      "upstream_revision": "e2a3f6ac87b2c00ac482252d067d22f3ecf57b9d",
+      "source_paths": [
+        "src/aspi/eval/runner.py",
+        "src/aspi/eval/litellm_element.py"
+      ],
+      "license": "Unresolved; no root license file found",
+      "benchmark_ids": [
+        "aspi"
+      ],
+      "status": "blocked",
+      "blockers": [
+        "Resolve code reuse terms and compare local provider modifications to pinned upstream.",
+        "Separate evaluated model from simulator/attack/judge roles and bridge phase replay without exposing privileged task state."
+      ],
+      "runtime_requirements": [
+        "AgentDojo and LiteLLM runtime",
+        "Replayable task environment",
+        "Distinct evaluated-model and simulator routes"
+      ],
+      "evidence": [
+        "https://github.com/scaleapi/aspi/blob/e2a3f6ac87b2c00ac482252d067d22f3ecf57b9d/src/aspi/eval/runner.py",
+        "https://github.com/scaleapi/aspi/blob/e2a3f6ac87b2c00ac482252d067d22f3ecf57b9d/src/aspi/eval/litellm_element.py"
+      ],
+      "docs_path": "okf/agents/discoveries.md"
+    },
+    {
+      "id": "pathology-json-agent",
+      "name": "Blood Pathology JSON Agent",
+      "family": "pathology",
+      "origin": "benchmark_native",
+      "description": "Stateful OpenAI-compatible JSON-command baseline that drives OpenEnv pathology scenarios with a 20-step cap.",
+      "upstream_url": "https://huggingface.co/datasets/yatin-superintelligence/blood-pathology-lims-environment",
+      "upstream_revision": "16067ae392b51afd14b1c0d211fdb460008e4b52",
+      "source_paths": [
+        "inference.py",
+        "README.md"
+      ],
+      "license": "CC-BY-4.0 dataset declaration; code terms unresolved",
+      "benchmark_ids": [
+        "blood-pathology-lims-environment"
+      ],
+      "status": "blocked",
+      "blockers": [
+        "README license declaration covers dataset; confirm code reuse terms.",
+        "Preserve error/reset behavior and environment completion; produce Harbor usage and trajectory evidence."
+      ],
+      "runtime_requirements": [
+        "OpenAI-compatible model route",
+        "OpenEnv PathologyEnv client",
+        "Isolated synthetic pathology environment"
+      ],
+      "evidence": [
+        "https://huggingface.co/datasets/yatin-superintelligence/blood-pathology-lims-environment/blob/16067ae392b51afd14b1c0d211fdb460008e4b52/inference.py",
+        "https://huggingface.co/datasets/yatin-superintelligence/blood-pathology-lims-environment/blob/16067ae392b51afd14b1c0d211fdb460008e4b52/README.md"
+      ],
+      "docs_path": "okf/agents/discoveries.md"
+    },
+    {
+      "id": "digital-hospital-role-agent",
+      "name": "Digital Hospital Role Agent",
+      "family": "digital-hospital",
+      "origin": "benchmark_native",
+      "description": "Role-based JSON action episodes with rolling message context, phase summaries and HTTP environment transitions.",
+      "upstream_url": "https://huggingface.co/datasets/yatin-superintelligence/digital-hospital-environment",
+      "upstream_revision": "4ec638bf169836a2521210d5462bd0467c50d825",
+      "source_paths": [
+        "inference.py",
+        "README.md"
+      ],
+      "license": "CC-BY-4.0 dataset declaration; code terms unresolved",
+      "benchmark_ids": [
+        "digital-hospital-environment"
+      ],
+      "status": "blocked",
+      "blockers": [
+        "README expressly licenses the dataset; confirm code reuse terms.",
+        "Bridge role/phase transitions, context summaries and task-scoped HTTP endpoints; preserve native traces and validate representative modes."
+      ],
+      "runtime_requirements": [
+        "OpenAI-compatible or local model route",
+        "Digital Hospital HTTP environment",
+        "Task-specific role and phase metadata"
+      ],
+      "evidence": [
+        "https://huggingface.co/datasets/yatin-superintelligence/digital-hospital-environment/blob/4ec638bf169836a2521210d5462bd0467c50d825/inference.py",
+        "https://huggingface.co/datasets/yatin-superintelligence/digital-hospital-environment/blob/4ec638bf169836a2521210d5462bd0467c50d825/README.md"
+      ],
+      "docs_path": "okf/agents/discoveries.md"
     }
   ]
 }

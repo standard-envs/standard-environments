@@ -1,7 +1,5 @@
-"""Standalone boundary runner, executed only by the pinned upstream Python.
-
-No ge-core or worker Harbor imports belong here. In particular Responses is
-loaded directly: upstream ships it but omits it from AGENT_REGISTRY.
+"""Standalone pinned-upstream runner with no ge-core or worker Harbor imports.
+Load Responses directly: upstream ships it but omits it from AGENT_REGISTRY.
 """
 
 import argparse
@@ -11,8 +9,11 @@ import json
 import os
 import signal
 import sys
-import time
 from pathlib import Path
+
+cancel = importlib.import_module(
+    f"{__package__}.process_runtime" if __package__ else "process_runtime"
+).cancel
 
 VARIANTS = (
     "loop_agent",
@@ -23,24 +24,6 @@ VARIANTS = (
 )
 
 
-def cancel(directory: Path) -> None:
-    try:
-        pid = int((directory / "runtime.pid").read_text())
-        # Runner session/group leader is recorded only after setsid succeeds.
-        command = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-        if pid > 1 and os.getpgid(pid) == pid and str(directory).encode() in command:
-            os.killpg(pid, signal.SIGTERM)
-            # Allow the native loop to return its partial trajectory and the
-            # boundary finally-block to flush artifacts before downloading.
-            deadline = time.monotonic() + 5
-            while (directory / "runtime.pid").exists() and time.monotonic() < deadline:
-                time.sleep(0.05)
-            if (directory / "runtime.pid").exists():
-                os.killpg(pid, signal.SIGKILL)
-    except (FileNotFoundError, ProcessLookupError):
-        return
-
-
 async def execute(args: argparse.Namespace) -> int:
     directory = Path(args.output_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -48,6 +31,7 @@ async def execute(args: argparse.Namespace) -> int:
         os.setsid()
     (directory / "runtime.pid").write_text(str(os.getpid()))
     task = asyncio.current_task()
+    assert task is not None
     loop = asyncio.get_running_loop()
     loop.add_signal_handler(signal.SIGTERM, task.cancel)
     loop.add_signal_handler(signal.SIGINT, task.cancel)

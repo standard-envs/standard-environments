@@ -31,6 +31,8 @@ Acquisition notes explicitly say the gated OSWorld v2 task classes and assets ar
 
 Integration wave 4 needs a VM/QEMU desktop lifecycle bridge, task and asset access, a supported multimodal model route and representative grader execution. Preserve observation mode, accessibility filtering and action parsing. Catalog status remains blocked until these concrete prerequisites and runtime proof are satisfied.
 
+The [prediction/action seam](../../packages/ge-core/src/ge_core/benchmark_agents/osworld.py) handles native prediction batches, action timing and terminal actions. An actual pinned `PromptAgent` fixture passes for `pyautogui` with screenshot observations and mocked model/desktop transports. The pinned `computer_13` constructor instead fails at `mm_agents/agent.py:286` with `KeyError: action_type` when formatting unescaped prompt braces. No speculative prompt patch was applied. The [environment contract](../../packages/ge-core/src/ge_core/benchmark_agents/osworld_README.md) documents both this upstream blocker and the missing task-owned desktop lifecycle; the helper is not a launchable Harbor adapter.
+
 ## Catalog identities
 
 | Identifier | Name | Status |

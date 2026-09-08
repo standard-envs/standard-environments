@@ -20,6 +20,8 @@ related:
   - "okf/schemas/agent-roster.md"
   - "okf/agents/integration.md"
   - "okf/agents/survey.md"
+  - "okf/agents/discoveries.md"
+  - "okf/agents/implementation-status.md"
   - "okf/agents/archipelago.md"
   - "okf/agents/handbook.md"
   - "okf/agents/mcp-atlas.md"
@@ -44,7 +46,7 @@ covers:
 
 This section records agents supplied by benchmark authors and the work required to run them through Harbor. [The catalog](catalog.json) is the maintained machine-readable source for the site's benchmark-native records. Harbor's installed factory remains the authority for built-in identifiers; those records are discovered at runtime rather than copied here.
 
-Start with the [source survey](survey.md) for coverage and unresolved candidates. Follow the [integration runbook](integration.md) when adapting a source implementation, changing a runtime pin or promoting its status.
+Start with the [source survey](survey.md) for coverage and unresolved candidates, and [additional discoveries](discoveries.md) for the semantic follow-up. The catalog contains 26 benchmark-native entries, not 26 launchable adapters. Follow the [integration runbook](integration.md) when adapting a source implementation, changing a runtime pin or promoting its status.
 
 | Wave | Family | Intended behavior |
 | --- | --- | --- |
@@ -62,3 +64,7 @@ Start with the [source survey](survey.md) for coverage and unresolved candidates
 `discovered` means source has been identified; `adapting` means integration work has begun; `blocked` means a concrete prerequisite is unresolved; `validated` requires retained representative runtime evidence. A source inspection, passing unit tests or successful import is insufficient to mark an agent validated.
 
 Catalog status is distinct from launch availability. The approved server-side adapter registry, supported task pairing, runtime prerequisites and caller's model credentials determine admission. All initial benchmark-native entries still lack representative GE Harbor trial evidence. Family pages explain source behavior and integration requirements; they do not claim deployment or runtime success.
+
+Ten identities have Harbor adapter bindings: five Archipelago variants, Handbook OpenHands, MCP Atlas Reference and three EnterpriseOps orchestrators. All remain unavailable through API submission. FM-Bench, ALE Claw and OSWorld have narrower tested execution seams and documented environment contracts, not launchable Harbor adapters. The remaining entries are research or blocked candidates.
+
+See the [implementation checkpoint](implementation-status.md) for verification results and remaining gates.

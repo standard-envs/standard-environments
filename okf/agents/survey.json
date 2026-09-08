@@ -264,6 +264,20 @@
       ],
       "metadata_path": ".source.json",
       "path": "data/ByteDance-Seed/SCFbench",
+      "semantic_review": {
+        "disposition": "scientific_model_evaluator",
+        "note": "README and evaluate_scf_gpu.py implement density-functional SCF evaluation and neural-density models, not an evaluated LLM tool loop.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "evaluate_scf_gpu.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "bc61520c849e831646166a4cf3a1c215aa8549ab7b36bb68544eac3a69f6848b",
+          "evaluate_scf_gpu.py": "7737bbb1f87f2c072ea9ccc762616329d855b7cb250a45ec94758771e780c951"
+        }
+      },
       "pruned_paths": [
         ".cache"
       ],
@@ -344,8 +358,18 @@
       "upstream_revision": "ea9008235da1864d00380f56e48c18270e84518c",
       "upstream_url": "https://huggingface.co/datasets/GAIR/AgencyBench",
       "semantic_review": {
-        "disposition": "task_fixture_candidate",
-        "note": "Agent code appears inside an individual scenario's source repositories; distinguish task subject from benchmark evaluation harness before promotion."
+        "disposition": "task_fixture",
+        "note": "scenario5/description.json explicitly asks the evaluated agent to implement the deep-research-agent files. These source matches are the task subject, not AgencyBench's evaluation harness.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "AgencyBench-v2/Code/scenario5/description.json",
+          "AgencyBench-v2/Code/scenario5/source/repositories/deep_research_agent/main.py"
+        ],
+        "inspected_sha256": {
+          "AgencyBench-v2/Code/scenario5/description.json": "ebbdac5d5606def1d2f09fbbc8e8930f8265e9bdddffa7d9fb7c23f1c76a327a",
+          "AgencyBench-v2/Code/scenario5/source/repositories/deep_research_agent/main.py": "721557eae64929dcaddbded673977fe52f5fc93749df833923530aeaf500dc05"
+        }
       }
     },
     {
@@ -529,6 +553,20 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/OpenMOSS-Team/ABC-Bench",
+      "semantic_review": {
+        "disposition": "dataset_packaging",
+        "note": "The inspected script builds Hugging Face rows from task.yaml; README links separate OpenMOSS/ABC-Bench code, which is not present in this acquisition root.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "scripts/build_hf_dataset.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "c9b3ffc9a9971fcfea1079b0d7399b65d8d64d3787cab2577a9d84a9621f8c4e",
+          "scripts/build_hf_dataset.py": "d48ceda07d70ca03c01a9584a6694b2f1824dd12289078fb9a49b1219637c45c"
+        }
+      },
       "pruned_paths": [
         ".cache",
         "tasks"
@@ -706,8 +744,16 @@
       "upstream_revision": "2e22c592438d1e52c39bd769aab2901d596af746",
       "upstream_url": "https://huggingface.co/datasets/Salesforce/UniDoc-Bench",
       "semantic_review": {
-        "disposition": "scan_incomplete",
-        "note": "The source scan reached its explicit bound; rerun a narrower source-only pass."
+        "disposition": "bounded_dataset_layout_review",
+        "note": "Targeted root/README inspection identifies document QA metadata, images and PDF archives. Initial traversal bound is retained; archives/image trees were not semantically reviewed.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md"
+        ],
+        "inspected_sha256": {
+          "README.md": "ef0ad44680a9697b6500081ff67c05cce83502842f881be6743594242a509342"
+        }
       }
     },
     {
@@ -1606,6 +1652,18 @@
       "disposition": "missing_source_metadata",
       "license_paths": [],
       "path": "data/cais/EnigmaEval",
+      "semantic_review": {
+        "disposition": "missing_source_acquisition",
+        "note": "Root has README/cache/data only. README links centerforaisafety/simple-evals as evaluation code; it is not acquired here and source revision is unknown.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md"
+        ],
+        "inspected_sha256": {
+          "README.md": "23ad1266077296bb5ba60d5dd9ab083d1a1877132279c361b7b77d07b86f2ca4"
+        }
+      },
       "pruned_paths": [
         ".cache",
         "data"
@@ -1654,6 +1712,18 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/cais/rli-example-deliverables",
+      "semantic_review": {
+        "disposition": "task_deliverables",
+        "note": "README and root layout identify human/AI output deliverables; nested application sources are task outputs, not the evaluating harness.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md"
+        ],
+        "inspected_sha256": {
+          "README.md": "01d4e400b2f4ac48c5139d944f75091612d829a90d6260a6395624bc3fc0dd6f"
+        }
+      },
       "pruned_paths": [
         "public_003/ai_deliverable/manus/assets",
         "public_009/ai_deliverable/manus/happiness-dashboard 2/data",
@@ -1671,6 +1741,18 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/cais/rli-public-set",
+      "semantic_review": {
+        "disposition": "task_fixtures",
+        "note": "README and root layout identify project inputs and human deliverables; nested game/web code belongs to tasks.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md"
+        ],
+        "inspected_sha256": {
+          "README.md": "0940ada53efa47124dcb0905a8f54136c5dca176c58055d357b4715ced6cd28a"
+        }
+      },
       "pruned_paths": [],
       "scan_truncated": false,
       "source_files_scanned": 14,
@@ -1687,6 +1769,20 @@
       ],
       "metadata_path": ".source.json",
       "path": "data/databricks/officeqa",
+      "semantic_review": {
+        "disposition": "dataset_preprocessing",
+        "note": "Scanned source transforms parsed documents to Markdown for consumption; no agent decision loop in inspected entrypoint.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "treasury_bulletins_parsed/transform_parsed_files.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "d56732b74be466b5bcd47e0cce7248cd7d66ed4718ada6322d32dfb46e4f5cf0",
+          "treasury_bulletins_parsed/transform_parsed_files.py": "b4e9167f6da2af044278d7c9a7b326e5fe0513564c7245c078bed56a5968844d"
+        }
+      },
       "pruned_paths": [],
       "scan_truncated": false,
       "source_files_scanned": 1,
@@ -1703,6 +1799,20 @@
       ],
       "metadata_path": ".source.json",
       "path": "data/databricks/officeqa-pro-v2",
+      "semantic_review": {
+        "disposition": "dataset_preprocessing",
+        "note": "Source renders document bounding boxes; no agent decision loop in inspected entrypoint.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "render_officeqa_json_simple.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "d4c85f252012dff027abb762db3c51ede9f54f6b1c816d097cbead071efe7b82",
+          "render_officeqa_json_simple.py": "0ec23c1d50daf9edba0b426c31e3d33ad35295b77c46b2c0756faf0ee67aee3b"
+        }
+      },
       "pruned_paths": [],
       "scan_truncated": false,
       "source_files_scanned": 1,
@@ -1731,6 +1841,20 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/facebook/AbstentionBench",
+      "semantic_review": {
+        "disposition": "dataset_loader",
+        "note": "AbstentionBench.py is a datasets.DatasetBuilder; README links a separate evaluation repo not present here.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "AbstentionBench.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "c1d1582f689e7dbf765b9961e7e9cebb0f715a07866ce67f95145d092fce1481",
+          "AbstentionBench.py": "800b11a2a93f2145725b47a006fda852266b9fb95ae25800ccf927c34ce8f595"
+        }
+      },
       "pruned_paths": [
         ".cache",
         "__pycache__"
@@ -1894,8 +2018,16 @@
       "upstream_revision": "15ce5cc28f69a79bc3555bc4c8de65424360b77f",
       "upstream_url": "https://github.com/FrontierCS/Frontier-CS",
       "semantic_review": {
-        "disposition": "task_fixture_candidate",
-        "note": "Matches include task-specific game bots and model-evaluation harnesses; no standalone benchmark-wide LLM loop established."
+        "disposition": "task_fixture",
+        "note": "nanoslm harness/runner.py trains and scores agent-submitted model.py; generals game bots are task baseline assets. No benchmark-wide evaluated LLM loop established.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "2.0/problems/nanoslm_hybrid_arch_design/harness/runner.py"
+        ],
+        "inspected_sha256": {
+          "2.0/problems/nanoslm_hybrid_arch_design/harness/runner.py": "0a067b1a55be21db8af682b4d7a9f90236c24b0bd0363006ef25efabda515b51"
+        }
       }
     },
     {
@@ -1971,8 +2103,20 @@
       "upstream_revision": "adf93de16d5fe5d21e77aa715f5f8abc27066b0b",
       "upstream_url": "https://github.com/ASTAR123/KC-Bench",
       "semantic_review": {
-        "disposition": "followup_candidate",
-        "note": "Reviewed src/kc/agent/llm_agent.py: policy-conditioned customer-service LLMAgent with stateful messages and tools. No root LICENSE found; inspect reuse terms and simulated-user lifecycle before catalog promotion."
+        "disposition": "benchmark_agent_variant",
+        "note": "LLMAgent retains policy-conditioned stateful messages and tool calls; README explicitly derives from tau2 and pyproject remains tau2/MIT. LLMGTAgent receives expected actions and is simulator validation only, not a fair evaluated variant.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "pyproject.toml",
+          "src/kc/agent/llm_agent.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "99964500dad7e971fb7149ec7304584a8f1d37b34a588397bc9f1073fa795840",
+          "pyproject.toml": "04d72efec305df7f8fe40020a530f56576adaf5cdd11d5110e7087b44458dc11",
+          "src/kc/agent/llm_agent.py": "d883ff8b36c5b7ca3a86dc3d3b9760aacd9e59a9da0b8c617660a8f640bc629a"
+        }
       }
     },
     {
@@ -2028,6 +2172,20 @@
       "disposition": "source_without_agent_filename_candidate",
       "license_paths": [],
       "path": "data/github/CritPt-Benchmark/CritPt",
+      "semantic_review": {
+        "disposition": "custom_solver_composition",
+        "note": "cortex_solver composes main/subproblem solves, golden-context or sequential history, optional parsing generation, cached completions and artifacts through Inspect. A distinct benchmark solver composition, not a generic autonomous loop.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "src/critpt/generation/solver.py",
+          "src/critpt/generation/solve_with_parse.py"
+        ],
+        "inspected_sha256": {
+          "src/critpt/generation/solver.py": "ef5046318b961099c239469eb545b8d095d3734eceb8c4821f2245713a159a30",
+          "src/critpt/generation/solve_with_parse.py": "aab35235f9bb42237a98ffb48b6f5dfde9b24bbee522c726d0987c246f30eea8"
+        }
+      },
       "pruned_paths": [
         ".config",
         ".git",
@@ -2307,8 +2465,18 @@
       "upstream_revision": "5f303b30dd53af3499d05558cfd82eda641be22b",
       "upstream_url": "https://github.com/DeepSoftwareAnalytics/SWE-Gate",
       "semantic_review": {
-        "disposition": "existing_agent_configuration_and_followup",
-        "note": "Reviewed inference README and agenthub/agent/agent.py: shared runtime supports mini/live SWE agent and DeepSWE/R2EGym scaffolds. Distinguish benchmark-specific behavior from imported scaffolds; image-transfer agent is dataset construction."
+        "disposition": "benchmark_scaffold_variants",
+        "note": "Stage 2 Agent implements mini/live SWE, r2egym and experimental OpenHands scaffold branches; README warns OpenHands significantly diverges upstream. Stage 1 image-transfer agent is construction and excluded.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "scripts/agent_runtime/inference/README.md",
+          "scripts/agent_runtime/inference/agenthub/agent/agent.py"
+        ],
+        "inspected_sha256": {
+          "scripts/agent_runtime/inference/README.md": "c74b2305400589c01e4414968fb3578b89533862abf8f72da252e89e8e937d79",
+          "scripts/agent_runtime/inference/agenthub/agent/agent.py": "a94ee6e0de75abff62fe8cff791680c35da7d9d9dcdec97c4fbbe3f0e8cc06e8"
+        }
       }
     },
     {
@@ -2320,6 +2488,20 @@
       ],
       "metadata_path": ".source.json",
       "path": "data/github/Future-House/ether0",
+      "semantic_review": {
+        "disposition": "model_training_and_inference",
+        "note": "chat.py formats SFT/RL conversations and reward functions; inspected source defines chemistry model training/inference helpers, not a tool-executing agent loop.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "src/ether0/chat.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "f83d547d274fcea942f1f5b011d1e88659afa1d3c9e680c27ccbdd27aff4e92e",
+          "src/ether0/chat.py": "148a7e0285b55b42b6f6e882efc429224f56615bc8e73785b56e1ecc4cef8ca5"
+        }
+      },
       "pruned_paths": [
         ".github",
         "docs",
@@ -2363,8 +2545,16 @@
       "upstream_revision": "6cbf3f43156bf332329abe76ed4a695fc71ec5b0",
       "upstream_url": "https://github.com/Mercor-Intelligence/apex-evals",
       "semantic_review": {
-        "disposition": "environment_or_evaluator_candidate",
-        "note": "Filename matches are ACE autograder, grounding pipeline and verification helpers; no evaluated model loop established by this bounded scan."
+        "disposition": "provider_grounding_and_evaluator",
+        "note": "ACE make-grounded-call.py invokes configured model provider then grounding/autograding pipeline; evaluated response harness exists but original iterative agent loop was not established.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "ace/harness/make-grounded-call.py"
+        ],
+        "inspected_sha256": {
+          "ace/harness/make-grounded-call.py": "0eda5203e58157b9640805dc79184e961ec1622d50ddfd4d00a46081ba381fdd"
+        }
       }
     },
     {
@@ -2416,8 +2606,20 @@
       "upstream_revision": "7cfa580dd59704ff15cf558bda80257c23b6cb04",
       "upstream_url": "https://github.com/Mercor-Intelligence/apex-swe",
       "semantic_review": {
-        "disposition": "followup_candidate",
-        "note": "Reviewed integration/src/harness/multi_step_runner.py: multi-step LiteLLM/tool loop mixed with Docker lifecycle and evaluator. Extract agent behavior from lifecycle before adaptation."
+        "disposition": "original_agent_loop_and_existing_solver_configuration",
+        "note": "Integration MultiStepRunner owns a LiteLLM text-tool loop, XML completion, terminal state and todo. Observability eval_runner uses Inspect react with benchmark tools/prompts, a configuration variant of Inspect rather than the same loop.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "integration/src/harness/multi_step_runner.py",
+          "observability/eval_runner/runner.py",
+          "LICENSE"
+        ],
+        "inspected_sha256": {
+          "integration/src/harness/multi_step_runner.py": "47f2af6366c99c49f5e411ca03bc59f8c2202c5c1bfce4d10b45bc815a4c77c2",
+          "observability/eval_runner/runner.py": "5fcbd26219974987aa1945ebed4522a8a8aae2f1c382411f03eae11f172d3cd8",
+          "LICENSE": "938ad3d03c34e22eb03946779fed9f720282130d04c9a22c29fbca2ca9e3ca0f"
+        }
       }
     },
     {
@@ -2620,8 +2822,16 @@
       "upstream_revision": "83d415ce87b1d6b8e8eafcc26957f5d13d37210f",
       "upstream_url": "https://github.com/RUCKBReasoning/SpreadsheetBench-2",
       "semantic_review": {
-        "disposition": "bundled_existing_agent",
-        "note": "SWE-agent is a bundled dependency; inspect benchmark-specific configuration changes before assigning another agent identity."
+        "disposition": "existing_agent_configuration",
+        "note": "README invokes bundled SWE-agent using config/spreadsheet.yaml and spreadsheet Docker image. Benchmark-specific runtime modifications beyond configuration have not been diffed upstream.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md"
+        ],
+        "inspected_sha256": {
+          "README.md": "692a442a845a10bd0e2a53388734b15c84b019c16fba2e6806b0c20c6b80080f"
+        }
       }
     },
     {
@@ -2633,6 +2843,22 @@
       ],
       "metadata_path": ".source.json",
       "path": "data/github/SalesforceAIResearch/Hard2Verify",
+      "semantic_review": {
+        "disposition": "model_evaluation",
+        "note": "run_eval/model.py select provider adapters and batch math-verification inference. No environment action loop in inspected evaluation entrypoints.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "run_eval.py",
+          "model.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "736e3976b777d551ed2c03a48fe62773fa3a2d48f4dea12fc0f33de3281a11d4",
+          "run_eval.py": "d8ecd2a69cbe40fc996bd7d195ec32441232e0b78929f97fa44de460de4b90d3",
+          "model.py": "d393d2af1fea90548a53c4fe9be779fa28c9a4e4ca00cdc77c47de442f79cc07"
+        }
+      },
       "pruned_paths": [
         "__pycache__"
       ],
@@ -2690,6 +2916,20 @@
       ],
       "metadata_path": ".source.json",
       "path": "data/github/allenai/discoverybench",
+      "semantic_review": {
+        "disposition": "answer_evaluator",
+        "note": "discovery_eval.py receives gold and predicted hypotheses/workflows and calls semantic evaluation; evaluated solver not implemented at this entrypoint.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "discovery_eval.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "2ba42912b4b568f7b78be1049eae95fc45b9c39e74b0886c5782b82065c3842a",
+          "discovery_eval.py": "cf6d70e3e3e734a0efc2adc16b6cf0190d832eeac70e0f26ddb9731cf5c5495e"
+        }
+      },
       "pruned_paths": [],
       "scan_truncated": false,
       "source_files_scanned": 8,
@@ -2705,6 +2945,18 @@
       ],
       "metadata_path": ".source.json",
       "path": "data/github/amazon-science/SOP-Bench",
+      "semantic_review": {
+        "disposition": "output_parser",
+        "note": "Inspected parser extracts decisions and compares outputs, not an evaluated agent. Local acquisition contains parser and logging support only in the scanned source layout.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "src/amazon_sop_bench/evaluation/parser.py"
+        ],
+        "inspected_sha256": {
+          "src/amazon_sop_bench/evaluation/parser.py": "b05b83443181c8b6b390853a512d5fa175f8a7f0c674d1f54dd40192393b3d3d"
+        }
+      },
       "pruned_paths": [],
       "scan_truncated": false,
       "source_files_scanned": 2,
@@ -2752,8 +3004,16 @@
       "upstream_revision": "9a86de643331d2b3a3d95744040881a95aa3fdc6",
       "upstream_url": "https://github.com/apexin-ai/ASI-Bench",
       "semantic_review": {
-        "disposition": "existing_agent_adapter_candidate",
-        "note": "Matches are CLI, CodeWhale, Docker, Hermes and HTTP adapters; inspect for original behavior beyond interface wrappers."
+        "disposition": "existing_agent_adapters",
+        "note": "OpenHands adapter spawns isolated upstream SDK Agent/LocalConversation with tools; adapter family bridges existing external agents. No separate original loop established by inspected adapters.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "ai4sci_bench/adapters/openhands_agent.py"
+        ],
+        "inspected_sha256": {
+          "ai4sci_bench/adapters/openhands_agent.py": "ce57374b3e80e69a142463f0aace8bda351e9b07df2145951f9496912c35765b"
+        }
       }
     },
     {
@@ -2765,6 +3025,22 @@
       ],
       "metadata_path": ".source.json",
       "path": "data/github/ast-fri/EnterpriseBench",
+      "semantic_review": {
+        "disposition": "original_agent_loop",
+        "note": "build_react_agent_graph defines think/action/observe/clarify/final nodes, parsing and input correction; client.py wraps local benchmark tools. Distinct LangGraph ReAct runtime.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "Evaluate/graph.py",
+          "Evaluate/client.py",
+          "LICENSE"
+        ],
+        "inspected_sha256": {
+          "Evaluate/graph.py": "c3bb3c97e4b144cb8655807369d9f7ff9d188121c357471e6fe7628c1c1f045b",
+          "Evaluate/client.py": "65ba920f5e003d7d32c7fa18d5c8118610632eccbefd85a8198e1045a856b0d7",
+          "LICENSE": "3bc758304f299ccafb3ac3ce154d89ef43eafc6c76ea8b6f8dc173d83b9c5d16"
+        }
+      },
       "pruned_paths": [
         ".git",
         ".github",
@@ -2785,6 +3061,20 @@
       ],
       "metadata_path": ".source.json",
       "path": "data/github/databricks/officeqa",
+      "semantic_review": {
+        "disposition": "answer_evaluator_and_preprocessing",
+        "note": "reward.py scores normalized numeric/text answers; corpus scripts preprocess documents. README-reported agent results do not imply a released local agent loop.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "reward.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "d72c40ee82cc96e0adbf8f4dd1d87ce22a1e4feb85c72931be2076c7f3c151d3",
+          "reward.py": "0d91698c87df6d889339aac36f63ae0966607f169890b0bf8b472b26bfe8138f"
+        }
+      },
       "pruned_paths": [
         "__pycache__"
       ],
@@ -2800,6 +3090,18 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/github/facebookresearch/abstentionbench-materialized",
+      "semantic_review": {
+        "disposition": "local_acquisition_helper",
+        "note": "materialize_recipe.py materializes datasets from the neighboring Hugging Face mirror, not original agent source; source provenance remains absent.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "materialize_recipe.py"
+        ],
+        "inspected_sha256": {
+          "materialize_recipe.py": "af464b9cb3bb4418b1ed2b8da9acde7a2e30b6e6cf08f7b354276e6e25db05a4"
+        }
+      },
       "pruned_paths": [],
       "scan_truncated": false,
       "source_files_scanned": 1,
@@ -2813,6 +3115,18 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/github/facebookresearch/airs-bench",
+      "semantic_review": {
+        "disposition": "submission_evaluator",
+        "note": "testing_util.py executes submitted code under timeout and compares results; it does not make model decisions.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "testing_util.py"
+        ],
+        "inspected_sha256": {
+          "testing_util.py": "206dda6d7c14f22c7284f645e1acaa082de8c6fd4731bd9677cf00be7b3e5286"
+        }
+      },
       "pruned_paths": [],
       "scan_truncated": false,
       "source_files_scanned": 1,
@@ -3214,8 +3528,20 @@
       "upstream_revision": "352d14c861f2531949dfa91848d4b2fe46b8a247",
       "upstream_url": "https://github.com/hilbenchauthors/hil-bench",
       "semantic_review": {
-        "disposition": "scan_incomplete",
-        "note": "Bound reached while enumerating baseline Harbor task fixtures; finish source-only inspection before excluding custom agents."
+        "disposition": "benchmark_agent_variant",
+        "note": "Narrow review bypassed huge Harbor fixture trees: modified SWE-agent includes SQLEnv and ask_human HTTP client with task instance IDs. Preserve clarification judge service and SQL behavior; upstream fork delta remains to be audited.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "SWE-agent/sweagent/environment/sql_env.py",
+          "SWE-agent/tools/ask_human/bin/ask_human"
+        ],
+        "inspected_sha256": {
+          "README.md": "2aca24b925906a257a0153880fe06829dc3ad409d33a49ba4c7fa1717530cff8",
+          "SWE-agent/sweagent/environment/sql_env.py": "8e4080ec5fd0e9f18ae7fc4468cfd9d8a03d5a17d80e0f8a12372e36e09690e9",
+          "SWE-agent/tools/ask_human/bin/ask_human": "2145352cac6d123ffa40c914d656fed5dd5b7fb18aff249f250d8100e09abf5d"
+        }
       }
     },
     {
@@ -3227,6 +3553,20 @@
       ],
       "metadata_path": ".source.json",
       "path": "data/github/microsoft/livedrbench",
+      "semantic_review": {
+        "disposition": "answer_evaluator",
+        "note": "LiveDRBenchEval loads submitted claims and computes grading metrics; the evaluated research agent is external.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "src/evaluate.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "63050ca274a516e4535df8d6384709f379aff9f71963ea2329cea2e9a25eaee1",
+          "src/evaluate.py": "083ad8c264659c5d5b2810920855476a8b314673dc6998fc5a8f0cf1fbf384d0"
+        }
+      },
       "pruned_paths": [
         ".github",
         "docs",
@@ -3379,6 +3719,20 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/github/scaleapi/aspi",
+      "semantic_review": {
+        "disposition": "benchmark_pipeline_variant",
+        "note": "AgentDojo pipeline with task/user clarification phases, injected follow-up turns, replayed environments and optional defenses. LiteLLM element is a provider adapter; the material candidate is the benchmark orchestration, not that element alone.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "src/aspi/eval/runner.py",
+          "src/aspi/eval/litellm_element.py"
+        ],
+        "inspected_sha256": {
+          "src/aspi/eval/runner.py": "2af5bd9333578ae6634cbbe568149927b6f42b271beddc5fcbea3cdb08b1ae55",
+          "src/aspi/eval/litellm_element.py": "c74898e76ded89cde6ada10e90e88976b666283edd39c6ab6f4155664b1cd375"
+        }
+      },
       "pruned_paths": [
         "data"
       ],
@@ -3517,8 +3871,20 @@
       "upstream_revision": "cb433b6a1c5c660c96628eaa3edbd01465e86609",
       "upstream_url": "https://github.com/scaleapi/lhaw",
       "semantic_review": {
-        "disposition": "existing_agent_configuration_and_followup",
-        "note": "Reviewed agentcompany/openhands/main.py: task parallelization/configuration wrapper. Inspect underlying runtime changes and synthetic experiments before promoting variants."
+        "disposition": "existing_agents_with_clarification_environment",
+        "note": "README, OpenHands main/task and synthetic layout establish pipeline/config wrappers over OpenHands and external SWE-agent; task.py enables simulated-user MCP. Distinct Python Atlas variant is cataloged from mcp-atlas-lhaw acquisition separately.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "experiments/agentcompany/openhands/main.py",
+          "experiments/agentcompany/openhands/task.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "51fc9e9397ec3f334b2d016b4b0374a8c915d28151f9d6dea2c59b831dd75db8",
+          "experiments/agentcompany/openhands/main.py": "b39b2ada5980954fe69f05f7f823c400ddb7bc6872d8ab0b253b1bb986573645",
+          "experiments/agentcompany/openhands/task.py": "55623b9b226bd51e1bd4f12e846b67973ead0bbdce6f4fa265147e3fb4d36efb"
+        }
       }
     },
     {
@@ -3730,8 +4096,20 @@
       "upstream_revision": "5e39dbe398fefccd1590e4f8b2c71a47bca11ec1",
       "upstream_url": "https://github.com/scaleapi/mcp-atlas",
       "semantic_review": {
-        "disposition": "related_source_version",
-        "note": "Related Atlas LHAW variant pinned independently; retain separately from mcp-atlas and compare loop/environment differences before merging identities."
+        "disposition": "distinct_reference_agent_version",
+        "note": "Python LiteLLM run_mcp_eval loop with MCP tool discovery and usage accumulation; optional ask_user simulator. Different runtime from the TypeScript Atlas harness; preserve separate identity and revision.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "services/mcp_eval/mcp_completion/agent_eval.py",
+          "services/mcp_eval/mcp_completion/user_tool.py",
+          "LICENSE"
+        ],
+        "inspected_sha256": {
+          "services/mcp_eval/mcp_completion/agent_eval.py": "30901101e40588743ff01f02c4850fd35f6642860a5cb02f4f50345389589f38",
+          "services/mcp_eval/mcp_completion/user_tool.py": "ac7ce5737b369a1cec76dc8b4ea57787bc2cdf8857ba2e8d2bfd200885bb6d58",
+          "LICENSE": "07f1426f81577330f3b49f3c1ac1d1de4b6a072890e41161aa92a648e43e5ed1"
+        }
       }
     },
     {
@@ -3741,6 +4119,20 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/github/scaleapi/scipredict",
+      "semantic_review": {
+        "disposition": "single_request_evaluation",
+        "note": "main_qa.py uses a prompt template per row with response validation and provider client; no environment tool loop at the inspected entrypoint.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "src/eval/main_qa.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "f382220e8ff3c4804cd8676b48444c625754656ee348db742580da3670227cba",
+          "src/eval/main_qa.py": "9b5cbdaa581f0858faf8bdf61309fe672e285f23f0bb1a31d9aae9cd515970d6"
+        }
+      },
       "pruned_paths": [
         "assets",
         "data"
@@ -3759,6 +4151,20 @@
       ],
       "metadata_path": ".source.json",
       "path": "data/github/serein356/ConflictGuard",
+      "semantic_review": {
+        "disposition": "model_intervention_evaluator",
+        "note": "Adapter-driven single-sample GUI-action evaluation with activation steering of local models; no interactive desktop execution loop established.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "src/conflictguard/eval/run_eval_steered.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "de85a853fa6b9f7e378bd84bd7fde3b07fda31900ceaf79eb9bfb3db6a7e0fc9",
+          "src/conflictguard/eval/run_eval_steered.py": "d2214dc140768745f20750638e87087fd2a3ffbfd9b52394c2dc9db5c4d552be"
+        }
+      },
       "pruned_paths": [],
       "scan_truncated": false,
       "source_files_scanned": 17,
@@ -3772,6 +4178,18 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/github/surge-ai/chartography",
+      "semantic_review": {
+        "disposition": "existing_solver_configuration",
+        "note": "Inspect Task with built-in generate and benchmark scorer; provider family registration is compatibility configuration.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "src/chartography/task.py"
+        ],
+        "inspected_sha256": {
+          "src/chartography/task.py": "e100187b357b737b1c9be49d99dd8361544e9c1d9893b4cd14babadda3993db7"
+        }
+      },
       "pruned_paths": [
         "task_packs",
         "tests"
@@ -3788,6 +4206,18 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/github/surge-ai/complex-constraints",
+      "semantic_review": {
+        "disposition": "existing_solver_configuration",
+        "note": "Single-turn Inspect generate plus criterion grading, not a new agent loop.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "src/complex_constraints/task.py"
+        ],
+        "inspected_sha256": {
+          "src/complex_constraints/task.py": "7083770f8170a8d8bd0ecdf74db09808ebdbd54584c214dc287cce9f8e6c465f"
+        }
+      },
       "pruned_paths": [
         "task_packs",
         "tests"
@@ -3804,6 +4234,18 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/github/surge-ai/gdp-pdf",
+      "semantic_review": {
+        "disposition": "existing_solver_configuration",
+        "note": "Inspect generate with PDF transport override and rubric scorer; no new decision loop.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "src/gdp_pdf/task.py"
+        ],
+        "inspected_sha256": {
+          "src/gdp_pdf/task.py": "2a16e38dcc3ab3ca953cad85edbd5af4268968d81a51e12df435fc2293b1844d"
+        }
+      },
       "pruned_paths": [
         "task_packs",
         "tests"
@@ -3865,6 +4307,20 @@
       "disposition": "source_without_agent_filename_candidate",
       "license_paths": [],
       "path": "data/github/ucsb-mlsec/DevOps-Gym",
+      "semantic_review": {
+        "disposition": "dataset_construction_and_environment",
+        "note": "README and collect/build_dataset.py describe task collection and container tooling. Scanned source layout does not establish a released evaluated agent loop.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "collect/build_dataset.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "9a65401be91d624df732cf06ff3290e718b2b421f17ee5889061df9afb80b3d7",
+          "collect/build_dataset.py": "ce59961aa08f3a9587f7b033996fe3bd628a9928ef2df070811a2a5d081d5533"
+        }
+      },
       "pruned_paths": [
         ".git",
         "tasks"
@@ -3880,6 +4336,14 @@
       "disposition": "missing_source_metadata",
       "license_paths": [],
       "path": "data/github/web-arena-x/webarena",
+      "semantic_review": {
+        "disposition": "missing_source_acquisition",
+        "note": "Targeted root listing contains only gitlab-populated-final-port8023.tar.part, an incomplete environment archive; no source checkout or revision.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [],
+        "inspected_sha256": {}
+      },
       "pruned_paths": [],
       "scan_truncated": false,
       "source_files_scanned": 0,
@@ -4686,6 +5150,18 @@
       ],
       "metadata_path": ".source.json",
       "path": "data/github/zapier/AutomationBench",
+      "semantic_review": {
+        "disposition": "existing_framework_environment",
+        "note": "AutomationBenchEnv subclasses verifiers.StatefulToolEnv, registers tools and task-specific restrictions/world state; the model loop belongs to verifiers.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "automationbench/runner.py"
+        ],
+        "inspected_sha256": {
+          "automationbench/runner.py": "b6530038e7d9bcad8fb110f6d779f7a61ec1ea7aea49a583228c99dcadd3f603"
+        }
+      },
       "pruned_paths": [
         ".git",
         "automationbench/__pycache__",
@@ -5192,8 +5668,18 @@
       "upstream_revision": "",
       "upstream_url": "https://github.com/zli12321/LHTB",
       "semantic_review": {
-        "disposition": "bundled_harbor_dependency",
-        "note": "Matches include vendored Harbor adapters and native agents; deduplicate against pinned Harbor registry before considering benchmark modifications."
+        "disposition": "harbor_lifecycle_variant",
+        "note": "Bundled Harbor materially changes continuation: binary verifier rejection restarts agent until pass/timeout, with process freeze and verifier artifact isolation. Do not classify the entire fork as an unmodified Harbor duplicate. Upstream source SHA is missing; ancestor datasets Git HEAD is not this repo's revision.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "harbor/skills/apply-lhtb-patches/PATCH.md"
+        ],
+        "inspected_sha256": {
+          "README.md": "f3fe648f4a5a400dda1860dbbc3bfa6bbbb660dd19fe0e9dc988057640f4a865",
+          "harbor/skills/apply-lhtb-patches/PATCH.md": "6db6ad15b5df2973d8b24531775b2ae2f7234a7c132aaa6d39a540c3cc197000"
+        }
       }
     },
     {
@@ -5253,6 +5739,18 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/harborframework/harbor-mix",
+      "semantic_review": {
+        "disposition": "harbor_task_collection",
+        "note": "README and task layout identify 100 flattened Harbor tasks, reference solutions and verifiers; source belongs to task assets.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md"
+        ],
+        "inspected_sha256": {
+          "README.md": "98e0374f1c0e68403281c6ae229dbb450b7ed3662c21de619a60b52a1d3eb7c1"
+        }
+      },
       "pruned_paths": [
         "aa-lcr-aa-lcr-18/tests",
         "algotune-algotune-lti-simulation/tests",
@@ -5620,6 +6118,18 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/laude-institute/sandboxes-tasks",
+      "semantic_review": {
+        "disposition": "harbor_task_collection",
+        "note": "Root layout inspected: task instruction/environment/solution directories and Apache-2.0 dataset declaration, not an acquisition of an agent runtime.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md"
+        ],
+        "inspected_sha256": {
+          "README.md": "4bcf87ecfbbb8e07a01b21415a970c8b53a5283bf6872b657040d3f45c9241f7"
+        }
+      },
       "pruned_paths": [
         "adaptive-rejection-sampler/tests",
         "bn-fit-modify/tests",
@@ -6377,8 +6887,16 @@
       "upstream_revision": "4d7aeb2b829ca348c224992da803bca6502235f4",
       "upstream_url": "https://huggingface.co/datasets/mercor/APEX-SWE",
       "semantic_review": {
-        "disposition": "scan_incomplete",
-        "note": "Bound reached in task subject repositories; observed react matches are frontend library files. Original benchmark source is separately surveyed under github/Mercor-Intelligence/apex-swe."
+        "disposition": "task_collection_related_source",
+        "note": "Targeted root/README inspection identifies 50 Integration/Observability tasks and explicitly links separately acquired github/Mercor-Intelligence/apex-swe evaluation harness. Original scan bound remains in raw record; task subject repos are not harness candidates.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md"
+        ],
+        "inspected_sha256": {
+          "README.md": "7e2370f7d85363f7086ea6a833be7b749190781457f9cbc238650922d0cdff73"
+        }
       }
     },
     {
@@ -6425,6 +6943,18 @@
         "LICENSE"
       ],
       "path": "data/mercor/apex-accounting-pr2",
+      "semantic_review": {
+        "disposition": "dataset_missing_provenance",
+        "note": "Root/README identify task/world data and a dataset license. No evaluating runtime established; source metadata/revision remain unresolved.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md"
+        ],
+        "inspected_sha256": {
+          "README.md": "7a94b8341398d8033f7c136b2d905493ccf9cd795d791c065dc59a748cc00980"
+        }
+      },
       "pruned_paths": [
         ".cache",
         "data",
@@ -6662,6 +7192,18 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/openai/gdpval",
+      "semantic_review": {
+        "disposition": "task_deliverables",
+        "note": "README and deliverable_files layout identify task reference files and deliverables, not evaluated agent runtime.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md"
+        ],
+        "inspected_sha256": {
+          "README.md": "1597a46f191bffd916d8140be98edcd5700cc9abb8877f022c869cc470aee2c5"
+        }
+      },
       "pruned_paths": [
         ".cache",
         "data"
@@ -6680,6 +7222,20 @@
       ],
       "metadata_path": ".source.json",
       "path": "data/openai/genebench-pro-public-package",
+      "semantic_review": {
+        "disposition": "reference_grader",
+        "note": "reference_grader.py computes numeric/composite submission scores; no evaluated agent.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "reference_grader.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "2a8b80a47d8e5d567f4fb9110286ad578818e3974b6c13b00a6a51aad8ab3f1e",
+          "reference_grader.py": "81a50853d1348237300ce90a7b48a9230b4edb5d1af30207c37f17f0de8bbb28"
+        }
+      },
       "pruned_paths": [
         ".cache"
       ],
@@ -6755,6 +7311,18 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/osunlp/Mind2Web-2",
+      "semantic_review": {
+        "disposition": "task_evaluation_scripts",
+        "note": "README and evaluation_scripts layout identify dynamic task verifiers; Agent-as-a-Judge is evaluator methodology, not evidence of a released evaluated search loop in this root.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md"
+        ],
+        "inspected_sha256": {
+          "README.md": "fde0859df3e4732898b519026f91d9b64d434a95c4b25f745110a72de8764592"
+        }
+      },
       "pruned_paths": [
         ".cache"
       ],
@@ -6896,6 +7464,20 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/snorkelai/finqa-env",
+      "semantic_review": {
+        "disposition": "environment_adapter",
+        "note": "MCPToolClient and MCPEnvironment subclasses expose/reset financial tools and grade answer actions; no model inference loop.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "client.py",
+          "server/finqa_environment.py"
+        ],
+        "inspected_sha256": {
+          "client.py": "5ce5daf6f8999c015e2251c94a6f66dc0c9979f3809acb24bde2858a2238fcbc",
+          "server/finqa_environment.py": "d06e3a6599649294b34af303db04a3db912b2100861d1c4ba0c69220205a4064"
+        }
+      },
       "pruned_paths": [
         ".cache"
       ],
@@ -6910,6 +7492,18 @@
       "disposition": "source_without_agent_filename_candidate",
       "license_paths": [],
       "path": "data/snorkelai/finqa-reasoning-env",
+      "semantic_review": {
+        "disposition": "existing_framework_environment",
+        "note": "load_environment returns verifiers.ToolEnv with prompt, tools and rubric. Acquisition revision/source metadata remain unresolved.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "extracted/finqa_reasoning/environment.py"
+        ],
+        "inspected_sha256": {
+          "extracted/finqa_reasoning/environment.py": "e9c68fd8c19fc35f68835c4cf92f8511cb3d6d110d125bb05c8241b0150d15cb"
+        }
+      },
       "pruned_paths": [
         "extracted/finqa_reasoning/data"
       ],
@@ -7018,6 +7612,20 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/xlangai/CUA-Gym",
+      "semantic_review": {
+        "disposition": "task_artifact_materialization",
+        "note": "README describes task metadata/artifact archives; materialize_dataset_urls.py replaces endpoint placeholders in task assets.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "README.md",
+          "scripts/materialize_dataset_urls.py"
+        ],
+        "inspected_sha256": {
+          "README.md": "962cd9162bea83f7adfedb3da50129bcf4203ae65176bdf53f0af6788b9603ef",
+          "scripts/materialize_dataset_urls.py": "27729904cf5b0c4e17b73305e6e6d23a51bb977df16e803af36fff348ee8b0c5"
+        }
+      },
       "pruned_paths": [
         ".cache",
         "data"
@@ -7095,6 +7703,20 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/yatin-superintelligence/blood-pathology-lims-environment",
+      "semantic_review": {
+        "disposition": "original_agent_loop",
+        "note": "inference.py maintains messages, parses JSON commands, steps OpenEnv, records rewards, and stops at done/20 steps. README declares CC-BY-4.0 for the dataset; code reuse terms need confirmation.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "inference.py",
+          "README.md"
+        ],
+        "inspected_sha256": {
+          "inference.py": "de48003406e63c3c749f4ebd9703e892a8c55276d1e589084be24c42dfdfa8a5",
+          "README.md": "5cb859d43c776b8daaa3a4c7b58bd1d061aae11929d2b852ed465d08154fb7ae"
+        }
+      },
       "pruned_paths": [
         ".cache",
         ".venv",
@@ -7113,6 +7735,20 @@
       "license_paths": [],
       "metadata_path": ".source.json",
       "path": "data/yatin-superintelligence/digital-hospital-environment",
+      "semantic_review": {
+        "disposition": "original_agent_loop",
+        "note": "inference.py drives role episodes through HTTP, preserves rolling context/phase summaries, parses actions and stops on environment completion. README license statement expressly covers dataset, so code reuse terms remain unresolved.",
+        "reviewed_at": "2026-09-08",
+        "review_scope": "targeted_entrypoints_and_source_layout",
+        "inspected_paths": [
+          "inference.py",
+          "README.md"
+        ],
+        "inspected_sha256": {
+          "inference.py": "3aaf111a5c4f022906c87cd2679a78a283235cdf1c46f4dc24111d9b28e9f08f",
+          "README.md": "253a3d906511fc5c7bb39f634e2dd63b2d7cfac4ea6fe3f670158a19fab4b59f"
+        }
+      },
       "pruned_paths": [
         ".cache",
         "server/__pycache__"

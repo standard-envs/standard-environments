@@ -21,6 +21,7 @@ from litellm import ModelResponse
 from mcp.types import CallToolResult, TextContent
 
 runner_path, directory, variant, max_steps = sys.argv[1:]
+sys.path.insert(0, str(Path(runner_path).parent))
 module = importlib.import_module("runner.agents." + variant + ".main")
 calls = 0
 mode = max_steps

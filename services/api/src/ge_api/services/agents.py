@@ -471,9 +471,9 @@ async def list_agent_roster(
         )
     # Keep implemented custom adapters visible without interpreting catalog
     # prose or a credential as execution proof. Native discovery stays intact.
-    catalog = {item.id: item for item in load_agent_catalog().items}
+    catalog_items = {item.id: item for item in load_agent_catalog().items}
     for binding in CUSTOM_AGENT_BINDINGS:
-        item = catalog[binding.name]
+        item = catalog_items[binding.name]
         rows.append(
             AgentRosterRead(
                 name=binding.name,

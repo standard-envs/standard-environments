@@ -1,7 +1,5 @@
 """Run pinned Archipelago implementations inside the Harbor task environment.
-
-The adapter transports input and artifacts; upstream owns the agent loop. The
-runtime must be baked into the task image using ``install_archipelago.sh``.
+Upstream owns the loop; bake the runtime with ``install_archipelago.sh``.
 """
 
 import asyncio
@@ -96,7 +94,7 @@ def native_to_atif(
                     arguments = json.loads(raw) if isinstance(raw, str) else raw
                 except (ValueError, TypeError):
                     arguments = None
-                converted = {
+                converted: dict[str, Any] = {
                     "tool_call_id": call.get("id") or f"native-{len(steps)}-{index}",
                     "function_name": function.get("name") or "unknown",
                     "arguments": arguments if isinstance(arguments, dict) else {},
@@ -219,9 +217,8 @@ class _ArchipelagoAgent(BaseAgent):
             )
 
     def _runtime_env(self) -> dict[str, str]:
-        # Neither host process credentials nor unrelated trial environment
-        # variables cross this boundary. Clear absent provider credentials so
-        # the task image cannot supply an accidental ambient fallback either.
+        # Only scoped credentials cross this boundary. Clear absent keys so
+        # the task image cannot supply an accidental ambient fallback.
         result = {name: self.extra_env.get(name, "") for name in RUNTIME_ENV_KEYS}
         # Use upstream's explicit proxy route when Harbor supplies OpenAI
         # compatible credentials. It applies to both completions and Responses.
@@ -272,6 +269,10 @@ class _ArchipelagoAgent(BaseAgent):
             raise RuntimeError("Cannot create Archipelago artifact directory")
         await environment.upload_file(
             Path(__file__).with_name("archipelago_runner.py"), self._runner
+        )
+        await environment.upload_file(
+            Path(__file__).with_name("process_runtime.py"),
+            f"{self._remote_dir}/process_runtime.py",
         )
         with tempfile.TemporaryDirectory(prefix="ge-archipelago-") as temporary:
             input_path = Path(temporary) / "input.json"

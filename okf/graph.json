@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T17:59:16.676065+00:00",
+    "extracted_at": "2026-09-08T19:02:58.748755+00:00",
     "root_path": ".",
-    "node_count": 252,
-    "edge_count": 740,
-    "density": 0.011699,
+    "node_count": 264,
+    "edge_count": 772,
+    "density": 0.011119,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -301,8 +301,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "25deab4ece202231c0b1908009814c547747a189569080c462c02320ee228bf8",
-        "word_count": 287,
+        "sha256": "d7aebf9ba473b8de544a9cd178f7388b3eb2b351e4ae3ccbaae0bf1e2044a312",
+        "word_count": 364,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
@@ -332,8 +332,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "73b6e71a5443cfab311a81f13f620027a9483289ab8843df90a6be4ff802ce7d",
-        "word_count": 163,
+        "sha256": "3ded7b48940075bd364d2943f1f12fd0bafc9c701606be78370f31be6ce8c229",
+        "word_count": 215,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
@@ -375,6 +375,37 @@
       }
     },
     {
+      "id": "okf/agents/discoveries.md",
+      "label": "Additional benchmark agent discoveries",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "agents",
+      "source_file": "okf/agents/discoveries.md",
+      "status": "draft",
+      "tags": [
+        "agents",
+        "harbor",
+        "benchmark-native"
+      ],
+      "description": "Evidence, lineage, compatibility requirements and blockers from targeted source review beyond the initial adapter families.",
+      "resource": null,
+      "timestamp": "2026-09-08T18:00:00Z",
+      "stale_after": "2026-12-08T18:00:00Z",
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "6c58aedd71d07c87a68384961057056e49e1e619cfc647891365f3c1111fed77",
+        "word_count": 1020,
+        "verified_count": 0,
+        "generated": {
+          "by": "process:benchmark-native-harness-survey",
+          "at": "2026-09-08T18:00:00Z",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
       "id": "okf/agents/enterpriseops.md",
       "label": "EnterpriseOps orchestrators",
       "concept_type": "research",
@@ -394,8 +425,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "598fa4bba640e6cc9f8c5b73dd2267b49ecc3f8a8523e594d8a0a1753a25ef96",
-        "word_count": 233,
+        "sha256": "6ddfeec55d68497c08a62881fc36f961f4391753806cb8469abd17a95cc44706",
+        "word_count": 356,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
@@ -425,8 +456,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "cdee7edef902f5872d8cb428319f0b28834b5a7daecfdf069fef078c9ccc76b3",
-        "word_count": 173,
+        "sha256": "4c7d9466c36497550ea54bdbba14ae4dfbdec1c9adf0063dac7fd928877f4cda",
+        "word_count": 224,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
@@ -462,6 +493,37 @@
         "generated": {
           "by": "process:benchmark-native-harness-survey",
           "at": "2026-09-08T18:00:00Z",
+          "tool": null,
+          "metadata": {}
+        }
+      }
+    },
+    {
+      "id": "okf/agents/implementation-status.md",
+      "label": "Benchmark-native harness implementation checkpoint",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "agents",
+      "source_file": "okf/agents/implementation-status.md",
+      "status": "draft",
+      "tags": [
+        "agents",
+        "harbor",
+        "validation"
+      ],
+      "description": "Implemented catalog and adapters, reproducible verification, and remaining integration gates.",
+      "resource": null,
+      "timestamp": "2026-09-08T18:58:41Z",
+      "stale_after": "2026-12-08T18:58:41Z",
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "c173f5fa8b5fecf9ee4b31ce91be33d8195d177a0b57c267a6b62c3f3e86175e",
+        "word_count": 780,
+        "verified_count": 0,
+        "generated": {
+          "by": "process:benchmark-native-harness-implementation",
+          "at": "2026-09-08T18:58:41Z",
           "tool": null,
           "metadata": {}
         }
@@ -549,8 +611,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "dd5dec842f7e94cdb0fbc5f60ac9bcdde8d197a08e0351ae6a4131e05f91147c",
-        "word_count": 200,
+        "sha256": "73fe969bc1656ddab13c7e5fc44b1a839b1c55a659d7d25f6957f67ce21d8dbc",
+        "word_count": 321,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
@@ -580,8 +642,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "434893fbece2f4a2a9ebc3790befe5b8cb1093a483083efbeca3d1812ee5b08b",
-        "word_count": 157,
+        "sha256": "e65a66edca6837b12967bf88cac6178dc8eb7698d1d18db31193e5aae61bdf0f",
+        "word_count": 228,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
@@ -611,8 +673,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "bac4605b36585924f279731729ed08c24c49ed1bd4cffa13cc6cba7ac8bbdb77",
-        "word_count": 1013,
+        "sha256": "1f1cd9e15be8062de124d9034903b03364f2c5bcda5b75cf371f49833638da1d",
+        "word_count": 2260,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
@@ -1766,8 +1828,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ea8d08ffab80ac79603fdfbc738cb86284af1b7d60b27b5fa4f787f6bf7fc2e1",
-        "word_count": 891,
+        "sha256": "eab2e680040e35394620f9b387f434abb11503fd980372ca887727710abce60e",
+        "word_count": 939,
         "verified_count": 1
       }
     },
@@ -2661,6 +2723,44 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-core/src/ge_core/benchmark_agents/ale_claw.py",
+      "label": "Ale Claw",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/benchmark_agents/ale_claw.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/benchmark_agents/ale_claw.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/benchmark_agents/ale_claw_README.md",
+      "label": "Ale Claw Readme",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/benchmark_agents/ale_claw_README.md",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/benchmark_agents/ale_claw_README.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py",
       "label": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py",
       "concept_type": "ExternalResource",
@@ -2805,6 +2905,25 @@
         "external-url"
       ],
       "description": "External resource: https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/agents/survey.json",
+      "label": "Survey",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "agents",
+      "source_file": "okf/agents/survey.json",
+      "status": "unverified",
+      "tags": [
+        "agents"
+      ],
+      "description": "Referenced target: okf/agents/survey.json",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2965,6 +3084,44 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-core/src/ge_core/benchmark_agents/fm_bench.py",
+      "label": "Fm Bench",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/benchmark_agents/fm_bench.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/benchmark_agents/fm_bench.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/benchmark_agents/fm_bench_README.md",
+      "label": "Fm Bench Readme",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/benchmark_agents/fm_bench_README.md",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/benchmark_agents/fm_bench_README.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_agent.py",
       "label": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_agent.py",
       "concept_type": "ExternalResource",
@@ -3003,17 +3160,74 @@
       "metadata": {}
     },
     {
-      "id": "okf/agents/survey.json",
-      "label": "Survey",
-      "concept_type": "UnresolvedReference",
-      "file_type": "unresolved_reference",
-      "domain": "agents",
-      "source_file": "okf/agents/survey.json",
+      "id": "packages/ge-core/src/ge_core/harbor/custom_agents.py",
+      "label": "Custom Agents",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/custom_agents.py",
       "status": "unverified",
       "tags": [
-        "agents"
+        "codebase"
       ],
-      "description": "Referenced target: okf/agents/survey.json",
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/custom_agents.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/benchmark_agents/README.md",
+      "label": "Readme",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/benchmark_agents/README.md",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/benchmark_agents/README.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/tests/test_agent_catalog.py",
+      "label": "Test Agent Catalog",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/tests/test_agent_catalog.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/tests/test_agent_catalog.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/tests/test_agent_catalog_api.py",
+      "label": "Test Agent Catalog Api",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/tests/test_agent_catalog_api.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/tests/test_agent_catalog_api.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -3223,6 +3437,44 @@
         "external-url"
       ],
       "description": "External resource: https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/prompts.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/benchmark_agents/osworld.py",
+      "label": "Osworld",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/benchmark_agents/osworld.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/benchmark_agents/osworld.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/benchmark_agents/osworld_README.md",
+      "label": "Osworld Readme",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/benchmark_agents/osworld_README.md",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/benchmark_agents/osworld_README.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -5477,6 +5729,16 @@
     },
     {
       "source": "okf/agents/README.md",
+      "target": "okf/agents/discoveries.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/agents/README.md",
       "target": "okf/agents/enterpriseops.md",
       "relation": "contains",
       "confidence": "INFERRED",
@@ -5498,6 +5760,16 @@
     {
       "source": "okf/agents/README.md",
       "target": "okf/agents/handbook.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/implementation-status.md",
       "relation": "contains",
       "confidence": "INFERRED",
       "confidence_score": 0.75,
@@ -7630,6 +7902,30 @@
     },
     {
       "source": "okf/agents/README.md",
+      "target": "okf/agents/discoveries.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/discoveries.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/implementation-status.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/implementation-status.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
       "target": "okf/agents/archipelago.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
@@ -7734,7 +8030,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "The catalog",
-        "line_number": 45,
+        "line_number": 47,
         "raw_target": "catalog.json"
       }
     },
@@ -7748,8 +8044,22 @@
       "weight": 0.6,
       "metadata": {
         "text": "source survey",
-        "line_number": 47,
+        "line_number": 49,
         "raw_target": "survey.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/discoveries.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "additional discoveries",
+        "line_number": 49,
+        "raw_target": "discoveries.md"
       }
     },
     {
@@ -7762,7 +8072,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "integration runbook",
-        "line_number": 47,
+        "line_number": 49,
         "raw_target": "integration.md"
       }
     },
@@ -7776,7 +8086,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Archipelago",
-        "line_number": 49,
+        "line_number": 51,
         "raw_target": "archipelago.md"
       }
     },
@@ -7790,7 +8100,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Handbook",
-        "line_number": 49,
+        "line_number": 51,
         "raw_target": "handbook.md"
       }
     },
@@ -7804,7 +8114,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MCP Atlas",
-        "line_number": 49,
+        "line_number": 51,
         "raw_target": "mcp-atlas.md"
       }
     },
@@ -7818,7 +8128,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "EnterpriseOps",
-        "line_number": 49,
+        "line_number": 51,
         "raw_target": "enterpriseops.md"
       }
     },
@@ -7832,7 +8142,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "FM-Bench",
-        "line_number": 49,
+        "line_number": 51,
         "raw_target": "fm-bench.md"
       }
     },
@@ -7846,7 +8156,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ALE Claw",
-        "line_number": 49,
+        "line_number": 51,
         "raw_target": "agents-last-exam.md"
       }
     },
@@ -7860,7 +8170,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OSWorld",
-        "line_number": 49,
+        "line_number": 51,
         "raw_target": "osworld.md"
       }
     },
@@ -7874,8 +8184,22 @@
       "weight": 0.6,
       "metadata": {
         "text": "KramaBench",
-        "line_number": 49,
+        "line_number": 51,
         "raw_target": "kramabench.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "okf/agents/implementation-status.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "implementation checkpoint",
+        "line_number": 70,
+        "raw_target": "implementation-status.md"
       }
     },
     {
@@ -7940,6 +8264,34 @@
     },
     {
       "source": "okf/agents/agents-last-exam.md",
+      "target": "packages/ge-core/src/ge_core/benchmark_agents/ale_claw.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "deployer execution seam",
+        "line_number": 34,
+        "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/ale_claw.py"
+      }
+    },
+    {
+      "source": "okf/agents/agents-last-exam.md",
+      "target": "packages/ge-core/src/ge_core/benchmark_agents/ale_claw_README.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "environment contract",
+        "line_number": 34,
+        "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/ale_claw_README.md"
+      }
+    },
+    {
+      "source": "okf/agents/agents-last-exam.md",
       "target": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -7948,7 +8300,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "harness/agent_loop.py",
-        "line_number": 42,
+        "line_number": 44,
         "raw_target": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py"
       }
     },
@@ -7962,7 +8314,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "model/unified_loop.py",
-        "line_number": 43,
+        "line_number": 45,
         "raw_target": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/model/unified_loop.py"
       }
     },
@@ -8151,6 +8503,108 @@
       }
     },
     {
+      "source": "okf/agents/discoveries.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/discoveries.md",
+      "target": "okf/agents/survey.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/survey.json"
+      }
+    },
+    {
+      "source": "okf/agents/discoveries.md",
+      "target": "okf/agents/README.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/discoveries.md",
+      "target": "okf/agents/survey.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/survey.md"
+      }
+    },
+    {
+      "source": "okf/agents/discoveries.md",
+      "target": "okf/agents/integration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/discoveries.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "catalog",
+        "line_number": 31,
+        "raw_target": "catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/discoveries.md",
+      "target": "okf/agents/survey.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "survey ledger",
+        "line_number": 31,
+        "raw_target": "survey.json"
+      }
+    },
+    {
+      "source": "okf/agents/discoveries.md",
+      "target": "okf/agents/survey.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "survey",
+        "line_number": 76,
+        "raw_target": "survey.md"
+      }
+    },
+    {
       "source": "okf/agents/enterpriseops.md",
       "target": "okf/agents/catalog.json",
       "relation": "sources_from",
@@ -8246,7 +8700,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "orchestrators/react.py",
-        "line_number": 45,
+        "line_number": 49,
         "raw_target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/react.py"
       }
     },
@@ -8260,7 +8714,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "orchestrators/base.py",
-        "line_number": 46,
+        "line_number": 50,
         "raw_target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/base.py"
       }
     },
@@ -8274,7 +8728,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "orchestrators/planner_react.py",
-        "line_number": 47,
+        "line_number": 51,
         "raw_target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/planner_react.py"
       }
     },
@@ -8288,7 +8742,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "orchestrators/decomposing_planner.py",
-        "line_number": 48,
+        "line_number": 52,
         "raw_target": "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/decomposing_planner.py"
       }
     },
@@ -8366,6 +8820,34 @@
     },
     {
       "source": "okf/agents/fm-bench.md",
+      "target": "packages/ge-core/src/ge_core/benchmark_agents/fm_bench.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "native execution seam",
+        "line_number": 35,
+        "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/fm_bench.py"
+      }
+    },
+    {
+      "source": "okf/agents/fm-bench.md",
+      "target": "packages/ge-core/src/ge_core/benchmark_agents/fm_bench_README.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "environment contract",
+        "line_number": 35,
+        "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/fm_bench_README.md"
+      }
+    },
+    {
+      "source": "okf/agents/fm-bench.md",
       "target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/llm_agent.py",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -8374,7 +8856,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runner/llm_agent.py",
-        "line_number": 43,
+        "line_number": 45,
         "raw_target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/llm_agent.py"
       }
     },
@@ -8388,7 +8870,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runner/memory.py",
-        "line_number": 44,
+        "line_number": 46,
         "raw_target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/memory.py"
       }
     },
@@ -8402,7 +8884,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runner/costs.py",
-        "line_number": 45,
+        "line_number": 47,
         "raw_target": "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/costs.py"
       }
     },
@@ -8492,6 +8974,116 @@
         "text": "agent_harness/openhands_runner.py",
         "line_number": 43,
         "raw_target": "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_runner.py"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "packages/ge-core/src/ge_core/harbor/custom_agents.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/custom_agents.py"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "packages/ge-core/src/ge_core/benchmark_agents/README.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/benchmark_agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "packages/ge-core/tests/test_agent_catalog.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/tests/test_agent_catalog.py"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "services/api/tests/test_agent_catalog_api.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/tests/test_agent_catalog_api.py"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "okf/agents/README.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "okf/agents/integration.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "okf/agents/survey.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/agents/survey.md"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "packages/ge-core/src/ge_core/benchmark_agents/README.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "runtime README",
+        "line_number": 83,
+        "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/README.md"
       }
     },
     {
@@ -8812,6 +9404,20 @@
     },
     {
       "source": "okf/agents/mcp-atlas.md",
+      "target": "okf/agents/discoveries.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "discovery",
+        "line_number": 33,
+        "raw_target": "discoveries.md"
+      }
+    },
+    {
+      "source": "okf/agents/mcp-atlas.md",
       "target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -8820,7 +9426,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "agent-evals/agent-eval.ts",
-        "line_number": 43,
+        "line_number": 47,
         "raw_target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts"
       }
     },
@@ -8834,7 +9440,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "mcp-agent/handler.ts",
-        "line_number": 44,
+        "line_number": 48,
         "raw_target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/handler.ts"
       }
     },
@@ -8848,7 +9454,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "mcp-client/sandbox-client.ts",
-        "line_number": 45,
+        "line_number": 49,
         "raw_target": "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts"
       }
     },
@@ -8914,6 +9520,34 @@
     },
     {
       "source": "okf/agents/osworld.md",
+      "target": "packages/ge-core/src/ge_core/benchmark_agents/osworld.py",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "prediction/action seam",
+        "line_number": 34,
+        "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/osworld.py"
+      }
+    },
+    {
+      "source": "okf/agents/osworld.md",
+      "target": "packages/ge-core/src/ge_core/benchmark_agents/osworld_README.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "environment contract",
+        "line_number": 34,
+        "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/osworld_README.md"
+      }
+    },
+    {
+      "source": "okf/agents/osworld.md",
       "target": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/agent.py",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -8922,7 +9556,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "mm_agents/agent.py",
-        "line_number": 42,
+        "line_number": 44,
         "raw_target": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/agent.py"
       }
     },
@@ -8936,7 +9570,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "mm_agents/prompts.py",
-        "line_number": 43,
+        "line_number": 45,
         "raw_target": "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/prompts.py"
       }
     },
@@ -9004,6 +9638,35 @@
     },
     {
       "source": "okf/agents/survey.md",
+      "target": "okf/agents/catalog.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "catalog",
+        "line_number": 31,
+        "raw_target": "catalog.json"
+      }
+    },
+    {
+      "source": "okf/agents/survey.md",
+      "target": "okf/agents/discoveries.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "discoveries.md",
+        "line_number": 31,
+        "raw_target": "discoveries.md",
+        "reference_count": 2
+      }
+    },
+    {
+      "source": "okf/agents/survey.md",
       "target": "scripts/agents/inventory.py",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -9012,7 +9675,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the read-only inventory script",
-        "line_number": 90,
+        "line_number": 144,
         "raw_target": "../../scripts/agents/inventory.py"
       }
     },
@@ -9026,7 +9689,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "the integration runbook",
-        "line_number": 92,
+        "line_number": 148,
         "raw_target": "integration.md"
       }
     },
