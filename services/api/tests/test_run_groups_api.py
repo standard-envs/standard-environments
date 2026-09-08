@@ -1075,11 +1075,64 @@ async def test_default_automatic_retry_budget_schedules_exactly_one_retry(
     assert replacement_execution.automatic_retry_decision == "retry_count_exhausted"
 
 
+async def test_default_ceiling_survives_the_initial_attempts_actual_cost(
+    client, session, users
+) -> None:
+    """194 (Devin, PR 268): the ledger counts attempt 0's actual cost, so a $2
+    launch that spent $1 before a rate limit must still afford its $2 retry."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="automatic-retry-costed-launch")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    run["estimated_usd"] = 2.0
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    assert response.json()["automatic_retry"] == {
+        "max_retries": 1,
+        "spend_ceiling_usd": "4.0",
+    }
+    source_id = UUID(response.json()["children"][0]["job_id"])
+    source = await session.get(JobSubmission, source_id)
+    assert source is not None and source.estimated_usd == 2.0
+    # Shape matches the worker's own failure writes (ge_worker/store.py) and
+    # the ingested Harbor cost row (Job.cost_usd) for the initial attempt.
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "rate_limit"
+    source.failure_retryable = True
+    session.add(
+        Job(
+            job_id=source_id,
+            n_total_trials=1,
+            n_completed_trials=0,
+            cost_usd=1.0,
+            started_at=datetime(2026, 9, 8, 12, 0, tzinfo=UTC),
+            finished_at=datetime(2026, 9, 8, 12, 1, tzinfo=UTC),
+            harbor_payload={},
+        )
+    )
+    await session.flush()
+
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+
+    assert (result.evaluated, result.created, result.exhausted) == (1, 1, 0)
+    execution = await session.scalar(
+        sa.select(RunGroupAttemptExecution).where(
+            RunGroupAttemptExecution.job_id == source_id
+        )
+    )
+    assert execution is not None
+    assert execution.automatic_retry_decision == "scheduled"
+
+
 def test_default_retry_spend_ceiling_derives_a_positive_budget_from_launch_cost() -> (
     None
 ):
     """194 scope 2, direction 2: a costed launch must not derive a $0 ceiling;
-    one $2 job with two slots and one retry each may spend $2 more."""
+    a $2 launch with one retry gets an absolute $4: the launch plus $2 more."""
     job = JobSubmission(estimated_usd=2.0)
     snapshot = run_groups_service.ExecutionSnapshot(
         targets=(("aider", "vendor/model"),),
@@ -1098,16 +1151,16 @@ def test_default_retry_spend_ceiling_derives_a_positive_budget_from_launch_cost(
         [job], snapshot, max_retries=1
     )
 
-    assert ceiling == Decimal("2.0")
-    # Direction 1: the derived ceiling permits the retry a bare 0 refused.
+    assert ceiling == Decimal("4.0")
+    # Direction 1: with the $2 launch already on the ledger, the retry still fits.
     schedule = decide_retry_schedule(
         RetryClassification(
             RetryDisposition.RETRY_ELIGIBLE, SystemErrorKind.RATE_LIMIT
         ),
         retry_attempt_count=0,
         max_retries=1,
-        cumulative_spend_usd=Decimal(0),
-        estimated_next_spend_usd=Decimal("1.00"),
+        cumulative_spend_usd=Decimal("2.00"),
+        estimated_next_spend_usd=Decimal("2.00"),
         spend_ceiling_usd=ceiling,
         base_delay=timedelta(seconds=10),
         max_delay=timedelta(minutes=5),
@@ -1118,8 +1171,8 @@ def test_default_retry_spend_ceiling_derives_a_positive_budget_from_launch_cost(
 
 
 def test_default_retry_spend_ceiling_covers_every_slot_in_the_group() -> None:
-    """194 (controller): the ceiling is group-wide, so two $2 tasks with one
-    retry each need $4, or the second rate-limited task is refused."""
+    """194 (controller): the ceiling is group-wide and absolute, so two $2 tasks
+    with one retry each need $8: $4 launch actuals plus a $2 retry apiece."""
     jobs = [JobSubmission(estimated_usd=2.0), JobSubmission(estimated_usd=2.0)]
     snapshot = run_groups_service.ExecutionSnapshot(
         targets=(("aider", "vendor/model"),),
@@ -1138,14 +1191,14 @@ def test_default_retry_spend_ceiling_covers_every_slot_in_the_group() -> None:
         jobs, snapshot, max_retries=1
     )
 
-    assert ceiling == Decimal("4.00")
+    assert ceiling == Decimal("8.00")
     second = decide_retry_schedule(
         RetryClassification(
             RetryDisposition.RETRY_ELIGIBLE, SystemErrorKind.RATE_LIMIT
         ),
         retry_attempt_count=0,
         max_retries=1,
-        cumulative_spend_usd=Decimal("2.00"),
+        cumulative_spend_usd=Decimal("6.00"),
         estimated_next_spend_usd=Decimal("2.00"),
         spend_ceiling_usd=ceiling,
         base_delay=timedelta(seconds=10),
