@@ -1087,3 +1087,40 @@ async def test_a_submitter_suspended_during_compose_cancels_the_image_build(
     assert job.status is RunStatus.CANCELLED
     assert row.built_image_id is None
     assert row.status is not ImageBuildStatus.BUILT
+
+
+async def test_a_suspended_submitter_fails_the_pending_spec_with_the_refusal(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    """Macroscope (PR 239): the owner refusal at claim must fail the linked spec
+    too, or the authoring status shows PENDING with no error forever."""
+    configured_catalog = tmp_path / "configured-catalog"
+    shutil.copytree(CATALOG_ROOT / "clock", configured_catalog / "clock")
+    spec, row, job = await _pending_spec_and_job(session)
+    assert job.submitted_by is not None
+    await session.execute(
+        sa.update(User).where(User.user_id == job.submitted_by).values(is_active=False)
+    )
+    await session.flush()
+    composed: list[BuildSpec] = []
+
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:  # pragma: no cover -- a refused job never composes
+        del progress, cancelled
+        composed.append(persisted)
+        raise AssertionError("compose must not run for a suspended owner")
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, _ = _service(session, tmp_path, mcp_catalog_root=configured_catalog)
+
+    await service.tick()
+
+    await session.refresh(job)
+    await session.refresh(row)
+    assert composed == []
+    assert job.status is RunStatus.FAILED
+    assert job.last_error is not None and job.last_error.startswith("owner inactive")
+    assert row.status is ImageBuildStatus.FAILED
+    assert row.build_error is not None
+    assert row.build_error.startswith("owner inactive")

@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - postgres-lease
-timestamp: "2026-09-07T17:05:19Z"
+timestamp: "2026-09-08T18:15:19Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -17,8 +17,8 @@ sources:
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
 verified:
   by: "claude/ticket-187-runner-preflight"
-  at: "2026-09-07T17:04:45Z"
-  method: "source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
+  at: "2026-09-08T18:15:19Z"
+  method: "PR 239: a suspended submitter is refused at claim without charging an attempt and fails its pending image-build spec; a suspension during compose cancels the build (test_image_build_jobs.py, test_job_submission.py); then as before: source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
   status: pass
 stale_after: "2027-08-29"
 related:

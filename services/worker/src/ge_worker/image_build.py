@@ -378,6 +378,21 @@ async def fail_exhausted_image_build(
     """Keep a terminally expired queue row and its build spec in one state."""
     if job.kind != IMAGE_BUILD_KIND or job.attempts < job.max_attempts:
         return
+    await _fail_pending_image_build_spec(session, job, error=error)
+
+
+async def fail_refused_image_build(
+    session: AsyncSession, job: JobSubmission, *, error: str
+) -> None:
+    """A queue job refused before launch fails its spec too (Macroscope, PR 239)."""
+    if job.kind != IMAGE_BUILD_KIND:
+        return
+    await _fail_pending_image_build_spec(session, job, error=error)
+
+
+async def _fail_pending_image_build_spec(
+    session: AsyncSession, job: JobSubmission, *, error: str
+) -> None:
     try:
         row = await _load_spec_row(session, job)
     except ImageBuildJobError:
