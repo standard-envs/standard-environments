@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T22:57:16.870280+00:00",
+    "extracted_at": "2026-09-08T23:28:58.127050+00:00",
     "root_path": ".",
     "node_count": 286,
     "edge_count": 747,
@@ -47,8 +47,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cff16233daf6f07623542143f8d50d23ff667358b1b476cd6ba78bbee4410409",
-        "word_count": 813,
+        "sha256": "80d32b221d517bb255bcbdcc4094dbc92f32ce14b23698cfe3a2b82587b4f5aa",
+        "word_count": 819,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-index-sync",
@@ -404,12 +404,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-08T22:45:00Z",
+      "timestamp": "2026-09-08T23:28:57Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4ebcd8c9e67a82e33f2c50b34c74aa39a5edd1d13a338a8da036a9a907e22cc9",
+        "sha256": "fd355b9cf66f574d249dfcaa2b6d22b9b5a70e827fd2d953b59963463749991e",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1526,12 +1526,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-08T19:17:38Z",
+      "timestamp": "2026-09-08T23:28:57Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "db18073c780d6018cf01ec52173ed0fcbe4eca4f35e2f1d3d0456b8392422c8d",
+        "sha256": "b4fbbc37bf40af77a8afe9871f6e77196f9c36f4dedf635221fb68fbd8430f18",
         "word_count": 1013,
         "verified_count": 1
       }

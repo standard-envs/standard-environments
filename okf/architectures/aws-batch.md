@@ -4,7 +4,7 @@ title: "AWS Batch Resilience Lane"
 description: "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery."
 resource: "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
 tags: [aws, batch, resiliency, execution, capacity]
-timestamp: "2026-09-08T22:45:00Z"
+timestamp: "2026-09-08T23:28:57Z"
 status: stable
 sources:
   - resource: "docs/implementation/aws-batch.md"
@@ -12,8 +12,8 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "claude/lane-248-aws"
-  at: "2026-09-08T22:45:00Z"
-  method: "live single-job acceptance in account 076463784618 / us-east-2 (job 3d6369e4, nop on agencybench/code-scenario1, both phases SUCCEEDED, trial batch_attested, hosts terminated) plus focused suites: packages/ge-core/tests/test_aws_*.py, services/api/tests/test_aws_sandbox_preflight.py, test_run_groups_api.py, services/worker/tests/test_aws_*.py; Terraform validate on both modules; quotas read only"
+  at: "2026-09-08T23:28:57Z"
+  method: "PR 248 review round one: worker policy denies the state bucket and fences CreateFleet/RunInstances by estate region, launch template and ge:managed request tag (iam simulate-principal-policy: allowed in home region, implicitDeny for foreign region, unmanaged tag, foreign template); runtime_state trusts durable termination once AWS records age out; S3 create retries 409; expired group deadlines are not inherited; worker-profile checks the existing profile's account; phase roles may abort multipart uploads and the bucket expires incomplete parts after one day; then as before: live single-job acceptance in account 076463784618 / us-east-2 (job 3d6369e4, nop on agencybench/code-scenario1, both phases SUCCEEDED, trial batch_attested, hosts terminated) plus focused suites: packages/ge-core/tests/test_aws_*.py, services/api/tests/test_aws_sandbox_preflight.py, test_run_groups_api.py, services/worker/tests/test_aws_*.py; Terraform validate on both modules; quotas read only"
   status: pass
 stale_after: "2027-03-08"
 related:

@@ -9,16 +9,16 @@ tags:
   - job-submission
   - trial-execution
   - postgres-lease
-timestamp: "2026-09-08T19:17:38Z"
+timestamp: "2026-09-08T23:28:57Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
   - ".notes/running/note.md"
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
 verified:
-  by: "claude/ticket-187-runner-preflight"
-  at: "2026-09-08T19:17:38Z"
-  method: "PR 239 follow-up (CodeRabbit outside-diff): claim_and_launch rechecks owner suspension right before runner.submit and refuses the unstarted job without charging an attempt (test_job_submission.py); then as before: PR 239: a suspended submitter is refused at claim without charging an attempt and fails its pending image-build spec; a suspension during compose cancels the build (test_image_build_jobs.py, test_job_submission.py); then as before: source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
+  by: "claude/lane-248-aws"
+  at: "2026-09-08T23:28:57Z"
+  method: "PR 248 review round one: _launch_aws_jobs drops a group acquisition deadline that has already passed so later-claimed initial-group jobs get their own window (test_late_initial_group_jobs_get_a_fresh_acquisition_window); then as before: PR 239 follow-up (CodeRabbit outside-diff): claim_and_launch rechecks owner suspension right before runner.submit and refuses the unstarted job without charging an attempt (test_job_submission.py); then as before: PR 239: a suspended submitter is refused at claim without charging an attempt and fails its pending image-build spec; a suspension during compose cancels the build (test_image_build_jobs.py, test_job_submission.py); then as before: source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
   status: pass
 stale_after: "2027-08-29"
 related:

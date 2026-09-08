@@ -142,6 +142,31 @@ NAT gateway and its EIP, about $1.10/day; unmanaged pools, queues, roles and
 templates are free while empty. ECR storage for the four mirrored images is about
 $0.20/month.
 
+## Review round one (PR 248)
+
+- Worker policy: an explicit Deny on the Terraform state bucket (it shares the
+  `ge-awsbatch-<account>-` prefix); CreateFleet/RunInstances fenced to the
+  estate's regions (`regions` input, home plus applied regions), a launch template
+  from this account, and the `ge:managed=awsbatch` request tag on fleets and
+  instances. Phase roles gained `s3:AbortMultipartUpload` and the execution bucket
+  a one-day incomplete-multipart lifecycle rule. Plan summaries: global
+  `{"update": 1, "no-op": 8}`, region `{"update": 2, "create": 1, "no-op": 61}`.
+- `runtime_state` treats a phase whose host was terminated and whose Batch job
+  reached a terminal state as inactive once AWS has aged the records out, so a
+  worker restarting days later can still delete per-job secrets.
+- `S3NamedObjectStore.create` retries a `ConditionalRequestConflict` (409) up to
+  three times before treating the marker as lost or won.
+- `_launch_aws_jobs` ignores a group acquisition deadline that has already passed,
+  so jobs beyond `max_aws_launches_per_tick` get their own window instead of an
+  unattempted refusal.
+- `worker-profile` refuses an existing `ge-awsbatch-worker` section whose STS
+  account differs from the signed-in account.
+- Not changed: the handle deliberately omits `retained_output_ref`. The AWS lane
+  has no regrade-only execution path yet (the runner always runs the agent phase
+  from a fresh host), so an operator retry after a grader-stage failure is a full
+  rerun by design; a regrade-only AWS path that grades `agent.output_digest`
+  without a new agent host is follow-on work recorded in ticket 229.
+
 ## Not done and known limits
 
 - Only `us-east-2` is provisioned; the Terraform supports more regions but none
