@@ -74,7 +74,7 @@ def _client(handler) -> httpx.AsyncClient:
 #: Code OAuth token (ticket 192 fixture) -- 11 models, extra fields ignored.
 _ANTHROPIC_OAUTH_FIXTURE = (
     Path(__file__).resolve().parents[3]
-    / ".notes/tickets/functional/fixtures/anthropic-v1-models-oauth-2026-09-08.json"
+    / "packages/ge-core/tests/fixtures/anthropic-v1-models-oauth-2026-09-08.json"
 )
 
 

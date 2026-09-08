@@ -4049,7 +4049,7 @@ async def test_oauth_launch_enumerates_with_the_users_api_key_not_the_oauth_blob
 #: Code OAuth token -- 11 models, extra fields ignored by the parser.
 _ANTHROPIC_OAUTH_FIXTURE = (
     Path(__file__).resolve().parents[3]
-    / ".notes/tickets/functional/fixtures/anthropic-v1-models-oauth-2026-09-08.json"
+    / "packages/ge-core/tests/fixtures/anthropic-v1-models-oauth-2026-09-08.json"
 )
 
 

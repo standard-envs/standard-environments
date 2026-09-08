@@ -1997,7 +1997,7 @@ async def test_agy_is_never_offered_under_an_api_key(
 #: Code OAuth token -- 11 models; extra fields are ignored by the parser.
 _ANTHROPIC_OAUTH_FIXTURE = (
     Path(__file__).resolve().parents[3]
-    / ".notes/tickets/functional/fixtures/anthropic-v1-models-oauth-2026-09-08.json"
+    / "packages/ge-core/tests/fixtures/anthropic-v1-models-oauth-2026-09-08.json"
 )
 
 
