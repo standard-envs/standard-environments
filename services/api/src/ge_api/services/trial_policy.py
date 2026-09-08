@@ -4,7 +4,21 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import JobSubmission, Trial
+from ge_api.db.tables import (
+    CLI_TASK_RUN,
+    CliJobImport,
+    Job,
+    JobSubmission,
+    Trial,
+    TrialReward,
+)
+from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_OUTCOME_KEY,
+    NO_ANSWER,
+    SCORE_REASON_KEY,
+)
+from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
 
@@ -23,3 +37,74 @@ def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
         .correlate(trial)
     )
     return ~superseded
+
+
+def completed_graded_run() -> sa.ColumnElement[bool]:
+    """Successful jobs whose authoritative trials all carry complete primary grades."""
+    primary_score = (
+        sa.exists()
+        .where(
+            TrialReward.trial_id == Trial.trial_id,
+            TrialReward.dimension == PREFERRED_REWARD_DIMENSION,
+            TrialReward.status == RewardStatus.SCORED,
+        )
+        .correlate(Trial)
+    )
+    errored_grade = (
+        sa.exists()
+        .where(
+            TrialReward.trial_id == Trial.trial_id,
+            TrialReward.status == RewardStatus.ERRORED,
+        )
+        .correlate(Trial)
+    )
+    imported_task_grade = (
+        sa.exists()
+        .where(
+            CliJobImport.job_id == Trial.job_id,
+            CliJobImport.source_trial_id == Trial.trial_id,
+            CliJobImport.canonical_task_id == Trial.task_id,
+            CliJobImport.projection_kind == CLI_TASK_RUN,
+        )
+        .correlate(Trial)
+    )
+    authority = Trial.harbor_payload["_ge_evidence_authority"].astext
+    complete = sa.and_(
+        Trial.finished_at.is_not(None),
+        Trial.exception_type.is_(None),
+        sa.func.coalesce(
+            sa.or_(
+                authority.in_(("host_attested", "batch_attested")),
+                sa.and_(authority == "legacy_unverified", imported_task_grade),
+            ),
+            False,
+        ),
+        Trial.harbor_payload[ATTEMPT_OUTCOME_KEY].astext.is_distinct_from("failed"),
+        Trial.harbor_payload[SCORE_REASON_KEY].astext.is_distinct_from(NO_ANSWER),
+        primary_score,
+        ~errored_grade,
+    )
+    persisted_count = (
+        sa.select(sa.func.count(Trial.trial_id))
+        .where(Trial.job_id == JobSubmission.job_id)
+        .correlate(JobSubmission)
+        .scalar_subquery()
+    )
+    full_inventory = (
+        sa.exists()
+        .where(
+            Job.job_id == JobSubmission.job_id,
+            Job.n_total_trials > 0,
+            Job.n_total_trials == persisted_count,
+        )
+        .correlate(JobSubmission)
+    )
+    retained = (Trial.job_id == JobSubmission.job_id, authoritative_trial(Trial))
+    has_trial = sa.exists().where(*retained).correlate(JobSubmission)
+    incomplete = sa.exists().where(*retained, ~complete).correlate(JobSubmission)
+    return sa.and_(
+        JobSubmission.status == RunStatus.SUCCEEDED,
+        full_inventory,
+        has_trial,
+        ~incomplete,
+    )

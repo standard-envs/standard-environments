@@ -10,7 +10,7 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, defer
 
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
@@ -179,6 +179,13 @@ async def list_runs(
     rows = (
         await session.scalars(
             sa.select(DatasetPipelineRun)
+            # Deferred: DatasetPipelineRunRead never exposes these, and the
+            # persisted report (255) can run megabytes per row (#255-review).
+            .options(
+                defer(DatasetPipelineRun.admission_report),
+                defer(DatasetPipelineRun.admission_report_digest),
+                defer(DatasetPipelineRun.admission_report_body_digest),
+            )
             .order_by(DatasetPipelineRun.created_at.desc(), DatasetPipelineRun.run_id)
             .limit(limit)
             .offset(offset)

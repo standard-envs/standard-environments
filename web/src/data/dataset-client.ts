@@ -140,6 +140,7 @@ export interface DatasetSummary {
   readonly version: string | null;
   readonly taskCount: number;
   readonly scoredRunCount: number;
+  readonly matchingTaskCount?: number | null;
   readonly licenseExpression: string | null;
   readonly sourceRevision: string | null;
   readonly description: string | null;
@@ -183,6 +184,7 @@ const datasetWireSchema = z.object({
   version: z.string().nullable(),
   task_count: z.number().int().nonnegative(),
   scored_run_count: z.number().int().nonnegative(),
+  matching_task_count: z.number().int().nonnegative().nullable().optional(),
   license_expression: z.string().nullable(),
   source_revision_value: z.string().nullable(),
   description: z.string().nullable(),
@@ -195,6 +197,7 @@ const datasetPageWireSchema = z.object({
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
   order_digest: z.string().regex(/^[0-9a-f]{64}$/),
+  filtering_supported: z.boolean().optional(),
 });
 
 const DATASET_PAGE_SIZE = 500;
@@ -223,6 +226,7 @@ function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummar
     version: wire.version,
     taskCount: wire.task_count,
     scoredRunCount: wire.scored_run_count,
+    matchingTaskCount: wire.matching_task_count ?? null,
     licenseExpression: wire.license_expression,
     sourceRevision: wire.source_revision_value,
     description: wire.description,
@@ -238,13 +242,44 @@ function datasetFromWire(wire: z.infer<typeof datasetWireSchema>): DatasetSummar
  * is absent, so the surface is real against the published corpus today and
  * needs no edit when the endpoint lands.
  */
+export interface DatasetFilters {
+  readonly q?: string;
+  readonly domain?: string;
+  readonly category?: string;
+  readonly searchTasks?: boolean;
+}
+
+export function datasetFilterParams(filters: DatasetFilters): URLSearchParams {
+  const params = new URLSearchParams();
+  if (filters.q?.trim()) params.set("q", filters.q.trim());
+  if (filters.domain) params.set("domain", filters.domain);
+  if (filters.category) params.set("category", filters.category);
+  if (filters.searchTasks) params.set("search_tasks", "true");
+  return params;
+}
+
+const datasetFacetsSchema = z.object({
+  domains: z.array(z.object({ value: z.string(), benchmark_count: z.number().int().nonnegative() })),
+  categories: z.array(z.object({ value: z.string(), benchmark_count: z.number().int().nonnegative() })),
+});
+export type DatasetFacets = z.infer<typeof datasetFacetsSchema>;
+
+export async function fetchDatasetFacets(
+  devUserId: string, filters: DatasetFilters = {}, signal?: AbortSignal,
+): Promise<DatasetFacets> {
+  return datasetFacetsSchema.parse(await datasetJson(
+    `/datasets/facets?${datasetFilterParams(filters)}`, devUserId, signal,
+  ));
+}
+
 export async function fetchDatasets(
   devUserId: string,
   signal?: AbortSignal,
+  filters: DatasetFilters = {},
 ): Promise<DatasetCollection> {
   for (let attempt = 0; attempt < MAX_DATASET_READ_ATTEMPTS; attempt += 1) {
     const payload = await proposedJson(
-      `/datasets?limit=${DATASET_PAGE_SIZE}&offset=0`,
+      `/datasets?limit=${DATASET_PAGE_SIZE}&offset=0${filterSuffix(filters)}`,
       devUserId,
       signal,
     );
@@ -256,7 +291,7 @@ export async function fetchDatasets(
       );
     }
     try {
-      return await collectDatasetPages(payload, devUserId, signal);
+      return await collectDatasetPages(payload, devUserId, signal, filters);
     } catch (error) {
       if (!(error instanceof DatasetOrderChanged)) throw error;
       if (attempt === MAX_DATASET_READ_ATTEMPTS - 1) {
@@ -268,6 +303,9 @@ export async function fetchDatasets(
     }
   }
 
+  if (datasetFilterParams(filters).size) {
+    throw new DatasetRequestError("Benchmark filtering is unavailable on this server", 503);
+  }
   const corpus = await fetchCorpusTaskPage(devUserId, { limit: 1 }, signal);
   if (corpus.total === 0) return { items: [], total: 0 };
   return {
@@ -300,12 +338,18 @@ class DatasetOrderChanged extends Error {
   }
 }
 
+function filterSuffix(filters: DatasetFilters): string {
+  const query = datasetFilterParams(filters).toString();
+  return query ? `&${query}` : "";
+}
+
 async function collectDatasetPages(
   payload: unknown,
   devUserId: string,
   signal?: AbortSignal,
+  filters: DatasetFilters = {},
 ): Promise<DatasetCollection> {
-  const first = datasetPageWireSchema.parse(payload);
+  const first = parseDatasetPage(payload, filters);
   if (
     first.offset !== 0 ||
     first.limit > DATASET_PAGE_SIZE ||
@@ -330,12 +374,13 @@ async function collectDatasetPages(
       );
     }
     const offset = items.length;
-    const next = datasetPageWireSchema.parse(
+    const next = parseDatasetPage(
       await datasetJson(
-        `/datasets?limit=${first.limit}&offset=${offset}`,
+        `/datasets?limit=${first.limit}&offset=${offset}${filterSuffix(filters)}`,
         devUserId,
         signal,
       ),
+      filters,
     );
     pages += 1;
     if (next.order_digest !== first.order_digest) {
@@ -369,6 +414,14 @@ async function collectDatasetPages(
     }
   }
   return { items, total: first.total };
+}
+
+function parseDatasetPage(payload: unknown, filters: DatasetFilters) {
+  const page = datasetPageWireSchema.parse(payload);
+  if (datasetFilterParams(filters).size && page.filtering_supported !== true) {
+    throw new DatasetRequestError("Benchmark filtering is unavailable on this server", 503);
+  }
+  return page;
 }
 
 /** One publication's provenance, or `undefined` while the route is absent. */
@@ -637,7 +690,7 @@ export function qualifiedTaskName(task: CorpusTask): string {
 export interface BenchmarkTaskNames {
   readonly ids: ReadonlySet<string>;
   readonly names: ReadonlySet<string>;
-  /** Caller-visible live platform-run count, keyed by qualified task name. */
+  /** Caller-visible completed-grade run count, keyed by qualified task name. */
   readonly runCounts: ReadonlyMap<string, number>;
   /** The walk hit `MAX_DERIVED_PAGES`, so membership may be incomplete. */
   readonly truncated: boolean;

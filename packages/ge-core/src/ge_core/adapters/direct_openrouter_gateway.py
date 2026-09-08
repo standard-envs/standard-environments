@@ -284,7 +284,10 @@ def _catalog_eligible(model_id: str) -> bool:
 
 
 def _normalize(
-    body: bytes, credential: ModelCredentialRef, endpoint: str, observed_at: datetime
+    body: bytes,
+    credential: ModelCredentialRef | None,
+    endpoint: str,
+    observed_at: datetime,
 ) -> ModelCatalog:
     if len(body) > _MAX_BODY:
         raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
@@ -322,7 +325,7 @@ def _normalize(
     # bound, so nothing reaches here silently partial (ticket 169).
     return ModelCatalog(
         provider=CredentialProvider.OPENROUTER,
-        credential_id=credential.credential_id,
+        credential_id=credential.credential_id if credential is not None else None,
         endpoint=endpoint,
         freshness=CatalogFreshness.FRESH,
         models=tuple(models),
@@ -412,7 +415,11 @@ class DirectOpenRouterGateway(ModelGateway):
             OrderedDict()
         )
         self._weight = 0
-        self._flights: dict[tuple[str, object], asyncio.Task[ModelCatalog]] = {}
+        self._flights: dict[
+            tuple[str, object], asyncio.Task[tuple[ModelCatalog, int]]
+        ] = {}
+        #: Bumped by `clear_cache`; a fetch that began before it is not cached (193).
+        self._generation = 0
         self._retry_at: dict[tuple[str, object], datetime] = {}
         self._lock = asyncio.Lock()
         self._slots = asyncio.Semaphore(16)
@@ -430,9 +437,13 @@ class DirectOpenRouterGateway(ModelGateway):
         return self._url
 
     async def list_models(
-        self, credential: ModelCredentialRef, freshness: FreshnessRequirement
+        self,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
     ) -> ModelCatalog:
-        if (
+        #: ``None`` reaches here only for a row the catalog service already
+        #: proved public (193); anything else fetches by real credential.
+        if credential is not None and (
             credential.provider is not CredentialProvider.OPENROUTER
             or credential.kind is not CredentialKind.API_KEY
             or credential.source.value != "byo_api_key"
@@ -442,7 +453,10 @@ class DirectOpenRouterGateway(ModelGateway):
                 credential, CatalogUnavailableReason.CREDENTIAL_UNUSABLE
             )
         try:
-            key = (self._endpoint(), credential.credential_id)
+            key = (
+                self._endpoint(),
+                credential.credential_id if credential is not None else None,
+            )
         except _Failure as exc:
             return self._unavailable(credential, exc.reason)
         now = self._clock()
@@ -464,10 +478,11 @@ class DirectOpenRouterGateway(ModelGateway):
                 CatalogUnavailableReason.PROVIDER_RATE_LIMITED,
             )
         try:
-            catalog = await self._one_flight(key, credential)
+            catalog, generation = await self._one_flight(key, credential)
         except _Failure as exc:
             return self._fallback(key, credential, freshness, exc.reason)
-        self._cache_put(key, catalog)
+        if generation == self._generation:
+            self._cache_put(key, catalog)
         return catalog
 
     async def prepare_run(
@@ -607,12 +622,15 @@ class DirectOpenRouterGateway(ModelGateway):
         )
 
     async def _one_flight(
-        self, key: tuple[str, object], credential: ModelCredentialRef
-    ) -> ModelCatalog:
+        self, key: tuple[str, object], credential: ModelCredentialRef | None
+    ) -> tuple[ModelCatalog, int]:
+        """The catalog and the generation the flight started in (193): a joiner
+        after `clear_cache` starts a fresh flight instead of adopting a stale one."""
         async with self._lock:
             task = self._flights.get(key)
             if task is None:
-                task = asyncio.create_task(self._refresh(key, credential))
+                generation = self._generation
+                task = asyncio.create_task(self._refresh(key, credential, generation))
                 self._flights[key] = task
                 task.add_done_callback(
                     lambda done: (
@@ -624,12 +642,18 @@ class DirectOpenRouterGateway(ModelGateway):
         return await asyncio.shield(task)
 
     async def _refresh(
-        self, key: tuple[str, object], credential: ModelCredentialRef
-    ) -> ModelCatalog:
-        try:
-            secret = await self._store.get(credential.secret_ref)
-        except SecretNotFound as exc:
-            raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE) from exc
+        self,
+        key: tuple[str, object],
+        credential: ModelCredentialRef | None,
+        generation: int,
+    ) -> tuple[ModelCatalog, int]:
+        headers: dict[str, str] = {}
+        if credential is not None:
+            try:
+                secret = await self._store.get(credential.secret_ref)
+            except SecretNotFound as exc:
+                raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE) from exc
+            headers["Authorization"] = f"Bearer {secret}"
         endpoint = self._endpoint()
         parsed = urlsplit(endpoint)
         if parsed.scheme != "https" or parsed.hostname is None:
@@ -644,7 +668,7 @@ class DirectOpenRouterGateway(ModelGateway):
                 async with self._slots:
                     response = await self._transport.get(
                         f"{endpoint}/models",
-                        headers={"Authorization": f"Bearer {secret}"},
+                        headers=headers,
                         resolved_ip=addresses[0],
                         server_hostname=parsed.hostname,
                         follow_redirects=False,
@@ -669,19 +693,23 @@ class DirectOpenRouterGateway(ModelGateway):
                     ).total_seconds()
                 except (TypeError, ValueError):
                     delay = 0
-            self._retry_at[key] = self._clock() + timedelta(
-                seconds=min(30.0, max(0.0, delay))
-            )
+            if generation == self._generation:  # a cleared flight leaves no deadline
+                self._retry_at[key] = self._clock() + timedelta(
+                    seconds=min(30.0, max(0.0, delay))
+                )
             raise _Failure(CatalogUnavailableReason.PROVIDER_RATE_LIMITED)
         if response.status_code != 200:
             raise _Failure(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
-        self._retry_at.pop(key, None)
-        return _normalize(response.body, credential, endpoint, self._clock())
+        if generation == self._generation:  # a stale flight owns no deadline either
+            self._retry_at.pop(key, None)
+        return _normalize(
+            response.body, credential, endpoint, self._clock()
+        ), generation
 
     def _fallback(
         self,
         key: tuple[str, object],
-        credential: ModelCredentialRef,
+        credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
         failure: CatalogUnavailableReason,
     ) -> ModelCatalog:
@@ -712,11 +740,13 @@ class DirectOpenRouterGateway(ModelGateway):
         return self._unavailable(credential, CatalogUnavailableReason.CACHE_EXPIRED)
 
     def _unavailable(
-        self, credential: ModelCredentialRef, reason: CatalogUnavailableReason
+        self,
+        credential: ModelCredentialRef | None,
+        reason: CatalogUnavailableReason,
     ) -> ModelCatalog:
         return ModelCatalog(
             provider=CredentialProvider.OPENROUTER,
-            credential_id=credential.credential_id,
+            credential_id=credential.credential_id if credential is not None else None,
             endpoint=self._url or "",
             freshness=CatalogFreshness.UNAVAILABLE,
             models=(),
@@ -725,6 +755,14 @@ class DirectOpenRouterGateway(ModelGateway):
             stale_until=None,
             reason=reason,
         )
+
+    def clear_cache(self) -> None:
+        """ "Refresh now" (193): drop every cached catalog, credentialed or public."""
+        self._cache.clear()
+        self._weight = 0
+        self._retry_at.clear()
+        self._generation += 1
+        self._flights.clear()  # running flights finish unjoined and uncached
 
     def _cache_put(self, key: tuple[str, object], catalog: ModelCatalog) -> None:
         weight = sum(

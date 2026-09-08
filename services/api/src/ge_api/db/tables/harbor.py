@@ -210,6 +210,9 @@ class Trial(Base):
     )
     model_name: Mapped[str | None] = mapped_column(sa.Text)
     model_provider: Mapped[str | None] = mapped_column(sa.Text)
+    #: The CLI's own `agent.model_name` from `trajectory.json` -- the model it
+    #: actually ran, distinct from `model_name`'s requested alias (191).
+    resolved_model_name: Mapped[str | None] = mapped_column(sa.Text)
 
     #: "shared" | "separate" (D9). Promoted because the two-container topology
     #: is a claim we make about a task, and checking it is a query.

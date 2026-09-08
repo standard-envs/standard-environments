@@ -1,25 +1,31 @@
-"""Backfill the 166 attempt classification onto trials ingested before it existed.
-
-The stored trial document carries everything `classify_agent_phase` reads
-(agent usage, execution window, the job's gateway usage projection); the
-verifier phase needs stdout we did not retain, so only agent failures are
-recovered here and the rest stay as ingested."""
+"""Recover legacy attempt classifications from stored results and retained evidence."""
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
+from ge_api.db.tables import Job, Trial, TrialCriterionResult, TrialReward
+from ge_api.services.trial_artifacts import (
+    read_retained_reward_details,
+    resolve_trial_artifacts,
+)
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    NO_ANSWER,
+    SCORE_REASON_KEY,
     classify_agent_phase,
+    classify_score_reason,
 )
+from ge_core.harbor.batch_evidence import inspect_batch_runs
+from ge_core.harbor.evidence import inspect_completed_runs
 from ge_core.models.trial import RewardStatus
+from ge_core.ports.identity import Principal, Role
 
 GATEWAY_USAGE_KEY = "_ge_gateway_usage"
 
@@ -29,6 +35,8 @@ class AttemptOutcomeBackfillReport:
     considered: int = 0
     reclassified: int = 0
     rewards_errored: int = 0
+    score_reasons_backfilled: int = 0
+    no_answer_trial_ids: list[UUID] = field(default_factory=list)
     reclassified_trial_ids: list[UUID] = field(default_factory=list)
     last_trial_id: UUID | None = None
     page_exhausted: bool = True
@@ -53,6 +61,7 @@ async def backfill_attempt_outcomes(
     job_id: UUID | None = None,
     dry_run: bool = False,
     after: UUID | None = None,
+    include_score_reasons: bool = False,
 ) -> AttemptOutcomeBackfillReport:
     """Classify stored trials that predate the attempt outcome (review I11)."""
     query = (
@@ -69,12 +78,43 @@ async def backfill_attempt_outcomes(
     trials = list(await session.scalars(query))
     reclassified: list[UUID] = []
     rewards_errored = 0
+    no_answers: list[UUID] = []
     for trial in trials:
         payload = dict(trial.harbor_payload or {})
         failure = classify_agent_phase(
             payload, gateway_requests=_gateway_requests(payload)
         )
         if failure is None:
+            dimensions = (
+                await _retained_no_answer(session, trial)
+                if include_score_reasons
+                else None
+            )
+            if dimensions is not None:
+                reward_clause = _stored_no_answer_clause(trial.trial_id, dimensions)
+                if dry_run:
+                    if not await session.scalar(sa.select(reward_clause)):
+                        continue
+                else:
+                    updated = await session.scalar(
+                        sa.update(Trial)
+                        .where(
+                            Trial.trial_id == trial.trial_id,
+                            Trial.harbor_payload == payload,
+                            reward_clause,
+                        )
+                        .values(
+                            harbor_payload=Trial.harbor_payload.op("||")(
+                                {SCORE_REASON_KEY: NO_ANSWER}
+                            )
+                        )
+                        .returning(Trial.trial_id)
+                        .execution_options(synchronize_session=False)
+                    )
+                    if updated is None:
+                        continue
+                    await session.refresh(trial, ["harbor_payload"])
+                no_answers.append(trial.trial_id)
             continue
         reclassified.append(trial.trial_id)
         if dry_run:
@@ -109,7 +149,74 @@ async def backfill_attempt_outcomes(
         considered=len(trials),
         reclassified=len(reclassified),
         rewards_errored=rewards_errored,
+        score_reasons_backfilled=len(no_answers),
+        no_answer_trial_ids=no_answers,
         reclassified_trial_ids=reclassified,
         last_trial_id=trials[-1].trial_id if trials else None,
         page_exhausted=limit is None or len(trials) < limit,
+    )
+
+
+def _stored_no_answer_clause(
+    trial_id: UUID, dimensions: set[str]
+) -> sa.ColumnElement[bool]:
+    """Require matching zeros; the root reward may aggregate named details."""
+    rewards = sa.select(TrialReward.trial_id).where(TrialReward.trial_id == trial_id)
+    valid = sa.and_(
+        TrialReward.status == RewardStatus.SCORED.value,
+        TrialReward.value == 0,
+        TrialReward.dimension.in_(sorted(dimensions | {"reward"})),
+    )
+    criteria = sa.select(TrialCriterionResult.trial_id).where(
+        TrialCriterionResult.trial_id == trial_id
+    )
+    return sa.and_(
+        sa.exists(rewards),
+        ~sa.exists(rewards.where(valid.is_not(True))),
+        ~sa.exists(criteria),
+    )
+
+
+async def _retained_no_answer(session: AsyncSession, trial: Trial) -> set[str] | None:
+    """Classify unlabelled legacy rows only from retained attested verifier evidence."""
+    payload = trial.harbor_payload or {}
+    if payload.get(SCORE_REASON_KEY) is not None or payload.get(
+        "_ge_evidence_authority"
+    ) not in {"host_attested", "batch_attested"}:
+        return None
+    resolved = await resolve_trial_artifacts(
+        session,
+        Principal(user_id="attempt-outcome-backfill", role=Role.ADMIN),
+        trial.trial_id,
+    )
+    if resolved is None:
+        return None
+    job = await session.get(Job, trial.job_id)
+    if job is None:
+        return None
+    job_id, harbor_job_id, trial_id = trial.job_id, job.harbor_job_id, trial.trial_id
+    authority = payload["_ge_evidence_authority"]
+
+    def revalidate() -> bool:
+        output = resolved.trial_dir.parent
+        if authority == "batch_attested":
+            evidence = inspect_batch_runs(
+                output, expected_platform_job_id=job_id, trial_ids=(trial_id,)
+            )[trial_id]
+        else:
+            evidence = inspect_completed_runs(
+                output,
+                expected_platform_job_id=job_id,
+                expected_harbor_job_id=harbor_job_id,
+                trial_ids=(trial_id,),
+            )[trial_id]
+        return evidence.sidecars_allowed and evidence.authority == authority
+
+    details = await asyncio.to_thread(
+        read_retained_reward_details, resolved, validate=revalidate
+    )
+    return (
+        set(details)
+        if details and classify_score_reason(details) == NO_ANSWER
+        else None
     )

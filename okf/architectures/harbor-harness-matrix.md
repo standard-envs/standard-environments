@@ -10,16 +10,16 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-05T21:25:57Z"
+timestamp: "2026-09-08T14:00:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-05T21:25:57Z"
-  method: "source review and retained live gateway canary"
+  by: "claude/lane-193"
+  at: "2026-09-08T14:00:00Z"
+  method: "source review; re-attested for ticket 193, which changed which source supplies a gateway_proven row's offered OpenRouter models (the platform's live catalog, not LiteLlmProxyClient.list_model_ids()) without changing this page's routing classification, mechanism, or credential-channel matrix; then as before: source review for ticket 192 (AnthropicModelsCatalog accepts an oauth_subscription credential via Bearer + anthropic-beta, gated by a SUPPORTS_OAUTH class flag; credential_scope falls back to a runnable OAuth credential when the caller holds no API key; corrected the prose claiming an Anthropic API key is required); then as before: source review after PR 262 findings (platform_key_missing reason, admin-only refresh, honest cleared list); then as before: source review; re-attested and extended for ticket 191 (openai and google direct-API-key provider rows, claude-code's catalog moved from the local CLI probe to a direct Anthropic /v1/models fetch)"
   status: pass
-stale_after: "2027-08-29"
+stale_after: "2027-03-07"
 related:
   - "okf/architectures/oidc-byok-vaulting.md"
   - "okf/architectures/self-hosted-model-relay.md"
@@ -42,6 +42,13 @@ covers:
   - "services/api/src/ge_api/services/model_catalogs.py"
   - "services/api/src/ge_api/services/agents.py"
   - "web/src/components/agent-selector.tsx"
+  - "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
+  - "packages/ge-core/src/ge_core/adapters/model_catalogs.py"
+  - "packages/ge-core/src/ge_core/models/model_providers.py"
+  - "packages/ge-core/src/ge_core/models/model_shapes.py"
+  - "services/api/src/ge_api/deps.py"
+  - "services/api/src/ge_api/routers/settings.py"
+  - "services/api/src/ge_api/settings.py"
 ---
 
 # Harbor Harness and Provider Matrix Architecture
@@ -69,6 +76,30 @@ The API `model_catalogs.py` service supplies both agent and judge catalogs. It
 selects runnable credentials by provider and skips live CLI enumeration when the
 caller lacks a runnable subscription credential. After provider I/O, it rechecks
 API-key credential health and removes catalog models if the credential was revoked.
+
+**Direct-API-key catalogs (ticket 191), extended to OAuth (ticket 192).**
+Three provider rows enumerate live over HTTP rather than a local CLI probe:
+`claude-code` (`GET api.anthropic.com/v1/models`), `openai` (`GET
+api.openai.com/v1/models`, feeds `qwen-coder`), and `google` (`GET
+generativelanguage.googleapis.com/v1beta/models`, feeds `gemini-cli`).
+`claude-code` no longer reads the local `claude /model` CLI: its catalog
+resolves a runnable Anthropic credential independent of the credential the run
+itself launches with -- an API key when the caller holds one (`x-api-key`),
+otherwise (192) the caller's own OAuth subscription credential (`Authorization:
+Bearer` plus `anthropic-beta: oauth-2025-04-20`), so an Anthropic API key is no
+longer required anywhere in the path. `AnthropicModelsCatalog.SUPPORTS_OAUTH`
+is the opt-in flag; `openai` and `google` have not reviewed the header shape
+and still refuse a non-API-key credential with `platform_key_missing`. `openai`/
+`google` are new `access_mode=API_KEY` rows with no `harness`, so the roster's
+credential-path fallback (previously `settings.credential_model_catalogs`,
+now empty by default) resolves them by `(credential_provider, kind)` instead.
+Each source is TTL-cached (`GE_API_CATALOG_REFRESH_DAYS`, default 7) in
+`ge_core.adapters.provider_http_catalogs`, with a `POST
+/settings/credentials/catalogs/refresh` action to clear the cache early. A
+provider with neither a platform key nor a caller credential returns an empty
+catalog with `reason=platform_key_missing` (a supplied-but-unusable credential
+stays `credential_unusable`), rendered by `harness-routing.ts`'s
+`catalogUnavailableReasonLabel`. The refresh action is admin-only.
 
 The [retained route matrix](../research/harbor-gateway-route-matrix.md) and
 [gateway proof ledger](../research/gateway-smokes.json) contain dated evidence.

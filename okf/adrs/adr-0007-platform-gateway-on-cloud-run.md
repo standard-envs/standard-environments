@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-06T00:09:28Z"
+timestamp: "2026-09-08T16:37:01Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -20,11 +20,11 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
   - "services/worker/src/ge_worker/service.py"
   - "services/api/src/ge_api/services/sandbox.py"
-  - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
+  - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
-  by: "claude/ticket-182-infra-failure-retry-policy"
-  at: "2026-09-05T22:00:00Z"
-  method: "automated-schema-check plus the ticket-166 lane tests and a live Cloud Run apply; re-attested for ticket 182, which narrowed service.py's terminalization retryability decision and touched none of this ADR's Cloud Run/Cloud SQL gateway subject matter"
+  by: "claude/controller-240"
+  at: "2026-09-08T16:37:01Z"
+  method: "merge of main into PR 240 keeping this PR's Auth/BYOK amendment; main's 193 note folded in (LiteLlmProxyClient.list_model_ids deleted, no Cloud Run change); then as before: automated-schema-check plus the ticket-166 lane tests and a live Cloud Run apply; re-attested for ticket 182, which narrowed service.py's terminalization retryability decision and touched none of this ADR's Cloud Run/Cloud SQL gateway subject matter"
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"

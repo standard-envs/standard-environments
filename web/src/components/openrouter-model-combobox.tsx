@@ -7,6 +7,7 @@ import {
   fetchOpenRouterModelSearch,
   type OpenRouterModelSearchResult,
 } from "@/data/client";
+import { gatewayModelId } from "@/lib/harness-routing";
 import {
   catalogModelToOption,
   directModelOptions,
@@ -194,30 +195,57 @@ export function OpenRouterModelCombobox({
       });
   }, [fetcher, isLoadingMore, liveItemsCurrent, currentLiveKey, query, freeOnly, liveItems.length]);
 
+  // 193: a gateway-only row's live page overlays as "platform", never
+  // mislabeled "direct"; only a native OpenRouter credential path is direct.
+  const liveRoute: ModelRoute =
+    agent.credentialProvider === "openrouter" ? "direct" : "platform";
+  // A dual-route agent's live rows ride both routes; the wildcard accepts any id.
+  const liveRoutes = useMemo<readonly ModelRoute[]>(
+    () =>
+      liveRoute === "direct" && agent.gatewayModels ? ["direct", "platform"] : [liveRoute],
+    [liveRoute, agent.gatewayModels],
+  );
+
   // Every loaded live page is an overlay merged onto the embedded catalog,
   // never a replacement -- a live-only pick still shows up (ticket 169 §2).
   const directOptions = useMemo(() => {
     const embedded = directModelOptions(agent);
     if (!fetcher || liveError) return embedded;
     // A live "stale" or "unavailable" response outranks an embedded snapshot
-    // (PR 236, Codex P2): disable, never OR-rescue it back to selectable.
+    // (PR 236, Codex P2), but only for the route the verdict is about (193).
     if (liveResult?.freshness === "unavailable" || liveResult?.freshness === "stale") {
+      if (liveRoute !== "direct") return embedded;
       return embedded.map((option) => ({
         ...option,
         available: false,
         availabilityReason: liveResult.reason ?? option.availabilityReason,
       }));
     }
-    const overlay = liveItems.map((model) =>
-      catalogModelToOption(model, "direct", liveResult?.freshness),
-    );
+    const overlay = liveItems.map((model) => ({
+      ...catalogModelToOption(model, liveRoute, liveResult?.freshness),
+      routes: [...liveRoutes],
+    }));
     return mergeModelOptions(embedded, overlay);
-  }, [fetcher, liveItems, liveError, liveResult, agent]);
+  }, [fetcher, liveItems, liveError, liveResult, agent, liveRoute, liveRoutes]);
 
   const merged = useMemo(() => {
     const base = mergeModelOptions(directOptions, platformModelOptions(agent));
     if (liveResult?.freshness !== "unavailable" && liveResult?.freshness !== "stale") {
       return base;
+    }
+    // 193: a platform verdict disables embedded platform rows, except the
+    // retained smoke model, whose proof is the route's, not the live list's.
+    if (liveRoute === "platform") {
+      const smoke = gatewayModelId(agent);
+      return base.map((option) =>
+        option.routes.includes("platform") && option.providerModelId !== smoke
+          ? {
+              ...option,
+              available: false,
+              availabilityReason: liveResult.reason ?? option.availabilityReason,
+            }
+          : option,
+      );
     }
     // A live-reported stale or unavailable direct route never survives in a
     // route badge or a launch target (PR 236, Codex P2) -- platform still can.
@@ -226,7 +254,7 @@ export function OpenRouterModelCombobox({
         ? { ...option, routes: option.routes.filter((route) => route !== "direct") }
         : option,
     );
-  }, [directOptions, agent, liveResult]);
+  }, [directOptions, agent, liveResult, liveRoute]);
   const ranked = useMemo(
     () => rankAndFilterModelOptions(merged, { query, freeOnly }),
     [merged, query, freeOnly],
@@ -276,11 +304,11 @@ export function OpenRouterModelCombobox({
     (!pinnedFromSelfHosted && value
       ? liveDirectBlocked
         ? {
-            ...idOnlyOption(value, "direct"),
+            ...idOnlyOption(value, liveRoute),
             available: false,
             availabilityReason: liveResult?.reason,
           }
-        : idOnlyOption(value, "direct")
+        : idOnlyOption(value, liveRoute)
       : undefined);
   const pinnedOpenRouterVisible = Boolean(
     pinnedOpenRouter &&

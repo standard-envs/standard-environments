@@ -9,19 +9,19 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-06T00:24:46Z"
+timestamp: "2026-09-08T13:37:13Z"
 status: stable
 sources:
-  - ".notes/tickets/functional/166-run-group-outcome-truth-and-drilldown.md"
-  - ".notes/tickets/functional/182-infrastructure-failure-retry-policy.md"
+  - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
+  - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
   - resource: "services/api/src/ge_api/services/results.py"
   - resource: "services/api/src/ge_api/services/run_groups.py"
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "claude/ticket-181-goose-transcript-projector"
-  at: "2026-09-06T00:24:46Z"
-  method: "automated-schema-check; re-attested for ticket 181 (web/src/data/trial-stream.ts gained a goose-only retained-transcript projection fetch; outcome classification itself is unchanged)"
+  by: "claude/lane-194"
+  at: "2026-09-08T13:37:13Z"
+  method: "PR 194: default automatic-retry budget raised to 1 and the spend ceiling derived from the launch's own per-attempt cost when omitted (services/api/src/ge_api/services/run_groups.py); no change to outcome classification itself; then as before: PR 262 round seven: resolved_model_name passes the run-credential scrubber at persistence; classification unchanged; PR 262 round six: trials.resolved_model_name is bounded to a 200-char model-id shape before persistence; classification unchanged; then as before: re-attested for ticket 191 after rebase onto main (trials.resolved_model_name promoted beside the outcome classification; classification unchanged); then as before: 36 adapter tests; pinned HF source and beast generator chain; real Reward Kit partial-credit arithmetic"
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -31,16 +31,26 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "services/api/src/ge_api/cli.py"
+  - "web/src/modules/verifier-panel/module.tsx"
+  - "services/api/openapi.json"
   - "services/api/src/ge_api/services/trial_analysis.py"
   - "services/api/src/ge_api/services/runs.py"
   - "services/api/src/ge_api/services/trial_policy.py"
+  - "services/api/src/ge_api/services/dataset_reads.py"
+  - "services/api/src/ge_api/routers/runs.py"
+  - "web/src/data/dataset-client.ts"
+  - "web/src/app/(app)/benchmarks/[[]id]/benchmark-detail.tsx"
   - "services/api/src/ge_api/services/reward_policy.py"
   - "packages/ge-core/src/ge_core/harbor/attempt_outcome.py"
   - "services/api/src/ge_api/services/results.py"
   - "services/api/src/ge_api/services/attempt_outcome_backfill.py"
+  - "services/api/src/ge_api/services/trial_artifacts.py"
+  - "packages/ge-core/src/ge_core/harbor/reward_details.py"
   - "services/worker/src/ge_worker/ingest.py"
   - "web/src/data/runs-client.ts"
   - "web/src/data/runs-hooks.ts"
+  - "web/src/data/hooks.ts"
   - "web/src/data/trial-stream.ts"
   - "web/src/app/(app)/runs/runs-activity.tsx"
   - "web/src/app/(app)/runs/runs-surface.tsx"
@@ -64,7 +74,7 @@ list, the run-group panel, the trial page and the persisted rows all agree.
 | Outcome | Meaning | Where it shows |
 | --- | --- | --- |
 | scored | the verifier produced reward dimensions | reward rows `scored` |
-| scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (a criteria-less dimension whose score is 0 and whose note says "judge not invoked"); a nonzero dimension is never `no_answer` | `score_reason = no_answer`; "no answer" chip |
+| scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a string note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer` | `score_reason = no_answer`; "no answer" chip |
 | failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), or an image could not be pulled (`environment_image_unavailable`) | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
 | failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, `judge_credential_unusable`) | same, phase `verifier` |
 | void | Harbor raised and no reward exists | `exception_type` set, reward null |
@@ -146,3 +156,162 @@ every historical row has been reclassified. Backfill scope and retained evidence
 remain explicit. Gateway attribution across trials/phases and harnesses that
 under-report usage remain follow-up work in private Tickets 174 and 177. A
 schema-check verification label does not prove a new live run.
+
+
+## Benchmark completed-grade results (2026-09-07)
+
+The benchmark Tasks view shows one row per completed graded job, with date,
+model, harness, best primary grade, retained trial count, recorded cost, and
+links to each retained trial. It no longer mixes recent activity into results
+or combines jobs into a model/harness leaderboard. A real graded zero remains
+visible; a no-answer zero does not establish a completed grade.
+
+`completed_graded_run()` in `trial_policy.py` is shared by dataset
+`scored_run_count`, membership `run_count`, and opt-in `/runs?graded_only=true`.
+The generated OpenAPI contract exposes this optional filter with a default of
+`false`, preserving the all-status Runs API for existing callers.
+It requires a succeeded Harbor job with at least one authoritative trial and
+no incomplete authoritative trials. The count of all persisted trials must also
+match Harbor's positive `n_total_trials`, so unreadable or quarantined results
+cannot disappear from the completeness check. Superseded trials count toward
+this inventory but are excluded from displayed grades. Each retained trial must have finished,
+carry eligible grade provenance, have no exception or failed/no-answer
+classification, and carry an explicit
+scored primary `reward` with no errored reward dimensions. Filtering precedes
+pagination and composes with the existing caller visibility policy. Missing
+historical evidence is not inferred from a numeric zero or rewritten here.
+
+Eligible grade provenance includes host/batch-attested trials and
+`legacy_unverified` CLI task-run imports whose durable `CliJobImport` record
+matches the job, source trial, and canonical task. The principal clarified that
+completed CLI grades belong on benchmarks without requiring receipt re-import.
+This is a display eligibility rule: it does not upgrade their evidence authority
+or change the separate attestation requirements for run-group comparison.
+Unmatched legacy rows, missing evidence, and explicitly invalid/absent evidence
+remain excluded. Analysis projections stay attached to their source trial and
+are not counted as separate benchmark task grades.
+
+A read-only check on 2026-09-07 found 164 imported task attempts (158 succeeded,
+6 failed) and 164 attached analyses. The revised predicate admits all 158
+successful task imports, versus zero before the change, with no data rewrite.
+
+
+The dedicated Runs views keep their all-status activity and diagnostics. Their reward cells explicitly say `not graded` for missing grades and `error`
+for failed runs, including historical failures carrying a numeric reward. The
+new filter defaults off, and no launch, retry, ingest, or stored result behavior
+changes. Python integration tests exercise the shared predicate and counts;
+web tests exercise individual rows, zero grades, links, and paging.
+
+
+A read-only check of the ticket's Apex Agents task found three historical zero
+scores: one `batch_attested` result with seven criterion grades and two
+`invalid` results carrying `verifier_isolation_unproven`. The attested zero is
+eligible; the invalid results remain available through Runs. Missing authority
+and legacy rows without matching CLI task-run provenance remain excluded.
+
+While the benchmark Tasks view is visible, membership grade counts and the open
+graded-results page refresh every 30 seconds, including initially empty results.
+This opt-in polling stops on unmount and does not poll taxonomy, corpus, or other
+benchmark queries. The shared Runs hook retains its existing active-row polling
+for callers that do not opt in.
+
+
+## Legacy no-answer repair
+
+A trial ingested before score-reason classification can retain a scored zero
+and an attested verifier note saying no judge ran, while `_ge_score_reason` is
+absent. The trial panel's legacy-note fallback recognizes that state; SQL
+benchmark counts require the durable classification.
+
+Use `ge-ingest attempt-outcome-backfill --include-score-reasons --job-id <id>
+--dry-run` to inspect a specific job, then omit `--dry-run` to apply. This opt-in
+repair uses the shared score-reason classifier and the bounded, scrubbed retained
+artifact reader. It only labels unclassified host/batch-attested trials from a
+complete readable collection of root and step verifier details. Step dimensions
+use the same namespace and duplicate rejection as ingest. Descriptor-relative
+reads refuse symlinks, unsafe files, collections over 4 MiB or 1,000 steps, and
+steps with missing details. Missing, malformed, truncated, or
+unattested evidence cannot establish no-answer status. Existing score reasons
+are preserved. Original reward rows and trial history remain unchanged; the
+completed-grade filter excludes the new `no_answer` label. The existing host END-observation/HMAC or Batch phase digest inspector must
+revalidate the retained tree, and file identities are rechecked afterwards so
+changed bytes cannot supply the classification. A conditional JSONB update
+adds only the score-reason key and skips payloads changed during evidence reads.
+That same update checks stored rewards: at least one scored zero, all dimensions
+represented by the details (plus Harbor's root `reward` aggregate alias), no
+nonzero/errored rewards, and no persisted criterion rows. Dry runs use the same
+predicate. A grade changed during evidence reads therefore prevents repair.
+A second pass makes no further changes. The command's existing agent-failure backfill still runs;
+its dry-run report lists that separately from no-answer labels.
+
+The verifier panel displays **not graded** as the headline for structured or
+legacy-note no-answer evidence, retaining the verifier's raw dimension detail.
+Legitimate zero grades continue to display 0.00; mixed judged/unjudged dimensions
+and nonzero aggregates keep their headline score. Exception-bearing void trials
+retain their dash even if stale structured or legacy no-answer evidence exists. The opt-in scan preserves the
+existing agent-failure candidate set; use `--job-id`, `--limit`, and `--after`
+to bound operator work. Known classifications and unattested trials skip file reads.
+
+
+The seven initial manual labels were removed after review found that their
+retained Batch phase trees no longer match the recorded digests. Their notes
+still say the judge did not run, but the automated repair cannot establish
+attested provenance until that historical evidence is reconciled. No reward
+rows or other payload fields were changed by this rollback.
+
+## Preserve source scoring at conversion (principal decision, 2026-09-07)
+
+A task's numeric reward must preserve its source scoring contract. Binary rubric
+criteria do not imply a binary task score. Harbor reads numeric verifier outputs;
+it does not impose an all-or-nothing primary reward or require the range 0–1.
+Do not compensate for a broken producer by globally preferring mean_score over
+reward: a source-specific primary formula may include signed penalties or other
+aggregation that a diagnostic mean does not represent.
+
+The reported APEX-Accounting trial `0a297cd6-7939-4d9a-9a41-8d0940b043c3`
+exposed two conversion defects. Its retained 16-criterion rubric gave the first
+criterion weight 2 and the rest weight 1, then applied a threshold of 1.0 to
+produce the primary reward. Eleven passing judgments became 12/17 = 0.7059 and
+then reward 0. The exact source task has unweighted criteria: with unchanged
+judgments, its source score is 11/16 = 0.6875. Merely displaying 0.7059 would
+preserve the invented weighting and would not repair scoring fidelity.
+
+The source is `mercor/apex-accounting`, revision
+`bf5e8c99117b7ee763d79ad2c64563ac844d77d2`, task
+`task_6140e09e1ce6482c8b4cfcdc007f758c`. All 16 ordered criterion IDs match.
+Beast's mirrored `.source.json` pins that revision. Its Accounting `generate.sh`
+calls the archipelago-to-harbor plugin's `convert_apex_accounting.py` followed
+by `generate_tasks.py`. The latter explicitly assigned double weight by list
+position. The shared apex, rubric-csv and reference-vqa templates imposed the
+threshold; verifier-design instructions recommended the same incorrect default.
+
+The plugin correction removes that positional multiplier, preserves partial
+credit in those generic templates, and corrects the authoring instructions.
+GE's separately tracked APEX adapter template must follow the same policy. Its
+criteria already have unit weights; its primary reward now retains the rubric
+mean. Actual Reward Kit aggregation must return 15/17 for fifteen equal-weight
+passes, 11/16 for this trial's judgments, and retain the zero/full extremes.
+Nop and oracle extremes alone cannot catch either conversion defect.
+
+Existing artifacts, task digests and receipts retain their historical meaning.
+Updating a generator does not repair published bundles or stored rewards.
+Regenerate affected tasks from pinned sources, rebuild their verifier images,
+then regenerate indexes and validation evidence. A shared-files sync does not
+rewrite APEX criterion weights. A score-only recomputation from old judgments
+needs separate provenance and is not a new judge run. Never silently rewrite
+raw reward files or treat their old attestation as evidence for corrected scores.
+
+Display score, completed grading, execution attestation and task validity remain
+separate. Existing CLI provenance and no-answer/error exclusions still apply.
+The primary-score selector also feeds CLI/server validity gates; a threshold
+can conceal nop partial credit, so corrected tasks require fresh gate evidence.
+Thresholds explicitly required by a source benchmark and separately named strict
+metrics must be assessed by that contract, not removed by a global text replace.
+
+Investigation and beast handoff:
+`.notes/tickets/cleanup/benchmark-score-explanation.md`.
+
+Sources:
+- https://huggingface.co/datasets/mercor/apex-accounting/blob/bf5e8c99117b7ee763d79ad2c64563ac844d77d2/README.md
+- https://huggingface.co/datasets/mercor/apex-accounting/blob/bf5e8c99117b7ee763d79ad2c64563ac844d77d2/data/dev.jsonl
+- https://github.com/davidbzyk/plugins/blob/ad7bfb2/plugins/archipelago-to-harbor/scoring-fidelity.md

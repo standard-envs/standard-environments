@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-05T22:00:00Z"
+timestamp: "2026-09-08T13:37:13Z"
 status: stable
 verified:
-  by: "claude/ticket-182-infra-failure-retry-policy"
-  at: "2026-09-05T22:00:00Z"
-  method: "source-inspection; runtime not re-executed"
+  by: "claude/lane-194"
+  at: "2026-09-08T13:37:13Z"
+  method: "PR 194: RunGroupAutomaticRetryPolicy.max_retries defaults to 1 (was 0); spend_ceiling_usd defaults to None and is derived server-side from the launch's own per-attempt cost x max_retries in finalize_run_group when omitted, so the frozen budget is never a zero ceiling that refuses the retry it just granted; then as before: PR 264: the explicitly selected OAuth credential enumerates its own provider when the adapter accepts OAuth (ModelCatalogService.supports_oauth); PR 262 round six: an explicitly selected API key is the enumeration key for its own provider, and credentialless agents (nop, oracle) are skipped by explicit-model admission; then as before: PR 262 round five: submit-time enumeration uses the roster's credential_scope (an API key, never the launch subscription); PR 262 round four: explicit-model admission is per agent and the static credential-path list applies only when no provider row serves the agent; then as before: source review for PR 262: explicit-model validation now also consults harness-less credential-path provider rows (openai, google) and passes the caller credential for the per-user fallback; submission flow otherwise unchanged; then as before: source-inspection; runtime not re-executed; re-attested for 180/183 after rebasing onto the 244 merge (body unchanged by the rebase)"
   status: pass
 covers:
   - "services/api/src/ge_api/db/tables/model_routes.py"

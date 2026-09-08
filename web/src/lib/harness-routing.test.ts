@@ -9,12 +9,14 @@ import {
 } from "@/data/run-setup";
 
 import {
-  agentOffersModel,
   agentOffersGatewayModel,
+  agentOffersModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
+  catalogUnavailableReasonLabel,
   harnessOptionLabel,
   modelDiscoveryOptions,
+  nativeRouteLabel,
 } from "./harness-routing";
 
 const ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b";
@@ -134,6 +136,34 @@ describe("gateway targets", () => {
     ).toBe(false);
     expect(targetsUseGateway([agent()], [])).toBe(false);
   });
+
+  it("routes any live gateway model through the platform, not only the smoke pin (193)", () => {
+    const live = agent({
+      selfHostedModels: undefined,
+      routing: {
+        ...agent().routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: ["inclusionai/ling-3.0-flash-sante:free"],
+        freshness: "fresh",
+      },
+    });
+    expect(
+      targetsUseGateway(
+        [live],
+        [
+          {
+            harness: "goose",
+            providerModelId: "inclusionai/ling-3.0-flash-sante:free",
+            gateway: "litellm",
+          },
+        ],
+      ),
+    ).toBe(true);
+  });
 });
 
 const SELF_HOSTED_JUDGE = {
@@ -191,5 +221,67 @@ describe("a self-hosted judge", () => {
       ),
     ).toBeNull();
     expect(judgeRouteRefusal([SELF_HOSTED_JUDGE], "", [byo], [])).toBeNull();
+  });
+});
+
+describe("nativeRouteLabel", () => {
+  it("derives the label from the roster provider and credential source", () => {
+    expect(
+      nativeRouteLabel(
+        agent({
+          name: "codex",
+          credentialProvider: "openai",
+          satisfyingCredentialSource: "byo_oauth",
+        }),
+      ),
+    ).toBe("OpenAI OAuth subscription");
+  });
+
+  it("labels a provider the web has never heard of without a code change", () => {
+    expect(
+      nativeRouteLabel(
+        agent({
+          name: "future-cli",
+          credentialProvider: "mistral",
+          credentialKinds: ["api_key"],
+          satisfyingCredentialSource: "byo_api_key",
+        }),
+      ),
+    ).toBe("mistral API key");
+  });
+});
+
+describe("catalogUnavailableReasonLabel", () => {
+  it("says why a direct-API-key provider (191) has no key on file", () => {
+    expect(catalogUnavailableReasonLabel("credential_unusable")).toBe(
+      "Add an API key to enumerate models.",
+    );
+  });
+
+  it("returns undefined for no reason at all", () => {
+    expect(catalogUnavailableReasonLabel(undefined)).toBeUndefined();
+  });
+
+  it("names the provider when the operator has no platform key at all (191)", () => {
+    expect(
+      catalogUnavailableReasonLabel("platform_key_missing", "anthropic"),
+    ).toBe(
+      "The operator has not added an API key for Anthropic; models cannot be enumerated.",
+    );
+  });
+
+  it("falls back to a generic sentence with no provider to name", () => {
+    expect(catalogUnavailableReasonLabel("platform_key_missing")).toBe(
+      "The operator has not added an API key; models cannot be enumerated.",
+    );
+  });
+
+  it("blames a rejected operator key on the operator, not the caller (PR 262)", () => {
+    expect(catalogUnavailableReasonLabel("platform_key_unusable", "google")).toBe(
+      "Google rejected the operator's enumeration key; only the operator can fix this.",
+    );
+    expect(catalogUnavailableReasonLabel("platform_key_unusable")).toBe(
+      "The provider rejected the operator's enumeration key; only the operator can fix this.",
+    );
   });
 });

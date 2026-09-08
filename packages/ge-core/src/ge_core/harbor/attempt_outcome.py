@@ -7,6 +7,7 @@ usage counters are all exactly zero. That is a failed attempt, never a score."""
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
@@ -59,9 +60,8 @@ def classify_agent_phase(
     final_message: str | None = None,
     gateway_requests: int | None = None,
 ) -> AttemptFailure | None:
-    """A finished agent phase that never reached a model failed before scoring.
-    The gateway's own request count is authoritative when known; otherwise
-    Harbor's counters must all be present and zero. Unknown proves nothing."""
+    """Prefer known gateway request counts; otherwise require all-zero Harbor usage.
+    Unknown usage cannot establish an agent failure."""
     if trial_result.get("exception_info"):
         return None
     agent_result = trial_result.get("agent_result")
@@ -217,18 +217,29 @@ def collect_agent_final_message(trial_dir: Path) -> str | None:
 
 
 def classify_score_reason(reward_details: Mapping[str, Any] | None) -> str | None:
-    """`no_answer` when a dimension carries no criteria, scored zero, and the
-    verifier's note says the judge never ran: the agent produced nothing to grade."""
+    """Label a trial only when every detail proves an unjudged zero."""
     if not reward_details:
         return None
+    found = False
     for detail in reward_details.values():
         items = detail if isinstance(detail, list) else [detail]
+        if not items:
+            return None
         for item in items:
-            if not isinstance(item, Mapping) or item.get("criteria"):
-                continue
-            if item.get("score"):
-                continue
-            note = str(item.get("note") or "").lower()
-            if any(mark in note for mark in _NOT_JUDGED_MARKS):
-                return NO_ANSWER
-    return None
+            if not isinstance(item, Mapping) or item.get("criteria") != []:
+                return None
+            score = item.get("score")
+            if (
+                isinstance(score, bool)
+                or not isinstance(score, (int, float))
+                or score != 0
+                or not math.isfinite(score)
+            ):
+                return None
+            note = item.get("note")
+            if not isinstance(note, str) or not any(
+                mark in note.lower() for mark in _NOT_JUDGED_MARKS
+            ):
+                return None
+            found = True
+    return NO_ANSWER if found else None

@@ -267,6 +267,101 @@ it("renders a retained originating failure for the group and failed child", asyn
   );
 });
 
+it("renders the quota-paced badge with a link to the console quota page", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          quota_paced: {
+            metric: "CPUS_ALL_REGIONS",
+            headroom: 32,
+            limit: 32,
+            wave_size: 8,
+            group_size: 50,
+            quota_console_url:
+              "https://console.cloud.google.com/iam-admin/quotas?project=ge-prod-123&metric=compute.googleapis.com%2FCPUS_ALL_REGIONS",
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  const badge = await screen.findByText(
+    "quota fits 8 of 50 (last snapshot; CPUS_ALL_REGIONS 32)",
+  );
+  expect(badge).toBeInTheDocument();
+  expect(badge.closest("a")).toHaveAttribute(
+    "href",
+    "https://console.cloud.google.com/iam-admin/quotas?project=ge-prod-123&metric=compute.googleapis.com%2FCPUS_ALL_REGIONS",
+  );
+});
+
+it("omits the quota-paced badge when the group has a full fit", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageResponse(groupWire())));
+  renderTable();
+
+  await screen.findByText("grok-build");
+  expect(screen.queryByText(/quota-paced/)).not.toBeInTheDocument();
+});
+
+it("renders an unlinked checking-capacity badge for an inconclusive sweep", async () => {
+  // fobcR/fobSv: an UNKNOWN metric is a transient read failure, never a
+  // real GCP quota to name or link out to.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          quota_paced: {
+            metric: "UNKNOWN",
+            headroom: 0,
+            limit: 0,
+            wave_size: 0,
+            group_size: 50,
+            quota_console_url: null,
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  const badge = await screen.findByText(
+    "quota fits 0 of 50 (last snapshot; checking capacity)",
+  );
+  expect(badge).toBeInTheDocument();
+  expect(badge.closest("a")).toBeNull();
+});
+
+it("labels a confirmed zero-wave with no metric as a physical stockout", async () => {
+  // fo2lq: a confirmed-null metric with no wave at all means no candidate
+  // has quota to spare — a stockout, not "0 of N" quota pressure.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      pageResponse(
+        groupWire({
+          quota_paced: {
+            metric: null,
+            headroom: 0,
+            limit: 0,
+            wave_size: 0,
+            group_size: 50,
+            quota_console_url: null,
+          },
+        }),
+      ),
+    ),
+  );
+  renderTable();
+
+  const badge = await screen.findByText("capacity unavailable (no candidate fits one VM)");
+  expect(badge).toBeInTheDocument();
+  expect(badge.closest("a")).toBeNull();
+});
+
 it("shows retained execution lineage with run links and retry scheduling evidence", async () => {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);

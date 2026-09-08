@@ -60,6 +60,11 @@ afterEach(() => {
 });
 
 describe("runQueryString", () => {
+  it("requests complete grades only when explicitly enabled", () => {
+    expect(new URLSearchParams(runQueryString({ gradedOnly: true })).get("graded_only")).toBe("true");
+    expect(new URLSearchParams(runQueryString({ gradedOnly: false })).has("graded_only")).toBe(false);
+  });
+
   it("names every filter, sort, and window the server owns", () => {
     const query = runQueryString({
       status: "failed",

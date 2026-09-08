@@ -10,17 +10,17 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-09-05T22:00:00Z"
+timestamp: "2026-09-06T03:35:10Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
   - "packages/ge-core/src/ge_core/retry_policy.py"
-  - ".notes/tickets/functional/154-multi-task-run-groups.md"
+  - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
-  by: "claude/ticket-182-infra-failure-retry-policy"
-  at: "2026-09-05T22:00:00Z"
-  method: "source-inspection; runtime not re-executed; re-attested for ticket 182, which added a capacity_unavailable row to retry_policy.py's registry and touched none of this page's Temporal/orchestrator subject matter"
+  by: "claude/single-admission-validation"
+  at: "2026-09-07T18:20:00Z"
+  method: "source-inspection; runtime not re-executed; re-attested for PR 259 (dataset_activities.py cached-report reuse now refuses a pass report with no product metadata; no workflow or queue change) and for PR 255 (254-F), which changed dataset_activities.py's prepare/curate/publish internals (the admission report is now validated once and persisted for reuse) but registered no new workflow, changed no queue semantics, and changed no retry authority -- none of this page's subject matter; full detail in dataset-loading-pipeline.md's prepare row; re-attested for ticket 182 and 180/183 prior to this"
   status: pass
 stale_after: "2027-08-29"
 related:

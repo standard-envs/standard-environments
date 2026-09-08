@@ -236,6 +236,24 @@ function GroupRow({
     <tr className="border-b border-border-soft align-top">
       <td className="px-3.5 py-2.5">
         <Chip tone={summary.tone}>{summary.label}</Chip>
+        {group.quotaPaced ? (
+          <div className="mt-1">
+            {group.quotaPaced.quotaConsoleUrl ? (
+              <a
+                href={group.quotaPaced.quotaConsoleUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="font-mono text-[10.5px] text-warn hover:underline"
+              >
+                {quotaPacedLabel(group.quotaPaced)}
+              </a>
+            ) : (
+              <span className="font-mono text-[10.5px] text-warn">
+                {quotaPacedLabel(group.quotaPaced)}
+              </span>
+            )}
+          </div>
+        ) : null}
       </td>
       <td className="px-3.5 py-2.5 font-mono text-[11.5px]">
         <span>
@@ -661,8 +679,13 @@ function GroupRow({
           {group.progress.placingCount > 0 ? (
             <Chip tone={STAGE_TONE.placing}>{group.progress.placingCount} placing</Chip>
           ) : null}
-          {group.progress.scheduledCount > 0 ? (
-            <Chip tone={STAGE_TONE.scheduled}>{group.progress.scheduledCount} scheduled</Chip>
+          {group.progress.acquiringCapacityCount > 0 ? (
+            <Chip tone={STAGE_TONE.acquiring_capacity}>
+              {group.progress.acquiringCapacityCount} acquiring capacity
+            </Chip>
+          ) : null}
+          {group.progress.bootingCount > 0 ? (
+            <Chip tone={STAGE_TONE.booting}>{group.progress.bootingCount} booting</Chip>
           ) : null}
           <Chip tone={STAGE_TONE.running}>{activeAgentCount(group)} running</Chip>
           {group.progress.gradingCount > 0 ? (
@@ -706,10 +729,15 @@ function formatElapsed(seconds: number): string {
   return `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
 }
 
-/** Running children whose agent is actually executing (not placing, scheduled, or grading). */
+/** Running children whose agent is actually executing (not placing, acquiring
+ * capacity, booting, or grading). */
 function activeAgentCount(group: RunGroup): number {
-  const { runningCount, placingCount, scheduledCount, gradingCount } = group.progress;
-  return Math.max(0, runningCount - placingCount - scheduledCount - gradingCount);
+  const { runningCount, placingCount, acquiringCapacityCount, bootingCount, gradingCount } =
+    group.progress;
+  return Math.max(
+    0,
+    runningCount - placingCount - acquiringCapacityCount - bootingCount - gradingCount,
+  );
 }
 
 const CHILD_STATUS_TONE: Readonly<Record<RunStatus, ChipProps["tone"]>> = {
@@ -727,12 +755,31 @@ function groupSummary(group: RunGroup): {
   if (group.progress.runningCount > 0) {
     if (activeAgentCount(group) > 0) return { label: "running", tone: STAGE_TONE.running };
     if (group.progress.gradingCount > 0) return { label: "grading", tone: STAGE_TONE.grading };
-    if (group.progress.scheduledCount > 0)
-      return { label: "scheduled", tone: STAGE_TONE.scheduled };
+    if (group.progress.bootingCount > 0) return { label: "booting", tone: STAGE_TONE.booting };
+    if (group.progress.acquiringCapacityCount > 0)
+      return { label: "acquiring capacity", tone: STAGE_TONE.acquiring_capacity };
     return { label: "placing", tone: STAGE_TONE.placing };
   }
   if (group.progress.queuedCount > 0) return { label: "queued", tone: "neutral" };
   if (group.progress.failedCount > 0) return { label: "failed", tone: "err" };
   if (group.progress.cancelledCount > 0) return { label: "cancelled", tone: "warn" };
   return { label: "complete", tone: "ok" };
+}
+
+//: Mirrors ge_core.gcp_batch.placement.UNKNOWN_METRIC (fobcR): a transient
+//: capacity read, never a real GCP quota name to link out to.
+const UNKNOWN_METRIC = "UNKNOWN";
+
+function quotaPacedLabel(quotaPaced: NonNullable<RunGroup["quotaPaced"]>): string {
+  // fo2lq/frvN4: a null metric with no wave means no candidate fits one VM; the
+  // cause may be stock or differing quotas, so keep the label generic.
+  if (quotaPaced.metric == null && quotaPaced.waveSize === 0) {
+    return "capacity unavailable (no candidate fits one VM)";
+  }
+  // frvN0: the wave is what the last quota snapshot could admit, not a launch limit.
+  const base = `quota fits ${quotaPaced.waveSize} of ${quotaPaced.groupSize} (last snapshot`;
+  if (!quotaPaced.metric || quotaPaced.metric === UNKNOWN_METRIC) {
+    return quotaPaced.metric === UNKNOWN_METRIC ? `${base}; checking capacity)` : `${base})`;
+  }
+  return `${base}; ${quotaPaced.metric} ${quotaPaced.limit})`;
 }

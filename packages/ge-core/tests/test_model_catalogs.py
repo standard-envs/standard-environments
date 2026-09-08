@@ -374,3 +374,46 @@ def test_rank_and_filter_without_a_query_preserves_sorted_order() -> None:
         "acme/a",
         "acme/c",
     ]
+
+
+async def test_cli_refresh_during_an_in_flight_enumeration_forces_a_refetch() -> None:
+    """Devin, PR 262: the CLI cache needs the same generation guard as the HTTP one."""
+    import asyncio
+
+    from ge_core.adapters.model_catalogs import _CachedCliCatalog
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        FreshnessRequirement,
+        ModelCatalog,
+    )
+
+    release = asyncio.Event()
+    calls = 0
+
+    class _Slow(_CachedCliCatalog):
+        async def _enumerate(self) -> ModelCatalog:
+            nonlocal calls
+            calls += 1
+            await release.wait()
+            return ModelCatalog(
+                provider=self._provider.credential_provider,
+                credential_id=None,
+                endpoint="fake",
+                freshness=CatalogFreshness.FRESH,
+                models=(),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+            )
+
+    catalog = _Slow(MODEL_PROVIDERS["codex"])
+    first = asyncio.create_task(
+        catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    )
+    await asyncio.sleep(0)
+    catalog.clear_cache()
+    release.set()
+    await first
+    await catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    assert calls == 2

@@ -34,6 +34,7 @@ from typing import Any, NamedTuple
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -632,6 +633,44 @@ async def running_count(
     )
 
 
+async def quota_waiting_count(
+    session: AsyncSession,
+    *,
+    kinds: list[str] | None = None,
+    environments: Sequence[str] | None = None,
+) -> int:
+    """RUNNING rows holding no Batch job while globally quota-paced (fr39K):
+    they wait on the project cap, not on a lane slot."""
+    handle = sa.cast(JobSubmission.external_ref, JSONB)
+    # fsSLK: the live phase's record carries the wait -- grader after the agent.
+    live = sa.type_coerce(
+        sa.case(
+            (handle["phase"].astext == "grader", handle["grader"]),
+            else_=handle["agent"],
+        ),
+        JSONB,
+    )
+    conditions = [
+        JobSubmission.status == RunStatus.RUNNING,
+        JobSubmission.terminal_status.is_(None),
+        JobSubmission.external_ref.is_not(None),
+        live["job_name"].astext.is_(None),
+        live["quota_held_at"].astext.is_not(None),
+    ]
+    if kinds:
+        conditions.append(JobSubmission.kind.in_(kinds))
+    if environments is not None:
+        conditions.append(JobSubmission.environment.in_(list(environments)))
+    return int(
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(sa.and_(*conditions))
+        )
+        or 0
+    )
+
+
 async def get(session: AsyncSession, job_id: UUID) -> JobSubmission | None:
     """Read a job's current state -- the status half of submit/status/resume."""
     return await session.get(JobSubmission, job_id)
@@ -718,6 +757,48 @@ class PlacementDecision(NamedTuple):
     region: str
     #: The shape the group's headroom was sized on; every sibling submits it.
     machine_type: str | None
+    #: `{metric, headroom, limit, wave_size, group_size}` on a partial fit, null on
+    #: a full fit (180); `headroom`/`limit` use `metric`'s unit (fobSq).
+    quota_paced: dict[str, Any] | None
+
+
+def _quota_paced_columns(quota_paced: dict[str, Any] | None) -> dict[str, Any]:
+    """The dict shape as the five typed columns it's stored in (180): category
+    B has no JSONB, and every field here is read individually."""
+    if quota_paced is None:
+        return {
+            "quota_paced_metric": None,
+            "quota_paced_headroom": None,
+            "quota_paced_limit": None,
+            "quota_paced_wave_size": None,
+            "quota_paced_group_size": None,
+        }
+    return {
+        "quota_paced_metric": quota_paced["metric"],
+        "quota_paced_headroom": quota_paced["headroom"],
+        "quota_paced_limit": quota_paced["limit"],
+        "quota_paced_wave_size": quota_paced["wave_size"],
+        "quota_paced_group_size": quota_paced["group_size"],
+    }
+
+
+def _quota_paced_from_columns(
+    metric: str | None,
+    headroom: float | None,
+    limit: float | None,
+    wave_size: int | None,
+    group_size: int | None,
+) -> dict[str, Any] | None:
+    """The five typed columns reassembled into the dict shape callers use."""
+    if group_size is None:
+        return None
+    return {
+        "metric": metric,
+        "headroom": headroom,
+        "limit": limit,
+        "wave_size": wave_size,
+        "group_size": group_size,
+    }
 
 
 async def placement_decision(
@@ -728,13 +809,20 @@ async def placement_decision(
         RunGroupPlacementDecision.candidate_index,
         RunGroupPlacementDecision.region,
         RunGroupPlacementDecision.machine_type,
+        RunGroupPlacementDecision.quota_paced_metric,
+        RunGroupPlacementDecision.quota_paced_headroom,
+        RunGroupPlacementDecision.quota_paced_limit,
+        RunGroupPlacementDecision.quota_paced_wave_size,
+        RunGroupPlacementDecision.quota_paced_group_size,
     ).where(RunGroupPlacementDecision.group_id == group_id)
     if for_update:
         query = query.with_for_update()
     row = (await session.execute(query)).first()
     if row is None:
         return None
-    return PlacementDecision(int(row[0]), str(row[1]), row[2])
+    return PlacementDecision(
+        int(row[0]), str(row[1]), row[2], _quota_paced_from_columns(*row[3:])
+    )
 
 
 async def realign_placement_decision(
@@ -756,6 +844,7 @@ async def seed_placement_decision(
     region: str,
     zone: str | None,
     machine_type: str | None = None,
+    quota_paced: dict[str, Any] | None = None,
 ) -> PlacementDecision:
     """Create the group's decision if absent and read it under `FOR UPDATE`; the
     winner's row comes back, not the caller's proposal (Macroscope r3).
@@ -769,6 +858,7 @@ async def seed_placement_decision(
             region=region,
             zone=zone,
             machine_type=machine_type,
+            **_quota_paced_columns(quota_paced),
         )
         .on_conflict_do_nothing(index_elements=["group_id"])
     )
@@ -786,6 +876,7 @@ async def advance_placement_decision(
     zone: str | None,
     decided_by_job_id: UUID,
     machine_type: str | None = None,
+    quota_paced: dict[str, Any] | None = None,
 ) -> bool:
     """Move the group forward only; a stale or older report changes nothing (R4)."""
     moved = await session.scalar(
@@ -801,7 +892,33 @@ async def advance_placement_decision(
             decided_by_job_id=decided_by_job_id,
             machine_type=machine_type,
             decided_at=sa.func.now(),
+            **_quota_paced_columns(quota_paced),
         )
         .returning(RunGroupPlacementDecision.group_id)
     )
     return moved is not None
+
+
+async def update_placement_pacing(
+    session: AsyncSession,
+    *,
+    group_id: UUID,
+    candidate_index: int,
+    quota_paced: dict[str, Any] | None,
+    machine_type: str | None = None,
+) -> bool:
+    """Refresh pacing (and, when given, the shape: fo7jA) at the current
+    candidate without moving the decision (180); guarded on the index last seen."""
+    values: dict[str, Any] = dict(_quota_paced_columns(quota_paced))
+    if machine_type is not None:
+        values["machine_type"] = machine_type
+    updated = await session.scalar(
+        sa.update(RunGroupPlacementDecision)
+        .where(
+            RunGroupPlacementDecision.group_id == group_id,
+            RunGroupPlacementDecision.candidate_index == candidate_index,
+        )
+        .values(**values)
+        .returning(RunGroupPlacementDecision.group_id)
+    )
+    return updated is not None

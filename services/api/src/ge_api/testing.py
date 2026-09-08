@@ -46,6 +46,17 @@ from ge_core.ports.identity import Capability, Role
 if TYPE_CHECKING:
     import httpx
 
+    from ge_core.ports.model_gateway import (
+        FreshnessRequirement,
+        ModelCatalog,
+        ModelCredentialRef,
+        ModelRoute,
+        ModelSelection,
+        ObservedModelUsage,
+        ReconciliationResult,
+        SpendCeiling,
+    )
+
 #: A database used *only* by tests, so a failed run can never leave the
 #: development database half-migrated. Separate from `ge` on purpose — the
 #: suite drops and recreates schema freely, which is safe here and would not
@@ -409,6 +420,45 @@ def bundle_storage(tmp_path: Path):
     return LocalFileStorage(tmp_path / "blobs")
 
 
+class InertOpenRouterGateway:
+    """The suite's `model_gateway`: no network, no catalog (193 made the public
+    OpenRouter catalog reachable without a credential, so a real one would fetch)."""
+
+    async def list_models(
+        self,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
+    ) -> ModelCatalog:
+        from ge_core.adapters.model_catalogs import unavailable_catalog
+        from ge_core.models.model_providers import MODEL_PROVIDERS
+        from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+        del credential, freshness
+        return unavailable_catalog(
+            MODEL_PROVIDERS["openrouter"],
+            "openrouter (inert test gateway)",
+            CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+        )
+
+    async def prepare_run(
+        self,
+        selection: ModelSelection,
+        credential: ModelCredentialRef,
+        ceiling: SpendCeiling,
+        *,
+        spent_usd: float = 0.0,
+    ) -> ModelRoute:
+        raise NotImplementedError("the inert test gateway prepares no routes")
+
+    async def finish_run(
+        self, route: ModelRoute, usage: ObservedModelUsage
+    ) -> ReconciliationResult:
+        raise NotImplementedError("the inert test gateway reconciles no runs")
+
+    def clear_cache(self) -> None:
+        return None
+
+
 @pytest.fixture
 def api_app(session: AsyncSession, bundle_storage):
     """The FastAPI app, wired to the test session and temp storage.
@@ -428,6 +478,7 @@ def api_app(session: AsyncSession, bundle_storage):
         storage=bundle_storage,
         gateway_route_lifecycle=None,
         litellm_proxy=None,
+        model_gateway=InertOpenRouterGateway(),
     )
 
     class _SuiteSession:

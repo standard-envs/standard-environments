@@ -6,6 +6,8 @@ listed, credential-scoped and revocation-checked identically on both.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
@@ -18,7 +20,10 @@ from ge_api.services.credentials import (
     preferred_credential,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
-from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
+from ge_core.models.credential import (
+    RUNNABLE_HEALTH,
+    credential_source_for,
+)
 from ge_core.models.model_providers import (
     AccessMode,
     CatalogSource,
@@ -33,9 +38,15 @@ from ge_core.ports.model_gateway import (
     ModelCredentialRef,
 )
 
+logger = logging.getLogger(__name__)
+
 __all__ = [
     "CredentialScope",
+    "enumeration_credential",
+    "cancel_platform_catalog_warm",
+    "credential_ref",
     "credential_scope",
+    "schedule_platform_catalog_warm",
     "single_provider_catalog",
     "surface_catalogs",
 ]
@@ -51,7 +62,7 @@ class CredentialScope:
     cli_ready: frozenset[str]
 
 
-def _ref(credential: UserCredential) -> ModelCredentialRef:
+def credential_ref(credential: UserCredential) -> ModelCredentialRef:
     return ModelCredentialRef(
         credential_id=credential.credential_id,
         owner_id=credential.user_id,
@@ -61,6 +72,36 @@ def _ref(credential: UserCredential) -> ModelCredentialRef:
         health=credential_health(credential),
         source=credential_source_for(credential.kind),
     )
+
+
+def enumeration_credential(
+    provider: ModelProvider,
+    credentials: Sequence[UserCredential],
+    *,
+    selected: UserCredential | None = None,
+) -> UserCredential | None:
+    """Roster and admission share this: first preferred credential in the row's
+    catalog-kind order; a selected accepted kind wins unless the pick's kind differs."""
+    pick: UserCredential | None = None
+    for kind in provider.catalog_credential_kinds:
+        runnable = [
+            credential
+            for credential in credentials
+            if credential.provider is provider.credential_provider
+            and credential.kind is kind
+            and credential_health(credential) in RUNNABLE_HEALTH
+        ]
+        pick = preferred_credential(runnable)
+        if pick is not None:
+            break
+    if (
+        selected is not None
+        and selected.provider is provider.credential_provider
+        and selected.kind in provider.catalog_credential_kinds
+        and (pick is None or pick.kind is selected.kind)
+    ):
+        return selected
+    return pick
 
 
 def credential_scope(
@@ -79,6 +120,12 @@ def credential_scope(
                 for credential in credentials
             ):
                 cli_ready.add(provider.id)
+            if provider.catalog_credential_kinds:
+                # A subscription-CLI row with a live HTTP catalog (191/192)
+                # enumerates with the one credential `enumeration_credential` picks.
+                picked = enumeration_credential(provider, credentials)
+                if picked is not None:
+                    held[provider.id] = picked
             continue
         runnable = [
             credential
@@ -92,7 +139,7 @@ def credential_scope(
             held[provider.id] = selected
     return CredentialScope(
         held=held,
-        refs={key: _ref(value) for key, value in held.items()},
+        refs={key: credential_ref(value) for key, value in held.items()},
         cli_ready=frozenset(cli_ready),
     )
 
@@ -116,6 +163,7 @@ async def surface_catalogs(
         if provider.access_mode is not AccessMode.API_KEY
         and provider.catalog_source is CatalogSource.LIVE_ENUMERATED
         and provider.id not in scope.cli_ready
+        and not service.has_platform_key(provider.id)
     }
     catalogs = await service.catalogs(
         surface,
@@ -138,6 +186,8 @@ async def surface_catalogs(
         if credential_health(credential) in RUNNABLE_HEALTH:
             continue
         revoked.add(provider_id)
+        if service.providers[provider_id].catalog_public:
+            continue  # 193: a revoked key changes launch identity, not the public list
         catalogs[provider_id] = replace(
             catalogs[provider_id],
             freshness=CatalogFreshness.UNAVAILABLE,
@@ -163,16 +213,18 @@ async def single_provider_catalog(
     credentials = await list_credentials(session, user_id=user_id)
     scope = credential_scope({provider_id: provider}, credentials)
     ref = scope.refs.get(provider_id)
-    if ref is None:
+    if ref is None and not service.has_platform_key(provider_id):
         return unavailable_catalog(
             provider, provider_id, CatalogUnavailableReason.CREDENTIAL_UNUSABLE
         )
     catalog = await service.catalog(provider_id, credential=ref, freshness=freshness)
+    held = scope.held.get(provider_id)
+    if held is None:
+        return catalog  # a platform-key fetch has no per-user credential to revoke
     # Same revocation-safety window as `surface_catalogs`: provider I/O holds
     # no DB lock, so health is re-read after the await, not before it.
-    held = scope.held[provider_id]
     await session.refresh(held)
-    if credential_health(held) in RUNNABLE_HEALTH:
+    if credential_health(held) in RUNNABLE_HEALTH or provider.catalog_public:
         return catalog
     return replace(
         catalog,
@@ -182,3 +234,30 @@ async def single_provider_catalog(
         stale_until=None,
         reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
     )
+
+
+def schedule_platform_catalog_warm(
+    service: ModelCatalogService,
+) -> list[asyncio.Task[None]]:
+    """191: warm every platform-keyed catalog on API start, best-effort."""
+    return [
+        asyncio.create_task(_warm_one_platform_catalog(service, provider_id))
+        for provider_id in service.platform_keyed_provider_ids()
+    ]
+
+
+async def cancel_platform_catalog_warm(tasks: Sequence[asyncio.Task[None]]) -> None:
+    """Shutdown: cancel and await the warm-up tasks so no HTTP cleanup outlives
+    the loop (Codex, PR 262)."""
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def _warm_one_platform_catalog(
+    service: ModelCatalogService, provider_id: str
+) -> None:
+    try:
+        await service.catalog(provider_id)
+    except Exception:  # noqa: BLE001 -- a broken key must not block boot
+        logger.warning("platform catalog warm-up failed for %s", provider_id)

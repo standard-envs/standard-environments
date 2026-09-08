@@ -10,16 +10,16 @@ tags:
   - registry
   - pre-publish
   - verification
-timestamp: "2026-09-05T02:34:58Z"
+timestamp: "2026-09-07T19:00:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/sandbox.py"
   - "services/api/src/ge_api/cli.py"
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-05T02:34:58Z"
-  method: "automated-schema-check"
+  by: "claude/lane-191"
+  at: "2026-09-07T19:00:00Z"
+  method: "source review; re-attested for ticket 191, which passed a secret store and refresh-interval setting into build_model_catalog_service() at cli.py's job-submission call site -- a live model catalog concern, not the image-readiness gate this runbook covers"
   status: pass
 stale_after: "2027-09-05"
 related:
