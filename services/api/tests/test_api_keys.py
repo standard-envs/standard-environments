@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -298,3 +299,13 @@ async def test_api_key_identity_with_empty_prefix_always_delegates():
 
     assert keys.authenticate_calls == []
     assert delegate.authenticate_calls == [{"Authorization": "Bearer anything-at-all"}]
+
+
+def test_generated_prefixes_are_hex_so_the_cli_can_always_name_them() -> None:
+    """Gate flake root cause (PR 276): a url-safe prefix starting with '-' made
+    `users api-key revoke <prefix>` an argparse error; hex never can."""
+    from ge_api.services.api_keys import _generate_prefix
+
+    samples = {_generate_prefix() for _ in range(2000)}
+    assert all(re.fullmatch(r"[0-9a-f]{12}", p) for p in samples), sorted(samples)[:3]
+    assert len(samples) > 1990

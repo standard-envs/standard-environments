@@ -19,7 +19,7 @@ from ge_core.ports.identity import Principal, PrincipalRepository
 
 _SECRET_BYTES = 32
 _SALT_BYTES = 16
-#: Collision odds at 9 raw bytes (~12 url-safe chars) are astronomically low;
+#: Collision odds at 6 raw bytes (12 hex chars) are negligible;
 #: retried anyway so a collision is a retry, never a 500.
 _PREFIX_ATTEMPTS = 5
 #: `last_used_at` is a health signal, not an audit log -- one write per
@@ -32,7 +32,9 @@ def _hash(secret: str, salt: str) -> str:
 
 
 def _generate_prefix() -> str:
-    return secrets.token_urlsafe(9)
+    # Hex only: a url-safe prefix can start with '-', which argparse rejects
+    # as an option when an operator passes it to `api-key revoke` (PR 276).
+    return secrets.token_hex(6)
 
 
 def _parse(presented: str, key_prefix: str) -> tuple[str, str] | None:
