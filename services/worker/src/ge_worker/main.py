@@ -16,6 +16,7 @@ import logging
 import signal
 
 from ge_api.db.session import dispose_engine, get_sessionmaker
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_core.adapters.factory import build_services
 from ge_worker.schema_gate import WorkerFailFast, assert_database_schema_current
 from ge_worker.service import JobService
@@ -40,7 +41,11 @@ async def run() -> None:
     # (job 3990fc52). Raising here means the worker never claims that job.
     await assert_verifier_parity(settings.verifier_image)
 
-    service = JobService(sessionmaker, build_services(), settings)
+    service = JobService(
+        sessionmaker,
+        build_services(principal_repository=DatabasePrincipalRepository(sessionmaker)),
+        settings,
+    )
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

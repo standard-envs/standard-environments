@@ -32,6 +32,7 @@ from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.adapters.memory_queue import InMemoryQueue
 from ge_core.adapters.noop_meter import NoopCostMeter
+from ge_core.adapters.oidc_identity import OidcIdentity
 from ge_core.config import (
     IdentityBackend,
     MeterBackend,
@@ -44,7 +45,7 @@ from ge_core.config import (
 )
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
-from ge_core.ports.identity import IdentityProvider
+from ge_core.ports.identity import IdentityProvider, PrincipalRepository
 from ge_core.ports.meter import CostMeter
 from ge_core.ports.model_gateway import ModelGateway
 from ge_core.ports.queue import JobQueue
@@ -75,14 +76,16 @@ def build_object_storage(settings: Settings) -> ObjectStorage:
             )
 
 
-def build_identity_provider(settings: Settings) -> IdentityProvider:
+def build_identity_provider(
+    settings: Settings, repository: PrincipalRepository | None = None
+) -> IdentityProvider:
     match settings.identity.backend:
         case IdentityBackend.DEV_HEADER:
             return DevHeaderIdentity(settings.identity)
         case IdentityBackend.OIDC:
-            raise _not_built(
-                "identity", "GE_IDENTITY__BACKEND", settings.identity.backend
-            )
+            if repository is None:
+                raise ValueError("OIDC requires a durable principal repository")
+            return OidcIdentity(settings.identity, repository)
 
 
 def build_job_runner(settings: Settings) -> JobRunner:
@@ -271,7 +274,11 @@ class Services:
         return None
 
 
-def build_services(settings: Settings | None = None) -> Services:
+def build_services(
+    settings: Settings | None = None,
+    *,
+    principal_repository: PrincipalRepository | None = None,
+) -> Services:
     resolved = settings or get_settings()
     secrets = build_secret_store(resolved)
     runners: dict[str, JobRunner] = {}
@@ -302,7 +309,7 @@ def build_services(settings: Settings | None = None) -> Services:
     return Services(
         settings=resolved,
         storage=build_object_storage(resolved),
-        identity=build_identity_provider(resolved),
+        identity=build_identity_provider(resolved, principal_repository),
         runner=build_job_runner(resolved),
         queue=build_job_queue(resolved),
         meter=build_cost_meter(resolved),

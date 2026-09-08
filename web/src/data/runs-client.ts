@@ -32,9 +32,7 @@
 
 import { z } from "zod";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
+import { API_BASE_URL } from "@/lib/api-base";
 
 /**
  * Every query-parameter name the server owns, in one place.

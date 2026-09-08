@@ -2647,7 +2647,9 @@ async def test_reresolve_for_retry_refuses_an_ambiguous_substitution(
         label="candidate b",
     )
 
-    with pytest.raises(CredentialUnusable, match="none is the default"):
+    with pytest.raises(
+        CredentialUnusable, match="defaults do not authorize replacement"
+    ):
         await reresolve_for_retry(
             session,
             user_id=users["contributor"],
@@ -2655,11 +2657,10 @@ async def test_reresolve_for_retry_refuses_an_ambiguous_substitution(
         )
 
 
-async def test_reresolve_for_retry_substitutes_the_sole_or_default_candidate(
+async def test_reresolve_for_retry_refuses_the_sole_or_default_candidate(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
-    """A retry still substitutes cleanly when exactly one runnable
-    replacement exists, or when one of several is the designated default."""
+    """Neither a sole saved credential nor a default grants retry authority."""
     from ge_api.services.credentials import (
         reresolve_for_retry,
         revoke_credential,
@@ -2682,7 +2683,7 @@ async def test_reresolve_for_retry_substitutes_the_sole_or_default_candidate(
         credential_id=bound.credential_id,
         user_id=users["contributor"],
     )
-    sole = await register_credential(
+    await register_credential(
         session,
         secret_store,
         user_id=users["contributor"],
@@ -2693,12 +2694,14 @@ async def test_reresolve_for_retry_substitutes_the_sole_or_default_candidate(
         label="sole candidate",
     )
 
-    resolved = await reresolve_for_retry(
-        session,
-        user_id=users["contributor"],
-        bindings=[(CredentialRole.AGENT, bound.credential_id)],
-    )
-    assert resolved == [(CredentialRole.AGENT, sole.credential_id)]
+    with pytest.raises(
+        CredentialUnusable, match="explicitly select a credential for a new run"
+    ):
+        await reresolve_for_retry(
+            session,
+            user_id=users["contributor"],
+            bindings=[(CredentialRole.AGENT, bound.credential_id)],
+        )
 
     default = await register_credential(
         session,
@@ -2714,12 +2717,14 @@ async def test_reresolve_for_retry_substitutes_the_sole_or_default_candidate(
         session, credential_id=default.credential_id, user_id=users["contributor"]
     )
 
-    resolved_with_default = await reresolve_for_retry(
-        session,
-        user_id=users["contributor"],
-        bindings=[(CredentialRole.AGENT, bound.credential_id)],
-    )
-    assert resolved_with_default == [(CredentialRole.AGENT, default.credential_id)]
+    with pytest.raises(
+        CredentialUnusable, match="defaults do not authorize replacement"
+    ):
+        await reresolve_for_retry(
+            session,
+            user_id=users["contributor"],
+            bindings=[(CredentialRole.AGENT, bound.credential_id)],
+        )
 
 
 # ── subscription refresh (ticket 166) ─────────────────────────────────────

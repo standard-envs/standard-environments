@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-08T13:37:13Z"
+timestamp: "2026-09-08T16:36:02Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -19,9 +19,9 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "claude/lane-194"
-  at: "2026-09-08T13:37:13Z"
-  method: "PR 194: default automatic-retry budget raised to 1 and the spend ceiling derived from the launch's own per-attempt cost when omitted (services/api/src/ge_api/services/run_groups.py); no change to outcome classification itself; then as before: PR 262 round seven: resolved_model_name passes the run-credential scrubber at persistence; classification unchanged; PR 262 round six: trials.resolved_model_name is bounded to a 200-char model-id shape before persistence; classification unchanged; then as before: re-attested for ticket 191 after rebase onto main (trials.resolved_model_name promoted beside the outcome classification; classification unchanged); then as before: 36 adapter tests; pinned HF source and beast generator chain; real Reward Kit partial-credit arithmetic"
+  by: "claude/controller-239"
+  at: "2026-09-08T16:36:02Z"
+  method: "merge of main (193/194) into PR 239; body unchanged by the merge; then as before: PR 194: default automatic-retry budget raised to 1 and the spend ceiling derived from the launch's own per-attempt cost when omitted (services/api/src/ge_api/services/run_groups.py); no change to outcome classification itself; then as before: PR 262 round seven: resolved_model_name passes the run-credential scrubber at persistence; classification unchanged; PR 262 round six: trials.resolved_model_name is bounded to a 200-char model-id shape before persistence; classification unchanged; then as before: re-attested for ticket 191 after rebase onto main (trials.resolved_model_name promoted beside the outcome classification; classification unchanged); then as before: 36 adapter tests; pinned HF source and beast generator chain; real Reward Kit partial-credit arithmetic"
   status: pass
 stale_after: "2027-09-04"
 related:

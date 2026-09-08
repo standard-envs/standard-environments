@@ -8,6 +8,7 @@ const distDir = process.env.GE_P1_109_NEXT_DIST_DIR ?? ".next";
 const tsconfigPath = process.env.GE_P1_109_NEXT_TSCONFIG;
 
 const nextConfig: NextConfig = {
+  env: { NEXT_PUBLIC_GE_AUTH_BACKEND: process.env.GE_IDENTITY__BACKEND ?? "dev_header" },
   distDir,
   typescript: tsconfigPath ? { tsconfigPath } : undefined,
   // Credential key policy is shared with ge-core rather than duplicated in

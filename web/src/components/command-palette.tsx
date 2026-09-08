@@ -31,7 +31,7 @@ export function CommandPalette() {
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const router = useRouter();
-  const { identity, capabilities, setRole } = useIdentity();
+  const { identity, capabilities, setRole, isDevelopment } = useIdentity();
 
   const commands = useMemo<Command[]>(() => {
     const nav = visibleNav(identity, capabilities).map((item) => ({
@@ -49,8 +49,8 @@ export function CommandPalette() {
         hint: "dev stub",
         run: () => setRole(role),
       }));
-    return [...nav, ...roles];
-  }, [identity, capabilities, router, setRole]);
+    return isDevelopment === false ? nav : [...nav, ...roles];
+  }, [identity, capabilities, router, setRole, isDevelopment]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

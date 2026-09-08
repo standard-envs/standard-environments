@@ -11,7 +11,12 @@ tags:
   - dev-identity
   - litellm-gateway
   - worker-lanes
-timestamp: "2026-09-03T06:00:00Z"
+timestamp: "2026-09-06T00:02:45.336756Z"
+verified:
+  by: "process:source-inspection"
+  at: "2026-09-06T00:02:45.336756Z"
+  method: "Next.js configuration inspection and synthetic built-app auth regressions"
+  status: pass
 ---
 
 # Runbook: Isolated Worktree Dev Stack for Real Trials
@@ -20,6 +25,16 @@ Use this when a branch needs real trials (not fakes) while the main checkout's
 stack keeps running. Everything below was learned on ticket 164 (PR #210) on
 2026-09-02, where each gap in turn made the launcher look like a code
 regression when it was runtime wiring.
+
+## Authentication mode
+
+The dev-header instructions below apply only to local development. With
+`GE_IDENTITY__BACKEND=oidc`, `next.config.ts` embeds the auth mode at build time
+and browser clients use the authenticated `/api/ge` bridge. Rebuild after changing
+the mode; a browser dev-identity switch cannot select a WorkOS account. Follow the
+[WorkOS foundation runbook](workos-auth-foundation.md) with an isolated database
+and explicit web/API origins. Its five synthetic browser checks passed; a real
+WorkOS login and production run authorization remain separate release gates.
 
 ## 1. Pick ports that do not collide
 

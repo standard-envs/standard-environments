@@ -40,6 +40,7 @@ from ge_api.routers import (
     datasets,
     diagnostics,
     health,
+    identity,
     jobs,
     judges,
     review,
@@ -65,6 +66,7 @@ from ge_api.services.authoring import (
     AuthoringStorageUnavailable,
     AuthoringValidationError,
 )
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.model_catalogs import (
     cancel_platform_catalog_warm,
     schedule_platform_catalog_warm,
@@ -150,8 +152,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     core_settings = get_settings()
 
     app.state.api_settings = api_settings
-    app.state.services = build_services(core_settings)
     app.state.sessionmaker = get_sessionmaker(api_settings)
+    app.state.services = build_services(
+        core_settings,
+        principal_repository=DatabasePrincipalRepository(app.state.sessionmaker),
+    )
     app.state.model_catalogs = build_model_catalog_service(
         app.state.services.model_gateway,
         secret_store=app.state.services.secrets,
@@ -413,6 +418,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
         app.add_exception_handler(error_type, _authoring_error_response)
 
     app.include_router(health.router)
+    app.include_router(identity.router)
     app.include_router(agents.router)
     app.include_router(bundles.router)
     app.include_router(tasks.router)

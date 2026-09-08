@@ -1,0 +1,112 @@
+---
+type: adr
+title: "ADR-0009: Retries Preserve the Original Credential Identity"
+description: "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals."
+resource: "services/api/src/ge_api/services/credentials.py"
+tags:
+  - adr
+  - credentials
+  - security
+  - retry
+timestamp: "2026-09-08T16:37:28Z"
+status: stable
+sources:
+  - "services/api/src/ge_api/services/credentials.py"
+  - "services/api/src/ge_api/services/run_group_retries.py"
+  - "services/api/tests/test_credentials.py"
+  - "services/api/tests/test_run_groups_api.py"
+verified:
+  by: "claude/controller-239"
+  at: "2026-09-08T16:37:28Z"
+  method: "merge of main into PR 239: credentials.py changed on main for 192 (credential_requirements_for_agents public, preferred_credential); this ADR's explicit-retry decision is unaffected; then as before: source inspection; focused database tests recorded below"
+  status: pass
+related:
+  - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  - "okf/architectures/auth-byok-run-security-spec.md"
+depends_on:
+  - "okf/architectures/auth-byok-run-security-spec.md"
+---
+
+# ADR-0009: Retries Preserve the Original Credential Identity
+
+## Decision
+
+Accepted for the bounded PR06 compatibility change in the auth/BYOK rollout.
+This supersedes **only decision 4, Retries re-resolve**, in ADR-0008. Its historical
+text and the separate platform-owned refresh decision remain preserved.
+
+Each retry retains the original credential ID for every role it executes while
+that credential belongs to the run owner and its metadata health remains runnable. A revoked,
+expired, unsupported, missing or foreign-owner credential refuses admission.
+A newly saved key, a sole compatible candidate, a changed default and an admin
+retry action confer no authority to substitute another credential. OAuth cannot
+fall through to API-key funding.
+
+The response tells the owner to reconnect the original credential where supported,
+or explicitly select a credential for a new run. In-place credential replacement
+and its approval receipts remain deferred. A generic retry does not grant consent.
+
+Ticket 182 adds single-slot grader-only regrades of retained output. Those retain
+and validate the original judge credential; a revoked agent credential is irrelevant
+because the agent never runs. Multi-slot full reruns continue to validate both
+roles. Inferred retry reason codes change failure selection, not credential identity.
+
+## Enforcement and recovery
+
+`reresolve_for_retry` validates the original bindings without querying candidate
+credentials. Run-group retry admission runs this check before constructing a
+replacement job, cloning gateway intent or reserving retry lineage. Existing
+budget limits, idempotency and attempt lineage continue to apply.
+
+The automatic scheduler persists `replacement_refused` and its actionable error
+against the source execution. Credential failures use the stable machine prefix
+`credential_unavailable:` followed by a single space in the existing error column,
+independent of the human message. Retry diagnostics include the role, health and recovery guidance but omit
+credential labels, because administrators can retry another owner's group and
+read persisted refusal details. Subsequent ticks do not rescan that execution or
+create blocked jobs.
+The manual retry endpoint and eligibility reads recognize only this credential
+subtype in addition to ordinary budget/count exhaustion; unrelated automatic
+refusals remain excluded. Every manual attempt revalidates the original binding.
+
+When no operator replacement can be created because of a credential, the endpoint
+returns HTTP 409 with its actionable detail, and rolls back the request so the
+same idempotency key can succeed after recovery. For a partially successful batch,
+the refused source retains the credential diagnostic and manual eligibility.
+Restoring the same credential permits an explicit manual retry under the existing
+budget policy; automatic scheduling is not silently rearmed by a Settings change.
+
+Rollback must retain this refusal boundary. Restoring automatic substitution would
+reintroduce unauthorized credential/account selection and requires a new decision.
+
+## Scope and validation
+
+This is metadata-based admission, not a complete credential lifecycle or dispatch
+authority implementation. It does not prove that stored material can be fetched,
+that a provider accepts a token, or that a token cannot be revoked after admission.
+PR04, durable versions, dispatch-time authority, vault migration and replacement
+consent are separate work. Existing same-identity OAuth refresh is unchanged.
+
+Focused tests cover sole/default candidates, both credential roles, owner and admin
+manual retries, OAuth/API funding isolation, invalid bindings, allocation refusal,
+and automatic scheduling without repeated attempts. Verification on the isolated
+`ge_test_auth_explicit_retry` database: the credential and run-group API suites
+passed **194 tests**; the final targeted retry subset passed **12 tests** after the
+foreign-owner scheduler case was added. The two modified service modules passed
+mypy and Ruff, and repository formatting required no further changes. These suites
+retain budget and lineage regression coverage; the controller owns the push gate.
+
+## Review
+
+The old default-selection tests intentionally change from successful substitution
+to refusal; the new requirement changes their expected behavior. Valid original
+bindings have separate successful manual and automatic cases. PR242 review
+identified missing HTTP recovery and swallowed refusal details.
+The follow-up run-group suite passed 106 tests, including same-key recovery after
+HTTP 409, idempotency rollback/replay and partial-batch diagnostic retention.
+After integrating ticket 182, the combined run-group suite passed 120 tests. Its
+cross-path matrix covers agent reruns and judge-only regrades, explicit and inferred
+reason codes, expired original judges with a different default, unused revoked
+agent credentials, and same-credential recovery/idempotent replay.
+No claim is made that the full auth/BYOK rollout or its lifecycle review gates are
+complete.

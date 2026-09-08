@@ -7290,6 +7290,43 @@
         "title": "Page[TrialRead]",
         "type": "object"
       },
+      "Principal": {
+        "description": "The authenticated caller.\n\nThis is the only identity object application code sees. It carries no\nprovider detail -- a route that branches on how the user authenticated is\na route that will need rewriting when the provider changes.",
+        "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/Capability"
+            },
+            "title": "Capabilities",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "role"
+        ],
+        "title": "Principal",
+        "type": "object"
+      },
       "PrincipalRead": {
         "description": "Who the server thinks you are.\n\nReturned by `/health/whoami` because with a dev-header identity (D2) the\nsingle most common confusion is acting as the wrong fixture user.",
         "properties": {
@@ -15988,6 +16025,72 @@
         "summary": "Whoami",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/identity/current": {
+      "get": {
+        "operationId": "getCurrentIdentity",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Principal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Current Identity",
+        "tags": [
+          "identity"
         ]
       }
     },

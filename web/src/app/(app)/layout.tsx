@@ -1,6 +1,9 @@
 import type { ReactNode } from "react";
 
 import { AppShell } from "@/components/app-shell";
+import { IdentityProvider } from "@/lib/identity";
+import { workosEnabled } from "@/lib/auth-config";
+import { authenticatedIdentity } from "@/lib/auth-session";
 
 /**
  * One route group for the whole authenticated surface. There is deliberately
@@ -8,6 +11,8 @@ import { AppShell } from "@/components/app-shell";
  * rendering, and there is never a second copy of a page for a second role
  * (SPEC §6.2).
  */
-export default function AppLayout({ children }: { children: ReactNode }) {
-  return <AppShell>{children}</AppShell>;
+export default async function AppLayout({ children }: { children: ReactNode }) {
+  if (!workosEnabled()) return <AppShell>{children}</AppShell>;
+  const identity = await authenticatedIdentity();
+  return <IdentityProvider initialIdentity={identity}><AppShell>{children}</AppShell></IdentityProvider>;
 }

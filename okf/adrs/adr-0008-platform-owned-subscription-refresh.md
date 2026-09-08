@@ -37,6 +37,10 @@ depends_on:
 
 Accepted. Closes SPEC 5.3c's open question (ticket 101 spec gap 3): refresh.
 
+Decision 4 (automatic retry credential substitution) is superseded by
+[ADR-0009](adr-0009-explicit-credential-retry.md). The historical decision below
+is preserved; platform-owned same-identity refresh remains a separate decision.
+
 ## Date
 
 2026-09-03

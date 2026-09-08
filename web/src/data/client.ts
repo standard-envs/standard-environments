@@ -39,9 +39,7 @@ import { z } from "zod";
 import * as fixtures from "./fixtures";
 
 const LATENCY_MS = 120;
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
+import { API_BASE_URL } from "@/lib/api-base";
 
 export type PlatformJobStatus =
   | "pending"

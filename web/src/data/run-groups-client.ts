@@ -3,9 +3,7 @@ import { z } from "zod";
 import { runStatusSchema, type RunStatus } from "./runs-client";
 import { requestErrorDetail } from "./client";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
+import { API_BASE_URL } from "@/lib/api-base";
 
 export const RUN_GROUP_RETRY_REASONS = [
   "rate_limit",
