@@ -3,6 +3,7 @@ credential reach the live platform catalog through the one fetch path."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -134,3 +135,60 @@ async def test_keyless_and_credentialed_fetches_cache_independently() -> None:
     # One fetch reused across the two keyless calls, plus one for the
     # distinct credentialed call -- never a shared cache entry.
     assert len(transport.calls) == 2
+
+
+class _BlockingTransport(_RecordingTransport):
+    def __init__(self, body: bytes) -> None:
+        super().__init__(body)
+        self.release = asyncio.Event()
+
+    async def get(self, url, **kwargs):
+        await self.release.wait()
+        return await super().get(url, **kwargs)
+
+
+async def test_refresh_during_an_in_flight_fetch_forces_a_refetch() -> None:
+    """193 (Devin, Macroscope, Greptile): a `clear_cache` racing a fetch must not
+    be undone when that fetch lands; the next read fetches again."""
+    transport = _BlockingTransport(_OPENROUTER_FIXTURE.read_bytes())
+    gateway = _gateway(transport, secret_store=_SecretStore())
+    first = asyncio.create_task(
+        gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    )
+    await asyncio.sleep(0)
+    gateway.clear_cache()
+    transport.release.set()
+    await first
+    await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    assert len(transport.calls) == 2
+
+
+class _RecordingGateway:
+    def __init__(self) -> None:
+        self.credentials: list[ModelCredentialRef | None] = []
+
+    async def list_models(self, credential, freshness):
+        self.credentials.append(credential)
+        from ge_core.adapters.model_catalogs import unavailable_catalog
+        from ge_core.models.model_providers import MODEL_PROVIDERS
+        from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+        return unavailable_catalog(
+            MODEL_PROVIDERS["openrouter"],
+            "openrouter",
+            CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+        )
+
+
+async def test_public_row_is_fetched_anonymously_even_when_the_caller_holds_a_key() -> (
+    None
+):
+    """193 (Devin, Macroscope): one shared public catalog; a caller's key is
+    never sent, read from the vault, or used as a cache key."""
+    from ge_core.adapters.model_catalogs import GatewayCatalogSource
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    gateway = _RecordingGateway()
+    source = GatewayCatalogSource(MODEL_PROVIDERS["openrouter"], gateway)
+    await source.list_models(_credential(), FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    assert gateway.credentials == [None]

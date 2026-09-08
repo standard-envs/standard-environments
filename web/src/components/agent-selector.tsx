@@ -398,7 +398,8 @@ export function AgentSelector({
           // catalog a BYO credential does; no credential path is required.
           const searchesOpenRouter =
             agent.credentialProvider === "openrouter" ||
-            agent.modelCatalog.state === "gateway_proven";
+            agent.modelCatalog.state === "gateway_proven" ||
+            Boolean(agent.gatewayModels);
           // Embedded staleness must never disable the live picker itself
           // (CodeRabbit major, PR 236) -- a fresh search can still resolve it.
           const liveSearchAvailable = searchesOpenRouter && Boolean(devUserId);

@@ -60,7 +60,8 @@ and `gateway_models` are the platform's own live OpenRouter catalog (ticket
 193) -- credential-less, since the row's `catalog_public` fact says the list
 endpoint needs none -- filtered only by the `openrouter/*` LiteLLM wildcard,
 never LiteLLM's own `/v1/models` compiled table. Only when that live fetch
-is not fresh does the row fall back to its one retained gateway-smoke model;
+is not fresh or returns no models does the row fall back to its one retained
+gateway-smoke model;
 missing gateway lifecycle configuration, stale evidence, or a moved source
 proof keeps the harness unavailable outright.
 

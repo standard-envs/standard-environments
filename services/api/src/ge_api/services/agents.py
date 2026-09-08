@@ -306,13 +306,19 @@ async def list_agent_roster(
         elif harness_is_credentialless(definition.name):
             state = AgentAvailability.AVAILABLE
             reason = None
-        elif compatible_models and not openrouter_catalog_revoked:
+        elif compatible_models:
             assert openrouter_catalog is not None
             provider = CredentialProvider.OPENROUTER
-            assert openrouter_selected is not None
-            selected = openrouter_selected
             model_catalog = _live_catalog(openrouter_catalog, compatible_models)
-            if openrouter_catalog.freshness is CatalogFreshness.FRESH:
+            if openrouter_catalog_revoked:
+                # 193: revocation clears launch identity; the public list stays visible.
+                reason = (
+                    "OpenRouter credential revoked during discovery; register a "
+                    "usable key to launch."
+                )
+            elif openrouter_catalog.freshness is CatalogFreshness.FRESH:
+                assert openrouter_selected is not None
+                selected = openrouter_selected
                 state = AgentAvailability.AVAILABLE
                 reason = None
                 satisfying_id = selected.credential_id

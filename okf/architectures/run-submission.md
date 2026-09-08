@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-08T03:52:32Z"
+timestamp: "2026-09-08T15:13:15Z"
 status: stable
 verified:
-  by: "claude/controller-192"
-  at: "2026-09-08T03:52:32Z"
-  method: "PR 264: the explicitly selected OAuth credential enumerates its own provider when the adapter accepts OAuth (ModelCatalogService.supports_oauth); PR 262 round six: an explicitly selected API key is the enumeration key for its own provider, and credentialless agents (nop, oracle) are skipped by explicit-model admission; then as before: PR 262 round five: submit-time enumeration uses the roster's credential_scope (an API key, never the launch subscription); PR 262 round four: explicit-model admission is per agent and the static credential-path list applies only when no provider row serves the agent; then as before: source review for PR 262: explicit-model validation now also consults harness-less credential-path provider rows (openai, google) and passes the caller credential for the per-user fallback; submission flow otherwise unchanged; then as before: source-inspection; runtime not re-executed; re-attested for 180/183 after rebasing onto the 244 merge (body unchanged by the rebase)"
+  by: "claude/controller-193"
+  at: "2026-09-08T15:13:15Z"
+  method: "PR 269 round one: the web gateway predicate (targetsUseGateway) accepts any model the gateway catalog offers, not only the retained smoke pin, so a live OpenRouter model launches through LiteLLM; then as before: PR 264: the explicitly selected OAuth credential enumerates its own provider when the adapter accepts OAuth (ModelCatalogService.supports_oauth); PR 262 round six: an explicitly selected API key is the enumeration key for its own provider, and credentialless agents (nop, oracle) are skipped by explicit-model admission; then as before: PR 262 round five: submit-time enumeration uses the roster's credential_scope (an API key, never the launch subscription); PR 262 round four: explicit-model admission is per agent and the static credential-path list applies only when no provider row serves the agent; then as before: source review for PR 262: explicit-model validation now also consults harness-less credential-path provider rows (openai, google) and passes the caller credential for the per-user fallback; submission flow otherwise unchanged; then as before: source-inspection; runtime not re-executed; re-attested for 180/183 after rebasing onto the 244 merge (body unchanged by the rebase)"
   status: pass
 covers:
   - "services/api/src/ge_api/db/tables/model_routes.py"

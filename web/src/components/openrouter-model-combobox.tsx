@@ -224,6 +224,19 @@ export function OpenRouterModelCombobox({
     if (liveResult?.freshness !== "unavailable" && liveResult?.freshness !== "stale") {
       return base;
     }
+    // 193: when the live verdict is about the platform catalog, its embedded
+    // platform rows are disabled too, never left selectable as a stale snapshot.
+    if (liveRoute === "platform") {
+      return base.map((option) =>
+        option.routes.includes("platform")
+          ? {
+              ...option,
+              available: false,
+              availabilityReason: liveResult.reason ?? option.availabilityReason,
+            }
+          : option,
+      );
+    }
     // A live-reported stale or unavailable direct route never survives in a
     // route badge or a launch target (PR 236, Codex P2) -- platform still can.
     return base.map((option) =>
@@ -231,7 +244,7 @@ export function OpenRouterModelCombobox({
         ? { ...option, routes: option.routes.filter((route) => route !== "direct") }
         : option,
     );
-  }, [directOptions, agent, liveResult]);
+  }, [directOptions, agent, liveResult, liveRoute]);
   const ranked = useMemo(
     () => rankAndFilterModelOptions(merged, { query, freeOnly }),
     [merged, query, freeOnly],

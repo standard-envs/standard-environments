@@ -382,6 +382,40 @@ describe("OpenRouterModelCombobox", () => {
     );
   });
 
+  it("disables a gateway-only row's embedded platform rows when the live catalog is unavailable (193)", async () => {
+    const ling = "inclusionai/ling-3.0-flash-sante:free";
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "unavailable",
+      reason: "provider_unavailable",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          name: "goose",
+          credentialProvider: undefined,
+          modelCatalog: { state: "gateway_proven", choices: [ling], freshness: "fresh" },
+          gatewayModels: { state: "gateway_proven", choices: [ling], freshness: "fresh" },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() => expect(searchModels).toHaveBeenCalled());
+    const option = await screen.findByRole("option", { name: /ling-3\.0-flash-sante/ });
+    await waitFor(() => expect(option).toBeDisabled());
+    expect(option).toHaveAttribute("title", expect.stringMatching(/provider_unavailable/));
+  });
+
   it("clears the typed query on Escape", async () => {
     const user = userEvent.setup();
     render(

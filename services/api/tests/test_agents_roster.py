@@ -1147,7 +1147,6 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
     from ge_core.ports.model_gateway import (
         CatalogFreshness,
         CatalogModel,
-        CatalogUnavailableReason,
         ModelCatalog,
         ModelPrice,
     )
@@ -1257,10 +1256,13 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
     assert row.state is AgentAvailability.UNAVAILABLE
     assert row.satisfying_credential_id is None
     assert row.satisfying_credential_source is None
-    assert row.model_catalog.freshness is CatalogFreshness.UNAVAILABLE
-    assert row.model_catalog.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
-    assert row.model_catalog.models == []
-    assert row.reason == "OpenRouter catalog unavailable (credential_unusable)."
+    # 193: the public list stays visible; only the launch identity is gone.
+    assert row.model_catalog.freshness is CatalogFreshness.FRESH
+    assert row.model_catalog.reason is None
+    assert [m.provider_model_id for m in row.model_catalog.models] == ["openai/gpt-4.1"]
+    assert row.reason == (
+        "OpenRouter credential revoked during discovery; register a usable key to launch."
+    )
 
 
 async def test_openrouter_no_compatible_models_keeps_identity_unset(
@@ -2699,7 +2701,11 @@ class _RosterGateway:
 
     async def list_models(self, credential, freshness):
         self.calls.append((credential, freshness))
-        return dataclasses.replace(self.catalog, credential_id=credential.credential_id)
+        # 193: the public row is fetched with no credential, like production.
+        return dataclasses.replace(
+            self.catalog,
+            credential_id=credential.credential_id if credential is not None else None,
+        )
 
 
 async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesses(
@@ -2792,7 +2798,7 @@ async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesse
     credential, freshness = gateway.calls[0]
     assert freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
     assert "secret_ref" not in response.text
-    assert credential.provider is CredentialProvider("openrouter")
+    assert credential is None  # 193: the public row is fetched with no caller key
 
 
 async def test_pinned_provider_support_gates_the_openrouter_roster(

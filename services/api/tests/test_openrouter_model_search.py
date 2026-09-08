@@ -301,3 +301,47 @@ async def test_no_openrouter_credential_still_reaches_the_public_platform_catalo
     assert body["provider_total"] == 2
     assert body["freshness"] == "fresh"
     assert body["reason"] is None
+
+
+async def test_a_revoked_openrouter_key_never_blanks_the_public_catalog(
+    client, session, users, api_app
+) -> None:
+    """193 (Macroscope): revoking the caller's own key clears launch identity
+    but must not replace the platform's public catalog with `credential_unusable`."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+
+    headers = as_user(users["contributor"])
+    credential_id = await _register_openrouter_credential(client, headers)
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        build_model_catalog_service(
+            _FakeGateway(
+                _catalog(
+                    None,
+                    (
+                        CatalogModel(
+                            provider_model_id="inclusionai/ling-3.0-flash-sante:free",
+                            harbor_model_name="openrouter/inclusionai/ling-3.0-flash-sante:free",
+                            display_name="Ling 3.0 Flash Sante",
+                        ),
+                    ),
+                )
+            ),
+            cli_adapters={},
+            secret_store=object(),
+            http_adapters={},
+        )
+    )
+    revoked = await client.delete(
+        f"/settings/credentials/{credential_id}", headers=headers
+    )
+    assert revoked.status_code in (200, 204), revoked.text
+
+    response = await client.get("/agents/openrouter/models?q=ling", headers=headers)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["freshness"] == "fresh" and body["reason"] is None
+    assert [m["provider_model_id"] for m in body["items"]] == [
+        "inclusionai/ling-3.0-flash-sante:free"
+    ]

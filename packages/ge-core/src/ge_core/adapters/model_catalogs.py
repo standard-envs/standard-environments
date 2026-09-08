@@ -429,7 +429,10 @@ class GatewayCatalogSource:
         credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
-        if credential is None and not self._provider.catalog_public:
+        if self._provider.catalog_public:
+            # 193: one shared anonymous catalog; a caller's key adds nothing.
+            return await self._gateway.list_models(None, freshness)
+        if credential is None:
             return unavailable_catalog(
                 self._provider,
                 self._provider.harbor_model_prefix,

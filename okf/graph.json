@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T14:36:36.060656+00:00",
+    "extracted_at": "2026-09-08T15:13:16.127950+00:00",
     "root_path": ".",
     "node_count": 205,
     "edge_count": 603,
@@ -550,12 +550,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-08T03:52:32Z",
+      "timestamp": "2026-09-08T15:13:15Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d23c0765bebb830781d1f17ecdf5f5fb49b1f70a4c1c8d60ce2ae978a98d51c9",
+        "sha256": "eb1bec184d3f1652d09c1bc856b846883f0a4ab80074646e2bc3dc155a51560b",
         "word_count": 728,
         "verified_count": 1
       }
@@ -1424,8 +1424,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d765dcf570a81985d62c3dec691c4907006fe7e5a02e7c4cb77824ea5adb61ac",
-        "word_count": 798,
+        "sha256": "7e5c4585f25020c3c9b933828f46f60dca62dfdd23f79521d3410918c0c236b8",
+        "word_count": 802,
         "verified_count": 1
       }
     },

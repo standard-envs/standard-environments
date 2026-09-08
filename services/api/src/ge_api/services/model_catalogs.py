@@ -186,6 +186,8 @@ async def surface_catalogs(
         if credential_health(credential) in RUNNABLE_HEALTH:
             continue
         revoked.add(provider_id)
+        if service.providers[provider_id].catalog_public:
+            continue  # 193: a revoked key changes launch identity, not the public list
         catalogs[provider_id] = replace(
             catalogs[provider_id],
             freshness=CatalogFreshness.UNAVAILABLE,
@@ -222,7 +224,7 @@ async def single_provider_catalog(
     # Same revocation-safety window as `surface_catalogs`: provider I/O holds
     # no DB lock, so health is re-read after the await, not before it.
     await session.refresh(held)
-    if credential_health(held) in RUNNABLE_HEALTH:
+    if credential_health(held) in RUNNABLE_HEALTH or provider.catalog_public:
         return catalog
     return replace(
         catalog,

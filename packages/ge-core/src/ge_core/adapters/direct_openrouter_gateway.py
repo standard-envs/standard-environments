@@ -416,6 +416,8 @@ class DirectOpenRouterGateway(ModelGateway):
         )
         self._weight = 0
         self._flights: dict[tuple[str, object], asyncio.Task[ModelCatalog]] = {}
+        #: Bumped by `clear_cache`; a fetch that began before it is not cached (193).
+        self._generation = 0
         self._retry_at: dict[tuple[str, object], datetime] = {}
         self._lock = asyncio.Lock()
         self._slots = asyncio.Semaphore(16)
@@ -473,11 +475,13 @@ class DirectOpenRouterGateway(ModelGateway):
                 freshness,
                 CatalogUnavailableReason.PROVIDER_RATE_LIMITED,
             )
+        generation = self._generation
         try:
             catalog = await self._one_flight(key, credential)
         except _Failure as exc:
             return self._fallback(key, credential, freshness, exc.reason)
-        self._cache_put(key, catalog)
+        if generation == self._generation:
+            self._cache_put(key, catalog)
         return catalog
 
     async def prepare_run(
@@ -746,6 +750,7 @@ class DirectOpenRouterGateway(ModelGateway):
         self._cache.clear()
         self._weight = 0
         self._retry_at.clear()
+        self._generation += 1
 
     def _cache_put(self, key: tuple[str, object], catalog: ModelCatalog) -> None:
         weight = sum(
