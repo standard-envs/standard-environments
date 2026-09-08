@@ -13,6 +13,10 @@ variable "account_id" {
   }
 }
 variable "home_region" { type = string }
+variable "regions" {
+  type        = list(string)
+  description = "Regions the worker may acquire hosts in; the estate CLI passes home plus applied regions."
+}
 provider "aws" {
   region              = var.home_region
   allowed_account_ids = [var.account_id]
@@ -72,7 +76,20 @@ resource "aws_iam_policy" "worker" {
       "ec2:DescribeFleets", "ec2:DescribeFleetInstances",
       "batch:DescribeJobs", "batch:ListJobs"
     ] },
-    { Sid = "Acquire", Effect = "Allow", Resource = "*", Action = ["ec2:CreateFleet", "ec2:RunInstances"] },
+    # Acquisition is fenced three ways: estate regions only, a ge-awsbatch
+    # launch template, and the ge:managed tag on every fleet and instance.
+    { Sid = "AcquireInputs", Effect = "Allow", Action = ["ec2:CreateFleet", "ec2:RunInstances"], Resource = [
+      "arn:aws:ec2:*:${var.account_id}:launch-template/*", "arn:aws:ec2:*:${var.account_id}:subnet/*",
+      "arn:aws:ec2:*:${var.account_id}:security-group/*", "arn:aws:ec2:*:${var.account_id}:network-interface/*",
+      "arn:aws:ec2:*:${var.account_id}:volume/*", "arn:aws:ec2:*::image/*"
+    ], Condition = { StringEquals = { "aws:RequestedRegion" = var.regions } } },
+    { Sid = "AcquireManagedFleets", Effect = "Allow", Action = ["ec2:CreateFleet"], Resource = "arn:aws:ec2:*:${var.account_id}:fleet/*",
+    Condition = { StringEquals = { "aws:RequestedRegion" = var.regions, "aws:RequestTag/ge:managed" = "awsbatch" } } },
+    { Sid = "AcquireManagedInstances", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "arn:aws:ec2:*:${var.account_id}:instance/*",
+      Condition = {
+        StringEquals = { "aws:RequestedRegion" = var.regions, "aws:RequestTag/ge:managed" = "awsbatch" },
+        ArnLike      = { "ec2:LaunchTemplate" = "arn:aws:ec2:*:${var.account_id}:launch-template/*" }
+    } },
     { Sid = "TagOnLaunch", Effect = "Allow", Action = ["ec2:CreateTags"], Resource = "*",
     Condition = { StringEquals = { "ec2:CreateAction" = ["RunInstances", "CreateFleet"] } } },
     { Sid      = "ReleaseOwnHosts", Effect = "Allow", Action = ["ec2:TerminateInstances"],
@@ -100,7 +117,11 @@ resource "aws_iam_policy" "worker" {
     { Sid = "EstateObjects", Effect = "Allow", Action = [
       "s3:GetObject", "s3:GetObjectAttributes", "s3:PutObject", "s3:DeleteObject",
       "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"
-    ], Resource = "arn:aws:s3:::${local.prefix}-${var.account_id}-*/*" }
+    ], Resource = "arn:aws:s3:::${local.prefix}-${var.account_id}-*/*" },
+    # The Terraform state bucket shares the prefix; the runtime never touches it.
+    { Sid = "NeverTerraformState", Effect = "Deny", Action = "s3:*", Resource = [
+      aws_s3_bucket.state.arn, "${aws_s3_bucket.state.arn}/*"
+    ] }
   ] })
 }
 output "state_bucket" { value = aws_s3_bucket.state.bucket }

@@ -68,7 +68,15 @@ def plan_summary(module: Path, work: Path, plan: Path, region: str) -> dict:
     return summary
 
 
-def bootstrap_global(session, account: str, home_region: str, work: Path) -> str:
+def bootstrap_global(
+    session,
+    account: str,
+    home_region: str,
+    regions: list[str],
+    work: Path,
+    *,
+    plan_only: bool = False,
+) -> str:
     """Create the state bucket with local state, then migrate that state into it."""
     bucket = f"ge-awsbatch-{account}-state-{home_region}"
     exists = True
@@ -78,7 +86,9 @@ def bootstrap_global(session, account: str, home_region: str, work: Path) -> str
         exists = False
     variables = work / "variables.auto.tfvars.json"
     variables.write_text(
-        json.dumps({"account_id": account, "home_region": home_region})
+        json.dumps(
+            {"account_id": account, "home_region": home_region, "regions": regions}
+        )
     )
     override = GLOBAL / "backend_override.tf"
     remote = GLOBAL / "backend.tf"
@@ -130,7 +140,8 @@ def bootstrap_global(session, account: str, home_region: str, work: Path) -> str
         GLOBAL, work, "plan", "-input=false", f"-var-file={variables}", f"-out={plan}"
     )
     plan_summary(GLOBAL, work, plan, home_region)
-    terraform(GLOBAL, work, "apply", "-input=false", str(plan))
+    if not plan_only:
+        terraform(GLOBAL, work, "apply", "-input=false", str(plan))
     return bucket
 
 
@@ -141,7 +152,14 @@ def worker_profile(session, account: str) -> None:
     config = configparser.RawConfigParser()
     config.read(credentials)
     if config.has_section(WORKER):
-        print(f"profile {WORKER} already exists; kept its credentials")
+        existing = boto3.Session(profile_name=WORKER)
+        holder = existing.client("sts").get_caller_identity()["Account"]
+        if holder != account:
+            raise SystemExit(
+                f"profile {WORKER} belongs to account {holder}, not {account}; "
+                "remove that section from ~/.aws/credentials and rerun"
+            )
+        print(f"profile {WORKER} already exists for {account}; kept its credentials")
         return
     if iam.list_access_keys(UserName=WORKER)["AccessKeyMetadata"]:
         raise SystemExit(
@@ -180,6 +198,9 @@ def main() -> None:
     parser.add_argument("--disk-gib", type=int)
     parser.add_argument("--instance-types", nargs="+")
     parser.add_argument("--image-map", type=Path)
+    parser.add_argument(
+        "--plan-only", action="store_true", help="global: print the plan, do not apply"
+    )
     args = parser.parse_args()
     session = boto3.Session(profile_name=args.profile, region_name=args.home_region)
     account = session.client("sts").get_caller_identity()["Account"]
@@ -192,8 +213,13 @@ def main() -> None:
     if args.action == "global":
         work = estate / "global"
         work.mkdir(exist_ok=True, mode=0o700)
-        bootstrap_global(session, account, home_region, work)
-        print(f"global estate applied in {account}; state bucket {state_bucket}")
+        # The worker may acquire hosts only in home plus the regions asked for.
+        regions = sorted({home_region, *(args.regions or [])})
+        bootstrap_global(
+            session, account, home_region, regions, work, plan_only=args.plan_only
+        )
+        verb = "planned" if args.plan_only else "applied"
+        print(f"global estate {verb} in {account}; state bucket {state_bucket}")
         return
     if args.action == "worker-profile":
         worker_profile(session, account)

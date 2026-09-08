@@ -76,6 +76,16 @@ resource "aws_s3_bucket" "execution" {
   bucket        = "ge-awsbatch-${var.account_id}-${var.region}"
   force_destroy = false
 }
+# Phase outputs over 64 MiB upload in parts; a failed upload's parts must not bill forever.
+resource "aws_s3_bucket_lifecycle_configuration" "execution" {
+  bucket = aws_s3_bucket.execution.id
+  rule {
+    id     = "abort-incomplete-multipart"
+    status = "Enabled"
+    filter {}
+    abort_incomplete_multipart_upload { days_after_initiation = 1 }
+  }
+}
 resource "aws_s3_bucket_public_access_block" "execution" {
   bucket                  = aws_s3_bucket.execution.id
   block_public_acls       = true
@@ -133,7 +143,7 @@ resource "aws_iam_role_policy" "phase" {
   role     = aws_iam_role.phase[each.key].id
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Effect = "Allow", Action = ["s3:GetObject"], Resource = concat(["${aws_s3_bucket.execution.arn}/inputs/*", "${aws_s3_bucket.execution.arn}/control/*", "${aws_s3_bucket.execution.arn}/${each.key}/*"], each.key == "grader" ? ["${aws_s3_bucket.execution.arn}/agent/*"] : []) },
-    { Effect = "Allow", Action = ["s3:PutObject"], Resource = ["${aws_s3_bucket.execution.arn}/${each.key}/*"] },
+    { Effect = "Allow", Action = ["s3:PutObject", "s3:AbortMultipartUpload"], Resource = ["${aws_s3_bucket.execution.arn}/${each.key}/*"] },
     # ListBucket must cover every readable prefix: without it S3 answers a
     # not-yet-written grant.json with 403, not 404, and the runner cannot poll.
     { Effect = "Allow", Action = ["s3:ListBucket"], Resource = [aws_s3_bucket.execution.arn], Condition = { StringLike = { "s3:prefix" = concat(["inputs/*", "control/*", "${each.key}/*"], each.key == "grader" ? ["agent/*"] : []) } } },
