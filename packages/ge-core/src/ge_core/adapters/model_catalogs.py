@@ -21,7 +21,7 @@ from ge_core.adapters.provider_http_catalogs import (
     DEFAULT_REFRESH_SECONDS,
     HTTP_CATALOG_ADAPTERS,
 )
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_providers import (
     MODEL_PROVIDERS,
     AccessMode,
@@ -458,11 +458,6 @@ class ModelCatalogService:
 
     def has_platform_key(self, provider_id: str) -> bool:
         return bool(getattr(self._sources.get(provider_id), "has_platform_key", False))
-
-    def catalog_accepts(self, provider_id: str, kind: CredentialKind) -> bool:
-        """192: may a credential of this kind enumerate this provider (registry row)?"""
-        provider = self._providers.get(provider_id)
-        return provider is not None and kind in provider.catalog_credential_kinds
 
     def platform_keyed_provider_ids(self) -> tuple[str, ...]:
         """191: providers whose live catalog the operator's key enumerates."""

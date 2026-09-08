@@ -20,10 +20,8 @@ from ge_api.services.credentials import (
     preferred_credential,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
-from ge_core.adapters.provider_http_catalogs import HTTP_CATALOG_ADAPTERS
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
-    CredentialKind,
     credential_source_for,
 )
 from ge_core.models.model_providers import (
@@ -44,6 +42,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "CredentialScope",
+    "enumeration_credential",
     "cancel_platform_catalog_warm",
     "credential_ref",
     "credential_scope",
@@ -75,6 +74,36 @@ def credential_ref(credential: UserCredential) -> ModelCredentialRef:
     )
 
 
+def enumeration_credential(
+    provider: ModelProvider,
+    credentials: Sequence[UserCredential],
+    *,
+    selected: UserCredential | None = None,
+) -> UserCredential | None:
+    """Roster and admission share this: first preferred credential in the row's
+    catalog-kind order; a selected accepted kind wins unless the pick's kind differs."""
+    pick: UserCredential | None = None
+    for kind in provider.catalog_credential_kinds:
+        runnable = [
+            credential
+            for credential in credentials
+            if credential.provider is provider.credential_provider
+            and credential.kind is kind
+            and credential_health(credential) in RUNNABLE_HEALTH
+        ]
+        pick = preferred_credential(runnable)
+        if pick is not None:
+            break
+    if (
+        selected is not None
+        and selected.provider is provider.credential_provider
+        and selected.kind in provider.catalog_credential_kinds
+        and (pick is None or pick.kind is selected.kind)
+    ):
+        return selected
+    return pick
+
+
 def credential_scope(
     providers: Mapping[str, ModelProvider],
     credentials: Sequence[UserCredential],
@@ -91,36 +120,12 @@ def credential_scope(
                 for credential in credentials
             ):
                 cli_ready.add(provider.id)
-            adapter = HTTP_CATALOG_ADAPTERS.get(provider.id)
-            if (
-                adapter is not None
-                and CredentialKind.API_KEY in provider.credential_kinds
-            ):
-                # A direct-HTTP-fetch subscription-CLI provider (191) falls
-                # back to its own API key, or (192) OAuth credential if none.
-                runnable_api_key = [
-                    credential
-                    for credential in credentials
-                    if credential.provider is provider.credential_provider
-                    and credential.kind is CredentialKind.API_KEY
-                    and credential_health(credential) in RUNNABLE_HEALTH
-                ]
-                selected = preferred_credential(runnable_api_key)
-                if (
-                    not runnable_api_key
-                    and CredentialKind.OAUTH_SUBSCRIPTION
-                    in provider.catalog_credential_kinds
-                ):
-                    runnable_oauth = [
-                        credential
-                        for credential in credentials
-                        if credential.provider is provider.credential_provider
-                        and credential.kind is CredentialKind.OAUTH_SUBSCRIPTION
-                        and credential_health(credential) in RUNNABLE_HEALTH
-                    ]
-                    selected = preferred_credential(runnable_oauth)
-                if selected is not None:
-                    held[provider.id] = selected
+            if provider.catalog_credential_kinds:
+                # A subscription-CLI row with a live HTTP catalog (191/192)
+                # enumerates with the one credential `enumeration_credential` picks.
+                picked = enumeration_credential(provider, credentials)
+                if picked is not None:
+                    held[provider.id] = picked
             continue
         runnable = [
             credential
