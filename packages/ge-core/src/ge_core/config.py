@@ -167,9 +167,8 @@ class IdentitySettings(BaseModel):
     @field_validator("api_key_prefix")
     @classmethod
     def _prefix_shape(cls, value: str) -> str:
-        # Token-safe and distinctive: too short or unbounded-charset values
-        # collide with real secrets, and a JWT-like prefix would swallow
-        # bearer tokens meant for the OIDC delegate (SPEC 402).
+        # Token-safe and distinctive; a JWT-like prefix would swallow bearer
+        # tokens meant for the OIDC delegate (SPEC 402).
         if len(value) < 4 or not re.fullmatch(r"[A-Za-z0-9_-]+", value):
             raise ValueError(
                 f"api_key_prefix must be >=4 chars of [A-Za-z0-9_-] (SPEC 402): "

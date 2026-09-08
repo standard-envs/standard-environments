@@ -30,11 +30,8 @@ def _deletion_event(subject: str):
 
 
 async def _seed_tombstoned_user(sessions) -> str:
-    """A first-login user whose sole identity is later tombstoned (SPEC 402).
-
-    `is_active` stays true -- `identity_lifecycle.reconcile()` never touches it
-    -- so this reproduces the case a plain `is_active` check misses.
-    """
+    """A first-login user whose sole identity is later tombstoned (SPEC 402);
+    `is_active` stays true, which is the case a plain row check misses."""
     repository = DatabasePrincipalRepository(sessions)
     principal = await repository.resolve(PROVIDER, "user_ghost")
     lifecycle = IdentityLifecycle(sessions, PROVIDER)
