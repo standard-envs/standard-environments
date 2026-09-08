@@ -111,7 +111,7 @@ function datasetPage(
   offset: number,
   orderDigest = digest(10),
 ) {
-  return { items, total, limit, offset, order_digest: orderDigest };
+  return { items, total, limit, offset, order_digest: orderDigest, filtering_supported: true };
 }
 
 function digest(seed: number): string {
@@ -1060,4 +1060,27 @@ it("preserves filters and cancellation signals on every benchmark page", async (
 it("does not silently return an unfiltered corpus when filtering is unavailable", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ detail: "Not Found" }, 404)));
   await expect(fetchDatasets("dev-contributor", undefined, { domain: "Finance" })).rejects.toMatchObject({ status: 503 });
+});
+
+it.each([{ q: "health" }, { domain: "Finance" }, { category: "Research" }, { searchTasks: true }])(
+  "rejects an older API that silently ignores %j",
+  async (filters) => {
+    const page = { ...datasetPage([datasetWire(1)], 1, 500, 0), filtering_supported: undefined };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(page)));
+    await expect(fetchDatasets("dev-contributor", undefined, filters)).rejects.toMatchObject({ status: 503 });
+  },
+);
+
+it("rejects an older server on a later page during a rolling deployment", async () => {
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(json(datasetPage([datasetWire(1)], 2, 1, 0)))
+    .mockResolvedValueOnce(json({ ...datasetPage([datasetWire(2)], 2, 1, 1), filtering_supported: undefined })));
+  await expect(fetchDatasets("dev-contributor", undefined, { q: "health" })).rejects.toMatchObject({ status: 503 });
+});
+
+it("keeps unfiltered reads compatible with an older datasets API", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+    ...datasetPage([datasetWire(1)], 1, 500, 0), filtering_supported: undefined,
+  })));
+  await expect(fetchDatasets("dev-contributor")).resolves.toMatchObject({ total: 1, items: [{ id: "dataset-01" }] });
 });

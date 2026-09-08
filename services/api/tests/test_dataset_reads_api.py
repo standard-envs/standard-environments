@@ -1779,6 +1779,8 @@ async def test_filtered_pagination_digest_and_empty_queries(client, filter_corpu
         )
     ).json()
     assert first["total"] == second["total"] == 2
+    assert all_rows["filtering_supported"] is True
+    assert first["filtering_supported"] is second["filtering_supported"] is True
     assert first["order_digest"] == second["order_digest"]
     assert first["items"][0]["dataset_id"] != second["items"][0]["dataset_id"]
     finance = (

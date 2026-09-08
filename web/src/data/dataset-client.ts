@@ -197,6 +197,7 @@ const datasetPageWireSchema = z.object({
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
   order_digest: z.string().regex(/^[0-9a-f]{64}$/),
+  filtering_supported: z.boolean().optional(),
 });
 
 const DATASET_PAGE_SIZE = 500;
@@ -348,7 +349,7 @@ async function collectDatasetPages(
   signal?: AbortSignal,
   filters: DatasetFilters = {},
 ): Promise<DatasetCollection> {
-  const first = datasetPageWireSchema.parse(payload);
+  const first = parseDatasetPage(payload, filters);
   if (
     first.offset !== 0 ||
     first.limit > DATASET_PAGE_SIZE ||
@@ -373,12 +374,13 @@ async function collectDatasetPages(
       );
     }
     const offset = items.length;
-    const next = datasetPageWireSchema.parse(
+    const next = parseDatasetPage(
       await datasetJson(
         `/datasets?limit=${first.limit}&offset=${offset}${filterSuffix(filters)}`,
         devUserId,
         signal,
       ),
+      filters,
     );
     pages += 1;
     if (next.order_digest !== first.order_digest) {
@@ -412,6 +414,14 @@ async function collectDatasetPages(
     }
   }
   return { items, total: first.total };
+}
+
+function parseDatasetPage(payload: unknown, filters: DatasetFilters) {
+  const page = datasetPageWireSchema.parse(payload);
+  if (datasetFilterParams(filters).size && page.filtering_supported !== true) {
+    throw new DatasetRequestError("Benchmark filtering is unavailable on this server", 503);
+  }
+  return page;
 }
 
 /** One publication's provenance, or `undefined` while the route is absent. */

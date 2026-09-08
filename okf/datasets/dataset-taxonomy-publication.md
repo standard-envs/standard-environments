@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-08T14:01:15+00:00"
+timestamp: "2026-09-08T14:13:20+00:00"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -20,7 +20,7 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "codex/benchmark-filters"
-  at: "2026-09-08T14:01:15+00:00"
+  at: "2026-09-08T14:13:20+00:00"
   method: "source inspection and read-only database discovery; publication lifecycle prose remains historical"
   status: pass
 stale_after: "2027-08-29"
@@ -90,9 +90,11 @@ Pending keywords survive changes to domain, category, or task-search scope.
 Clear filters and browser navigation discard pending keyword edits.
 The screen persists controls in URL parameters, debounces keywords by 300 ms,
 and cancels obsolete requests. Query keys include identity and filters. The
-frontend does not walk the task corpus to derive filters, and it reports a
-filtering error if the datasets endpoint is unavailable rather than returning
-unfiltered fallback data.
+frontend does not walk the task corpus to derive filters. Every datasets page
+advertises `filtering_supported: true`; filtered reads require that capability
+on every page, so an older server that ignores query parameters produces a
+filtering error. Unfiltered reads retain compatibility with older servers,
+including the corpus fallback when the datasets endpoint is unavailable.
 
 A read-only inspection on 2026-09-08 found 157 current benchmarks, all with
 descriptions, 84,623 task memberships, 230 domains, and 189 categories. These

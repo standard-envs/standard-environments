@@ -1194,6 +1194,7 @@ class DatasetPage(Page[DatasetRead]):
     """A page stamped with the benchmark library's current ordering digest."""
 
     order_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    filtering_supported: Literal[True] = True
 
 
 class DatasetComponentRead(ORMModel):

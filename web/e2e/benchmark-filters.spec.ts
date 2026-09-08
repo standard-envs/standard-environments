@@ -10,7 +10,7 @@ test("benchmark discovery filters, task opt-in, and browser history", async ({ p
         task_count: 500, scored_run_count: 2, matching_task_count: params.has("domain") ? 12 : null,
         license_expression: null, source_revision_value: null,
         description: "Clinical conversations", source_published_at: null }],
-      total: 1, limit: 500, offset: 0, order_digest: "a".repeat(64),
+      total: 1, limit: 500, offset: 0, order_digest: "a".repeat(64), filtering_supported: true,
     } });
   });
   await page.route("**/datasets/facets?*", (route) => route.fulfill({ json: {

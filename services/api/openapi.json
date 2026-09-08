@@ -2849,6 +2849,12 @@
       "DatasetPage": {
         "description": "A page stamped with the benchmark library's current ordering digest.",
         "properties": {
+          "filtering_supported": {
+            "const": true,
+            "default": true,
+            "title": "Filtering Supported",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/DatasetRead"
