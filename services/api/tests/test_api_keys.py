@@ -57,6 +57,68 @@ async def test_authenticate_can_be_used_more_than_once(isolated_engine):
     assert first.user_id == second.user_id == "alice"
 
 
+async def test_two_back_to_back_authentications_produce_one_last_used_write(
+    isolated_engine, monkeypatch
+):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    key = await repo.issue("alice")
+
+    touches: list[str] = []
+    original = repo._touch_last_used
+
+    async def spy(prefix, now):
+        touches.append(prefix)
+        await original(prefix, now)
+
+    monkeypatch.setattr(repo, "_touch_last_used", spy)
+
+    await repo.authenticate(key)
+    await repo.authenticate(key)
+
+    assert len(touches) == 1
+
+
+async def test_last_used_at_is_rewritten_after_the_throttle_window(isolated_engine):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    key = await repo.issue("alice")
+    prefix = key[len("ge-sk-") :].split(".", 1)[0]
+
+    await repo.authenticate(key)
+    stale = datetime.now(UTC) - timedelta(minutes=10)
+    async with sessions() as session, session.begin():
+        row = await session.get(ApiKey, prefix)
+        row.last_used_at = stale
+
+    await repo.authenticate(key)
+
+    async with sessions() as session:
+        row = await session.get(ApiKey, prefix)
+        assert row.last_used_at > stale
+
+
+async def test_a_failed_last_used_write_does_not_fail_authentication(
+    isolated_engine, monkeypatch
+):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    key = await repo.issue("alice")
+
+    async def boom(prefix, now):
+        raise RuntimeError("database is on fire")
+
+    monkeypatch.setattr(repo, "_touch_last_used", boom)
+
+    principal = await repo.authenticate(key)
+
+    assert principal is not None
+    assert principal.user_id == "alice"
+
+
 async def test_revoked_key_no_longer_authenticates(isolated_engine):
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")

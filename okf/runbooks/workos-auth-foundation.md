@@ -3,12 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-08T20:15:00Z"
+timestamp: "2026-09-08T21:05:00Z"
 tags: [workos, identity, sessions, security]
 verified:
   by: "claude/ticket-402-api-keys"
-  at: "2026-09-08T20:15:00Z"
-  method: "source-inspection and focused pytest runs (services/api/tests/test_api_keys.py, test_cli_users.py); added the Onboarding a second admin section for ticket 402's durable API-key store and role-promotion CLI, which the rest of this runbook's evidence predates"
+  at: "2026-09-08T21:05:00Z"
+  method: "source-inspection and focused pytest runs (services/api/tests/test_api_keys.py, test_cli_users.py); added the Onboarding a collaborator (local dev server, OIDC) section for ticket 402's durable API-key store and role-promotion CLI -- repo access, required .env values, starting the API/web dev servers, first sign-in provisioning, role promotion and optional API-key issuance/revocation for a collaborator running their own local stack against the shared dev database. No .env.example exists at the repo root or in web/ to update. The rest of this runbook's evidence predates this section"
   status: pass
 sources:
   - resource: "services/api/src/ge_api/cli.py"
@@ -170,42 +170,90 @@ Before public execution, finish the remaining auth/BYOK plan gates. In particula
 saved-user-key routing, credential lifecycle races and gateway revocation are not
 certified by these identity tests.
 
-## Onboarding a second admin
+## Onboarding a collaborator (local dev server, OIDC)
 
-The principal is not the only account that starts with real permissions. This is how
-they hand a collaborator standing after WorkOS is the identity backend (ticket 402).
+This is for a collaborator running their own copy of GE on their own machine --
+not a hosted deployment. They clone the repo, run the API and web dev servers
+locally with `GE_IDENTITY__BACKEND=oidc` against the shared dev database, and
+sign in through that local web app with their own WorkOS account.
 
-1. **The friend signs in through WorkOS.** First login against the `oidc` backend
-   provisions a `users` row and an `identities` mapping automatically, with role
-   `contributor` and zero capabilities (SPEC 7, ticket 401). No operator action is
-   needed for this step; a second concurrent first login from the same subject still
-   produces exactly one account.
-2. **The friend shares their `user_id`.** It is visible to them at `/identity/current`
-   once signed in. There is no admin console lookup yet; an operator without that can
-   also match the newest row in `users` by sign-in time.
-3. **The operator promotes the role:**
+1. **Repo access.** The principal adds the collaborator's GitHub account to the
+   repository (it is private), and they clone it and install dependencies
+   (`uv sync`, `pnpm install` in `web/`) as for any other checkout.
+
+2. **`.env` values from the principal.** There is no `.env.example` checked
+   into this repo to copy from (checked at the repo root and in `web/`), so
+   the principal sends these directly, never through a committed file:
+
+   | Variable | Value |
+   |---|---|
+   | Database URL | The shared dev Postgres connection string |
+   | `GE_IDENTITY__BACKEND` | `oidc` |
+   | `GE_IDENTITY__WORKOS_CLIENT_ID` | The WorkOS test application's client ID |
+   | `GE_IDENTITY__OIDC_ISSUER` | The token issuer, normally `https://api.workos.com/` |
+   | `WORKOS_CLIENT_ID` | Same application as the backend's client ID |
+   | `WORKOS_API_KEY` | Server-only test application key |
+   | `WORKOS_COOKIE_PASSWORD` | Dedicated randomly generated secret, at least 32 characters |
+   | `NEXT_PUBLIC_WORKOS_REDIRECT_URI` | `http://localhost:3000/auth/callback` |
+   | `GE_WEB_ORIGIN` | `http://localhost:3000` |
+   | `GE_API_INTERNAL_URL` | `http://localhost:8000` |
+
+   The callback (`http://localhost:3000/auth/callback`) and sign-out
+   (`http://localhost:3000/auth/signed-out`) URIs must already be registered on
+   the WorkOS application in the dashboard, or the redirect fails closed. Leave
+   `GE_ENVIRONMENT_NAME` at `local` -- dev-header identity, which this stack does
+   not use, is refused everywhere else, and nothing here requires changing it.
+
+3. **Start the API and web dev servers.** From the repo root, with the `.env`
+   values above in place:
+   ```
+   uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8000 --reload
+   ```
+   and, in `web/`:
+   ```
+   pnpm dev
+   ```
+   Next's default port is 3000, matching `GE_WEB_ORIGIN` and the redirect URI
+   above; the API's CORS allowlist defaults to `http://localhost:3000`, so no
+   further configuration is needed for this pair.
+
+4. **First sign-in provisions a contributor.** The collaborator opens
+   `http://localhost:3000` and signs in with their own WorkOS account. First
+   login against the `oidc` backend creates a `users` row and an `identities`
+   mapping automatically, with role `contributor` and zero capabilities (SPEC 7,
+   ticket 401). No operator action is needed for this step.
+
+5. **The principal promotes the role.** The collaborator's `user_id` is visible
+   to them in the account menu or at `/identity/current` once signed in; they
+   share it with the principal, who runs:
    ```
    ge-ingest users set-role <user_id> admin
    ```
-   This fails loudly on an unknown `user_id` rather than creating one -- the account
-   must already exist from step 1.
-4. **Optional: issue a durable API key** for CLI or CI use under the same identity:
+   This fails loudly on an unknown or inactive `user_id` rather than creating
+   or reviving one -- the account must already exist from step 4 -- and prints
+   the role before and after the change.
+
+6. **Optional: issue a durable API key** for CLI or CI use under the same
+   identity:
    ```
    ge-ingest users api-key issue <user_id> [--expires-in-days N] [--label TEXT]
    ```
-   The plaintext key (`ge-sk-<prefix>.<secret>`) is printed exactly once and is not
-   recoverable afterward; only a salted hash and the public `<prefix>` are stored
-   (`api_keys` table). It authenticates as `Authorization: Bearer <key>` alongside
-   OIDC access tokens -- the request path checks the configured key prefix first and
-   falls through to JWT verification only when it does not match. This replaces the
-   old `dev-header` backend's guessable `<prefix><user_id>` derivation, which never
-   left `local` and stores nothing durable.
-5. **Revoke when the key is no longer needed:**
+   The plaintext key (`ge-sk-<prefix>.<secret>`) is printed exactly once and is
+   not recoverable afterward; only a salted hash and the public `<prefix>` are
+   stored (`api_keys` table). It authenticates as `Authorization: Bearer <key>`
+   alongside OIDC access tokens -- the request path checks the configured key
+   prefix first, and only delegates to JWT verification when the bearer does
+   not carry that prefix at all; a bearer that does carry the prefix but fails
+   to verify is refused, never passed through. Use it directly against the API:
+   ```
+   curl -H "Authorization: Bearer ge-sk-<prefix>.<secret>" http://localhost:8000/identity/current
+   ```
+   Revoke it later with:
    ```
    ge-ingest users api-key revoke <prefix>
    ```
-   Idempotent -- revoking an already-revoked or unknown prefix reports rather than
-   erroring the operator's script.
+   Idempotent -- revoking an already-revoked or unknown prefix reports rather
+   than erroring the operator's script.
 
 ## Review
 

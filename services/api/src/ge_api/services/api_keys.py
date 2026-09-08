@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import secrets
@@ -17,6 +18,9 @@ _SALT_BYTES = 16
 #: Collision odds at 9 raw bytes (~12 url-safe chars) are astronomically low;
 #: retried anyway so a collision is a retry, never a 500.
 _PREFIX_ATTEMPTS = 5
+#: `last_used_at` is a health signal, not an audit log -- one write per
+#: window keeps a hot CLI key from writing on every single request.
+_LAST_USED_THROTTLE = timedelta(minutes=5)
 
 
 def _hash(secret: str, salt: str) -> str:
@@ -61,9 +65,21 @@ class ApiKeyRepository:
                 return None
             if not hmac.compare_digest(_hash(secret, row.salt), row.key_hash):
                 return None
-            row.last_used_at = now
             user_id = row.user_id
+            stale = row.last_used_at is None or now - row.last_used_at >= (
+                _LAST_USED_THROTTLE
+            )
+        if stale:
+            # Best-effort: a failed touch must never fail authentication.
+            with contextlib.suppress(Exception):
+                await self._touch_last_used(prefix, now)
         return await self._principals.principal_for(user_id)
+
+    async def _touch_last_used(self, prefix: str, now: datetime) -> None:
+        async with self._sessions() as session, session.begin():
+            row = await session.get(ApiKey, prefix)
+            if row is not None:
+                row.last_used_at = now
 
     async def issue(
         self,

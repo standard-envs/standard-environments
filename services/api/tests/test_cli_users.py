@@ -51,7 +51,7 @@ async def test_set_role_updates_an_existing_user(isolated_engine, monkeypatch, c
     async with sessions() as session:
         user = await session.get(User, "alice")
         assert user.role is Role.ADMIN
-    assert "alice -> admin" in capsys.readouterr().out
+    assert "contributor -> admin" in capsys.readouterr().out
 
 
 async def test_set_role_on_unknown_user_fails_without_creating_one(
@@ -66,6 +66,23 @@ async def test_set_role_on_unknown_user_fails_without_creating_one(
     async with sessions() as session:
         assert await session.get(User, "ghost") is None
     assert "no user" in capsys.readouterr().err
+
+
+async def test_set_role_on_inactive_user_is_refused(
+    isolated_engine, monkeypatch, capsys
+):
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    async with sessions() as session, session.begin():
+        session.add(User(user_id="bob", role=Role.CONTRIBUTOR, is_active=False))
+
+    args = api_cli.build_parser().parse_args(["users", "set-role", "bob", "admin"])
+    rc = await api_cli._run_users_set_role(args)
+
+    assert rc == 2
+    assert "inactive" in capsys.readouterr().err
+    async with sessions() as session:
+        user = await session.get(User, "bob")
+        assert user.role is Role.CONTRIBUTOR
 
 
 async def test_api_key_issue_prints_plaintext_once_and_writes_a_hashed_row(

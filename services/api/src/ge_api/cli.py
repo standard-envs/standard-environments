@@ -2632,8 +2632,12 @@ async def _run_users_set_role(args: argparse.Namespace) -> int:
         if user is None:
             print(f"error: no user {args.user_id!r}", file=sys.stderr)
             return 2
+        if not user.is_active:
+            print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
+            return 2
+        before = user.role
         user.role = Role(args.role)
-    print(f"{args.user_id} -> {args.role}")
+    print(f"{args.user_id}: {before.value} -> {args.role}")
     return 0
 
 

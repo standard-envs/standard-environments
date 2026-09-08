@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T20:24:56.692216+00:00",
+    "extracted_at": "2026-09-08T20:35:45.928972+00:00",
     "root_path": ".",
     "node_count": 254,
     "edge_count": 706,
@@ -1525,13 +1525,13 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-08T20:15:00Z",
+      "timestamp": "2026-09-08T21:05:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d780ba526597e2a984fad20e141f6acf438daf566adccbe88efba44c0fe044ec",
-        "word_count": 1467,
+        "sha256": "0ee2ade9c1e8d0f94ee56f7d633fa83a5b63f5393e7d336fb72b14952df206b1",
+        "word_count": 1772,
         "verified_count": 1
       }
     },
