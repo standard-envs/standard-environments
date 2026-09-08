@@ -9,7 +9,7 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
   const headers = new Headers(request.headers);
   headers.set("x-ge-return-to", `${request.nextUrl.pathname}${request.nextUrl.search}`);
   const authRequest = new NextRequest(request, { headers });
-  return authkitProxy({ redirectUri: `${origin}/auth/callback`, eagerAuth: true })(authRequest, event);
+  return authkitProxy({ redirectUri: `${origin}/auth/callback` })(authRequest, event);
 }
 
 export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"] };
