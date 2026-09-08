@@ -3,15 +3,22 @@ type: runbook
 title: "Runbook: WorkOS Identity Lifecycle Preparation"
 description: "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates."
 status: draft
-timestamp: "2026-09-08T19:20:38Z"
+timestamp: "2026-09-08T20:15:00Z"
 tags: [workos, identity, security, migrations]
+verified:
+  by: "claude/ticket-402-api-keys"
+  at: "2026-09-08T20:15:00Z"
+  method: "source-inspection; re-attested for ticket 402, which added the api_keys table and its migration to the identity schema this runbook documents, bumping ALEMBIC_HEAD -- the reconciliation, dry-run mapping and lifecycle behavior described below is unchanged"
+  status: pass
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - resource: "services/api/src/ge_api/services/identity_lifecycle.py"
   - resource: "services/api/src/ge_api/services/identity.py"
+  - resource: "services/api/src/ge_api/services/api_keys.py"
   - resource: "services/api/src/ge_api/db/tables/identity.py"
   - resource: "services/api/src/ge_api/db/schema_revision.py"
   - resource: "services/api/migrations/versions/20260905_0100_workos_identity_lifecycle.py"
+  - resource: "services/api/migrations/versions/20260908_0100_api_keys.py"
   - resource: "services/api/scripts/migrate_workos_identities.py"
   - resource: "services/api/scripts/reconcile_workos_identities.py"
   - resource: "https://workos.com/docs/events/data-syncing/events-api"

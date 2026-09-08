@@ -189,6 +189,48 @@ def test_oidc_requires_a_durable_repository(tmp_path: Path) -> None:
         build_identity_provider(settings)
 
 
+class _FakeRepository:
+    async def resolve(self, provider, subject):
+        return None
+
+    async def principal_for(self, user_id):
+        return None
+
+
+class _FakeApiKeys:
+    async def authenticate(self, key):
+        return None
+
+
+def test_oidc_wraps_with_api_key_auth_when_a_key_authenticator_is_supplied(
+    tmp_path: Path,
+) -> None:
+    """402: durable keys layer onto OIDC without a second provider class."""
+    from ge_core.adapters.api_key_identity import ApiKeyIdentity
+    from ge_core.adapters.oidc_identity import OidcIdentity
+
+    settings = Settings(
+        data_dir=tmp_path,
+        identity={
+            "backend": "oidc",
+            "oidc_issuer": "https://example.workos.com",
+            "workos_client_id": "client_123",
+        },
+    )
+    bare = build_identity_provider(settings, _FakeRepository())
+    assert isinstance(bare, OidcIdentity)
+
+    wrapped = build_identity_provider(settings, _FakeRepository(), _FakeApiKeys())
+    assert isinstance(wrapped, ApiKeyIdentity)
+
+
+def test_dev_header_ignores_a_key_authenticator(tmp_path: Path) -> None:
+    """402: the dev backend keeps its own guessable local scheme untouched."""
+    settings = Settings(data_dir=tmp_path)
+    provider = build_identity_provider(settings, api_keys=_FakeApiKeys())
+    assert isinstance(provider, DevHeaderIdentity)
+
+
 def test_runner_environment_switches_the_harbor_flag(tmp_path: Path) -> None:
     """D12's claim, asserted: GCP is a flag, not a second implementation."""
     docker = build_services(Settings(data_dir=tmp_path)).runner

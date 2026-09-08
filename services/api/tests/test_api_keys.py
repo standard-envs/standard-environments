@@ -1,0 +1,165 @@
+"""Durable API keys: issue, authenticate, revoke, expire (SPEC 402)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from ge_api.db.tables.identity import ApiKey, User
+from ge_api.services.api_keys import ApiKeyRepository
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_core.adapters.api_key_identity import ApiKeyIdentity
+from ge_core.ports.identity import Principal, Role
+
+
+async def _seed_user(sessions, user_id: str) -> None:
+    async with sessions() as session, session.begin():
+        session.add(User(user_id=user_id, role=Role.CONTRIBUTOR, is_active=True))
+
+
+async def test_issued_key_authenticates_and_plaintext_is_never_stored(isolated_engine):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    principals = DatabasePrincipalRepository(sessions)
+    repo = ApiKeyRepository(sessions, principals)
+
+    key = await repo.issue("alice", label="laptop")
+    assert key.startswith("ge-sk-")
+
+    principal = await repo.authenticate(key)
+    assert principal is not None
+    assert principal.user_id == "alice"
+
+    async with sessions() as session:
+        rows = (await session.scalars(sa.select(ApiKey))).all()
+    assert len(rows) == 1
+    row = rows[0]
+    # The plaintext key, and the bare secret half of it, never appear stored.
+    secret = key.split(".", 1)[1]
+    assert key not in row.key_hash
+    assert secret not in row.key_hash
+    assert secret != row.key_hash
+    assert row.last_used_at is not None
+
+
+async def test_authenticate_can_be_used_more_than_once(isolated_engine):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    key = await repo.issue("alice")
+
+    first = await repo.authenticate(key)
+    second = await repo.authenticate(key)
+    assert first is not None
+    assert second is not None
+    assert first.user_id == second.user_id == "alice"
+
+
+async def test_revoked_key_no_longer_authenticates(isolated_engine):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    key = await repo.issue("alice")
+    prefix = key[len("ge-sk-") :].split(".", 1)[0]
+
+    assert await repo.authenticate(key) is not None
+    assert await repo.revoke(prefix) is True
+    assert await repo.authenticate(key) is None
+    # Revoking twice is reported, not an error.
+    assert await repo.revoke(prefix) is False
+
+
+async def test_expired_key_no_longer_authenticates(isolated_engine):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    key = await repo.issue("alice", expires_in_days=1)
+    prefix = key[len("ge-sk-") :].split(".", 1)[0]
+
+    async with sessions() as session, session.begin():
+        row = await session.get(ApiKey, prefix)
+        row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+
+    assert await repo.authenticate(key) is None
+
+
+async def test_old_prefix_plus_user_id_derivation_no_longer_authenticates(
+    isolated_engine,
+):
+    """The guessable `dev_identity.py` scheme this ticket replaces (SPEC 402)."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "dev-contributor")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    await repo.issue("dev-contributor")
+
+    guessed = "ge-sk-dev-contributor"
+    assert await repo.authenticate(guessed) is None
+
+
+async def test_malformed_and_unknown_keys_fail_closed(isolated_engine):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+
+    assert await repo.authenticate("not-a-key") is None
+    assert await repo.authenticate("ge-sk-") is None
+    assert await repo.authenticate("ge-sk-noSecretHere") is None
+    assert await repo.authenticate("ge-sk-unknownprefix.somesecret") is None
+
+
+class _StubDelegate:
+    def __init__(self) -> None:
+        self.authenticate_calls: list[dict[str, str]] = []
+
+    async def authenticate(self, headers):
+        self.authenticate_calls.append(dict(headers))
+        return None
+
+    async def principal_for(self, user_id: str):
+        return Principal(user_id=user_id, role=Role.CONTRIBUTOR)
+
+
+class _StubKeys:
+    def __init__(self, principal: Principal | None) -> None:
+        self._principal = principal
+        self.authenticate_calls: list[str] = []
+
+    async def authenticate(self, key: str):
+        self.authenticate_calls.append(key)
+        return self._principal
+
+
+async def test_api_key_identity_routes_prefixed_bearer_to_keys_not_delegate():
+    principal = Principal(user_id="alice", role=Role.CONTRIBUTOR)
+    keys = _StubKeys(principal)
+    delegate = _StubDelegate()
+    identity = ApiKeyIdentity(delegate, keys, "ge-sk-")
+
+    result = await identity.authenticate({"Authorization": "Bearer ge-sk-abc.def"})
+
+    assert result is principal
+    assert keys.authenticate_calls == ["ge-sk-abc.def"]
+    assert delegate.authenticate_calls == []
+
+
+async def test_api_key_identity_wrong_key_fails_closed_no_fallthrough():
+    keys = _StubKeys(None)
+    delegate = _StubDelegate()
+    identity = ApiKeyIdentity(delegate, keys, "ge-sk-")
+
+    result = await identity.authenticate({"Authorization": "Bearer ge-sk-wrong.key"})
+
+    assert result is None
+    assert delegate.authenticate_calls == []
+
+
+async def test_api_key_identity_delegates_non_key_bearer():
+    keys = _StubKeys(None)
+    delegate = _StubDelegate()
+    identity = ApiKeyIdentity(delegate, keys, "ge-sk-")
+
+    await identity.authenticate({"Authorization": "Bearer some.jwt.token"})
+
+    assert keys.authenticate_calls == []
+    assert delegate.authenticate_calls == [{"Authorization": "Bearer some.jwt.token"}]

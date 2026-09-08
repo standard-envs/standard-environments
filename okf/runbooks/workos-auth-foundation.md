@@ -3,12 +3,19 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-08T16:58:40Z"
+timestamp: "2026-09-08T20:15:00Z"
 tags: [workos, identity, sessions, security]
+verified:
+  by: "claude/ticket-402-api-keys"
+  at: "2026-09-08T20:15:00Z"
+  method: "source-inspection and focused pytest runs (services/api/tests/test_api_keys.py, test_cli_users.py); added the Onboarding a second admin section for ticket 402's durable API-key store and role-promotion CLI, which the rest of this runbook's evidence predates"
+  status: pass
 sources:
   - resource: "services/api/src/ge_api/cli.py"
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - resource: "services/api/src/ge_api/services/identity.py"
+  - resource: "services/api/src/ge_api/services/api_keys.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - resource: "services/api/src/ge_api/routers/identity.py"
   - resource: "web/src/lib/auth-session.ts"
   - resource: "web/src/proxy.ts"
@@ -162,6 +169,43 @@ session refresh, sign-out, a second user's isolation, and correct client/issuer 
 Before public execution, finish the remaining auth/BYOK plan gates. In particular,
 saved-user-key routing, credential lifecycle races and gateway revocation are not
 certified by these identity tests.
+
+## Onboarding a second admin
+
+The principal is not the only account that starts with real permissions. This is how
+they hand a collaborator standing after WorkOS is the identity backend (ticket 402).
+
+1. **The friend signs in through WorkOS.** First login against the `oidc` backend
+   provisions a `users` row and an `identities` mapping automatically, with role
+   `contributor` and zero capabilities (SPEC 7, ticket 401). No operator action is
+   needed for this step; a second concurrent first login from the same subject still
+   produces exactly one account.
+2. **The friend shares their `user_id`.** It is visible to them at `/identity/current`
+   once signed in. There is no admin console lookup yet; an operator without that can
+   also match the newest row in `users` by sign-in time.
+3. **The operator promotes the role:**
+   ```
+   ge-ingest users set-role <user_id> admin
+   ```
+   This fails loudly on an unknown `user_id` rather than creating one -- the account
+   must already exist from step 1.
+4. **Optional: issue a durable API key** for CLI or CI use under the same identity:
+   ```
+   ge-ingest users api-key issue <user_id> [--expires-in-days N] [--label TEXT]
+   ```
+   The plaintext key (`ge-sk-<prefix>.<secret>`) is printed exactly once and is not
+   recoverable afterward; only a salted hash and the public `<prefix>` are stored
+   (`api_keys` table). It authenticates as `Authorization: Bearer <key>` alongside
+   OIDC access tokens -- the request path checks the configured key prefix first and
+   falls through to JWT verification only when it does not match. This replaces the
+   old `dev-header` backend's guessable `<prefix><user_id>` derivation, which never
+   left `local` and stores nothing durable.
+5. **Revoke when the key is no longer needed:**
+   ```
+   ge-ingest users api-key revoke <prefix>
+   ```
+   Idempotent -- revoking an already-revoked or unknown prefix reports rather than
+   erroring the operator's script.
 
 ## Review
 

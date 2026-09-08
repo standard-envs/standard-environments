@@ -1,0 +1,107 @@
+"""Durable, hashed API keys (SPEC 402): issue, authenticate, revoke."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import secrets
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables.identity import ApiKey
+from ge_core.ports.identity import Principal, PrincipalRepository
+
+_SECRET_BYTES = 32
+_SALT_BYTES = 16
+#: Collision odds at 9 raw bytes (~12 url-safe chars) are astronomically low;
+#: retried anyway so a collision is a retry, never a 500.
+_PREFIX_ATTEMPTS = 5
+
+
+def _hash(secret: str, salt: str) -> str:
+    return hashlib.sha256((salt + secret).encode()).hexdigest()
+
+
+def _parse(presented: str, key_prefix: str) -> tuple[str, str] | None:
+    if not presented.startswith(key_prefix):
+        return None
+    remainder = presented[len(key_prefix) :]
+    prefix, sep, secret = remainder.partition(".")
+    if not sep or not prefix or not secret:
+        return None
+    return prefix, secret
+
+
+class ApiKeyRepository:
+    """Owns its own sessionmaker, matching `DatabasePrincipalRepository`."""
+
+    def __init__(
+        self,
+        sessions: async_sessionmaker[AsyncSession],
+        principals: PrincipalRepository,
+        *,
+        key_prefix: str = "ge-sk-",
+    ) -> None:
+        self._sessions = sessions
+        self._principals = principals
+        self._key_prefix = key_prefix
+
+    async def authenticate(self, presented: str) -> Principal | None:
+        parsed = _parse(presented, self._key_prefix)
+        if parsed is None:
+            return None
+        prefix, secret = parsed
+        async with self._sessions() as session, session.begin():
+            row = await session.get(ApiKey, prefix)
+            if row is None or row.revoked_at is not None:
+                return None
+            now = datetime.now(UTC)
+            if row.expires_at is not None and row.expires_at <= now:
+                return None
+            if not hmac.compare_digest(_hash(secret, row.salt), row.key_hash):
+                return None
+            row.last_used_at = now
+            user_id = row.user_id
+        return await self._principals.principal_for(user_id)
+
+    async def issue(
+        self,
+        user_id: str,
+        *,
+        label: str | None = None,
+        expires_in_days: int | None = None,
+    ) -> str:
+        secret = secrets.token_urlsafe(_SECRET_BYTES)
+        salt = secrets.token_hex(_SALT_BYTES)
+        key_hash = _hash(secret, salt)
+        expires_at = (
+            datetime.now(UTC) + timedelta(days=expires_in_days)
+            if expires_in_days is not None
+            else None
+        )
+        for _ in range(_PREFIX_ATTEMPTS):
+            prefix = secrets.token_urlsafe(9)
+            async with self._sessions() as session, session.begin():
+                if await session.get(ApiKey, prefix) is not None:
+                    continue
+                session.add(
+                    ApiKey(
+                        prefix=prefix,
+                        user_id=user_id,
+                        salt=salt,
+                        key_hash=key_hash,
+                        label=label,
+                        expires_at=expires_at,
+                    )
+                )
+            return f"{self._key_prefix}{prefix}.{secret}"
+        raise RuntimeError("could not allocate a unique API key prefix")
+
+    async def revoke(self, prefix: str) -> bool:
+        async with self._sessions() as session, session.begin():
+            row = await session.get(ApiKey, prefix)
+            if row is None or row.revoked_at is not None:
+                return False
+            row.revoked_at = datetime.now(UTC)
+        return True
