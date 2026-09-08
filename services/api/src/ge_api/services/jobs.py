@@ -84,7 +84,7 @@ from ge_api.services.gate import (
     materialise_bundle,
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
-from ge_api.services.model_catalogs import credential_ref, credential_scope
+from ge_api.services.model_catalogs import credential_ref, enumeration_credential
 from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
@@ -1094,13 +1094,10 @@ async def _validate_models_for_selected_credential(
     served_cache: dict[str, ModelCatalog] = {}
     # The enumeration credential is the roster's choice (an API key, never the
     # launch subscription), so submit and roster read the same list (PR 262).
-    scope = (
-        credential_scope(
-            service.providers,
-            await list_credentials(session, user_id=credential.user_id),
-        )
+    held = (
+        await list_credentials(session, user_id=credential.user_id)
         if service is not None
-        else None
+        else []
     )
     # A credentialless agent (nop, oracle) consumes no model; it has no catalog
     # to admit against and must not inherit its sibling's rows (Codex, PR 262).
@@ -1120,15 +1117,9 @@ async def _validate_models_for_selected_credential(
         for row in rows:
             assert service is not None
             if row.id not in served_cache:
-                assert scope is not None
-                # An explicitly selected API key is the enumeration key for its
-                # own provider; the roster's pick only stands in for a subscription.
-                ref = (
-                    credential_ref(credential)
-                    if credential.kind is CredentialKind.API_KEY
-                    and row.credential_provider is credential.provider
-                    else scope.refs.get(row.id)
-                )
+                # One rule with the roster: `enumeration_credential` (192).
+                chosen = enumeration_credential(row, held, selected=credential)
+                ref = credential_ref(chosen) if chosen is not None else None
                 served_cache[row.id] = await service.catalog(row.id, credential=ref)
             served = served_cache[row.id]
             if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:

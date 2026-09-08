@@ -69,3 +69,17 @@ def test_catalog_keys_are_never_in_a_dumped_settings_snapshot(
     settings = ApiSettings(_env_file=env_file)
 
     assert "catalog_keys" not in settings.model_dump()
+
+
+def test_an_empty_catalog_key_value_resolves_to_no_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """192: an operator clearing `GE_API_CATALOG_KEYS__ANTHROPIC=` in `.env`
+    must resolve to absent, not to a configured empty-string platform key."""
+    monkeypatch.delenv("GE_API_CATALOG_KEYS__ANTHROPIC", raising=False)
+    env_file = tmp_path / ".env"
+    env_file.write_text("GE_API_CATALOG_KEYS__ANTHROPIC=\n")
+
+    settings = ApiSettings(_env_file=env_file)
+
+    assert resolved_catalog_keys(settings) == {}

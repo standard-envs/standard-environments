@@ -38,9 +38,9 @@ generated:
   by: "claude/lane-191"
   at: "2026-09-07T22:26:58Z"
 verified:
-  by: "claude/admission-cache-followups"
-  at: "2026-09-08T02:40:00Z"
-  method: "re-attested for ticket 191 (cli.py's job-submission call site passes a secret store and refresh interval into build_model_catalog_service(); dataset-loading subject matter unchanged); then as before: source-inspection; runtime not re-executed; re-attested for PR 259 (curate row: a persisted pass report without product metadata is revalidated, not reused), then as before: re-attested for ticket 187 (submit-time runner-image schema preflight in gcp_batch_runner.py/registry.py, dataset-loading subject matter unchanged) and for PR 255 (254-F), which updated the prepare/curate/publish rows of the Stage 5 activity table to describe the run's admission report being validated once and persisted for reuse instead of re-validated per activity -- new documented behaviour, not a re-attestation of unchanged prose; and for PR 257 (254-D), which added the task-tree verification by declared metadata (offset-indexed sidecar, bounded rows, streaming spot checks)."
+  by: "claude/lane-192"
+  at: "2026-09-08T03:28:18Z"
+  method: "re-attested for ticket 192 (settings.py gained a catalog_keys validator dropping empty-string GE_API_CATALOG_KEYS__* values; dataset-loading subject matter unchanged); then as before: re-attested for ticket 191 (cli.py's job-submission call site passes a secret store and refresh interval into build_model_catalog_service(); dataset-loading subject matter unchanged); then as before: source-inspection; runtime not re-executed; re-attested for PR 259 (curate row: a persisted pass report without product metadata is revalidated, not reused), then as before: re-attested for ticket 187 (submit-time runner-image schema preflight in gcp_batch_runner.py/registry.py, dataset-loading subject matter unchanged) and for PR 255 (254-F), which updated the prepare/curate/publish rows of the Stage 5 activity table to describe the run's admission report being validated once and persisted for reuse instead of re-validated per activity -- new documented behaviour, not a re-attestation of unchanged prose; and for PR 257 (254-D), which added the task-tree verification by declared metadata (offset-indexed sidecar, bounded rows, streaming spot checks)."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:

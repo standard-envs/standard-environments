@@ -116,14 +116,21 @@ class _CachedHttpCatalog:
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
         del freshness  # a weekly wholesale fetch has no stale-but-usable tier
+        # The provider row says which credential kinds may enumerate (192).
+        accepted_kinds = self._provider.catalog_credential_kinds
         if self._platform_key is not None:
-            key, secret, credential_id = (
+            key, secret, credential_id, kind = (
                 self._PLATFORM_CACHE_KEY,
                 self._platform_key,
                 None,
+                CredentialKind.API_KEY,
             )
-        elif credential is not None and credential.kind is CredentialKind.API_KEY:
-            key, credential_id = str(credential.credential_id), credential.credential_id
+        elif credential is not None and credential.kind in accepted_kinds:
+            key, credential_id, kind = (
+                str(credential.credential_id),
+                credential.credential_id,
+                credential.kind,
+            )
             try:
                 secret = await self._store.get(credential.secret_ref)
             except SecretNotFound:
@@ -143,14 +150,16 @@ class _CachedHttpCatalog:
                 if time.monotonic() - cached.at < ttl:
                     return cached.catalog
             generation = self._generation
-            catalog = await self._enumerate(secret, credential_id)
+            catalog = await self._enumerate(secret, credential_id, kind)
             if generation == self._generation:
                 self._cache[key] = _Cached(at=time.monotonic(), catalog=catalog)
             return catalog
 
-    async def _enumerate(self, secret: str, credential_id: UUID | None) -> ModelCatalog:
+    async def _enumerate(
+        self, secret: str, credential_id: UUID | None, kind: CredentialKind
+    ) -> ModelCatalog:
         try:
-            models = await self._fetch(secret)
+            models = await self._fetch(secret, kind)
         except _Failure as exc:
             reason = exc.reason
             if (
@@ -208,7 +217,9 @@ class _CachedHttpCatalog:
                 await client.aclose()
         return bytes(body)
 
-    async def _fetch(self, secret: str) -> tuple[CatalogModel, ...]:
+    async def _fetch(
+        self, secret: str, kind: CredentialKind
+    ) -> tuple[CatalogModel, ...]:
         raise NotImplementedError
 
     def _model(self, model_id: str, display_name: str) -> CatalogModel | None:
@@ -235,20 +246,31 @@ class _CachedHttpCatalog:
 
 
 class AnthropicModelsCatalog(_CachedHttpCatalog):
-    """`GET /v1/models` -- x-api-key required, paginated by `has_more`/`after_id`."""
+    """`GET /v1/models` -- x-api-key or (192) an OAuth Bearer token, paginated
+    by `has_more`/`after_id`."""
 
     ENDPOINT = "https://api.anthropic.com/v1/models"
     _ANTHROPIC_VERSION = "2023-06-01"
+    #: Matches `ge_core.credentials.live_probe.ANTHROPIC_OAUTH_BETA` -- the
+    #: header the OAuth access token needs to authenticate this endpoint.
+    _OAUTH_BETA = "oauth-2025-04-20"
 
-    async def _fetch(self, secret: str) -> tuple[CatalogModel, ...]:
+    async def _fetch(
+        self, secret: str, kind: CredentialKind
+    ) -> tuple[CatalogModel, ...]:
         models: list[CatalogModel] = []
         after_id: str | None = None
+        auth_headers = (
+            {"Authorization": f"Bearer {secret}", "anthropic-beta": self._OAUTH_BETA}
+            if kind is CredentialKind.OAUTH_SUBSCRIPTION
+            else {"x-api-key": secret}
+        )
         for _ in range(_MAX_PAGES):
             params = {"limit": "1000"} | ({"after_id": after_id} if after_id else {})
             body = await self._get(
                 self.ENDPOINT,
                 headers={
-                    "x-api-key": secret,
+                    **auth_headers,
                     "anthropic-version": self._ANTHROPIC_VERSION,
                 },
                 params=params,
@@ -302,7 +324,10 @@ class OpenAIModelsCatalog(_CachedHttpCatalog):
         "computer-use",
     )
 
-    async def _fetch(self, secret: str) -> tuple[CatalogModel, ...]:
+    async def _fetch(
+        self, secret: str, kind: CredentialKind
+    ) -> tuple[CatalogModel, ...]:
+        del kind  # this row admits API keys only, so no OAuth reaches here
         body = await self._get(
             self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
         )
@@ -337,7 +362,10 @@ class GoogleModelsCatalog(_CachedHttpCatalog):
 
     ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
 
-    async def _fetch(self, secret: str) -> tuple[CatalogModel, ...]:
+    async def _fetch(
+        self, secret: str, kind: CredentialKind
+    ) -> tuple[CatalogModel, ...]:
+        del kind  # this row admits API keys only, so no OAuth reaches here
         models: list[CatalogModel] = []
         token: str | None = None
         for _ in range(_MAX_PAGES):

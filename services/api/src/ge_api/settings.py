@@ -22,7 +22,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import BaseModel, Field, SecretStr, model_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ge_core.config import default_mcp_catalog_root
@@ -106,6 +106,19 @@ class ApiSettings(BaseSettings):
         default_factory=dict,
         exclude=True,
     )
+
+    @field_validator("catalog_keys", mode="after")
+    @classmethod
+    def catalog_keys_drop_empty_values(
+        cls, value: dict[CredentialProvider, SecretStr]
+    ) -> dict[CredentialProvider, SecretStr]:
+        """192: `GE_API_CATALOG_KEYS__ANTHROPIC=` (empty) means no key, not one."""
+        return {
+            provider: secret
+            for provider, secret in value.items()
+            if secret.get_secret_value()
+        }
+
     #: Where dataset images are built and pushed from (ticket 312): an ssh host
     #: with docker, the catalog and gcloud auth; None means this machine.
     image_build_host: str | None = None
