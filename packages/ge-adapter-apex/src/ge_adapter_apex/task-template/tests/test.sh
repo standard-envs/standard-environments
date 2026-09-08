@@ -2,7 +2,7 @@
 # Grades the APEX rubric with rewardkit. Emits /logs/verifier/reward.json with:
 #   rubric      - weighted mean of the binary criteria  (APEX "Mean score")
 #   mean_score  - same value, named for the upstream metric
-#   reward      - 1.0 only if every criterion passed    (APEX "Pass@1")
+#   reward      - same rubric mean, preserving partial credit
 set -uo pipefail
 
 verifier_log_dir="/logs/verifier"

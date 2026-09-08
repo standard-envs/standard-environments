@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-07T21:16:27Z"
+timestamp: "2026-09-07T23:14:25Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -19,9 +19,9 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "codex/benchmark-cli-grades"
-  at: "2026-09-07T21:16:27Z"
-  method: "129 importer, dataset, and Runs API tests; read-only live query restores 158 CLI task jobs; labels unchanged"
+  by: "codex/benchmark-rubric-score"
+  at: "2026-09-07T23:14:25Z"
+  method: "36 adapter tests; pinned HF source and beast generator chain; real Reward Kit partial-credit arithmetic"
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -258,3 +258,60 @@ retained Batch phase trees no longer match the recorded digests. Their notes
 still say the judge did not run, but the automated repair cannot establish
 attested provenance until that historical evidence is reconciled. No reward
 rows or other payload fields were changed by this rollback.
+
+## Preserve source scoring at conversion (principal decision, 2026-09-07)
+
+A task's numeric reward must preserve its source scoring contract. Binary rubric
+criteria do not imply a binary task score. Harbor reads numeric verifier outputs;
+it does not impose an all-or-nothing primary reward or require the range 0–1.
+Do not compensate for a broken producer by globally preferring mean_score over
+reward: a source-specific primary formula may include signed penalties or other
+aggregation that a diagnostic mean does not represent.
+
+The reported APEX-Accounting trial `0a297cd6-7939-4d9a-9a41-8d0940b043c3`
+exposed two conversion defects. Its retained 16-criterion rubric gave the first
+criterion weight 2 and the rest weight 1, then applied a threshold of 1.0 to
+produce the primary reward. Eleven passing judgments became 12/17 = 0.7059 and
+then reward 0. The exact source task has unweighted criteria: with unchanged
+judgments, its source score is 11/16 = 0.6875. Merely displaying 0.7059 would
+preserve the invented weighting and would not repair scoring fidelity.
+
+The source is `mercor/apex-accounting`, revision
+`bf5e8c99117b7ee763d79ad2c64563ac844d77d2`, task
+`task_6140e09e1ce6482c8b4cfcdc007f758c`. All 16 ordered criterion IDs match.
+Beast's mirrored `.source.json` pins that revision. Its Accounting `generate.sh`
+calls the archipelago-to-harbor plugin's `convert_apex_accounting.py` followed
+by `generate_tasks.py`. The latter explicitly assigned double weight by list
+position. The shared apex, rubric-csv and reference-vqa templates imposed the
+threshold; verifier-design instructions recommended the same incorrect default.
+
+The plugin correction removes that positional multiplier, preserves partial
+credit in those generic templates, and corrects the authoring instructions.
+GE's separately tracked APEX adapter template must follow the same policy. Its
+criteria already have unit weights; its primary reward now retains the rubric
+mean. Actual Reward Kit aggregation must return 15/17 for fifteen equal-weight
+passes, 11/16 for this trial's judgments, and retain the zero/full extremes.
+Nop and oracle extremes alone cannot catch either conversion defect.
+
+Existing artifacts, task digests and receipts retain their historical meaning.
+Updating a generator does not repair published bundles or stored rewards.
+Regenerate affected tasks from pinned sources, rebuild their verifier images,
+then regenerate indexes and validation evidence. A shared-files sync does not
+rewrite APEX criterion weights. A score-only recomputation from old judgments
+needs separate provenance and is not a new judge run. Never silently rewrite
+raw reward files or treat their old attestation as evidence for corrected scores.
+
+Display score, completed grading, execution attestation and task validity remain
+separate. Existing CLI provenance and no-answer/error exclusions still apply.
+The primary-score selector also feeds CLI/server validity gates; a threshold
+can conceal nop partial credit, so corrected tasks require fresh gate evidence.
+Thresholds explicitly required by a source benchmark and separately named strict
+metrics must be assessed by that contract, not removed by a global text replace.
+
+Investigation and beast handoff:
+`.notes/tickets/cleanup/benchmark-score-explanation.md`.
+
+Sources:
+- https://huggingface.co/datasets/mercor/apex-accounting/blob/bf5e8c99117b7ee763d79ad2c64563ac844d77d2/README.md
+- https://huggingface.co/datasets/mercor/apex-accounting/blob/bf5e8c99117b7ee763d79ad2c64563ac844d77d2/data/dev.jsonl
+- https://github.com/davidbzyk/plugins/blob/ad7bfb2/plugins/archipelago-to-harbor/scoring-fidelity.md
