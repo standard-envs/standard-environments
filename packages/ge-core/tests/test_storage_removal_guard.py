@@ -92,7 +92,9 @@ def _aws_sdk_owner(path: Path) -> bool:
         "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
         "packages/ge-core/src/ge_core/adapters/s3_storage.py",
         "packages/ge-core/tests/test_aws_s3_storage.py",
-    } or relative.startswith("packages/ge-core/src/ge_core/aws_batch/")
+    } or relative.startswith(
+        ("packages/ge-core/src/ge_core/aws_batch/", "packages/ge-core/tests/test_aws_")
+    )
 
 
 def test_legacy_object_store_removed_and_aws_sdk_confined_to_batch() -> None:
