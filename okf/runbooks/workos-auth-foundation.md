@@ -3,12 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-08T22:34:41Z"
+timestamp: "2026-09-08T23:06:00Z"
 tags: [workos, identity, sessions, security]
 verified:
   by: "claude/lane-248-aws"
-  at: "2026-09-08T22:34:41Z"
-  method: "PR 248: cli.py imports the execution-lane registry for --sandbox choices; auth surface unchanged; then as before: source-inspection and focused pytest runs (services/api/tests/test_api_keys.py, test_cli_users.py, packages/ge-core/tests/test_config.py); PR 275 review round -- corrected the collaborator onboarding section to name the real database variable (GE_API_DATABASE_URL, services/api/src/ge_api/settings.py), split its .env table across the repo-root .env (API/CLI, pydantic-settings) and web/.env.local (the separate Next.js process), and documented exactly how GE_IDENTITY__BACKEND in web/.env.local becomes NEXT_PUBLIC_GE_AUTH_BACKEND (web/next.config.ts) which web/src/lib/api-base.ts branches on to route browser data calls through /api/ge, while web/src/lib/auth-config.ts reads GE_IDENTITY__BACKEND directly at request time -- traced both call sites in source rather than guessing. Also updated the revoke and --expires-in-days steps for their now-idempotent/validated CLI behavior. No .env.example exists at the repo root or in web/ to update. The rest of this runbook's evidence predates this section"
+  at: "2026-09-08T23:06:00Z"
+  method: "source-inspection and focused pytest runs (services/api/tests/test_api_keys.py, test_cli_users.py, packages/ge-core/tests/test_config.py); PR 275 review round -- corrected the collaborator onboarding section to name the real database variable (GE_API_DATABASE_URL, services/api/src/ge_api/settings.py), split its .env table across the repo-root .env (API/CLI, pydantic-settings) and web/.env.local (the separate Next.js process), and documented exactly how GE_IDENTITY__BACKEND in web/.env.local becomes NEXT_PUBLIC_GE_AUTH_BACKEND (web/next.config.ts) which web/src/lib/api-base.ts branches on to route browser data calls through /api/ge, while web/src/lib/auth-config.ts reads GE_IDENTITY__BACKEND directly at request time -- traced both call sites in source rather than guessing. Also updated the revoke and --expires-in-days steps for their now-idempotent/validated CLI behavior. No .env.example exists at the repo root or in web/ to update. The rest of this runbook's evidence predates this section; re-attested for the 402 post-merge hardening pass -- updated steps 5 and 6 for three new CLI behaviors read from source and covered by the cited focused suites plus test_identity_lifecycle.py and packages/ge-core/tests/test_config_factory.py: set-role/api-key issue now refuse a user_id whose sole WorkOS identity has been tombstoned (checked via the same principal lookup request authentication uses, since reconciliation never clears is_active), set-role to contributor now provisions a missing contributors row exactly like first login, and api-key issue now refuses outright unless GE_IDENTITY__BACKEND=oidc, since build_identity_provider (packages/ge-core/src/ge_core/adapters/factory.py) never wires the key authenticator onto dev_header; PR 248: cli.py imports the execution-lane registry for --sandbox choices, auth surface unchanged"
   status: pass
 sources:
   - resource: "services/api/src/ge_api/cli.py"
@@ -252,11 +252,18 @@ sign in through that local web app with their own WorkOS account.
    ```
    This fails loudly on an unknown or inactive `user_id` rather than creating
    or reviving one -- the account must already exist from step 4 -- and prints
-   the role before and after the change.
+   the role before and after the change. It also refuses a `user_id` whose
+   WorkOS identity has since been deleted and reconciled into a tombstone: the
+   `users` row's `is_active` flag is untouched by that reconciliation, so the
+   command checks the same principal lookup request authentication relies on,
+   not just the row. Promoting to `contributor` also creates the account's
+   `contributors` row (qualifying status) if first login never provisioned
+   one, mirroring what a fresh sign-in does.
 
 6. **Optional: issue a durable API key** for CLI or CI use under the same
-   identity (refused with the same "inactive" message as `set-role` if the
-   account has been deactivated):
+   identity (refused with the same "inactive"/deleted-identity checks as
+   `set-role`, and refused entirely unless `GE_IDENTITY__BACKEND=oidc` --
+   the API never accepts a key issued under `dev_header`):
    ```
    ge-ingest users api-key issue <user_id> [--expires-in-days N] [--label TEXT]
    ```
@@ -269,7 +276,9 @@ sign in through that local web app with their own WorkOS account.
    path checks the configured key prefix first, and only delegates to JWT
    verification when the bearer does not carry that prefix at all; a bearer
    that does carry the prefix but fails to verify is refused, never passed
-   through. Use it directly against the API:
+   through. A hot key's `last_used_at` health signal is updated through one
+   conditional database write per five-minute window, so concurrent requests
+   never race each other into more than one write. Use it directly against the API:
    ```
    curl -H "Authorization: Bearer ge-sk-<prefix>.<secret>" http://localhost:8000/identity/current
    ```
