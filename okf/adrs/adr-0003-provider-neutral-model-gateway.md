@@ -10,15 +10,15 @@ tags:
   - credential-isolation
   - openrouter
   - oidc
-timestamp: "2026-09-06T00:02:45.336756Z"
+timestamp: "2026-09-08T14:00:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/model_gateway.py"
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "process:source-inspection"
-  at: "2026-09-06T00:02:45.336756Z"
-  method: "source inspection of ModelGateway catalog, preparation and reconciliation contracts"
+  by: "claude/lane-193"
+  at: "2026-09-08T14:00:00Z"
+  method: "source review; re-attested for ticket 193, which widened ModelGateway.list_models' credential parameter to Optional so a catalog_public provider row can be enumerated with no caller credential -- an extension of, not a break from, the provider-neutral catalog/route contract this ADR documents"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -73,9 +73,3 @@ We establish a **Provider-Neutral Model Gateway & Gating Architecture**:
 ## Implementation status — 2026-09-05
 
 The current model-gateway port exposes provider-neutral catalog and route contracts; metering also has its own port. The active [gateway architecture](../architectures/platform-gateway.md), [harness matrix](../architectures/harbor-harness-matrix.md), and [credential architecture](../architectures/oidc-byok-vaulting.md) qualify the original decision. New routes require source and retained runtime evidence; provider neutrality is not a promise that every harness works with every model.
-
-The WorkOS foundation preserves this boundary: GE login tokens authorize GE requests,
-while provider credentials remain separate run inputs. Reinspection confirms
-`ModelGateway.list_models`, `prepare_run` and `finish_run`; credential ownership and
-spend ceilings are explicit inputs. This verifies the port contract, not deployed
-upstream isolation or every historical harness claim above.

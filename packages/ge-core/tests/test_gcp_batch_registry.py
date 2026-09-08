@@ -5,6 +5,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from ge_core.gcp_batch.manifest import MANIFEST_SCHEMA_LABEL
 from ge_core.gcp_batch.registry import (
     ImageResolveError,
     RegistryImageResolver,
@@ -13,6 +14,7 @@ from ge_core.gcp_batch.registry import (
 
 REF = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
 DIGEST = "sha256:" + "d" * 64
+CONFIG_DIGEST = "sha256:" + "c" * 64
 
 
 def _resolver(handler, *, clock=None) -> RegistryImageResolver:
@@ -99,3 +101,184 @@ async def test_a_transport_failure_is_wrapped_as_an_image_resolve_error() -> Non
 
     with pytest.raises(ImageResolveError, match="registry unreachable"):
         await _resolver(unreachable).digest_for(REF)
+
+
+def _label_handler(labels: dict[str, str], *, calls: list[httpx.Request] | None = None):
+    """A registry serving one single-platform manifest with the given config labels."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if calls is not None:
+            calls.append(request)
+        path = request.url.path
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
+        if path.endswith(f"/manifests/{DIGEST}"):
+            return httpx.Response(
+                200, json={"config": {"digest": CONFIG_DIGEST}, "layers": []}
+            )
+        if path.endswith(f"/blobs/{CONFIG_DIGEST}"):
+            return httpx.Response(200, json={"config": {"Labels": labels}})
+        raise AssertionError(f"unexpected request: {request.method} {path}")
+
+    return handler
+
+
+async def test_manifest_schema_hash_for_reads_the_baked_label() -> None:
+    handler = _label_handler({MANIFEST_SCHEMA_LABEL: "abc123", "other": "x"})
+    resolved = await _resolver(handler).manifest_schema_hash_for(REF)
+    assert resolved == "abc123"
+
+
+async def test_manifest_schema_hash_for_a_digest_reference_needs_no_head() -> None:
+    calls: list[httpx.Request] = []
+    handler = _label_handler({MANIFEST_SCHEMA_LABEL: "abc123"}, calls=calls)
+    digest_ref = f"us-east1-docker.pkg.dev/proj/ge/batch-runner@{DIGEST}"
+    resolved = await _resolver(handler).manifest_schema_hash_for(digest_ref)
+    assert resolved == "abc123"
+    assert all(c.method != "HEAD" for c in calls)
+
+
+async def test_manifest_schema_hash_for_follows_the_blob_redirect() -> None:
+    """Artifact Registry answers a config-blob GET with a 302 to a same-host
+    download path (observed 2026-09-07); the label must survive the hop."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
+        if path.endswith(f"/manifests/{DIGEST}"):
+            return httpx.Response(200, json={"config": {"digest": CONFIG_DIGEST}})
+        if path.endswith(f"/blobs/{CONFIG_DIGEST}"):
+            return httpx.Response(
+                302, headers={"Location": "/artifacts-downloads/ns/proj/blob.json"}
+            )
+        if path == "/artifacts-downloads/ns/proj/blob.json":
+            return httpx.Response(
+                200, json={"config": {"Labels": {MANIFEST_SCHEMA_LABEL: "abc123"}}}
+            )
+        raise AssertionError(f"unexpected request: {request.method} {path}")
+
+    assert await _resolver(handler).manifest_schema_hash_for(REF) == "abc123"
+
+
+async def test_manifest_schema_hash_for_is_none_when_the_label_is_absent() -> None:
+    handler = _label_handler({"other": "x"})
+    assert await _resolver(handler).manifest_schema_hash_for(REF) is None
+
+
+async def test_manifest_schema_hash_for_selects_the_linux_amd64_platform() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
+        if path.endswith(f"/manifests/{DIGEST}"):
+            return httpx.Response(
+                200,
+                json={
+                    "manifests": [
+                        {
+                            "digest": "sha256:" + "1" * 64,
+                            "platform": {"os": "linux", "architecture": "arm64"},
+                        },
+                        {
+                            "digest": "sha256:" + "2" * 64,
+                            "platform": {"os": "linux", "architecture": "amd64"},
+                        },
+                    ]
+                },
+            )
+        if path.endswith(f"/manifests/sha256:{'2' * 64}"):
+            return httpx.Response(200, json={"config": {"digest": CONFIG_DIGEST}})
+        if path.endswith(f"/blobs/{CONFIG_DIGEST}"):
+            return httpx.Response(
+                200, json={"config": {"Labels": {MANIFEST_SCHEMA_LABEL: "amd64-hash"}}}
+            )
+        raise AssertionError(f"unexpected request: {request.method} {path}")
+
+    assert await _resolver(handler).manifest_schema_hash_for(REF) == "amd64-hash"
+
+
+async def test_manifest_schema_hash_for_fails_open_on_an_unreadable_registry() -> None:
+    def broken(request: httpx.Request) -> httpx.Response:
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
+        return httpx.Response(500)
+
+    with pytest.raises(ImageResolveError, match="labels unreadable"):
+        await _resolver(broken).manifest_schema_hash_for(REF)
+
+
+async def test_an_unreadable_registry_is_not_cached_as_an_unlabeled_image() -> None:
+    """A transient blob failure must not disable the preflight for that digest."""
+    healthy = _label_handler({MANIFEST_SCHEMA_LABEL: "abc123"})
+    failures = {"left": 1}
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith(f"/blobs/{CONFIG_DIGEST}") and failures["left"]:
+            failures["left"] -= 1
+            return httpx.Response(500)
+        return healthy(request)
+
+    resolver = _resolver(flaky)
+    with pytest.raises(ImageResolveError):
+        await resolver.manifest_schema_hash_for(REF)
+    assert await resolver.manifest_schema_hash_for(REF) == "abc123"
+
+
+async def test_manifest_schema_hash_for_is_cached_per_digest() -> None:
+    calls: list[httpx.Request] = []
+    handler = _label_handler({MANIFEST_SCHEMA_LABEL: "abc123"}, calls=calls)
+    resolver = _resolver(handler)
+    await resolver.manifest_schema_hash_for(REF)
+    await resolver.manifest_schema_hash_for(REF)
+    manifest_gets = [c for c in calls if c.method == "GET"]
+    assert len(manifest_gets) == 2  # one manifest GET + one blob GET, once only
+
+
+async def test_an_oversized_image_config_is_unreadable_not_buffered() -> None:
+    """A mutable tag can be repointed at a huge config; cap what we buffer."""
+    from ge_core.gcp_batch.registry import MAX_METADATA_BYTES
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"Docker-Content-Digest": DIGEST})
+        if path.endswith(f"/manifests/{DIGEST}"):
+            return httpx.Response(200, json={"config": {"digest": CONFIG_DIGEST}})
+        if path.endswith(f"/blobs/{CONFIG_DIGEST}"):
+            padding = "x" * (MAX_METADATA_BYTES + 1)
+            return httpx.Response(
+                200,
+                content=('{"config": {"Labels": {"pad": "' + padding + '"}}}').encode(),
+                headers={"Content-Type": "application/json"},
+            )
+        raise AssertionError(f"unexpected request: {request.method} {path}")
+
+    with pytest.raises(ImageResolveError, match="labels unreadable"):
+        await _resolver(handler).manifest_schema_hash_for(REF)
+
+
+async def test_a_token_refresh_failure_reads_as_unreadable_not_a_crash() -> None:
+    """Codex (PR 252): the token provider runs inside the guarded read, so a
+    refresh error becomes ImageResolveError instead of aborting the submit."""
+
+    async def broken_token() -> str:
+        raise RuntimeError("refresh failed")
+
+    digest_ref = f"us-east1-docker.pkg.dev/proj/ge/batch-runner@{DIGEST}"
+    resolver = RegistryImageResolver(token=broken_token)
+    with pytest.raises(ImageResolveError, match="labels unreadable"):
+        await resolver.manifest_schema_hash_for(digest_ref)
+
+
+async def test_a_token_failure_during_tag_resolution_is_an_image_resolve_error() -> (
+    None
+):
+    """Devin (PR 252): the HEAD path refreshes the token too; its failure must be
+    ImageResolveError so the runner falls back to launching the tag."""
+
+    async def broken_token() -> str:
+        raise RuntimeError("refresh failed")
+
+    with pytest.raises(ImageResolveError, match="token"):
+        await RegistryImageResolver(token=broken_token).digest_for(REF)

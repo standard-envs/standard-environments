@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-09-05T23:55:34Z"
+timestamp: "2026-09-08T16:37:28Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -16,9 +16,9 @@ sources:
   - "services/api/tests/test_credentials.py"
   - "services/api/tests/test_run_groups_api.py"
 verified:
-  by: "process:source-inspection"
-  at: "2026-09-05T23:55:34Z"
-  method: "source inspection; focused database tests recorded below"
+  by: "claude/controller-239"
+  at: "2026-09-08T16:37:28Z"
+  method: "merge of main into PR 239: credentials.py changed on main for 192 (credential_requirements_for_agents public, preferred_credential); this ADR's explicit-retry decision is unaffected; then as before: source inspection; focused database tests recorded below"
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"

@@ -20,7 +20,10 @@ whether the publisher writes them.
 from __future__ import annotations
 
 import hashlib
+import json
+import shutil
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -219,6 +222,7 @@ async def _score(
         trial_id=uuid4(),
         job_id=job.job_id,
         trial_name=f"trial-{seed}",
+        finished_at=datetime(2026, 9, 7, tzinfo=UTC),
         task_id=task.task_id,
         task_name=task.name,
         task_digest=task.digest,
@@ -226,7 +230,7 @@ async def _score(
         model_name="gpt-test",
         submitted_by=job.submitted_by,
         credential_source=CredentialSource.UNKNOWN,
-        harbor_payload={},
+        harbor_payload={"_ge_evidence_authority": "batch_attested"},
     )
     session.add(trial)
     await session.flush()
@@ -374,6 +378,10 @@ async def test_scored_run_count_excludes_a_trial_superseded_by_successful_retry(
     replacement = await _scored_run(session, task, seed="replacement")
     replacement.retry_of_trial_id = source_trial.trial_id
     await session.flush()
+    runs = await client.get(
+        f"/runs?task_id={task.task_id}&graded_only=true", headers=as_user(READER)
+    )
+    assert [row["job_id"] for row in runs.json()["items"]] == [str(replacement.job_id)]
 
     page = await client.get("/datasets", headers=as_user(READER))
 
@@ -454,6 +462,11 @@ async def test_scored_run_count_obeys_run_visibility(client, session, users) -> 
     assert stranger_response.status_code == 200, stranger_response.text
     assert owner_response.json()["items"][0]["scored_run_count"] == 1
     assert stranger_response.json()["items"][0]["scored_run_count"] == 0
+    for viewer, expected in [(READER, 1), (STRANGER, 0)]:
+        runs = await client.get(
+            f"/runs?task_id={task.task_id}&graded_only=true", headers=as_user(viewer)
+        )
+        assert runs.json()["total"] == expected
 
 
 async def test_scored_run_count_includes_visible_public_runs_from_other_users(
@@ -861,7 +874,7 @@ async def test_membership_is_in_ordinal_order_with_per_membership_facts(
     assert first["task"]["provenance"] == TaskProvenance.BENCHMARK_REFERENCE.value
 
 
-async def test_membership_reports_live_platform_run_activity(
+async def test_membership_reports_only_completed_graded_runs(
     client, session, two_publications
 ) -> None:
     memberships = await session.scalars(
@@ -871,6 +884,7 @@ async def test_membership_reports_live_platform_run_activity(
     )
     tasks = [await session.get(Task, row.task_id) for row in memberships]
     assert all(task is not None for task in tasks)
+    await _scored_run(session, tasks[0], seed="complete")
     await _run(session, tasks[0], status=RunStatus.SUCCEEDED)
     await _run(session, tasks[0], status=RunStatus.RUNNING)
     await _run(session, tasks[0], status=RunStatus.SUCCEEDED, kind="validity_gate")
@@ -880,7 +894,7 @@ async def test_membership_reports_live_platform_run_activity(
     )
 
     assert response.status_code == 200, response.text
-    assert [item["run_count"] for item in response.json()["items"]] == [2, 0, 0]
+    assert [item["run_count"] for item in response.json()["items"]] == [1, 0, 0]
 
 
 async def test_membership_paginates_within_ordinal_order(
@@ -1103,3 +1117,738 @@ async def test_dataset_filter_keeps_a_superseded_pinned_version(
     catalog_ids = {item["task_id"] for item in catalog["items"]}
     assert str(pinned.task_id) not in catalog_ids
     assert str(successor.task_id) in catalog_ids
+
+
+async def test_completed_grades_agree_across_results_counts_and_pagination(
+    client, session, two_publications
+) -> None:
+    dataset_id = two_publications["alpha"]
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == dataset_id)
+        .order_by(CanonicalDatasetTask.ordinal)
+        .limit(1)
+    )
+    expected = set()
+    cases = [
+        "zero",
+        "positive",
+        "missing",
+        "failed",
+        "cancelled",
+        "running",
+        "exception",
+        "no_answer",
+        "agent_failed",
+        "unfinished",
+        "partial",
+        "errored_dimension",
+        "invalid",
+        "absent",
+        "legacy_unverified",
+        "missing_evidence",
+    ]
+    for case in cases:
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(session, job, task, seed=case)
+        trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+        reward = await session.scalar(
+            sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+        )
+        if case == "zero":
+            reward.value = 0.0
+        elif case == "positive":
+            trial.harbor_payload = {"_ge_evidence_authority": "host_attested"}
+        elif case in {"invalid", "absent", "legacy_unverified"}:
+            trial.harbor_payload = {"_ge_evidence_authority": case}
+        elif case == "missing_evidence":
+            trial.harbor_payload = {}
+        elif case == "missing":
+            await session.delete(reward)
+        elif case in {"failed", "cancelled", "running"}:
+            job.status = RunStatus(case)
+        elif case == "exception":
+            trial.exception_type = "VerifierError"
+        elif case == "no_answer":
+            trial.harbor_payload = {
+                **trial.harbor_payload,
+                "_ge_score_reason": "no_answer",
+            }
+            reward.value = 0.0
+        elif case == "agent_failed":
+            trial.harbor_payload = {
+                **trial.harbor_payload,
+                "_ge_attempt_outcome": "failed",
+            }
+        elif case == "unfinished":
+            trial.finished_at = None
+        elif case == "partial":
+            session.add(
+                Trial(
+                    trial_id=uuid4(),
+                    job_id=job.job_id,
+                    trial_name="ungraded-second",
+                    task_id=task.task_id,
+                    task_name=task.name,
+                    agent_name="codex",
+                    credential_source=CredentialSource.UNKNOWN,
+                    harbor_payload={"_ge_evidence_authority": "batch_attested"},
+                    finished_at=datetime(2026, 9, 7, tzinfo=UTC),
+                )
+            )
+        elif case == "errored_dimension":
+            session.add(
+                TrialReward(
+                    trial_id=trial.trial_id,
+                    dimension="accuracy",
+                    status=RewardStatus.ERRORED,
+                    value=None,
+                    error="judge failed",
+                    kind="verifier_error",
+                )
+            )
+        if case in {"zero", "positive"}:
+            expected.add(str(job.job_id))
+    await session.flush()
+
+    query = f"/runs?task_id={task.task_id}&graded_only=true&limit=1"
+    first = await client.get(query, headers=as_user(READER))
+    second = await client.get(query + "&offset=1", headers=as_user(READER))
+    assert first.status_code == second.status_code == 200
+    pages = [first.json(), second.json()]
+    assert [page["total"] for page in pages] == [2, 2]
+    assert {page["items"][0]["job_id"] for page in pages} == expected
+    assert {page["items"][0]["best_reward"] for page in pages} == {0.0, 1.0}
+    all_runs = await client.get(
+        f"/runs?task_id={task.task_id}", headers=as_user(READER)
+    )
+    assert all_runs.json()["total"] == len(cases)
+    membership = await client.get(
+        f"/datasets/{dataset_id}/tasks", headers=as_user(READER)
+    )
+    assert [row["run_count"] for row in membership.json()["items"]] == [2, 0, 0]
+    summary = await client.get(f"/datasets/{dataset_id}", headers=as_user(READER))
+    assert summary.json()["scored_run_count"] == 2
+
+
+@pytest.mark.parametrize("reported_trials", [0, 2])
+async def test_completed_grade_excludes_unknown_or_missing_trial_inventory(
+    client, session, two_publications, reported_trials
+) -> None:
+    dataset_id = two_publications["alpha"]
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == dataset_id)
+        .order_by(CanonicalDatasetTask.ordinal)
+        .limit(1)
+    )
+    job = await _scored_run(session, task, seed="incomplete-inventory")
+    stats = await session.get(Job, job.job_id)
+    stats.n_total_trials = reported_trials
+    await session.flush()
+
+    runs = await client.get(
+        f"/runs?task_id={task.task_id}&graded_only=true", headers=as_user(READER)
+    )
+    assert runs.json()["total"] == 0
+    membership = await client.get(
+        f"/datasets/{dataset_id}/tasks", headers=as_user(READER)
+    )
+    assert membership.json()["items"][0]["run_count"] == 0
+    summary = await client.get(f"/datasets/{dataset_id}", headers=as_user(READER))
+    assert summary.json()["scored_run_count"] == 0
+
+
+async def test_inventory_counts_superseded_trials_but_grades_only_retained_trials(
+    client, session, two_publications
+) -> None:
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    source = await _scored_run(session, task, seed="source-multi")
+    source_trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == source.job_id)
+    )
+    source_trial.harbor_payload = {"_ge_attempt_outcome": "failed"}
+    stats = await session.get(Job, source.job_id)
+    stats.n_total_trials = 2
+    stats.n_errored_trials = 1
+    retained_id = uuid4()
+    session.add(
+        Trial(
+            trial_id=retained_id,
+            job_id=source.job_id,
+            trial_name="retained",
+            task_id=task.task_id,
+            task_name=task.name,
+            agent_name="codex",
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={"_ge_evidence_authority": "batch_attested"},
+            finished_at=datetime(2026, 9, 7, tzinfo=UTC),
+        )
+    )
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=retained_id,
+            dimension="reward",
+            value=0.0,
+            status=RewardStatus.SCORED,
+        )
+    )
+    replacement = await _scored_run(session, task, seed="replacement-multi")
+    replacement.retry_of_trial_id = source_trial.trial_id
+    await session.flush()
+
+    response = await client.get(
+        f"/runs?task_id={task.task_id}&graded_only=true", headers=as_user(READER)
+    )
+    assert response.json()["total"] == 2
+    rows = {row["job_id"]: row for row in response.json()["items"]}
+    assert rows[str(source.job_id)]["trial_ids"] == [str(retained_id)]
+    assert rows[str(source.job_id)]["best_reward"] == 0.0
+    assert str(replacement.job_id) in rows
+
+
+@pytest.mark.parametrize("location", ["root", "step"])
+async def test_legacy_no_answer_backfill_reconciles_counts_without_erasing_zero_grades(
+    client, session, two_publications, tmp_path, location
+) -> None:
+    from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
+
+    dataset_id = two_publications["alpha"]
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == dataset_id)
+        .limit(1)
+    )
+    trials = []
+    jobs = []
+    for seed, note in [
+        ("no-answer", "no agent output; judge not invoked"),
+        ("real-zero", "judged"),
+    ]:
+        job = await _scored_run(session, task, seed=seed)
+        job.output_dir = str(tmp_path / seed)
+        trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+        reward = await session.scalar(
+            sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+        )
+        reward.value = 0.0
+        trial_dir = tmp_path / seed / trial.trial_name
+        verifier_dir = (
+            trial_dir if location == "root" else trial_dir / "steps" / "step-1"
+        ) / "verifier"
+        verifier_dir.mkdir(parents=True)
+        (verifier_dir / "reward-details.json").write_text(
+            json.dumps({"mean_score": {"score": 0, "criteria": [], "note": note}})
+        )
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension="mean_score" if location == "root" else "step-1/mean_score",
+                value=0.0,
+                status=RewardStatus.SCORED,
+            )
+        )
+        _attest_backfill_job(job, trial, tmp_path / seed / "batch")
+        trials.append(trial)
+        jobs.append(job)
+    await session.flush()
+    route = f"/runs?task_id={task.task_id}&graded_only=true"
+    assert (await client.get(route, headers=as_user(READER))).json()["total"] == 2
+
+    preview = await backfill_attempt_outcomes(
+        session, include_score_reasons=True, dry_run=True
+    )
+    assert preview.no_answer_trial_ids == [trials[0].trial_id]
+    assert "_ge_score_reason" not in trials[0].harbor_payload
+    report = await backfill_attempt_outcomes(session, include_score_reasons=True)
+    assert report.score_reasons_backfilled == 1
+    assert report.rewards_errored == 0
+    page = (await client.get(route, headers=as_user(READER))).json()
+    assert page["total"] == 1
+    assert page["items"][0]["job_id"] == str(jobs[1].job_id)
+    assert page["items"][0]["best_reward"] == 0.0
+    summary = (
+        await client.get(f"/datasets/{dataset_id}", headers=as_user(READER))
+    ).json()
+    assert summary["scored_run_count"] == 1
+    membership = (
+        await client.get(f"/datasets/{dataset_id}/tasks", headers=as_user(READER))
+    ).json()
+    assert sum(row["run_count"] for row in membership["items"]) == 1
+    detail = (
+        await client.get(f"/trials/{trials[0].trial_id}", headers=as_user(READER))
+    ).json()
+    assert detail["score_reason"] == "no_answer"
+    assert detail["rewards"][0]["value"] == 0.0
+    assert (
+        await client.get(f"/runs?task_id={task.task_id}", headers=as_user(READER))
+    ).json()["total"] == 2
+    again = await backfill_attempt_outcomes(session, include_score_reasons=True)
+    assert again.score_reasons_backfilled == 0
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        "missing",
+        "malformed",
+        "truncated",
+        "unattested",
+        "classified",
+        "missing-score",
+        "mixed-grade",
+        "missing-receipt",
+        "mutated",
+        "invalid-note",
+        "nonzero-primary",
+        "unmatched-zero",
+        "unmatched-nonzero",
+        "missing-rewards",
+        "judged-criteria",
+        "errored-reward",
+    ],
+)
+async def test_no_answer_backfill_preserves_unproven_or_classified_trials(
+    session, two_publications, tmp_path, evidence
+) -> None:
+    from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
+
+    task = await session.scalar(sa.select(Task).limit(1))
+    job = await _scored_run(session, task, seed=evidence)
+    job.output_dir = str(tmp_path)
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    payload = dict(trial.harbor_payload)
+    if evidence == "unattested":
+        payload["_ge_evidence_authority"] = "invalid"
+    if evidence == "classified":
+        payload["_ge_score_reason"] = "existing-reason"
+    trial.harbor_payload = payload
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    reward.value = 1.0 if evidence == "nonzero-primary" else 0.0
+    if evidence == "errored-reward":
+        reward.status, reward.value, reward.error, reward.kind = (
+            "errored",
+            None,
+            "judge failed",
+            "verifier",
+        )
+    if evidence.startswith("unmatched-"):
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension="other",
+                value=1.0 if evidence == "unmatched-nonzero" else 0.0,
+                status=RewardStatus.SCORED,
+            )
+        )
+    if evidence == "missing-rewards":
+        await session.delete(reward)
+    if evidence == "judged-criteria":
+        from ge_api.db.tables import TrialCriterionResult
+
+        session.add(
+            TrialCriterionResult(
+                trial_id=trial.trial_id,
+                dimension="reward",
+                criterion_id="c1",
+                criterion_name="judged",
+                score=0.0,
+                weight=1.0,
+                passed=False,
+                status="scored",
+            )
+        )
+    verifier_dir = tmp_path / trial.trial_name / "verifier"
+    verifier_dir.mkdir(parents=True)
+    document = json.dumps(
+        {
+            "mean_score": {
+                "score": 0,
+                "criteria": [],
+                "note": "no agent output; judge not invoked",
+            }
+        }
+    )
+    if evidence == "invalid-note":
+        document = json.dumps(
+            {
+                "mean_score": {
+                    "score": 0,
+                    "criteria": [],
+                    "note": {"error": "judge not invoked"},
+                }
+            }
+        )
+    if evidence == "missing-score":
+        document = json.dumps(
+            {"mean_score": {"criteria": [], "note": "judge not invoked"}}
+        )
+    if evidence == "mixed-grade":
+        document = json.dumps(
+            {
+                "mean_score": {"score": 0, "criteria": [], "note": "judge not invoked"},
+                "graded": {"score": 1, "criteria": []},
+            }
+        )
+    if evidence != "missing":
+        (verifier_dir / "reward-details.json").write_text(
+            "{"
+            if evidence == "malformed"
+            else (" " * (4 * 1024 * 1024) if evidence == "truncated" else "") + document
+        )
+    if evidence != "missing-receipt":
+        _attest_backfill_job(job, trial, tmp_path / "batch")
+    if evidence == "mutated":
+        retained = (
+            Path(job.output_dir) / trial.trial_name / "verifier" / "reward-details.json"
+        )
+        retained.write_text(document + " ")
+    await session.flush()
+    report = await backfill_attempt_outcomes(
+        session, job_id=job.job_id, include_score_reasons=True
+    )
+    assert report.score_reasons_backfilled == 0
+    assert report.rewards_errored == 0
+    assert trial.harbor_payload == payload
+
+
+def _attest_backfill_job(job, trial, root: Path) -> None:
+    """Seal real Batch phase trees, including the retained verifier details."""
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+    from ge_core.gcp_batch.manifest import BatchPhase
+    from ge_core.harbor.batch_evidence import inspect_batch_runs, tree_digest
+
+    agent_id = uuid4()
+    job_dir = root / str(job.job_id)
+    grader_out = job_dir / "grader" / "jobs" / str(job.job_id)
+    grader_trial = grader_out / trial.trial_name
+    shutil.copytree(Path(job.output_dir) / trial.trial_name, grader_trial)
+    agent_out = job_dir / "agent" / "jobs" / str(job.job_id)
+    for output, name, trial_id in [
+        (agent_out, "agent-trial", agent_id),
+        (grader_out, trial.trial_name, trial.trial_id),
+    ]:
+        directory = output / name
+        (directory / "artifacts").mkdir(parents=True)
+        (directory / "artifacts" / "manifest.json").write_text('{"entries":[]}')
+        (directory / "result.json").write_text(
+            json.dumps(
+                {"id": str(trial_id), "verifier_result": {"rewards": {"reward": 0}}}
+            )
+        )
+        lock = {"task": {"name": "task", "digest": "sha256:" + "1" * 64}}
+        if trial_id == trial.trial_id:
+            lock["source_trial"] = {
+                "action": "regrade",
+                "type": "local",
+                "trial_id": str(agent_id),
+                "task": lock["task"],
+            }
+        (directory / "lock.json").write_text(json.dumps(lock))
+        (output / "result.json").write_text(json.dumps({"id": str(job.job_id)}))
+    records = {}
+    for phase in ["agent", "grader"]:
+        state = job_dir / phase / "evidence" / (".harbor-state-" + "a" * 32)
+        state.mkdir(parents=True)
+        (state / "hmac.key").write_bytes(b"k")
+        (state / "child-exit.json").write_text("{}")
+        records[phase] = PhaseRecord(
+            job_name=f"projects/p/locations/r/jobs/{phase}",
+            state="SUCCEEDED",
+            harbor_status="succeeded",
+            harbor_exit_code=0,
+            output_digest=tree_digest(job_dir / phase),
+            created_at=datetime.now(UTC),
+            ended_at=datetime.now(UTC),
+        )
+    handle = GcpBatchHandle(
+        job_id=job.job_id,
+        project="p",
+        region="r",
+        bucket="b",
+        phase=BatchPhase.GRADER,
+        agent=records["agent"],
+        grader=records["grader"],
+        materialised=True,
+        secret_deleted=True,
+    )
+    (job_dir / "handle.json").write_text(handle.model_dump_json())
+    job.output_dir = str(grader_out)
+    assert (
+        inspect_batch_runs(
+            grader_out, expected_platform_job_id=job.job_id, trial_ids=(trial.trial_id,)
+        )[trial.trial_id].authority
+        == "batch_attested"
+    )
+
+
+async def test_no_answer_backfill_preserves_payload_changed_during_evidence_read(
+    session, two_publications, monkeypatch
+):
+    from ge_api.services import attempt_outcome_backfill as backfill
+
+    task = await session.scalar(sa.select(Task).limit(1))
+    job = await _scored_run(session, task, seed="concurrent")
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    newer = dict(
+        trial.harbor_payload, _ge_score_reason="new-classification", recovered=True
+    )
+    await session.flush()
+
+    async def concurrent_update(_session, _trial):
+        await session.execute(
+            sa.update(Trial)
+            .where(Trial.trial_id == trial.trial_id)
+            .values(harbor_payload=newer)
+            .execution_options(synchronize_session=False)
+        )
+        return {"mean_score"}
+
+    monkeypatch.setattr(backfill, "_retained_no_answer", concurrent_update)
+    report = await backfill.backfill_attempt_outcomes(
+        session, job_id=job.job_id, include_score_reasons=True
+    )
+    assert report.score_reasons_backfilled == 0
+    await session.refresh(trial)
+    assert trial.harbor_payload == newer
+
+
+async def test_no_answer_backfill_rechecks_rewards_changed_during_evidence_read(
+    session, two_publications, monkeypatch
+):
+    from ge_api.services import attempt_outcome_backfill as backfill
+
+    task = await session.scalar(sa.select(Task).limit(1))
+    job = await _scored_run(session, task, seed="concurrent-reward")
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
+    )
+    reward.value = 0.0
+    await session.flush()
+
+    async def concurrent_update(_session, _trial):
+        await session.execute(
+            sa.update(TrialReward)
+            .where(TrialReward.trial_id == trial.trial_id)
+            .values(value=1.0)
+            .execution_options(synchronize_session=False)
+        )
+        return {"mean_score"}
+
+    monkeypatch.setattr(backfill, "_retained_no_answer", concurrent_update)
+    report = await backfill.backfill_attempt_outcomes(
+        session, job_id=job.job_id, include_score_reasons=True
+    )
+    assert report.score_reasons_backfilled == 0
+    await session.refresh(trial)
+    await session.refresh(reward)
+    assert "_ge_score_reason" not in trial.harbor_payload
+    assert reward.value == 1.0
+
+
+@pytest.fixture
+async def filter_corpus(session, users):
+    alpha = await _publication(session, name="alpha", seed="filter-a", task_count=3)
+    beta = await _publication(
+        session, name="beta-health", seed="filter-b", task_count=1
+    )
+    for ordinal, domain, category, summary in (
+        (0, "Finance", "Research", "health economics 100% growth"),
+        (1, "Health", "Code", "clinical systems"),
+        (2, "Finance", "Research", "annual outlook"),
+    ):
+        task = await _member(session, alpha, ordinal=ordinal, seed="filter-a")
+        task.domain, task.category, task.summary = domain, category, summary
+        task.tags = ["special-tag"]
+    task = await _member(session, beta, ordinal=0, seed="filter-b")
+    task.domain, task.category = "Health", "Research"
+    await session.commit()
+    return alpha, beta
+
+
+async def test_benchmark_keywords_are_metadata_only_until_opted_in(
+    client, filter_corpus
+):
+    alpha, beta = filter_corpus
+    base = (await client.get("/datasets?q= HeALth ", headers=as_user(READER))).json()
+    assert [row["dataset_id"] for row in base["items"]] == [str(beta)]
+    assert base["items"][0]["matching_task_count"] is None
+    expanded = (
+        await client.get(
+            "/datasets?q=health&search_tasks=true", headers=as_user(READER)
+        )
+    ).json()
+    assert {
+        row["dataset_id"]: row["matching_task_count"] for row in expanded["items"]
+    } == {str(alpha): 2, str(beta): 1}
+    tag = (
+        await client.get(
+            "/datasets?q=special-tag&search_tasks=true", headers=as_user(READER)
+        )
+    ).json()
+    assert [row["dataset_id"] for row in tag["items"]] == [str(alpha)]
+    literal = (
+        await client.get(
+            "/datasets",
+            params={"q": "%", "search_tasks": True},
+            headers=as_user(READER),
+        )
+    ).json()
+    assert literal["total"] == 1
+    assert literal["items"][0]["matching_task_count"] == 1
+
+
+async def test_benchmark_filters_require_same_member_and_count_without_duplicates(
+    client, filter_corpus
+):
+    alpha, _ = filter_corpus
+    page = (
+        await client.get(
+            "/datasets?domain=Finance&category=Research", headers=as_user(READER)
+        )
+    ).json()
+    assert page["total"] == 1
+    assert page["items"][0]["dataset_id"] == str(alpha)
+    assert page["items"][0]["task_count"] == 3
+    assert page["items"][0]["matching_task_count"] == 2
+    for query in (
+        "domain=Finance&category=Code",
+        "domain=Finance&q=clinical&search_tasks=true",
+    ):
+        empty = (await client.get(f"/datasets?{query}", headers=as_user(READER))).json()
+        assert empty["items"] == []
+        assert empty["total"] == 0
+    narrowed = (
+        await client.get(
+            "/datasets?domain=Finance&q=health&search_tasks=true",
+            headers=as_user(READER),
+        )
+    ).json()
+    assert narrowed["items"][0]["matching_task_count"] == 1
+
+
+async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
+    client, filter_corpus
+):
+    all_facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
+    assert all_facets["domains"] == [
+        {"value": "Health", "benchmark_count": 2},
+        {"value": "Finance", "benchmark_count": 1},
+    ]
+    scoped = (
+        await client.get(
+            "/datasets/facets?domain=Finance&category=Research", headers=as_user(READER)
+        )
+    ).json()
+    assert scoped["domains"] == [
+        {"value": "Finance", "benchmark_count": 1},
+        {"value": "Health", "benchmark_count": 1},
+    ]
+    assert scoped["categories"] == [{"value": "Research", "benchmark_count": 1}]
+    searched = (
+        await client.get(
+            "/datasets/facets?q=clinical&search_tasks=true", headers=as_user(READER)
+        )
+    ).json()
+    assert searched["domains"] == [{"value": "Health", "benchmark_count": 1}]
+    assert searched["categories"] == [{"value": "Code", "benchmark_count": 1}]
+
+
+async def test_filtered_pagination_digest_and_empty_queries(client, filter_corpus):
+    all_rows = (await client.get("/datasets", headers=as_user(READER))).json()
+    blank = (await client.get("/datasets?q=   ", headers=as_user(READER))).json()
+    assert blank == all_rows
+    first = (
+        await client.get("/datasets?domain=Health&limit=1", headers=as_user(READER))
+    ).json()
+    second = (
+        await client.get(
+            "/datasets?domain=Health&limit=1&offset=1", headers=as_user(READER)
+        )
+    ).json()
+    assert first["total"] == second["total"] == 2
+    assert all_rows["filtering_supported"] is True
+    assert first["filtering_supported"] is second["filtering_supported"] is True
+    assert first["order_digest"] == second["order_digest"]
+    assert first["items"][0]["dataset_id"] != second["items"][0]["dataset_id"]
+    finance = (
+        await client.get("/datasets?domain=Finance", headers=as_user(READER))
+    ).json()
+    assert finance["order_digest"] != first["order_digest"]
+
+
+async def test_filters_and_facets_exclude_old_publications_and_private_members(
+    client, session, users
+):
+    old = await _publication(session, name="editions", seed="old-filter", task_count=1)
+    task = await _member(session, old, ordinal=0, seed="old-filter")
+    task.domain = "Retired"
+    await session.execute(
+        sa.update(CanonicalDatasetPublication)
+        .where(CanonicalDatasetPublication.dataset_id == old)
+        .values(created_at=datetime(2025, 1, 1, tzinfo=UTC))
+    )
+    await session.flush()
+    new = await _publication(
+        session, name="editions", version="2.0.0", seed="new-filter", task_count=1
+    )
+    private = await _member(
+        session,
+        new,
+        ordinal=0,
+        seed="private-filter",
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+    )
+    private.domain, private.summary = "Secret", "hidden-keyword"
+    await session.commit()
+    for query in (
+        "domain=Retired",
+        "domain=Secret",
+        "q=hidden-keyword&search_tasks=true",
+    ):
+        result = (
+            await client.get(f"/datasets?{query}", headers=as_user(READER))
+        ).json()
+        assert result["total"] == 0, (query, result)
+    facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
+    assert facets == {"domains": [], "categories": []}
+    owner = (
+        await client.get("/datasets?domain=Secret", headers=as_user(CURATOR))
+    ).json()
+    assert owner["total"] == 1
+
+
+async def test_benchmark_filters_keep_the_published_task_version(
+    client, session, users
+):
+    dataset_id = await _publication(session, name="pinned", seed="pins", task_count=2)
+    pinned = await _member(session, dataset_id, ordinal=0, seed="pinned-filter")
+    replacement = await _member(
+        session, dataset_id, ordinal=1, seed="replacement-filter"
+    )
+    pinned.domain, pinned.category = "Finance", "Research"
+    pinned.superseded_by_task_id = replacement.task_id
+    replacement.domain = "Health"
+    await session.flush()
+    page = (
+        await client.get("/datasets?domain=Finance", headers=as_user(READER))
+    ).json()
+    assert page["total"] == 1
+    assert page["items"][0]["matching_task_count"] == 1
+    facets = (
+        await client.get("/datasets/facets?category=Research", headers=as_user(READER))
+    ).json()
+    assert facets["domains"] == [{"value": "Finance", "benchmark_count": 1}]

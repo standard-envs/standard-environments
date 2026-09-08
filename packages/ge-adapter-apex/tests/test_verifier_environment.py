@@ -17,6 +17,8 @@ from uuid import uuid4
 
 import pytest
 from harbor.utils.env import resolve_env_vars
+from rewardkit.models import Score
+from rewardkit.reward import aggregate_scores
 
 from ge_adapter_apex.adapter import AdapterConfig, ApexAdapter, WorldSource
 from ge_core.adapters.local_runner import LocalHarborRunner
@@ -28,7 +30,7 @@ from ge_core.models.job_env import (
 from ge_core.ports.runner import JobSpec
 
 
-def _render_apex_task(tmp_path: Path) -> Path:
+def _render_apex_task(tmp_path: Path, rubric_size: int = 1) -> Path:
     source = tmp_path / "source"
     source.mkdir()
     entry = {
@@ -42,9 +44,10 @@ def _render_apex_task(tmp_path: Path) -> Path:
         "prompt": "Produce a concise recommendation.",
         "rubric": [
             {
-                "verifier_id": "criterion-selector-transport",
+                "verifier_id": f"criterion-selector-transport-{index}",
                 "criteria": "The answer contains a recommendation.",
             }
+            for index in range(rubric_size)
         ],
     }
     (source / "tasks_and_rubrics.json").write_text(json.dumps([entry]))
@@ -66,6 +69,27 @@ def _render_apex_task(tmp_path: Path) -> Path:
         )
     )
     return adapter.convert(entry)
+
+
+@pytest.mark.parametrize("total,passed", [(17, 15), (16, 11), (17, 0), (17, 17)])
+def test_generated_primary_reward_preserves_partial_credit(tmp_path, total, passed):
+    task_dir = _render_apex_task(tmp_path, rubric_size=total)
+    rubric = tomllib.loads((task_dir / "tests/rubric/rubric.toml").read_text())
+    criteria = rubric["criterion"]
+    assert [criterion["weight"] for criterion in criteria] == [1.0] * total
+    scores = [
+        Score(name=c["id"], value=float(i < passed), raw=i < passed, weight=c["weight"])
+        for i, c in enumerate(criteria)
+    ]
+    mean = aggregate_scores(scores, rubric["scoring"]["aggregation"])
+    config = tomllib.loads((task_dir / "tests/reward.toml").read_text())
+    for primary in config["reward"]:
+        value = aggregate_scores(
+            [Score(name="rubric", value=mean, raw=mean)],
+            primary["aggregation"],
+            primary.get("threshold", 0.5),
+        )
+        assert value == pytest.approx(passed / total)
 
 
 def _verifier_harness_env(

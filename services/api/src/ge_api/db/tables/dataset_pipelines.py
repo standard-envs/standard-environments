@@ -105,6 +105,15 @@ class DatasetPipelineRun(Base):
         ),
         digest_check("conversion_identity"),
         digest_check("manifest_digest"),
+        digest_check("admission_report_digest"),
+        digest_check("admission_report_body_digest"),
+        sa.CheckConstraint(
+            "(admission_report IS NULL AND admission_report_digest IS NULL "
+            "AND admission_report_body_digest IS NULL) OR "
+            "(admission_report IS NOT NULL AND admission_report_digest IS NOT NULL "
+            "AND admission_report_body_digest IS NOT NULL)",
+            name="admission_report_identity_complete",
+        ),
         sa.CheckConstraint(
             "(task_total IS NULL OR task_total >= 0) "
             "AND (failure_total IS NULL OR failure_total >= 0) "
@@ -139,6 +148,11 @@ class DatasetPipelineRun(Base):
     )
     conversion_identity: Mapped[str] = mapped_column(sa.Text, nullable=False)
     manifest_digest: Mapped[str | None] = mapped_column(sa.Text)
+    #: `prepare`'s one admission validation (254-F); `_digest` is the receipt's
+    #: digest, `_body_digest` is this column's own so a corrupt row is never trusted.
+    admission_report: Mapped[str | None] = mapped_column(sa.Text)
+    admission_report_digest: Mapped[str | None] = mapped_column(sa.Text)
+    admission_report_body_digest: Mapped[str | None] = mapped_column(sa.Text)
     publication_dataset_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("canonical_dataset_publications.dataset_id", ondelete="RESTRICT"),

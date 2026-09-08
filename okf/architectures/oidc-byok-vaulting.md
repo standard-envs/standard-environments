@@ -10,7 +10,7 @@ tags:
   - byok
   - credentials
   - token-isolation
-timestamp: "2026-09-05T18:49:04Z"
+timestamp: "2026-09-08T00:35:08Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,9 +18,9 @@ sources:
   - ".notes/tickets/PROGRESS.md"
   - ".notes/acceptance/p1-118-ticket113/README.md"
 verified:
-  by: "process:okf-source-reconciliation"
-  at: "2026-09-05T18:49:04Z"
-  method: "source-inspection; runtime not re-executed"
+  by: "claude/controller-191"
+  at: "2026-09-08T00:35:08Z"
+  method: "PR 262 round six: credential_requirements_for_agents made public (rename only) so submit admission can skip credentialless agents; vaulting behaviour unchanged; then as before: source-inspection; runtime not re-executed"
   status: pass
 stale_after: "2027-08-29"
 related:

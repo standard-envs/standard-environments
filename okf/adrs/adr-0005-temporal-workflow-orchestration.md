@@ -14,7 +14,7 @@ status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
-  - ".notes/tickets/functional/154-multi-task-run-groups.md"
+  - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
   by: "tool:ge-okf-validator"
   at: "2026-08-29T12:00:00Z"

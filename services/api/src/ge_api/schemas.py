@@ -670,12 +670,13 @@ RetrySpendCeiling = Annotated[
 
 
 class RunGroupAutomaticRetryPolicy(BaseModel):
-    """Extra run authority frozen when the group is submitted."""
+    """Extra retry spend beyond the launch's own attempts, frozen at submit. 194:
+    `None` derives launch cost x `max_retries`; an explicit `0` adds nothing."""
 
     model_config = ConfigDict(extra="forbid")
 
-    max_retries: int = Field(default=0, ge=0, le=8)
-    spend_ceiling_usd: RetrySpendCeiling = Decimal(0)
+    max_retries: int = Field(default=1, ge=0, le=8)
+    spend_ceiling_usd: RetrySpendCeiling | None = None
 
 
 class RunGroupAutomaticRetryPolicyRead(BaseModel):
@@ -1156,6 +1157,16 @@ class TaskTreeRead(BaseModel):
 # publication exists and silently merges two the moment a second lands.
 
 
+class DatasetFacetValue(ORMModel):
+    value: str
+    benchmark_count: int
+
+
+class DatasetFacets(ORMModel):
+    domains: list[DatasetFacetValue]
+    categories: list[DatasetFacetValue]
+
+
 class DatasetRead(ORMModel):
     """One canonical publication, as a list row.
 
@@ -1171,6 +1182,7 @@ class DatasetRead(ORMModel):
     version: str
     task_count: int
     scored_run_count: int
+    matching_task_count: int | None = None
     description: str | None
     license_expression: str
     source_revision_kind: str
@@ -1183,6 +1195,7 @@ class DatasetPage(Page[DatasetRead]):
     """A page stamped with the benchmark library's current ordering digest."""
 
     order_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    filtering_supported: Literal[True] = True
 
 
 class DatasetComponentRead(ORMModel):
@@ -1449,6 +1462,9 @@ class TrialRead(ORMModel):
     agent_version: str | None
     model_name: str | None
     model_provider: str | None
+    #: The CLI's own resolved model, e.g. `claude-sonnet-5` for a requested
+    #: `anthropic/sonnet` alias; `None` when the trajectory did not carry one.
+    resolved_model_name: str | None = None
     credential_source: CredentialSource
     verifier_environment_mode: str | None
     exception_type: str | None
@@ -1961,6 +1977,12 @@ class AgentCatalogModelRead(BaseModel):
     is_free: bool
     available: bool
     availability_reason: CatalogUnavailableReason | None = None
+
+
+class CatalogRefreshRead(BaseModel):
+    """Acknowledges an operator "refresh now" request (191)."""
+
+    cleared: list[str]
 
 
 class AgentModelCatalogRead(BaseModel):

@@ -67,10 +67,15 @@ from ge_api.services.authoring import (
     AuthoringValidationError,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.model_catalogs import (
+    cancel_platform_catalog_warm,
+    schedule_platform_catalog_warm,
+)
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
-from ge_api.settings import ApiSettings, get_api_settings
+from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import build_services
+from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -152,6 +157,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         core_settings,
         principal_repository=DatabasePrincipalRepository(app.state.sessionmaker),
     )
+    app.state.model_catalogs = build_model_catalog_service(
+        app.state.services.model_gateway,
+        secret_store=app.state.services.secrets,
+        catalog_refresh_seconds=api_settings.catalog_refresh_days * 86400,
+        catalog_keys=resolved_catalog_keys(api_settings),
+    )
+    # 191: best-effort, non-blocking -- a broken platform key must not delay
+    # boot, and the TTL cache already covers every read that follows.
+    warm_tasks = schedule_platform_catalog_warm(app.state.model_catalogs)
     cache = TrialStreamAuthorizationCache()
     listener = TaskShareAuthorizationListener(api_settings.database_url, cache)
     app.state.trial_stream_authorization_cache = cache
@@ -168,6 +182,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await cancel_platform_catalog_warm(warm_tasks)
         try:
             await listener.close()
         finally:

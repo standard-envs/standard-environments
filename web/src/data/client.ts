@@ -130,6 +130,8 @@ export const trialWireSchema = z.object({
   task_id: z.string().uuid().nullable(),
   agent_name: z.string().min(1),
   model_name: z.string().nullable(),
+  /* 191: the model the CLI actually ran, read from its trajectory at ingest. */
+  resolved_model_name: z.string().nullable().optional().default(null),
   model_provider: z.string().nullable().default(null),
   exception_type: z.string().nullable(),
   /* 166: the platform's attempt classification. `failed` means the agent
@@ -220,6 +222,8 @@ const catalogReasonWireSchema = z.enum([
   "response_too_large",
   "connector_replaced",
   "cache_expired",
+  "platform_key_missing",
+  "platform_key_unusable",
 ]);
 const nullableDecimal = z.string().nullable();
 const agentModelPriceWireSchema = z.object({
@@ -1047,7 +1051,8 @@ export async function fetchTranscript(
   return {
     trialId: trial.trial_id,
     agent: trial.agent_name,
-    model: trial.model_name ?? "runtime default",
+    model: trial.model_name ?? trial.resolved_model_name ?? "runtime default",
+    resolvedModel: trial.resolved_model_name,
     modelProvider: trial.model_provider,
     status:
       trial.exception_type || trial.attempt_outcome === "failed"

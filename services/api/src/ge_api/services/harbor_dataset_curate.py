@@ -41,12 +41,15 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
+import logging
 import os
 import re
 import shutil
 import stat
 import time
 import tomllib
+import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -59,7 +62,7 @@ from pydantic import ValidationError
 
 from ge_api.services.bundles import (
     BundleError,
-    harbor_content_digest,
+    harbor_content_digest_from_entries,
     infer_dataset_summary,
     parse_bundle,
 )
@@ -116,9 +119,12 @@ __all__ = [
     "CurationRefused",
     "curate_dataset",
     "digest_bytes",
+    "prune_pool",
     "write_manifest",
     "write_object",
 ]
+
+logger = logging.getLogger(__name__)
 
 #: The curator is its own converter and its own validator: nothing else touched
 #: these bytes between the strict tree and the envelope, so naming a third party
@@ -144,6 +150,11 @@ DEFAULT_SOURCE_TASKS_PATH = PurePosixPath("tasks")
 
 _CHUNK = 1024 * 1024
 _STAGING = ".curate-staging"
+
+#: Sibling of every run's own `objects/`: `out_root.parent`, which is
+#: `dataset_envelope_root` for every real caller. No setting needed.
+_POOL_DIRNAME = ".pool"
+_DIGEST_CACHE_FILENAME = ".digest-cache.jsonl"
 
 #: Emitted directories are chmod'ed rather than left to the umask. Directory
 #: entries carry no mode in a layer manifest and `harbor_content_digest` hashes
@@ -220,6 +231,10 @@ class CurationMetrics:
     dedup_ratio: float
     largest_file_bytes: int
     walk_seconds: float
+    #: Files served from the digest cache/pool without a read, vs. files read.
+    #: `cache_hits + cache_misses == file_count`.
+    cache_hits: int
+    cache_misses: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,9 +262,32 @@ class _Member:
     declared_digest: str | None
 
 
+def _fanout_path(root: Path, hexdigest: str) -> Path:
+    """The two-level `aa/bb/<hex>` sharding every digest-addressed tree uses."""
+    return root / hexdigest[:2] / hexdigest[2:4] / hexdigest
+
+
 def _object_path(root: Path, digest: str) -> Path:
-    hexdigest = digest.removeprefix("sha256:")
-    return root / "objects/sha256" / hexdigest[:2] / hexdigest[2:4] / hexdigest
+    return _fanout_path(root / "objects/sha256", digest.removeprefix("sha256:"))
+
+
+def _pool_object_path(pool_root: Path, digest: str) -> Path:
+    """Where a blob would live in the cross-run pool at `pool_root`.
+    Same fanout `_object_path` uses, rooted directly at `pool_root`."""
+    return _fanout_path(pool_root, digest.removeprefix("sha256:"))
+
+
+def _pool_path_is_trustworthy(pool_root: Path, pool_path: Path) -> bool:
+    """False if `pool_root` or any directory between it and `pool_path`'s
+    parent is a symlink -- the leaf itself is checked separately, by `lstat`."""
+    current = pool_root
+    if current.is_symlink():
+        return False
+    for part in pool_path.relative_to(pool_root).parts[:-1]:
+        current = current / part
+        if current.is_symlink():
+            return False
+    return True
 
 
 def _make_directory(root: Path, target: Path) -> None:
@@ -340,10 +378,128 @@ def write_manifest(root: Path, document: dict[str, Any]) -> str:
     return digest_bytes(raw)
 
 
+#: A source file's stat identity. `st_dev`/`st_ino` alone are not enough since
+#: inodes get reused; the timestamps catch a reused inode or an in-place edit.
+_CacheKey = tuple[int, int, int, int, int]
+
+
+def _cache_key(path_stat: os.stat_result) -> _CacheKey:
+    return (
+        path_stat.st_dev,
+        path_stat.st_ino,
+        path_stat.st_size,
+        path_stat.st_mtime_ns,
+        path_stat.st_ctime_ns,
+    )
+
+
+class _DigestCache:
+    """Stat-identity -> content digest, persisted beside the envelope root.
+    Read/write failures here are swallowed and treated as a miss, never a refusal."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._entries: dict[_CacheKey, str] = {}
+        try:
+            #: `O_NOFOLLOW`: a symlinked cache file must never be read from or
+            #: (in `record`) written to wherever it actually points.
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            try:
+                chunks: list[bytes] = []
+                while chunk := os.read(fd, _CHUNK):
+                    chunks.append(chunk)
+                raw = b"".join(chunks)
+            finally:
+                os.close(fd)
+        except OSError:
+            return
+        for line in raw.splitlines():
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+                key: _CacheKey = (
+                    int(row["dev"]),
+                    int(row["ino"]),
+                    int(row["size"]),
+                    int(row["mtime_ns"]),
+                    int(row["ctime_ns"]),
+                )
+                digest = row["digest"]
+            except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+                # One bad line -- a partial append from a crashed process, a
+                # hand-edited file -- must not cost every entry beside it.
+                continue
+            if isinstance(digest, str) and _DECLARED_DIGEST.fullmatch(digest):
+                self._entries[key] = digest
+
+    def lookup(self, path_stat: os.stat_result) -> str | None:
+        return self._entries.get(_cache_key(path_stat))
+
+    def record(self, path_stat: os.stat_result, digest: str) -> None:
+        """Append one proven (stat identity, digest) pair.
+        Append-only, never rewritten in place, so concurrent writers never race."""
+        key = _cache_key(path_stat)
+        if self._entries.get(key) == digest:
+            return
+        self._entries[key] = digest
+        row = {
+            "dev": key[0],
+            "ino": key[1],
+            "size": key[2],
+            "mtime_ns": key[3],
+            "ctime_ns": key[4],
+            "digest": digest,
+        }
+        line = (json.dumps(row, sort_keys=True) + "\n").encode("utf-8")
+        try:
+            fd = os.open(
+                self._path,
+                os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW,
+                0o644,
+            )
+        except OSError:
+            return
+        try:
+            _write_all(fd, line)
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+
+
+def prune_pool(pool_root: Path, referenced: set[str]) -> int:
+    """Remove every pool object whose digest is not in `referenced`.
+    Never follows a symlink at any level; not wired into `curate_dataset`."""
+    removed = 0
+    if pool_root.is_symlink() or not pool_root.is_dir():
+        return removed
+    for prefix in pool_root.iterdir():
+        if prefix.is_symlink() or not prefix.is_dir():
+            continue
+        for shard in prefix.iterdir():
+            if shard.is_symlink() or not shard.is_dir():
+                continue
+            for entry in shard.iterdir():
+                if entry.is_symlink() or not entry.is_file():
+                    continue
+                if f"sha256:{entry.name}" in referenced:
+                    continue
+                entry.unlink(missing_ok=True)
+                removed += 1
+    return removed
+
+
 class _ObjectStore:
     """Digest-keyed object store whose objects are also the envelope's files."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        pool_root: Path | None = None,
+        cache: _DigestCache | None = None,
+    ) -> None:
         self.root = root
         self.blobs: dict[str, int] = {}
         self.records: dict[str, ObjectRecord] = {}
@@ -351,9 +507,19 @@ class _ObjectStore:
         self._staging = root / _STAGING
         _make_directory(root, self._staging)
         self._sequence = 0
+        #: Unique per instance so two `_ObjectStore`s sharing `.curate-staging`
+        #: never collide on `incoming-<sequence>` (abstentionbench 2b13578c).
+        self._invocation = uuid.uuid4().hex
         #: `(digest, mode)` -> an existing file to hardlink from. One inode
         #: carries one mode, so identical bytes at two modes need two inodes.
         self._links: dict[tuple[str, int], Path] = {}
+        self._pool_root = pool_root
+        self._cache = cache
+        #: Files whose bytes were proven identical by `cache`/`pool_root` and
+        #: never read, versus files that went through `_stage`.
+        self.cache_hits = 0
+        self.cache_misses = 0
+        self.cache_hit_bytes = 0
 
     def record(
         self, digest: str, size: int, kind: _ObjectKind, content_type: str | None
@@ -384,7 +550,8 @@ class _ObjectStore:
         job: _Counters,
         limits: ImportLimits,
     ) -> LayerEntry:
-        """Hash one source file once, store it if new, and link it into place."""
+        """Hash one source file once, store it if new, and link it into place.
+        "Once" now allows for zero: see `_absorb_from_pool`."""
         task.files += 1
         job.files += 1
         if (
@@ -396,17 +563,36 @@ class _ObjectStore:
         mode = (
             EXECUTABLE_MODE if stat.S_IMODE(path_stat.st_mode) & 0o111 else REGULAR_MODE
         )
-        digest, size, staging = self._stage(parent_fd, name, display, path_stat, limits)
+        staging: Path | None = None
+        cached = self._absorb_from_pool(path_stat)
+        if cached is not None:
+            digest, size = cached
+            #: `_stage`'s post-read identity check, for the path that never reads.
+            after = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+            if not _same_stat(path_stat, after):
+                raise CurationRefused("member_replaced", display)
+        else:
+            digest, size, staging = self._stage(
+                parent_fd, name, display, path_stat, limits
+            )
         task.logical_bytes += size
         job.logical_bytes += size
         if (
             task.logical_bytes > limits.max_task_bytes
             or job.logical_bytes > limits.max_job_bytes
         ):
-            staging.unlink(missing_ok=True)
+            if staging is not None:
+                staging.unlink(missing_ok=True)
             raise CurationRefused("resource_limit", display)
         self.largest = max(self.largest, size)
-        self._place(digest, size, staging)
+        if staging is not None:
+            self._place(digest, size, staging)
+            if self._cache is not None:
+                self._cache.record(path_stat, digest)
+            self.cache_misses += 1
+        else:
+            self.cache_hits += 1
+            self.cache_hit_bytes += size
         self._materialise(digest, mode, target, display)
         return LayerEntry(path=relative, digest=digest, size=size, mode=mode)
 
@@ -496,7 +682,7 @@ class _ObjectStore:
         SMB. The stat identity check `LocalManifestReader` uses for exactly this
         is cheap and catches the same thing.
         """
-        staging = self._staging / f"incoming-{self._sequence}"
+        staging = self._staging / f"incoming-{self._invocation}-{self._sequence}"
         self._sequence += 1
         try:
             source = os.open(
@@ -562,6 +748,82 @@ class _ObjectStore:
         self.blobs[digest] = size
         self._links[(digest, REGULAR_MODE)] = target
         self.record(digest, size, "blob", None)
+        self._link_into_pool(digest, target)
+
+    def _link_into_pool(self, digest: str, source: Path) -> None:
+        """Best-effort: make this object available to every future run.
+        Any failure, including a concurrent writer's EEXIST, is swallowed."""
+        if self._pool_root is None:
+            return
+        pool_path = _pool_object_path(self._pool_root, digest)
+        if not _pool_path_is_trustworthy(self._pool_root, pool_path):
+            return
+        if pool_path.exists():
+            return
+        try:
+            _make_directory(self._pool_root, pool_path.parent)
+            os.link(source, pool_path)
+        except OSError:
+            pass
+
+    def _absorb_from_pool(self, path_stat: os.stat_result) -> tuple[str, int] | None:
+        """Look up this file's digest without reading it, if it is proven.
+        Corrupt, symlinked, or vanished pool entries fall back to `_stage`."""
+        if self._cache is None or self._pool_root is None:
+            return None
+        digest = self._cache.lookup(path_stat)
+        if digest is None:
+            return None
+        if self.blobs.get(digest) == path_stat.st_size:
+            #: Already proven earlier in this run; re-verifying the pool for
+            #: every duplicate would cost the read this cache exists to avoid.
+            return digest, path_stat.st_size
+        pool_path = _pool_object_path(self._pool_root, digest)
+        if not _pool_path_is_trustworthy(self._pool_root, pool_path):
+            #: A symlinked ancestor means the leaf could resolve anywhere; do
+            #: not stat, hash, or unlink it -- just fall back, untouched.
+            return None
+        try:
+            #: `lstat`, not `stat`: a pool entry replaced by a symlink must
+            #: never be trusted, hashed, or hardlinked as if it were the blob.
+            pool_stat = pool_path.lstat()
+            if (
+                not stat.S_ISREG(pool_stat.st_mode)
+                or pool_stat.st_size != path_stat.st_size
+            ):
+                raise CurationRefused("pool_entry_invalid", str(pool_path))
+            _verify_object(pool_path, digest, path_stat.st_size)
+        except (OSError, CurationRefused):
+            #: Best-effort self-heal: this entry is confirmed bad, so the next
+            #: successful placement can repair it instead of failing forever.
+            with contextlib.suppress(OSError):
+                pool_path.unlink(missing_ok=True)
+            return None
+        try:
+            self._place_from_pool(digest, path_stat.st_size, pool_path)
+        except (OSError, CurationRefused):
+            #: `pool_path` just verified good; a failure here is unrelated to
+            #: it (a race, or this run's own target failing verification).
+            return None
+        return digest, path_stat.st_size
+
+    def _place_from_pool(self, digest: str, size: int, pool_path: Path) -> None:
+        """`_place`'s bookkeeping for an already hash-verified pool object.
+        `target.exists()` is this envelope's own state; that case still hard-refuses."""
+        target = _object_path(self.root, digest)
+        if digest in self.blobs:
+            return
+        if target.exists():
+            _verify_object(target, digest, size)
+        else:
+            _make_directory(self.root, target.parent)
+            os.link(pool_path, target)
+            target.chmod(REGULAR_MODE)
+        #: Before mutating state: a kind conflict is a real curator bug, not a
+        #: cache-fallback trigger, and must not be caught with `blobs` half-set.
+        self.record(digest, size, "blob", None)
+        self.blobs[digest] = size
+        self._links[(digest, REGULAR_MODE)] = target
 
     def _materialise(self, digest: str, mode: int, target: Path, display: str) -> None:
         source = self._links.get((digest, mode))
@@ -976,7 +1238,9 @@ def _curate_task(
         # one of those is the same refusal, one upload later.
         raise _Unconvertible("unsupported_source_shape", str(exc)) from exc
 
-    bundle_digest = harbor_content_digest(target)
+    # `entries` already named every file's digest during the walk above;
+    # re-opening `target` to hash it again would be a second read of bytes.
+    bundle_digest = harbor_content_digest_from_entries(target, entries)
     checks = ["layer_manifest_encoded", "no_symlink_or_special_entry"]
     if member.declared_digest is not None:
         # The declared digest is recorded, not enforced. Measured against the
@@ -1083,9 +1347,13 @@ def curate_dataset(
     source = Path(source_root)
     root = Path(out_root)
     _make_directory(root, root)
+    #: `root.parent` is `dataset_envelope_root` for every real caller, so the
+    #: pool and cache need no setting of their own to be shared here.
+    pool_root = root.parent / _POOL_DIRNAME
+    digest_cache = _DigestCache(root.parent / _DIGEST_CACHE_FILENAME)
 
     reader = LocalManifestReader()
-    store = _ObjectStore(root)
+    store = _ObjectStore(root, pool_root=pool_root, cache=digest_cache)
     job = _Counters()
     with _refusals(str(source)):
         root_fd = reader.open_root(source)
@@ -1224,6 +1492,13 @@ def curate_dataset(
     manifest_digest = write_manifest(root, manifest_document)
 
     unique_bytes = sum(store.blobs.values())
+    logger.info(
+        "curate_dataset %s: cache_hits=%d cache_misses=%d cache_hit_bytes=%d",
+        dataset.name,
+        store.cache_hits,
+        store.cache_misses,
+        store.cache_hit_bytes,
+    )
     return CuratedEnvelope(
         root=root,
         manifest=manifest,
@@ -1237,5 +1512,7 @@ def curate_dataset(
             dedup_ratio=job.logical_bytes / unique_bytes if unique_bytes else 1.0,
             largest_file_bytes=store.largest,
             walk_seconds=time.monotonic() - started,
+            cache_hits=store.cache_hits,
+            cache_misses=store.cache_misses,
         ),
     )

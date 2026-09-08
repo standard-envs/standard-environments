@@ -618,7 +618,11 @@ def _estimated_slot_spend(source: JobSubmission) -> Decimal:
     return total_estimate / Decimal(len(targets) * attempts)
 
 
-async def _retained_group_spend(session: AsyncSession, group_id: UUID) -> Decimal:
+async def _retained_group_spend(
+    session: AsyncSession, group_id: UUID, *, initial_only: bool = False
+) -> Decimal:
+    """Retained spend: actuals, plus estimates for retries; `initial_only` is the
+    launch's own attempts, the baseline an automatic (extra) ceiling sits on (194)."""
     lineage_jobs = (
         sa.select(
             RunGroupAttemptExecution.job_id,
@@ -646,7 +650,8 @@ async def _retained_group_spend(session: AsyncSession, group_id: UUID) -> Decima
         (
             Decimal(str(actual if actual is not None else estimate))
             for actual, estimate, attempt_number in retained
-            if actual is not None or (estimate is not None and attempt_number > 0)
+            if (not initial_only or attempt_number == 0)
+            and (actual is not None or (estimate is not None and attempt_number > 0))
         ),
         start=Decimal(0),
     )
@@ -995,13 +1000,20 @@ async def _create_run_group_attempt_replacement(
     ):
         raise RunGroupRefused("only a terminal failed execution can be replaced")
     classification = _retained_retry_classification(source)
+    # 194: the frozen automatic ceiling is extra spend; an operator ceiling is
+    # already absolute (retained + extra at request time, below).
+    absolute_ceiling_usd = spend_ceiling_usd
+    if operator_request_id is None:
+        absolute_ceiling_usd += await _retained_group_spend(
+            session, slot.group_id, initial_only=True
+        )
     schedule = decide_retry_schedule(
         classification,
         retry_attempt_count=current.attempt_number,
         max_retries=max_retries,
         cumulative_spend_usd=await _retained_group_spend(session, slot.group_id),
         estimated_next_spend_usd=_estimated_slot_spend(source),
-        spend_ceiling_usd=spend_ceiling_usd,
+        spend_ceiling_usd=absolute_ceiling_usd,
         base_delay=_RETRY_BASE_DELAY,
         max_delay=_RETRY_MAX_DELAY,
         jitter=jitter,

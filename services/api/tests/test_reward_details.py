@@ -400,6 +400,50 @@ async def test_trial_detail_uses_retained_atif_metrics_when_harbor_omits_them(
     assert body["n_output_tokens"] == 30
 
 
+async def test_trial_detail_carries_the_cli_resolved_model_alongside_the_alias(
+    client, session, users, tmp_path
+) -> None:
+    """Trajectory shape per lane-191 brief, citing a real gcpbatch retained run
+    (`.ge-data/runs/gcpbatch/.../agent/trajectory.json`)."""
+    payload = _trial_payload()
+    payload["agent_info"]["model_info"] = {
+        "name": "anthropic/sonnet",
+        "provider": "anthropic",
+    }
+    _write_terminal_trial(tmp_path, payload, details=_details())
+    trial_dir = tmp_path / str(payload["trial_name"])
+    agent_dir = trial_dir / "agent"
+    agent_dir.mkdir()
+    agent_dir.joinpath("trajectory.json").write_text(
+        json.dumps(
+            {
+                "agent": {
+                    "name": "claude-code",
+                    "version": "2.1.246",
+                    "model_name": "claude-sonnet-5",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    candidate = _terminal_candidate(tmp_path)
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(
+        session,
+        candidate.result,
+        submitted_by="dev-contributor",
+        _evidence=candidate.evidence,
+    )
+    await session.commit()
+
+    body = (
+        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
+    ).json()
+
+    assert body["model_name"] == "anthropic/sonnet"
+    assert body["resolved_model_name"] == "claude-sonnet-5"
+
+
 async def test_reward_details_must_bind_to_a_terminal_dimension(
     session, users, tmp_path
 ) -> None:
@@ -524,3 +568,109 @@ async def test_void_trial_yields_no_criterion_rows_and_a_void_state(
         await session.scalar(sa.select(sa.func.count()).select_from(_criterion_table()))
         == 0
     )
+
+
+async def test_credential_shaped_resolved_model_name_is_not_persisted(
+    client, session, users, tmp_path
+) -> None:
+    """CodeRabbit, PR 262: the sidecar value crosses the persistence boundary
+    scrubbed, like every other trajectory-derived string."""
+    payload = _trial_payload()
+    payload["agent_info"]["model_info"] = {
+        "name": "anthropic/sonnet",
+        "provider": "anthropic",
+    }
+    _write_terminal_trial(tmp_path, payload, details=_details())
+    agent_dir = tmp_path / str(payload["trial_name"]) / "agent"
+    agent_dir.mkdir()
+    agent_dir.joinpath("trajectory.json").write_text(
+        json.dumps(
+            {
+                "agent": {
+                    "name": "claude-code",
+                    "version": "2.1.246",
+                    "model_name": "sk-ant-api03-" + "Q4mZ7pLx" * 8,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    candidate = _terminal_candidate(tmp_path)
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(
+        session,
+        candidate.result,
+        submitted_by="dev-contributor",
+        _evidence=candidate.evidence,
+    )
+    await session.commit()
+
+    body = (
+        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
+    ).json()
+    assert body["resolved_model_name"] is None
+
+
+async def test_an_oversized_resolved_model_name_is_not_persisted(
+    client, session, users, tmp_path
+) -> None:
+    """Codex, PR 262: the sidecar value is bounded like a submitted model name."""
+    payload = _trial_payload()
+    payload["agent_info"]["model_info"] = {
+        "name": "anthropic/sonnet",
+        "provider": "anthropic",
+    }
+    _write_terminal_trial(tmp_path, payload, details=_details())
+    agent_dir = tmp_path / str(payload["trial_name"]) / "agent"
+    agent_dir.mkdir()
+    agent_dir.joinpath("trajectory.json").write_text(
+        json.dumps({"agent": {"name": "claude-code", "model_name": "m" * 5000}}),
+        encoding="utf-8",
+    )
+    candidate = _terminal_candidate(tmp_path)
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(
+        session,
+        candidate.result,
+        submitted_by="dev-contributor",
+        _evidence=candidate.evidence,
+    )
+    await session.commit()
+    body = (
+        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
+    ).json()
+    assert body["resolved_model_name"] is None
+
+
+async def test_a_resolved_model_name_matching_a_run_secret_is_not_persisted(
+    client, session, users, tmp_path
+) -> None:
+    """Codex, PR 262: a compromised agent writing its own token as model_name
+    must not publish it through the trial view; the run-credential scrubber
+    decides, not the shape regex."""
+    token = "rtQ4mZ7pLxA9xKd3" * 3
+    payload = _trial_payload()
+    payload["agent_info"]["model_info"] = {
+        "name": "openai/gpt-5.4",
+        "provider": "openai",
+    }
+    _write_terminal_trial(tmp_path, payload, details=_details())
+    agent_dir = tmp_path / str(payload["trial_name"]) / "agent"
+    agent_dir.mkdir()
+    agent_dir.joinpath("trajectory.json").write_text(
+        json.dumps({"agent": {"name": "codex", "model_name": token}}), encoding="utf-8"
+    )
+    candidate = _terminal_candidate(tmp_path)
+    assert isinstance(candidate.result, dict)
+    await ingest_trial_result(
+        session,
+        candidate.result,
+        submitted_by="dev-contributor",
+        scrub=Scrubber([token]),
+        _evidence=candidate.evidence,
+    )
+    await session.commit()
+    body = (
+        await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
+    ).json()
+    assert body["resolved_model_name"] is None

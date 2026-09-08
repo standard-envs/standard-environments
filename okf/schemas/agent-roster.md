@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-06T03:35:10Z"
+timestamp: "2026-09-08T14:00:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -18,9 +18,9 @@ sources:
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/services/agents.py"
 verified:
-  by: "claude/ticket-180-quota-aware-wave-placement"
-  at: "2026-09-06T03:35:10Z"
-  method: "automated-schema-check; re-attested for ticket 182 (openapi.json diff is limited to run-group retry fields and reason codes; the agent-roster contract itself is unchanged); re-attested for 180/183 after rebasing onto the 244 merge (body unchanged by the rebase)"
+  by: "claude/lane-193"
+  at: "2026-09-08T14:00:00Z"
+  method: "automated-schema-check plus source review; re-attested and extended for ticket 193, which changed WHAT sources a gateway_proven row's model_catalog/gateway_models choices -- the platform's live OpenRouter catalog now, not LiteLlmProxyClient.list_model_ids()'s frozen table -- without changing the AgentModelCatalogRead/AgentRosterRead JSON shape this contract documents"
   status: pass
 stale_after: "2027-08-31"
 related:
@@ -55,9 +55,15 @@ The shared vocabulary in `ge_core.models.agent_roster` includes:
   optional pinned-Harbor model connection for one discovered harness.
 
 The API schema adds caller-specific credential identifiers, bounded live model
-metadata, and retained proof fields. A fresh exact gateway smoke can expose only
-its proven model as `gateway_proven`; missing gateway lifecycle configuration,
-stale evidence, or a moved source proof keeps the harness unavailable.
+metadata, and retained proof fields. A `gateway_proven` row's `model_catalog`
+and `gateway_models` are the platform's own live OpenRouter catalog (ticket
+193) -- credential-less, since the row's `catalog_public` fact says the list
+endpoint needs none -- filtered only by the `openrouter/*` LiteLLM wildcard,
+never LiteLLM's own `/v1/models` compiled table. Only when that live fetch
+is not fresh or returns no models does the row fall back to its one retained
+gateway-smoke model;
+missing gateway lifecycle configuration, stale evidence, or a moved source
+proof keeps the harness unavailable outright.
 
 ## Example Gateway-Proven Item
 

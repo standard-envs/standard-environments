@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
     classify_agent_phase,
@@ -275,3 +277,46 @@ def test_a_nonzero_score_with_the_not_judged_note_has_no_score_reason() -> None:
     }
     assert classify_score_reason(nonzero) is None
     assert classify_score_reason(zero) == NO_ANSWER
+
+
+@pytest.mark.parametrize("score", [None, False, True, "0", float("nan"), float("inf")])
+def test_no_answer_requires_an_explicit_numeric_zero(score) -> None:
+    from ge_core.harbor.attempt_outcome import classify_score_reason
+
+    assert (
+        classify_score_reason(
+            {"empty": {"score": score, "criteria": [], "note": "judge not invoked"}}
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "scored", [{"score": 0.7, "criteria": []}, {"score": 0, "criteria": [{"value": 0}]}]
+)
+def test_a_mixed_grade_is_not_a_trial_level_no_answer(scored) -> None:
+    from ge_core.harbor.attempt_outcome import classify_score_reason
+
+    assert (
+        classify_score_reason(
+            {
+                "empty": {"score": 0, "criteria": [], "note": "judge not invoked"},
+                "scored": scored,
+            }
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    "note", [{"error": "judge not invoked"}, ["judge not invoked"], None, False, 0]
+)
+def test_no_answer_requires_a_string_note(note):
+    from ge_core.harbor.attempt_outcome import classify_score_reason
+
+    assert (
+        classify_score_reason(
+            {"mean_score": {"score": 0, "criteria": [], "note": note}}
+        )
+        is None
+    )

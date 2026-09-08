@@ -45,6 +45,7 @@ export const RUN_PARAM = {
   taskId: "task_id",
   dataset: "dataset",
   grouped: "grouped",
+  gradedOnly: "graded_only",
   agent: "agent",
   since: "since",
   submittedBy: "submitted_by",
@@ -156,7 +157,7 @@ export interface Run {
     | "grading"
     | null;
   readonly cancelRequestedAt: string | null;
-  /** Null is an ungraded run. It is drawn as a dash, never as a failing 0.00. */
+  /** Null is an ungraded run. Display it as not graded, never as a failing 0.00. */
   readonly reward: number | null;
   readonly costUsd: number | null;
   readonly lastError: string | null;
@@ -187,6 +188,7 @@ export interface RunQuery {
   readonly taskId?: string;
   readonly dataset?: string;
   readonly grouped?: boolean;
+  readonly gradedOnly?: boolean;
   readonly agent?: string;
   readonly since?: string;
   readonly submittedBy?: string;
@@ -310,6 +312,7 @@ export function runQueryString(query: RunQuery): string {
   if (query.grouped !== undefined) {
     params.set(RUN_PARAM.grouped, String(query.grouped));
   }
+  if (query.gradedOnly) params.set(RUN_PARAM.gradedOnly, "true");
   if (query.agent) params.set(RUN_PARAM.agent, query.agent);
   if (query.since) params.set(RUN_PARAM.since, query.since);
   if (query.submittedBy) params.set(RUN_PARAM.submittedBy, query.submittedBy);

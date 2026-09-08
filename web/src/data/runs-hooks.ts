@@ -33,7 +33,11 @@ function hasActiveRow(page: RunPage | null | undefined): boolean {
   return page?.items.some((run) => isActiveRunStatus(run.status)) ?? false;
 }
 
-export function useRuns(devUserId: string, query: RunQuery = {}) {
+export function useRuns(
+  devUserId: string,
+  query: RunQuery = {},
+  options: { refetchInterval?: number | false } = {},
+) {
   return useQuery({
     queryKey: runKeys.list(devUserId, query),
     // `null` rather than `undefined`: TanStack Query treats an `undefined`
@@ -44,8 +48,8 @@ export function useRuns(devUserId: string, query: RunQuery = {}) {
     // Keeps `1–50 of 480` steady while the next page loads instead of
     // collapsing the header to a dash on every click.
     placeholderData: (previous) => previous,
-    refetchInterval: (query_) =>
-      hasActiveRow(query_.state.data) ? ACTIVE_POLL_INTERVAL_MS : false,
+    refetchInterval: options.refetchInterval ?? ((query_) =>
+      hasActiveRow(query_.state.data) ? ACTIVE_POLL_INTERVAL_MS : false),
   });
 }
 

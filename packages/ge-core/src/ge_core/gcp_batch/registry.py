@@ -9,13 +9,28 @@ runs that digest, so the VM spec stays reproducible without an operator editing
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 import httpx
+from google.auth.exceptions import GoogleAuthError
 
 from .credentials import service_account_credentials
+from .manifest import MANIFEST_SCHEMA_LABEL
+
+#: Largest OCI manifest/config we will buffer; real configs are a few KB.
+MAX_METADATA_BYTES = 1_048_576
+
+#: What a token provider raises: google-auth refresh/transport faults, HTTP and
+#: socket errors from the metadata server, and a provider that gave up (RuntimeError).
+TOKEN_FAILURES: tuple[type[BaseException], ...] = (
+    GoogleAuthError,
+    httpx.HTTPError,
+    OSError,
+    RuntimeError,
+)
 
 MANIFEST_ACCEPT = ", ".join(
     (
@@ -23,6 +38,13 @@ MANIFEST_ACCEPT = ", ".join(
         "application/vnd.oci.image.manifest.v1+json",
         "application/vnd.docker.distribution.manifest.list.v2+json",
         "application/vnd.docker.distribution.manifest.v2+json",
+    )
+)
+CONFIG_ACCEPT = ", ".join(
+    (
+        "application/vnd.oci.image.config.v1+json",
+        "application/vnd.docker.container.image.v1+json",
+        "application/octet-stream",
     )
 )
 DEFAULT_TTL_SECONDS = 300.0
@@ -34,6 +56,8 @@ class ImageResolveError(RuntimeError):
 
 class ImageResolver(Protocol):
     async def digest_for(self, reference: str) -> str: ...
+
+    async def manifest_schema_hash_for(self, reference: str) -> str | None: ...
 
 
 def split_reference(reference: str) -> tuple[str, str, str]:
@@ -68,6 +92,9 @@ class RegistryImageResolver:
         self._ttl = ttl_seconds
         self._clock = clock
         self._cache: dict[str, tuple[float, str]] = {}
+        #: 187: OCI config labels per resolved digest reference, cached forever
+        #: -- a digest is content-addressed, so its labels never change.
+        self._label_cache: dict[str, str | None] = {}
         self._lock = asyncio.Lock()
 
     @staticmethod
@@ -104,11 +131,21 @@ class RegistryImageResolver:
             self._cache[reference] = (self._clock() + self._ttl, resolved)
         return resolved
 
+    async def _bearer(self, what: str) -> str:
+        """The registry token, or ImageResolveError: a refresh failure is a
+        registry fault (unreadable), never an exception out of submit or status."""
+        try:
+            return await self._token()
+        except TOKEN_FAILURES as exc:
+            raise ImageResolveError(
+                f"{what}: registry token unavailable ({type(exc).__name__})"
+            ) from exc
+
     async def _head(self, host: str, path: str, tag: str) -> str:
         url = f"https://{host}/v2/{path}/manifests/{tag}"
         headers = {
             "Accept": MANIFEST_ACCEPT,
-            "Authorization": f"Bearer {await self._token()}",
+            "Authorization": f"Bearer {await self._bearer(f'{host}/{path}:{tag}')}",
         }
         owned = self._http is None
         http = self._http or httpx.AsyncClient(timeout=20.0)
@@ -129,6 +166,110 @@ class RegistryImageResolver:
         if not digest.startswith("sha256:"):
             raise ImageResolveError(f"{host}/{path}:{tag}: no digest in the manifest")
         return digest
+
+    async def manifest_schema_hash_for(self, reference: str) -> str | None:
+        """187: the `ge.manifest_schema` OCI label of the resolved image, or
+        `None` when unset (pre-187 image) or unreadable."""
+        resolved = (
+            reference if "@sha256:" in reference else await self.digest_for(reference)
+        )
+        async with self._lock:
+            if resolved in self._label_cache:
+                return self._label_cache[resolved]
+        host, path, digest = _split_digest_reference(resolved)
+        labels = await self._labels(host, path, digest)
+        if labels is None:
+            raise ImageResolveError(f"{resolved}: image labels unreadable")
+        value = labels.get(MANIFEST_SCHEMA_LABEL)
+        schema_label = value if isinstance(value, str) else None
+        async with self._lock:
+            self._label_cache[resolved] = schema_label  # confirmed value or absence
+        return schema_label
+
+    async def _labels(self, host: str, path: str, digest: str) -> dict[str, str] | None:
+        """OCI image config `Labels` for one manifest digest: `{}` when the config
+        has none, `None` when the registry could not be read (never cached)."""
+        manifest = await self._get_json(
+            host, path, "manifests", digest, MANIFEST_ACCEPT
+        )
+        if manifest is None:
+            return None
+        entries = manifest.get("manifests")
+        if isinstance(entries, list) and entries:
+            platform_digest = _select_platform(entries)
+            if platform_digest is None:
+                return {}
+            manifest = await self._get_json(
+                host, path, "manifests", platform_digest, MANIFEST_ACCEPT
+            )
+            if manifest is None:
+                return None
+        config = manifest.get("config") if isinstance(manifest, dict) else None
+        config_digest = config.get("digest") if isinstance(config, dict) else None
+        if not isinstance(config_digest, str):
+            return {}
+        blob = await self._get_json(host, path, "blobs", config_digest, CONFIG_ACCEPT)
+        if blob is None:
+            return None
+        blob_config = blob.get("config") if isinstance(blob, dict) else None
+        labels = blob_config.get("Labels") if isinstance(blob_config, dict) else None
+        return labels if isinstance(labels, dict) else {}
+
+    async def _get_json(
+        self, host: str, path: str, kind: str, ref: str, accept: str
+    ) -> dict[str, Any] | None:
+        """`GET /v2/<path>/<kind>/<ref>`; `None` on any transport/parse fault."""
+        url = f"https://{host}/v2/{path}/{kind}/{ref}"
+        owned = self._http is None
+        http = self._http or httpx.AsyncClient(timeout=20.0)
+        body = bytearray()
+        try:
+            token = await self._bearer(f"{host}/{path}@{ref}")
+            headers = {"Accept": accept, "Authorization": f"Bearer {token}"}
+            # Artifact Registry serves blobs via a 302 to a same-host download path.
+            async with http.stream(
+                "GET", url, headers=headers, follow_redirects=True
+            ) as response:
+                if response.status_code != 200:
+                    return None
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > MAX_METADATA_BYTES:
+                        return None  # a repointed tag must not exhaust the worker
+        except (ImageResolveError, httpx.HTTPError):
+            return None
+        finally:
+            if owned:
+                await http.aclose()
+        try:
+            parsed = json.loads(bytes(body))
+        except ValueError:
+            return None
+        return parsed if isinstance(parsed, dict) else None
+
+
+def _split_digest_reference(reference: str) -> tuple[str, str, str]:
+    """`host/path@sha256:...` -> `(host, path, digest)`."""
+    ref, _, digest = reference.partition("@")
+    host, sep, path = ref.partition("/")
+    if not sep or not digest:
+        raise ValueError(f"reference {reference!r} is not host/path@digest")
+    return host, path, digest
+
+
+def _select_platform(entries: list[Any]) -> str | None:
+    """The `linux/amd64` entry of an image index -- the only platform built
+    (`scripts/build_batch_runner_image.py --platform linux/amd64`)."""
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        platform = entry.get("platform")
+        if not isinstance(platform, dict):
+            continue
+        if platform.get("os") == "linux" and platform.get("architecture") == "amd64":
+            digest = entry.get("digest")
+            return digest if isinstance(digest, str) else None
+    return None
 
 
 __all__ = [

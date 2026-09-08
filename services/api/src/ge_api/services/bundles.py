@@ -50,7 +50,7 @@ from __future__ import annotations
 import hashlib
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
@@ -73,6 +73,7 @@ from ge_api.services.task_taxonomy import (
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.harbor.scaffold import instruction_has_canary
+from ge_core.layer_manifest import LayerEntry
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage, StoredObject
@@ -178,6 +179,19 @@ def _file_sha256(path: Path) -> str:
     return hasher.hexdigest()
 
 
+def _outer_digest(root: Path, file_digest: Callable[[Path, str], str]) -> str:
+    """The manifest-of-per-file-hashes construction, per-file source pluggable.
+
+    Shared by `harbor_content_digest` and `harbor_content_digest_from_entries`.
+    """
+    root = Path(root)
+    outer = hashlib.sha256()
+    for path in collect_hashed_files(root):
+        relative = path.relative_to(root.resolve()).as_posix()
+        outer.update(f"{relative}\0{file_digest(path, relative)}\n".encode())
+    return f"sha256:{outer.hexdigest()}"
+
+
 def harbor_content_digest(
     root: Path, *, captured_files: Mapping[str, bytes] | None = None
 ) -> str:
@@ -193,18 +207,39 @@ def harbor_content_digest(
     different value entirely). Harbor's own deprecation notice points at the
     lock digest instead, which is what we join on.
     """
-    root = Path(root)
-    outer = hashlib.sha256()
-    for path in collect_hashed_files(root):
-        relative = path.relative_to(root.resolve()).as_posix()
+
+    def file_digest(path: Path, relative: str) -> str:
         captured = None if captured_files is None else captured_files.get(relative)
-        file_digest = (
+        return (
             _file_sha256(path)
             if captured is None
             else hashlib.sha256(captured).hexdigest()
         )
-        outer.update(f"{relative}\0{file_digest}\n".encode())
-    return f"sha256:{outer.hexdigest()}"
+
+    return _outer_digest(root, file_digest)
+
+
+def harbor_content_digest_from_entries(
+    root: Path, entries: Sequence[LayerEntry]
+) -> str:
+    """`harbor_content_digest`, sourcing each file's digest from `entries`.
+
+    `entries` already named every file's digest when `root` was populated
+    moments earlier; this costs no second read of any file's content.
+    """
+    known = {
+        entry.path: entry.digest.removeprefix("sha256:")
+        for entry in entries
+        if not entry.directory and entry.digest is not None
+    }
+
+    def file_digest(_path: Path, relative: str) -> str:
+        digest = known.get(relative)
+        if digest is None:
+            raise ValueError(f"no known digest for {relative!r} in entries")
+        return digest
+
+    return _outer_digest(root, file_digest)
 
 
 class BundleError(ValueError):
