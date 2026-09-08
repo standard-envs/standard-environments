@@ -2546,3 +2546,32 @@ async def test_a_suspension_committed_after_claim_and_before_submit_is_refused(
     assert job.failure_retryable is False
     assert job.attempts == 0  # no launch attempt charged
     assert runner.submissions == []
+
+
+async def test_a_suspended_regrade_job_is_failed_at_the_grader_stage(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Macroscope (PR 273): the owner refusal classifies a regrade job at the
+    grader stage, like every other retry failure path."""
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "regrade-suspended", storage=bundle_storage
+    )
+    job = await _harbor_job_with_trials(
+        session, ingested_task, service, [JUDGE_FAILURE]
+    )
+    job.retry_of_trial_id = await session.scalar(
+        sa.select(Trial.trial_id).where(Trial.job_id == job.job_id)
+    )
+    await session.execute(
+        sa.update(User).where(User.user_id == "dev-contributor").values(is_active=False)
+    )
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "owner_inactive"
+    assert job.failure_stage == "grader"
+    assert runner.submissions == []

@@ -1144,6 +1144,7 @@ class JobService:
                 error=_OWNER_INACTIVE_ERROR,
                 failure_reason="owner_inactive",
                 failure_retryable=False,
+                failure_stage=_retry_failure_stage(job),
             )
             return job
 
@@ -1395,6 +1396,7 @@ class JobService:
                 error=_OWNER_INACTIVE_ERROR,
                 failure_reason="owner_inactive",
                 failure_retryable=False,
+                failure_stage=_retry_failure_stage(job),
             )
             return job
         # Persist the exact tier selected for this process before external IO;
