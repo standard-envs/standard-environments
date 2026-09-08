@@ -13,6 +13,7 @@ import {
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
+  catalogUnavailableReasonLabel,
   gatewayModelId,
   harnessOptionLabel,
   nativeRouteLabel,
@@ -138,16 +139,29 @@ function harnessReason(
     return "different satisfying credential";
   }
   if (agent.modelCatalog.models && !firstSelectableModel(agent)) {
-    return agent.modelCatalog.reason ?? "no fresh available model";
+    return (
+      catalogUnavailableReasonLabel(
+        agent.modelCatalog.reason,
+        agent.credentialProvider,
+      ) ?? "no fresh available model"
+    );
   }
   return undefined;
 }
 
-function modelLabel(model: AgentCatalogModel): string {
+/** A null price means the subscription pays, unless the launch credential is a
+ * metered API key (191: direct-key catalogs publish no price). */
+function unpricedLabel(agent: AgentRosterEntry): string {
+  return agent.satisfyingCredentialSource === "byo_api_key"
+    ? "metered by the provider"
+    : "subscription";
+}
+
+function modelLabel(model: AgentCatalogModel, agent: AgentRosterEntry): string {
   const tier = model.isFree ? "Free" : "Paid";
   const price = model.price
     ? `$${model.price.inputUsdPerToken} input · $${model.price.outputUsdPerToken} output / ${model.price.tokenUnit}`
-    : "subscription";
+    : unpricedLabel(agent);
   const reason = model.available
     ? ""
     : ` — ${model.availabilityReason ?? "unavailable"}`;
@@ -375,7 +389,10 @@ export function AgentSelector({
               ? selectedModel.availabilityReason
               : agent.modelCatalog.freshness &&
                   agent.modelCatalog.freshness !== "fresh"
-                ? agent.modelCatalog.reason
+                ? (catalogUnavailableReasonLabel(
+                    agent.modelCatalog.reason,
+                    agent.credentialProvider,
+                  ) ?? agent.modelCatalog.reason)
                 : undefined;
           // Embedded staleness must never disable the live picker itself
           // (CodeRabbit major, PR 236) -- a fresh search can still resolve it.
@@ -471,7 +488,7 @@ export function AgentSelector({
                           disabled={!model.available}
                           title={model.availabilityReason}
                         >
-                          {modelLabel(model)}
+                          {modelLabel(model, agent)}
                         </option>
                       ))}
                       {gatewayModels?.map((model) => (
@@ -481,7 +498,7 @@ export function AgentSelector({
                           disabled={!model.available}
                           title={model.availabilityReason}
                         >
-                          {modelLabel(model)} — Platform LiteLLM
+                          {modelLabel(model, agent)} — Platform LiteLLM
                         </option>
                       ))}
                       {gatewayChoices?.map((choice) => (

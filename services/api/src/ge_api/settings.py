@@ -44,34 +44,14 @@ class CredentialModelCatalog(BaseModel):
 
 
 def _default_credential_model_catalogs() -> list[CredentialModelCatalog]:
-    """Credential paths with NO enumerable catalog (ticket 138.A).
+    """No credential path defaults to a literal catalog (ticket 191).
 
-    Providers with a row in ``ge_core.models.model_providers`` serve their own
-    catalog for their own harness; only the rest are configured here.
+    Every provider that can enumerate a catalog now has a row in
+    ``ge_core.models.model_providers`` and serves it live; a provider with no
+    row and no stored key shows why, never a hard-coded list. The type stays
+    for a deployment that must pin an unreviewed path's choices explicitly.
     """
-    anthropic = ["anthropic/claude-sonnet-4-6"]
-    return [
-        CredentialModelCatalog(
-            provider=CredentialProvider.OPENAI,
-            kind=CredentialKind.API_KEY,
-            choices=["openai/gpt-5.4-mini", "openai/gpt-5.4"],
-        ),
-        CredentialModelCatalog(
-            provider=CredentialProvider.ANTHROPIC,
-            kind=CredentialKind.OAUTH_SUBSCRIPTION,
-            choices=list(anthropic),
-        ),
-        CredentialModelCatalog(
-            provider=CredentialProvider.ANTHROPIC,
-            kind=CredentialKind.API_KEY,
-            choices=list(anthropic),
-        ),
-        CredentialModelCatalog(
-            provider=CredentialProvider.GOOGLE,
-            kind=CredentialKind.API_KEY,
-            choices=["google/gemini-2.5-pro"],
-        ),
-    ]
+    return []
 
 
 class ApiSettings(BaseSettings):
@@ -120,6 +100,12 @@ class ApiSettings(BaseSettings):
         validation_alias="RESTLESS_KEY",
         exclude=True,
     )
+    #: `GE_API_CATALOG_KEYS__ANTHROPIC`, `_OPENAI`, `_GOOGLE` (191): the
+    #: operator's platform-wide enumeration keys, never a launch credential.
+    catalog_keys: dict[CredentialProvider, SecretStr] = Field(
+        default_factory=dict,
+        exclude=True,
+    )
     #: Where dataset images are built and pushed from (ticket 312): an ssh host
     #: with docker, the catalog and gcloud auth; None means this machine.
     image_build_host: str | None = None
@@ -134,6 +120,9 @@ class ApiSettings(BaseSettings):
     credential_model_catalogs: list[CredentialModelCatalog] = Field(
         default_factory=_default_credential_model_catalogs
     )
+    #: `GE_API_CATALOG_REFRESH_DAYS` (191): how long a direct-API-key catalog
+    #: fetch is cached before the next read re-fetches it.
+    catalog_refresh_days: int = Field(default=7, gt=0)
 
     @model_validator(mode="after")
     def credential_model_catalog_keys_are_unique(self) -> ApiSettings:
@@ -163,6 +152,15 @@ class ApiSettings(BaseSettings):
     #: settings change, not another submission contract.
     job_estimated_tokens_per_trial: int = Field(default=100_000, gt=0)
     job_blended_usd_per_million_tokens: float = Field(default=15.0, gt=0)
+
+
+def resolved_catalog_keys(settings: ApiSettings) -> dict[CredentialProvider, str]:
+    """Unwrap `catalog_keys` for the one caller allowed to hold it in the
+    clear: the catalog fetcher itself (191)."""
+    return {
+        provider: secret.get_secret_value()
+        for provider, secret in settings.catalog_keys.items()
+    }
 
 
 @lru_cache(maxsize=1)

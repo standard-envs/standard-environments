@@ -1,6 +1,8 @@
 import type {
   AgentRosterEntry,
+  CatalogUnavailableReason,
   CredentialKind,
+  CredentialProvider,
   CredentialSource,
   RunTargetSelection,
 } from "@/contracts";
@@ -243,4 +245,37 @@ export function harnessOptionLabel(
     ? ` · gateway blocked: ${agent.routing.gatewayBlocker}`
     : "";
   return `${agent.name} — ${providers} · ${route}${mechanism ? ` · ${mechanism}` : ""}${blocker}${evidence}${reason ? ` — ${reason}` : ""}`;
+}
+
+/** Friendly text for a catalog's `reason` (191): the direct-API-key providers
+ * (`claude-code`, `openai`, `google`) show this instead of the raw enum. */
+const CATALOG_UNAVAILABLE_REASON_LABEL: Record<CatalogUnavailableReason, string> = {
+  credential_unusable: "Add an API key to enumerate models.",
+  harbor_unavailable: "Harbor is unavailable.",
+  provider_timeout: "The provider timed out.",
+  provider_rate_limited: "The provider is rate-limited; try again shortly.",
+  provider_unavailable: "The provider is unavailable.",
+  invalid_response: "The provider returned an unreadable response.",
+  response_too_large: "The provider's response was too large to read.",
+  connector_replaced: "The relay connection changed mid-fetch.",
+  cache_expired: "The cached catalog expired before it could refresh.",
+  platform_key_missing: "The operator has not added an API key; models cannot be enumerated.",
+  platform_key_unusable:
+    "The provider rejected the operator's enumeration key; only the operator can fix this.",
+};
+
+/** `provider` names the provider in the two operator-key reasons (191); every
+ * other reason ignores it. */
+export function catalogUnavailableReasonLabel(
+  reason: CatalogUnavailableReason | undefined,
+  provider?: CredentialProvider,
+): string | undefined {
+  if (!reason) return undefined;
+  if (reason === "platform_key_missing" && provider) {
+    return `The operator has not added an API key for ${providerLabel(provider)}; models cannot be enumerated.`;
+  }
+  if (reason === "platform_key_unusable" && provider) {
+    return `${providerLabel(provider)} rejected the operator's enumeration key; only the operator can fix this.`;
+  }
+  return CATALOG_UNAVAILABLE_REASON_LABEL[reason];
 }

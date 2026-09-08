@@ -17,6 +17,11 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+from ge_core.adapters.provider_http_catalogs import (
+    DEFAULT_REFRESH_SECONDS,
+    HTTP_CATALOG_ADAPTERS,
+)
+from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_providers import (
     MODEL_PROVIDERS,
     AccessMode,
@@ -34,6 +39,7 @@ from ge_core.ports.model_gateway import (
     ModelCredentialRef,
     ModelGateway,
 )
+from ge_core.ports.secrets import SecretStore
 
 __all__ = [
     "CLI_CATALOG_ADAPTERS",
@@ -158,8 +164,11 @@ class _CachedCliCatalog:
         # asyncio.Lock binds to its first event loop (Devin, PR 103).
         self._cache: _CachedCatalog | None = None
         self._flight: asyncio.Lock | None = None
+        self._generation = 0
 
     def clear_cache(self) -> None:
+        """Drop the cache and outdate any enumeration in flight (Devin, PR 262)."""
+        self._generation += 1
         self._cache = None
 
     async def list_models(
@@ -180,10 +189,12 @@ class _CachedCliCatalog:
                 )
                 if time.monotonic() - cached.at < ttl:
                     return cached.catalog
+            generation = self._generation
             catalog = await self._enumerate()
             # Stamp AFTER the query so the TTL measures result age, not age
             # plus however long the CLI took to answer.
-            self._cache = _CachedCatalog(at=time.monotonic(), catalog=catalog)
+            if generation == self._generation:
+                self._cache = _CachedCatalog(at=time.monotonic(), catalog=catalog)
             return catalog
 
     async def _enumerate(self) -> ModelCatalog:
@@ -445,6 +456,30 @@ class ModelCatalogService:
                 return provider
         return None
 
+    def has_platform_key(self, provider_id: str) -> bool:
+        return bool(getattr(self._sources.get(provider_id), "has_platform_key", False))
+
+    def platform_keyed_provider_ids(self) -> tuple[str, ...]:
+        """191: providers whose live catalog the operator's key enumerates."""
+        return tuple(pid for pid in self._sources if self.has_platform_key(pid))
+
+    def clear_cache(self, provider_id: str | None = None) -> tuple[str, ...]:
+        """ "Refresh now" (191): drop cached catalogs and return the provider ids
+        that actually had a cache to drop; sources without one are not listed."""
+        if provider_id is None:
+            sources = list(self._sources.items())
+        elif provider_id in self._sources:
+            sources = [(provider_id, self._sources[provider_id])]
+        else:
+            sources = []
+        cleared: list[str] = []
+        for pid, source in sources:
+            clear = getattr(source, "clear_cache", None)
+            if callable(clear):
+                clear()
+                cleared.append(pid)
+        return tuple(cleared)
+
     async def catalog(
         self,
         provider_id: str,
@@ -494,10 +529,10 @@ class ModelCatalogService:
         }
 
 
-#: Live host-CLI enumerators, by provider id. A new live-enumerated CLI
-#: provider is one row in the table plus one entry here -- its adapter.
+#: Live host-CLI enumerators, by provider id. `claude-code` is not here --
+#: its catalog is a direct API-key fetch below (ticket 191).
 CLI_CATALOG_ADAPTERS: Mapping[str, Callable[[ModelProvider], ModelCatalogSource]] = (
-    MappingProxyType({"codex": CodexCliCatalog, "claude-code": ClaudeCliCatalog})
+    MappingProxyType({"codex": CodexCliCatalog})
 )
 
 
@@ -507,11 +542,28 @@ def build_model_catalog_service(
     cli_adapters: Mapping[str, Callable[[ModelProvider], ModelCatalogSource]] = (
         CLI_CATALOG_ADAPTERS
     ),
+    *,
+    secret_store: SecretStore | None = None,
+    http_adapters: Mapping[str, Callable[..., ModelCatalogSource]] = (
+        HTTP_CATALOG_ADAPTERS
+    ),
+    catalog_refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
+    catalog_keys: Mapping[CredentialProvider, str] | None = None,
 ) -> ModelCatalogService:
-    """One adapter per row: gateway, live CLI, or the frozen enumeration."""
+    """One adapter per row: direct provider-key fetch, gateway, live CLI, or the
+    frozen enumeration; an `http_adapters` row with no `secret_store` gets none."""
+    keys = catalog_keys or {}
     sources: dict[str, ModelCatalogSource] = {}
     for provider in providers.values():
-        if provider.catalog_source is CatalogSource.FROZEN_PROBED:
+        http_adapter = http_adapters.get(provider.id)
+        if http_adapter is not None and secret_store is not None:
+            sources[provider.id] = http_adapter(
+                provider,
+                secret_store,
+                refresh_seconds=catalog_refresh_seconds,
+                platform_key=keys.get(provider.credential_provider),
+            )
+        elif provider.catalog_source is CatalogSource.FROZEN_PROBED:
             sources[provider.id] = FrozenProviderCatalog(provider)
         elif provider.access_mode is AccessMode.API_KEY:
             sources[provider.id] = GatewayCatalogSource(provider, model_gateway)

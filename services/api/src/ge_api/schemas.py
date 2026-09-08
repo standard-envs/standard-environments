@@ -1449,6 +1449,9 @@ class TrialRead(ORMModel):
     agent_version: str | None
     model_name: str | None
     model_provider: str | None
+    #: The CLI's own resolved model, e.g. `claude-sonnet-5` for a requested
+    #: `anthropic/sonnet` alias; `None` when the trajectory did not carry one.
+    resolved_model_name: str | None = None
     credential_source: CredentialSource
     verifier_environment_mode: str | None
     exception_type: str | None
@@ -1961,6 +1964,12 @@ class AgentCatalogModelRead(BaseModel):
     is_free: bool
     available: bool
     availability_reason: CatalogUnavailableReason | None = None
+
+
+class CatalogRefreshRead(BaseModel):
+    """Acknowledges an operator "refresh now" request (191)."""
+
+    cleared: list[str]
 
 
 class AgentModelCatalogRead(BaseModel):

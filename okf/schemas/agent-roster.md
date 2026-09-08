@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-06T03:35:10Z"
+timestamp: "2026-09-07T19:00:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -18,9 +18,9 @@ sources:
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/services/agents.py"
 verified:
-  by: "claude/ticket-180-quota-aware-wave-placement"
-  at: "2026-09-06T03:35:10Z"
-  method: "automated-schema-check; re-attested for ticket 182 (openapi.json diff is limited to run-group retry fields and reason codes; the agent-roster contract itself is unchanged); re-attested for 180/183 after rebasing onto the 244 merge (body unchanged by the rebase)"
+  by: "claude/lane-191"
+  at: "2026-09-07T19:00:00Z"
+  method: "automated-schema-check; re-attested for ticket 191, which changed which provider row supplies model_catalog choices for claude-code/qwen-coder/gemini-cli (live HTTP fetch, not a settings literal) without changing the AgentModelCatalogRead/AgentRosterRead JSON shape this contract documents"
   status: pass
 stale_after: "2027-08-31"
 related:

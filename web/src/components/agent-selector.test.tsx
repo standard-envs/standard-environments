@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -896,5 +896,71 @@ describe("self-hosted models beside a stale native catalog", () => {
     const input = screen.getByRole("combobox", { name: "aider model" });
     expect(input).not.toBeDisabled();
     expect(screen.getByRole("checkbox", { name: "Free only" })).not.toBeDisabled();
+  });
+});
+
+describe("unpriced models (191)", () => {
+  function claudeWithUnpricedModel(
+    source: "byo_api_key" | "byo_oauth",
+  ): { agent: AgentRosterEntry; target: RunTargetSelection } {
+    const agent: AgentRosterEntry = {
+      name: "claude-code",
+      state: "available",
+      credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription", "api_key"],
+      satisfyingCredentialId: CREDENTIAL_ID,
+      satisfyingCredentialSource: source,
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["anthropic"],
+        modelNameSeparator: "/",
+        credentialChannel: "model_connection",
+        sourceSha256: "claude-proof",
+        gatewaySmokeProven: false,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["claude-sonnet-5"],
+        models: [
+          {
+            ...model("claude-sonnet-5"),
+            harborModelName: "anthropic/claude-sonnet-5",
+            price: null,
+          },
+        ],
+      },
+    };
+    return {
+      agent,
+      target: {
+        harness: agent.name,
+        providerModelId: "claude-sonnet-5",
+        credentialId: CREDENTIAL_ID,
+        credentialSource: source,
+      },
+    };
+  }
+
+  it("labels a null price by who pays: an API key is metered, a subscription is not", () => {
+    const metered = claudeWithUnpricedModel("byo_api_key");
+    renderSelector([metered.agent], [metered.target]);
+    expect(
+      within(screen.getByRole("combobox", { name: "claude-code model" })).getByRole(
+        "option",
+        { name: /Paid · metered by the provider/ },
+      ),
+    ).toBeInTheDocument();
+    cleanup();
+
+    const subscription = claudeWithUnpricedModel("byo_oauth");
+    renderSelector([subscription.agent], [subscription.target]);
+    expect(
+      within(screen.getByRole("combobox", { name: "claude-code model" })).getByRole(
+        "option",
+        { name: /Paid · subscription/ },
+      ),
+    ).toBeInTheDocument();
   });
 });

@@ -277,7 +277,9 @@ export type CatalogUnavailableReason =
   | "invalid_response"
   | "response_too_large"
   | "connector_replaced"
-  | "cache_expired";
+  | "cache_expired"
+  | "platform_key_missing"
+  | "platform_key_unusable";
 
 export interface AgentModelPrice {
   readonly inputUsdPerToken: string;
@@ -732,6 +734,8 @@ export interface Transcript {
   readonly trialId: string;
   readonly agent: string;
   readonly model: string;
+  /** The model the CLI actually ran, from its trajectory (191); null when unattested. */
+  readonly resolvedModel?: string | null;
   readonly modelProvider: string | null;
   readonly status: TrialStatus;
   /** False for a redacted public benchmark trial that this viewer does not own. */

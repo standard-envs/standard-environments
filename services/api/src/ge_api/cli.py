@@ -164,7 +164,7 @@ from ge_api.services.temporal_control import (
     StartedImages,
     TemporalDatasetWorkflowClient,
 )
-from ge_api.settings import get_api_settings
+from ge_api.settings import get_api_settings, resolved_catalog_keys
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
     build_cost_meter,
@@ -2350,7 +2350,10 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 # The CLI validates against the same live catalogs the API
                 # does — omitting this refused every CLI run (Devin, PR 103).
                 catalogs=build_model_catalog_service(
-                    build_model_gateway(settings, secrets)
+                    build_model_gateway(settings, secrets),
+                    secret_store=secrets,
+                    catalog_refresh_seconds=api_settings.catalog_refresh_days * 86400,
+                    catalog_keys=resolved_catalog_keys(api_settings),
                 ),
                 credential_id=UUID(args.credential_id) if args.credential_id else None,
                 judge_credential_id=(

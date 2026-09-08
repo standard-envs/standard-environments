@@ -13,6 +13,7 @@ import {
   agentOffersModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
+  catalogUnavailableReasonLabel,
   harnessOptionLabel,
   modelDiscoveryOptions,
   nativeRouteLabel,
@@ -219,5 +220,40 @@ describe("nativeRouteLabel", () => {
         }),
       ),
     ).toBe("mistral API key");
+  });
+});
+
+describe("catalogUnavailableReasonLabel", () => {
+  it("says why a direct-API-key provider (191) has no key on file", () => {
+    expect(catalogUnavailableReasonLabel("credential_unusable")).toBe(
+      "Add an API key to enumerate models.",
+    );
+  });
+
+  it("returns undefined for no reason at all", () => {
+    expect(catalogUnavailableReasonLabel(undefined)).toBeUndefined();
+  });
+
+  it("names the provider when the operator has no platform key at all (191)", () => {
+    expect(
+      catalogUnavailableReasonLabel("platform_key_missing", "anthropic"),
+    ).toBe(
+      "The operator has not added an API key for Anthropic; models cannot be enumerated.",
+    );
+  });
+
+  it("falls back to a generic sentence with no provider to name", () => {
+    expect(catalogUnavailableReasonLabel("platform_key_missing")).toBe(
+      "The operator has not added an API key; models cannot be enumerated.",
+    );
+  });
+
+  it("blames a rejected operator key on the operator, not the caller (PR 262)", () => {
+    expect(catalogUnavailableReasonLabel("platform_key_unusable", "google")).toBe(
+      "Google rejected the operator's enumeration key; only the operator can fix this.",
+    );
+    expect(catalogUnavailableReasonLabel("platform_key_unusable")).toBe(
+      "The provider rejected the operator's enumeration key; only the operator can fix this.",
+    );
   });
 });

@@ -1954,6 +1954,23 @@
         "title": "CatalogFreshness",
         "type": "string"
       },
+      "CatalogRefreshRead": {
+        "description": "Acknowledges an operator \"refresh now\" request (191).",
+        "properties": {
+          "cleared": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cleared",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cleared"
+        ],
+        "title": "CatalogRefreshRead",
+        "type": "object"
+      },
       "CatalogUnavailableReason": {
         "enum": [
           "credential_unusable",
@@ -1964,7 +1981,9 @@
           "invalid_response",
           "response_too_large",
           "connector_replaced",
-          "cache_expired"
+          "cache_expired",
+          "platform_key_missing",
+          "platform_key_unusable"
         ],
         "title": "CatalogUnavailableReason",
         "type": "string"
@@ -11260,6 +11279,17 @@
             "title": "Redacted",
             "type": "boolean"
           },
+          "resolved_model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Model Name"
+          },
           "reward": {
             "anyOf": [
               {
@@ -11681,6 +11711,17 @@
             "default": false,
             "title": "Redacted",
             "type": "boolean"
+          },
+          "resolved_model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Model Name"
           },
           "reward": {
             "anyOf": [
@@ -17909,6 +17950,77 @@
           }
         },
         "summary": "Store a provider credential",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/credentials/catalogs/refresh": {
+      "post": {
+        "description": "Drop the platform-wide cache so the next read re-fetches (191). Admin only:\neach call spends shared provider quota (CodeRabbit, PR 262).",
+        "operationId": "refreshCredentialCatalog",
+        "parameters": [
+          {
+            "description": "A live-enumerated provider id, e.g. `claude-code`, `openai`, `google`; omitted clears every cached catalog.",
+            "in": "query",
+            "name": "provider",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A live-enumerated provider id, e.g. `claude-code`, `openai`, `google`; omitted clears every cached catalog.",
+              "title": "Provider"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRefreshRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "The named provider has no refreshable catalog."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh a live provider model catalog now, ahead of its TTL",
         "tags": [
           "settings"
         ]

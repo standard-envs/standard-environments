@@ -7,6 +7,8 @@ in a root conftest, and putting it there would load this module for every suite
 in the monorepo -- including packages that have nothing to do with the API.
 """
 
+import pytest
+
 from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
     _reset_settings_cache,
     anyio_backend,
@@ -22,3 +24,64 @@ from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
     session,
     users,
 )
+
+
+def fake_live_catalog_service(**slugs_by_provider: list[str]):
+    """Hermetic live catalogs by provider id (191): CI has no CLIs or keys."""
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+
+    def source_for(provider_id: str, slugs: list[str]):
+        row = MODEL_PROVIDERS[provider_id]
+
+        class _Fake:
+            def __init__(self, provider, *args, **kwargs) -> None:
+                del provider, args, kwargs
+
+            async def list_models(self, credential, freshness) -> ModelCatalog:
+                del credential, freshness
+                return ModelCatalog(
+                    provider=row.credential_provider,
+                    credential_id=None,
+                    endpoint=f"fake {provider_id}",
+                    freshness=CatalogFreshness.FRESH,
+                    models=tuple(
+                        CatalogModel(
+                            provider_model_id=slug,
+                            harbor_model_name=row.harbor_model_name(slug),
+                            display_name=slug,
+                        )
+                        for slug in slugs
+                    ),
+                    observed_at=None,
+                    fresh_until=None,
+                    stale_until=None,
+                    provider_total=len(slugs),
+                )
+
+        return _Fake
+
+    fakes = {pid: source_for(pid, slugs) for pid, slugs in slugs_by_provider.items()}
+    return build_model_catalog_service(
+        object(),
+        cli_adapters={pid: fake for pid, fake in fakes.items() if pid == "codex"},
+        secret_store=object(),
+        http_adapters={pid: fake for pid, fake in fakes.items() if pid != "codex"},
+    )
+
+
+@pytest.fixture
+def fake_catalogs(request):
+    """Install `fake_live_catalog_service(...)` as the app's catalog dependency."""
+    from ge_api.deps import get_model_catalogs
+
+    app = request.getfixturevalue("api_app")
+
+    def install(**slugs_by_provider: list[str]):
+        service = fake_live_catalog_service(**slugs_by_provider)
+        app.dependency_overrides[get_model_catalogs] = lambda: service
+        return service
+
+    yield install
+    app.dependency_overrides.pop(get_model_catalogs, None)

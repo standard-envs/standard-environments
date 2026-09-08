@@ -1,0 +1,383 @@
+"""Live provider-key model catalogs: Anthropic, OpenAI, Google (ticket 191).
+Each fetches the provider's listing endpoint, platform key first, TTL-cached."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import httpx
+
+from ge_core.models.credential import CredentialKind
+from ge_core.models.model_providers import ModelProvider
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    CatalogUnavailableReason,
+    FreshnessRequirement,
+    ModelCatalog,
+    ModelCredentialRef,
+)
+from ge_core.ports.secrets import SecretNotFound, SecretStore
+
+__all__ = [
+    "AnthropicModelsCatalog",
+    "DEFAULT_REFRESH_SECONDS",
+    "GoogleModelsCatalog",
+    "HTTP_CATALOG_ADAPTERS",
+    "OpenAIModelsCatalog",
+]
+
+#: Ticket 191: `GE_API_CATALOG_REFRESH_DAYS`, default 7 -- the API layer may
+#: override this per instance; this is the value an unconfigured build uses.
+DEFAULT_REFRESH_SECONDS = 7 * 24 * 60 * 60
+_FAILURE_TTL_SECONDS = 15
+_MAX_BODY = 2 * 1024 * 1024
+_TIMEOUT_SECONDS = 10.0
+#: Total deadline per request; httpx's timeout is per-chunk inactivity only.
+_DEADLINE_SECONDS = 30.0
+#: Above any real catalog size; a breach fails closed rather than truncating.
+_SAFETY_CEILING = 4096
+_MAX_PAGES = 20
+
+
+class _Failure(Exception):
+    def __init__(self, reason: CatalogUnavailableReason) -> None:
+        self.reason = reason
+        super().__init__(reason.value)
+
+
+@dataclass
+class _Cached:
+    at: float
+    catalog: ModelCatalog
+
+
+def _status_failure(status_code: int) -> _Failure:
+    if status_code in (401, 403):
+        return _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+    if status_code == 429:
+        return _Failure(CatalogUnavailableReason.PROVIDER_RATE_LIMITED)
+    return _Failure(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
+
+
+def _parse_json(body: bytes) -> Any:
+    if len(body) > _MAX_BODY:
+        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+    try:
+        return json.loads(body)
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
+        raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE) from exc
+
+
+class _CachedHttpCatalog:
+    """One provider's HTTP catalog, single-flight and TTL-cached: the operator's
+    platform key enumerates once for all callers; a caller's own key is the fallback."""
+
+    ENDPOINT: str
+    _PLATFORM_CACHE_KEY = "platform"
+
+    def __init__(
+        self,
+        provider: ModelProvider,
+        secret_store: SecretStore,
+        *,
+        refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
+        transport: httpx.AsyncClient | None = None,
+        platform_key: str | None = None,
+    ) -> None:
+        self._provider = provider
+        self._store = secret_store
+        self._refresh_seconds = refresh_seconds
+        self._transport = transport
+        self._platform_key = platform_key
+        self._cache: dict[str, _Cached] = {}
+        self._flight: asyncio.Lock | None = None
+        self._generation = 0
+
+    @property
+    def has_platform_key(self) -> bool:
+        return self._platform_key is not None
+
+    def clear_cache(self) -> None:
+        """ "Refresh now" (191): drop the cache and outdate any fetch in flight."""
+        self._generation += 1
+        self._cache.clear()
+
+    async def list_models(
+        self,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
+    ) -> ModelCatalog:
+        del freshness  # a weekly wholesale fetch has no stale-but-usable tier
+        if self._platform_key is not None:
+            key, secret, credential_id = (
+                self._PLATFORM_CACHE_KEY,
+                self._platform_key,
+                None,
+            )
+        elif credential is not None and credential.kind is CredentialKind.API_KEY:
+            key, credential_id = str(credential.credential_id), credential.credential_id
+            try:
+                secret = await self._store.get(credential.secret_ref)
+            except SecretNotFound:
+                return self._unavailable(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+        else:
+            return self._unavailable(CatalogUnavailableReason.PLATFORM_KEY_MISSING)
+        if self._flight is None:
+            self._flight = asyncio.Lock()
+        async with self._flight:
+            cached = self._cache.get(key)
+            if cached is not None:
+                ttl = (
+                    self._refresh_seconds
+                    if cached.catalog.freshness is CatalogFreshness.FRESH
+                    else _FAILURE_TTL_SECONDS
+                )
+                if time.monotonic() - cached.at < ttl:
+                    return cached.catalog
+            generation = self._generation
+            catalog = await self._enumerate(secret, credential_id)
+            if generation == self._generation:
+                self._cache[key] = _Cached(at=time.monotonic(), catalog=catalog)
+            return catalog
+
+    async def _enumerate(self, secret: str, credential_id: UUID | None) -> ModelCatalog:
+        try:
+            models = await self._fetch(secret)
+        except _Failure as exc:
+            reason = exc.reason
+            if (
+                credential_id is None
+                and reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+            ):
+                reason = CatalogUnavailableReason.PLATFORM_KEY_UNUSABLE
+            return self._unavailable(reason)
+        except (TimeoutError, httpx.TimeoutException):
+            return self._unavailable(CatalogUnavailableReason.PROVIDER_TIMEOUT)
+        except httpx.HTTPError:
+            return self._unavailable(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
+        now = datetime.now(UTC)
+        return ModelCatalog(
+            provider=self._provider.credential_provider,
+            credential_id=credential_id,
+            endpoint=self.ENDPOINT,
+            freshness=CatalogFreshness.FRESH,
+            models=models,
+            observed_at=now,
+            fresh_until=now + timedelta(seconds=self._refresh_seconds),
+            stale_until=None,
+            provider_total=len(models),
+        )
+
+    async def _get(
+        self,
+        url: str,
+        *,
+        headers: Mapping[str, str],
+        params: Mapping[str, str] | None = None,
+    ) -> bytes:
+        owns_client = self._transport is None
+        client = self._transport or httpx.AsyncClient(timeout=_TIMEOUT_SECONDS)
+        body = bytearray()
+        try:
+            async with (
+                asyncio.timeout(_DEADLINE_SECONDS),
+                client.stream(
+                    "GET",
+                    url,
+                    headers=dict(headers),
+                    params=dict(params or {}),
+                    follow_redirects=False,
+                ) as response,
+            ):
+                if response.status_code != 200:
+                    raise _status_failure(response.status_code)
+                async for chunk in response.aiter_bytes():
+                    body.extend(chunk)
+                    if len(body) > _MAX_BODY:
+                        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+        finally:
+            if owns_client:
+                await client.aclose()
+        return bytes(body)
+
+    async def _fetch(self, secret: str) -> tuple[CatalogModel, ...]:
+        raise NotImplementedError
+
+    def _model(self, model_id: str, display_name: str) -> CatalogModel | None:
+        if not self._provider.admits_model(model_id):
+            return None
+        return CatalogModel(
+            provider_model_id=model_id,
+            harbor_model_name=self._provider.harbor_model_name(model_id),
+            display_name=display_name or model_id,
+        )
+
+    def _unavailable(self, reason: CatalogUnavailableReason) -> ModelCatalog:
+        return ModelCatalog(
+            provider=self._provider.credential_provider,
+            credential_id=None,
+            endpoint=self.ENDPOINT,
+            freshness=CatalogFreshness.UNAVAILABLE,
+            models=(),
+            observed_at=None,
+            fresh_until=None,
+            stale_until=None,
+            reason=reason,
+        )
+
+
+class AnthropicModelsCatalog(_CachedHttpCatalog):
+    """`GET /v1/models` -- x-api-key required, paginated by `has_more`/`after_id`."""
+
+    ENDPOINT = "https://api.anthropic.com/v1/models"
+    _ANTHROPIC_VERSION = "2023-06-01"
+
+    async def _fetch(self, secret: str) -> tuple[CatalogModel, ...]:
+        models: list[CatalogModel] = []
+        after_id: str | None = None
+        for _ in range(_MAX_PAGES):
+            params = {"limit": "1000"} | ({"after_id": after_id} if after_id else {})
+            body = await self._get(
+                self.ENDPOINT,
+                headers={
+                    "x-api-key": secret,
+                    "anthropic-version": self._ANTHROPIC_VERSION,
+                },
+                params=params,
+            )
+            document = _parse_json(body)
+            if not isinstance(document, dict):
+                raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+            data = document.get("data")
+            if not isinstance(data, list):
+                raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+            for item in data:
+                if not isinstance(item, dict):
+                    continue
+                model_id = item.get("id")
+                if not isinstance(model_id, str):
+                    continue
+                model = self._model(model_id, str(item.get("display_name") or model_id))
+                if model is not None:
+                    models.append(model)
+                if len(models) > _SAFETY_CEILING:
+                    raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+            if not document.get("has_more"):
+                return tuple(models)
+            after_id = document.get("last_id")
+            if not isinstance(after_id, str) or not after_id:
+                raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+
+
+class OpenAIModelsCatalog(_CachedHttpCatalog):
+    """`GET /v1/models` carries no capability field: chat families are admitted by
+    prefix, and the non-chat products that share those prefixes by marker."""
+
+    ENDPOINT = "https://api.openai.com/v1/models"
+    _CHAT_PREFIXES = ("gpt-", "o1", "o3", "o4", "chatgpt-")
+    _NON_CHAT_MARKERS = (
+        "embedding",
+        "whisper",
+        "tts",
+        "dall-e",
+        "moderation",
+        "davinci",
+        "babbage",
+        "audio",
+        "image",
+        "realtime",
+        "transcribe",
+        "search",
+        "instruct",
+        "sora",
+        "computer-use",
+    )
+
+    async def _fetch(self, secret: str) -> tuple[CatalogModel, ...]:
+        body = await self._get(
+            self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
+        )
+        document = _parse_json(body)
+        if not isinstance(document, dict):
+            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+        data = document.get("data")
+        if not isinstance(data, list):
+            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+        models: list[CatalogModel] = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            model_id = item.get("id")
+            if not isinstance(model_id, str):
+                continue
+            if not model_id.startswith(self._CHAT_PREFIXES) or any(
+                marker in model_id for marker in self._NON_CHAT_MARKERS
+            ):
+                continue
+            model = self._model(model_id, model_id)
+            if model is not None:
+                models.append(model)
+            if len(models) > _SAFETY_CEILING:
+                raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+        return tuple(models)
+
+
+class GoogleModelsCatalog(_CachedHttpCatalog):
+    """`GET /v1beta/models` -- key in the `x-goog-api-key` header (never the URL),
+    filtered to `generateContent`-capable models."""
+
+    ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
+
+    async def _fetch(self, secret: str) -> tuple[CatalogModel, ...]:
+        models: list[CatalogModel] = []
+        token: str | None = None
+        for _ in range(_MAX_PAGES):
+            params = {"pageSize": "1000"} | ({"pageToken": token} if token else {})
+            body = await self._get(
+                self.ENDPOINT, headers={"x-goog-api-key": secret}, params=params
+            )
+            document = _parse_json(body)
+            if not isinstance(document, dict):
+                raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+            data = document.get("models")
+            if not isinstance(data, list):
+                raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+            for item in data:
+                if not isinstance(item, dict):
+                    continue
+                name = item.get("name")
+                if not isinstance(name, str):
+                    continue
+                methods = item.get("supportedGenerationMethods")
+                if not isinstance(methods, list) or "generateContent" not in methods:
+                    continue
+                model_id = name.removeprefix("models/")
+                model = self._model(model_id, str(item.get("displayName") or model_id))
+                if model is not None:
+                    models.append(model)
+                if len(models) > _SAFETY_CEILING:
+                    raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+            token = document.get("nextPageToken")
+            if not token:
+                return tuple(models)
+            if not isinstance(token, str):
+                raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+        raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
+
+
+#: Provider id -> HTTP catalog class; a new direct-key provider is one row
+#: plus one entry here (191, mirrors `CLI_CATALOG_ADAPTERS`).
+HTTP_CATALOG_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = {
+    "claude-code": AnthropicModelsCatalog,
+    "openai": OpenAIModelsCatalog,
+    "google": GoogleModelsCatalog,
+}

@@ -122,6 +122,69 @@ def _service_with_fake_claude(slugs: list[str]):
     )
 
 
+class _FakeSecretStore:
+    async def get(self, ref: str) -> str:
+        del ref
+        return "fake-key"
+
+
+def _service_with_fake_http_provider(provider_id: str, slugs: list[str]):
+    """191: a direct-API-key provider (`openai`, `google`) served by a
+    hermetic fake, exercising the real `http_adapters` production dispatch."""
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        CatalogUnavailableReason,
+        ModelCatalog,
+    )
+
+    row = MODEL_PROVIDERS[provider_id]
+
+    class _FakeHttp:
+        def __init__(self, provider, secret_store, **kwargs) -> None:
+            del provider, secret_store, kwargs
+
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del freshness
+            if credential is None:
+                return ModelCatalog(
+                    provider=row.credential_provider,
+                    credential_id=None,
+                    endpoint="fake",
+                    freshness=CatalogFreshness.UNAVAILABLE,
+                    models=(),
+                    observed_at=None,
+                    fresh_until=None,
+                    stale_until=None,
+                    reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+                )
+            return ModelCatalog(
+                provider=row.credential_provider,
+                credential_id=credential.credential_id,
+                endpoint="fake",
+                freshness=CatalogFreshness.FRESH,
+                models=tuple(
+                    CatalogModel(
+                        provider_model_id=slug,
+                        harbor_model_name=row.harbor_model_name(slug),
+                        display_name=slug,
+                    )
+                    for slug in slugs
+                ),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=len(slugs),
+            )
+
+    return build_model_catalog_service(
+        object(),
+        secret_store=_FakeSecretStore(),
+        http_adapters={provider_id: _FakeHttp},
+    )
+
+
 async def test_initial_harness_registry_failure_keeps_the_exact_error(
     api_app, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1929,6 +1992,233 @@ async def test_agy_is_never_offered_under_an_api_key(
     )
 
 
+def _platform_claude_service(handler):
+    """191 round-2 finding 1: the real Anthropic adapter over a fake
+    transport, wired with an operator platform key -- so caching and the
+    HTTP call count are the production path's, not a stand-in's."""
+    from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
+
+    def platform_claude(provider, secret_store, *, refresh_seconds, platform_key):
+        del secret_store
+        return AnthropicModelsCatalog(
+            provider,
+            _FakeSecretStore(),
+            refresh_seconds=refresh_seconds,
+            transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+            platform_key=platform_key,
+        )
+
+    return build_model_catalog_service(
+        object(),
+        secret_store=_FakeSecretStore(),
+        http_adapters={"claude-code": platform_claude},
+        catalog_keys={CredentialProvider.ANTHROPIC: "sk-ant-operator"},
+    )
+
+
+async def test_oauth_subscription_only_user_sees_the_platform_fetched_list(
+    api_app,
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """191 round-2 finding 1(a): a caller with only an Anthropic OAuth
+    subscription credential still sees the operator's fetched list."""
+    from ge_api.deps import get_model_catalogs
+
+    await _register(
+        client,
+        users,
+        provider="anthropic",
+        kind="oauth_subscription",
+        label="claude subscription",
+        secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=json.dumps(
+                {
+                    "data": [{"id": "claude-sonnet-5", "type": "model"}],
+                    "has_more": False,
+                }
+            ).encode(),
+        )
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: _platform_claude_service(
+        handler
+    )
+    try:
+        response = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    assert by_name["claude-code"]["state"] == "available"
+    assert by_name["claude-code"]["model_catalog"]["choices"] == [
+        "anthropic/claude-sonnet-5"
+    ]
+
+
+async def test_two_users_roster_reads_trigger_exactly_one_fetch(
+    api_app,
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """191 round-2 finding 1(b): the operator's key enumerates once, not once
+    per caller -- counted on the fake transport, not asserted on a mock."""
+    from ge_api.deps import get_model_catalogs
+
+    await _register(
+        client,
+        users,
+        provider="anthropic",
+        kind="oauth_subscription",
+        label="claude subscription (contributor)",
+        secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
+    )
+    # `_register` always posts as `users["contributor"]`; the second holder
+    # needs its own caller identity, so this one posts directly.
+    reviewer_registration = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "anthropic",
+            "kind": "oauth_subscription",
+            "label": "claude subscription (reviewer)",
+            "secret": "sk-ant-oat01-" + "B7y_Le4" * 8,
+        },
+        headers=as_user(users["reviewer"]),
+    )
+    assert reviewer_registration.status_code == 201, reviewer_registration.text
+
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            200,
+            content=json.dumps(
+                {
+                    "data": [{"id": "claude-sonnet-5", "type": "model"}],
+                    "has_more": False,
+                }
+            ).encode(),
+        )
+
+    service = _platform_claude_service(handler)
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        first = await client.get("/agents", headers=as_user(users["contributor"]))
+        second = await client.get("/agents", headers=as_user(users["reviewer"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert first.status_code == 200, first.text
+    assert second.status_code == 200, second.text
+    assert calls == 1
+
+
+async def test_startup_schedules_one_warm_fetch_per_platform_keyed_provider() -> None:
+    """191 item 3: eager fetch on API start, one task per keyed provider."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, content=json.dumps({"data": [], "has_more": False}).encode()
+        )
+
+    keyed = _platform_claude_service(handler)
+    tasks = catalogs_service.schedule_platform_catalog_warm(keyed)
+    try:
+        assert len(tasks) == 1
+        await asyncio.gather(*tasks)
+    finally:
+        for task in tasks:
+            task.cancel()
+
+    unkeyed = build_model_catalog_service(
+        object(), secret_store=_FakeSecretStore(), catalog_keys={}
+    )
+    assert catalogs_service.schedule_platform_catalog_warm(unkeyed) == []
+
+
+async def test_qwen_coder_reads_the_live_openai_catalog_not_a_literal(
+    api_app,
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """191: no enums -- `qwen-coder`'s choices come from the `openai` provider
+    row's live fetch, not `settings.credential_model_catalogs` (now empty)."""
+    from ge_api.deps import get_model_catalogs
+
+    await _register(
+        client,
+        users,
+        provider="openai",
+        kind="api_key",
+        label="openai api",
+        secret="sk-proj-" + "Nq2Fz8w" * 7,
+    )
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_fake_http_provider("openai", ["gpt-5.4-mini"])
+    )
+    try:
+        response = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    assert by_name["qwen-coder"]["state"] == "available"
+    assert by_name["qwen-coder"]["model_catalog"]["choices"] == ["openai/gpt-5.4-mini"]
+    assert by_name["qwen-coder"]["model_catalog"]["state"] == "credential_derived"
+
+
+async def test_gemini_cli_with_no_stored_google_key_says_why(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """191 acceptance: a provider with no key on file shows why, not a list."""
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    assert by_name["gemini-cli"]["state"] == "unavailable"
+    assert by_name["gemini-cli"]["model_catalog"]["choices"] == []
+    assert "google" in by_name["gemini-cli"]["reason"]
+
+
+async def test_gemini_cli_reports_the_live_catalogs_unavailable_reason(
+    api_app,
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """A registered key that the fetch itself cannot use still says why."""
+    from ge_api.deps import get_model_catalogs
+
+    await _register(
+        client,
+        users,
+        provider="google",
+        kind="api_key",
+        label="gemini api",
+        secret="AIza" + "Yb3Kx9m" * 5,
+    )
+
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_fake_http_provider("google", [])
+    )
+    try:
+        response = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    by_name = {entry["name"]: entry for entry in response.json()["items"]}
+    assert by_name["gemini-cli"]["state"] == "available"
+    assert by_name["gemini-cli"]["model_catalog"]["choices"] == []
+    # `credential_derived` (not `runtime_default`) proves the live `google`
+    # provider row served this, not the absence of any catalog at all.
+    assert by_name["gemini-cli"]["model_catalog"]["state"] == "credential_derived"
+
+
 async def test_api_keys_only_satisfy_matching_declared_providers(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
@@ -2610,3 +2900,21 @@ def test_degraded_discovery_never_offers_an_openrouter_harness(monkeypatch) -> N
         routes_openrouter_model(item, "openrouter/stealth/ox-alpha")
         for item in fallback
     )
+
+
+async def test_shutdown_awaits_cancelled_warm_up_tasks() -> None:
+    """Codex, PR 262: cancel() alone left HTTP cleanup running past lifespan."""
+    import asyncio
+
+    from ge_api.services.model_catalogs import cancel_platform_catalog_warm
+
+    started = asyncio.Event()
+
+    async def hang() -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    task = asyncio.create_task(hang())
+    await started.wait()
+    await cancel_platform_catalog_warm([task])
+    assert task.done() and task.cancelled()
