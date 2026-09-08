@@ -172,3 +172,27 @@ class ContributorDomain(Base):
         primary_key=True,
     )
     domain: Mapped[str] = mapped_column(sa.Text, primary_key=True, index=True)
+
+
+class IdentityDeletion(Base):
+    """Durable provider tombstones, including subjects that have never signed in."""
+
+    __tablename__ = "identity_deletions"
+    provider: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    subject: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    event_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    deleted_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False
+    )
+    recorded_at: Mapped[datetime] = created_at()
+
+
+class IdentityEventCursor(Base):
+    """The last committed deletion event for one configured provider environment."""
+
+    __tablename__ = "identity_event_cursors"
+    provider: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    event_id: Mapped[str | None] = mapped_column(sa.Text)
+    checked_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False
+    )

@@ -19,6 +19,24 @@ from ge_core.ports.identity import Principal, PrincipalRepository
 _JWKS_DEADLINE_SECONDS = 5.0
 
 
+def workos_provider(settings: IdentitySettings) -> str:
+    client_id = settings.workos_client_id or ""
+    issuer = settings.oidc_issuer or ""
+    parsed = urlsplit(issuer)
+    if not re.fullmatch(r"client_[A-Za-z0-9]+", client_id):
+        raise ValueError("OIDC requires a valid WorkOS client ID")
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError("OIDC requires an explicit trusted HTTPS issuer")
+    return f"oidc:{issuer}:{client_id}"
+
+
 class OidcIdentity:
     def __init__(
         self,
@@ -28,24 +46,13 @@ class OidcIdentity:
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        client_id = settings.workos_client_id or ""
-        issuer = settings.oidc_issuer or ""
-        parsed = urlsplit(issuer)
-        if not re.fullmatch(r"client_[A-Za-z0-9]+", client_id):
-            raise ValueError("OIDC requires a valid WorkOS client ID")
-        if (
-            parsed.scheme != "https"
-            or not parsed.hostname
-            or parsed.username
-            or parsed.password
-            or parsed.query
-            or parsed.fragment
-        ):
-            raise ValueError("OIDC requires an explicit trusted HTTPS issuer")
+        provider = workos_provider(settings)
+        client_id = settings.workos_client_id
+        issuer = settings.oidc_issuer
         self._issuer = issuer
         self._audience = settings.oidc_audience
         self._jwks_url = f"https://api.workos.com/sso/jwks/{client_id}"
-        self._provider = f"oidc:{issuer}:{client_id}"
+        self._provider = provider
         self._repository = repository
         self._transport = transport
         self._clock = clock

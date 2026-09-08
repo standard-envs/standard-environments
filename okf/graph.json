@@ -4,14 +4,15 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T18:15:19.732449+00:00",
+    "extracted_at": "2026-09-08T19:20:38.720347+00:00",
     "root_path": ".",
-    "node_count": 241,
-    "edge_count": 690,
-    "density": 0.011929,
+    "node_count": 251,
+    "edge_count": 702,
+    "density": 0.011187,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
+      "..",
       "adrs",
       "architectures",
       "codebase",
@@ -1535,6 +1536,32 @@
       }
     },
     {
+      "id": "okf/runbooks/workos-identity-lifecycle.md",
+      "label": "Runbook: WorkOS Identity Lifecycle Preparation",
+      "concept_type": "runbook",
+      "file_type": "okf_concept",
+      "domain": "runbooks",
+      "source_file": "okf/runbooks/workos-identity-lifecycle.md",
+      "status": "draft",
+      "tags": [
+        "workos",
+        "identity",
+        "security",
+        "migrations"
+      ],
+      "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
+      "resource": null,
+      "timestamp": "2026-09-08T19:20:38Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "9545810cdad35766be036320ed97221e3b60f8663a16095f67e8214f0e8c1827",
+        "word_count": 773,
+        "verified_count": 0
+      }
+    },
+    {
       "id": "okf/schemas/agent-roster.md",
       "label": "Schema: Agent Roster and Harness Interface Contract",
       "concept_type": "schema",
@@ -2538,6 +2565,25 @@
         "external-url"
       ],
       "description": "External resource: https://workos.com/docs/pipes",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
+      "label": "2026 09 05 001 Feat Auth Byok Rollout Plan",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "..",
+      "source_file": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
+      "status": "unverified",
+      "tags": [
+        ".."
+      ],
+      "description": "Referenced target: ../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -5008,6 +5054,158 @@
         "codebase"
       ],
       "description": "Referenced target: web/src/data/trial-stream.ts",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/identity_lifecycle.py",
+      "label": "Identity Lifecycle",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/identity_lifecycle.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/identity_lifecycle.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/db/tables/identity.py",
+      "label": "Identity",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/db/tables/identity.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/db/tables/identity.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/db/schema_revision.py",
+      "label": "Schema Revision",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/db/schema_revision.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/db/schema_revision.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/migrations/versions/20260905_0100_workos_identity_lifecycle.py",
+      "label": "20260905 0100 Workos Identity Lifecycle",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/migrations/versions/20260905_0100_workos_identity_lifecycle.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/migrations/versions/20260905_0100_workos_identity_lifecycle.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/scripts/migrate_workos_identities.py",
+      "label": "Migrate Workos Identities",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/scripts/migrate_workos_identities.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/scripts/migrate_workos_identities.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/scripts/reconcile_workos_identities.py",
+      "label": "Reconcile Workos Identities",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/scripts/reconcile_workos_identities.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/scripts/reconcile_workos_identities.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://workos.com/docs/events/data-syncing/events-api",
+      "label": "https://workos.com/docs/events/data-syncing/events-api",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://workos.com/docs/events/data-syncing/events-api",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://workos.com/docs/events/data-syncing/events-api",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://workos.com/docs/events/data-syncing/data-reconciliation",
+      "label": "https://workos.com/docs/events/data-syncing/data-reconciliation",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://workos.com/docs/events/data-syncing/data-reconciliation",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://workos.com/docs/events/data-syncing/data-reconciliation",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -7503,7 +7701,7 @@
     },
     {
       "source": "okf/architectures/auth-byok-run-security-spec.md",
-      "target": "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
+      "target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -7815,7 +8013,7 @@
     },
     {
       "source": "okf/architectures/auth-byok-spec-review.md",
-      "target": "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
+      "target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -7889,7 +8087,7 @@
     },
     {
       "source": "okf/architectures/auth-byok-user-flows.md",
-      "target": "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
+      "target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -13177,6 +13375,150 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/architectures/oidc-byok-vaulting.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "packages/ge-core/src/ge_core/adapters/oidc_identity.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "services/api/src/ge_api/services/identity_lifecycle.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/identity_lifecycle.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "services/api/src/ge_api/services/identity.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/identity.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "services/api/src/ge_api/db/tables/identity.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/db/tables/identity.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "services/api/src/ge_api/db/schema_revision.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/db/schema_revision.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "services/api/migrations/versions/20260905_0100_workos_identity_lifecycle.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/migrations/versions/20260905_0100_workos_identity_lifecycle.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "services/api/scripts/migrate_workos_identities.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/scripts/migrate_workos_identities.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "services/api/scripts/reconcile_workos_identities.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/scripts/reconcile_workos_identities.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "https://workos.com/docs/events/data-syncing/events-api",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://workos.com/docs/events/data-syncing/events-api"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "https://workos.com/docs/events/data-syncing/data-reconciliation",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://workos.com/docs/events/data-syncing/data-reconciliation"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "https://workos.com/docs/authkit/reauthentication",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "https://workos.com/docs/authkit/reauthentication"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "okf/runbooks/workos-auth-foundation.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/workos-auth-foundation.md"
       }
     },
     {
