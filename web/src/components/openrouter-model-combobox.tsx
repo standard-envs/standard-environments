@@ -7,6 +7,7 @@ import {
   fetchOpenRouterModelSearch,
   type OpenRouterModelSearchResult,
 } from "@/data/client";
+import { providerLabel } from "@/lib/credential-catalog";
 import { gatewayModelId } from "@/lib/harness-routing";
 import {
   catalogModelToOption,
@@ -32,26 +33,27 @@ export type SearchOpenRouterModels = (
   signal?: AbortSignal,
 ) => Promise<OpenRouterModelSearchResult>;
 
-function routeLabel(route: ModelRoute): string {
-  return route === "direct" ? "Direct OpenRouter" : "Platform LiteLLM";
+function routeLabel(route: ModelRoute, agent: AgentRosterEntry): string {
+  if (route === "platform") return "Platform LiteLLM";
+  return agent.credentialProvider ? `Direct ${providerLabel(agent.credentialProvider)}` : "Native provider";
 }
 
-function optionSummary(option: OpenRouterModelOption): string {
+function optionSummary(option: OpenRouterModelOption, agent: AgentRosterEntry): string {
   const tier = option.isFree === undefined ? "" : option.isFree ? "Free" : "Paid";
   const price = option.price
     ? `$${option.price.inputUsdPerToken} input · $${option.price.outputUsdPerToken} output / ${option.price.tokenUnit}`
-    : tier
-      ? "subscription"
-      : "";
+    : option.routes.length === 1 && option.routes[0] === "direct" && agent.satisfyingCredentialSource === "byo_api_key"
+      ? "metered by the provider"
+      : "pricing unavailable";
   const context = option.contextLength
     ? `${option.contextLength.toLocaleString()} context`
     : "";
   return [tier, price, context].filter(Boolean).join(" · ");
 }
 
-function optionAccessibleName(option: OpenRouterModelOption): string {
-  const summary = optionSummary(option);
-  const routes = option.routes.map(routeLabel).join(" + ");
+function optionAccessibleName(option: OpenRouterModelOption, agent: AgentRosterEntry): string {
+  const summary = optionSummary(option, agent);
+  const routes = option.routes.map((route) => routeLabel(route, agent)).join(" + ");
   const reason = !option.available ? ` — ${option.availabilityReason ?? "unavailable"}` : "";
   return `${option.displayName} (${option.providerModelId})${summary ? ` — ${summary}` : ""} — ${routes}${reason}`;
 }
@@ -494,11 +496,11 @@ export function OpenRouterModelCombobox({
           rows.map((option, index) => {
             const isSelfHosted = index >= openRouterCount;
             const enabled = isSelfHosted ? selfHostedFresh && option.available : option.available;
-            const reason = isSelfHosted
-              ? enabled
-                ? undefined
-                : (selfHostedReason ?? option.availabilityReason)
-              : option.availabilityReason;
+            const reason = enabled
+              ? undefined
+              : isSelfHosted
+                ? (selfHostedReason ?? option.availabilityReason)
+                : option.availabilityReason;
             const isCurrent = option.providerModelId === value;
             return (
               <button
@@ -506,7 +508,7 @@ export function OpenRouterModelCombobox({
                 type="button"
                 id={`${id}-option-${index}`}
                 role="option"
-                aria-label={optionAccessibleName({ ...option, available: enabled, availabilityReason: reason })}
+                aria-label={optionAccessibleName({ ...option, available: enabled, availabilityReason: reason }, agent)}
                 aria-selected={isCurrent}
                 disabled={!enabled}
                 title={reason}
@@ -524,7 +526,7 @@ export function OpenRouterModelCombobox({
                   <span className="break-words font-semibold">{option.displayName}</span>
                   <span className="break-all text-[10px] text-faint">{option.providerModelId}</span>
                   <span className="text-[10px] text-faint">
-                    {[optionSummary(option), option.routes.map(routeLabel).join(" + ")].filter(Boolean).join(" · ")}
+                    {[optionSummary(option, agent), option.routes.map((route) => routeLabel(route, agent)).join(" + ")].filter(Boolean).join(" · ")}
                   </span>
                   {reason ? <span className="text-[10px] text-warn">{reason}</span> : null}
                 </span>

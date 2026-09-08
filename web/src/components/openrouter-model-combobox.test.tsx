@@ -54,6 +54,21 @@ function agent(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
 }
 
 describe("OpenRouterModelCombobox", () => {
+  it.each(["anthropic", "google", "openai"] as const)("labels native %s API-key models with their provider and metered pricing", (provider) => {
+    render(<OpenRouterModelCombobox id="native" label="native model" value="" onSelect={vi.fn()}
+      agent={agent({ credentialProvider: provider, satisfyingCredentialSource: "byo_api_key",
+        modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh",
+          models: [model("native/model", { isFree: false })] },
+        gatewayModels: { state: "gateway_proven", choices: ["gateway/model"], freshness: "fresh" },
+      })} />);
+    const native = screen.getByRole("option", { name: /native\/model/ });
+    expect(native).toHaveTextContent(new RegExp(`Direct ${provider}`, "i"));
+    expect(native).toHaveTextContent("metered by the provider");
+    expect(native).not.toHaveTextContent("subscription");
+    expect(native).not.toHaveTextContent("OpenRouter");
+    expect(screen.getByRole("option", { name: /gateway\/model/ })).toHaveTextContent("pricing unavailable");
+  });
+
   it.each([false, true])("retains selected names across search pages with ID-only fallback %s and resets on external selection", async (idOnlyFallback) => {
     const user = userEvent.setup();
     const selectedId = "inclusionai/ling-3.0-flash-sante:free";
@@ -1028,6 +1043,7 @@ describe("OpenRouterModelCombobox", () => {
     const row = screen.getByRole("option", { name: /acme\/shared/ });
     expect(row).toHaveTextContent("Platform LiteLLM");
     expect(row).not.toBeDisabled();
+    expect(row).not.toHaveTextContent("credential_unusable");
   });
 
   it("keeps an id-only pinned pick unselectable when the live catalog is stale (PR 236, Greptile P1)", async () => {

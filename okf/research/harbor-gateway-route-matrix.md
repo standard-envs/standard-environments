@@ -8,14 +8,14 @@ tags:
   - harbor
   - gateway
   - harness-registry
-timestamp: "2026-09-08T16:49:29+00:00"
+timestamp: "2026-09-08T17:10:13+00:00"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "codex/model-selection-harness-readiness"
-  at: "2026-09-08T16:49:29+00:00"
+  at: "2026-09-08T17:10:13+00:00"
   method: "pinned Harbor source inspection and isolated fresh registry discovery; model selection component tests; retained smoke evidence is historical, with no new live run"
   status: pass
 stale_after: "2027-09-02"
@@ -79,7 +79,8 @@ Canary model: `openrouter/inclusionai/ling-3.0-flash-fin:free`. Proof ledger: `o
 
 A fresh isolated `ge registry refresh-harnesses --output /tmp/harnesses.json
 --force` discovered 41 harnesses at the installed and declared Harbor pin
-`d18be1ce740308cb3a6dbd6098b78ecef029988c`. Twenty carry retained gateway proofs.
+`d18be1ce740308cb3a6dbd6098b78ecef029988c`. Seventeen carry retained gateway proofs, matching the 17 unique harnesses in
+`gateway-smokes.json`.
 This was source/registry inspection, not a new live run. The failed-smoke results
 above remain historical evidence; their implicated adapter code is still present
 at this pin. Refreshing the registry alone cannot turn these failures into proof.

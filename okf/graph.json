@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T17:02:23.954379+00:00",
+    "extracted_at": "2026-09-08T17:10:14.218747+00:00",
     "root_path": ".",
     "node_count": 205,
     "edge_count": 603,
@@ -416,13 +416,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-08T17:02:23Z",
+      "timestamp": "2026-09-08T17:10:13Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5a428bbc576e7e7a55ae3508d07075cf125477148d82426b1304c348edde6273",
-        "word_count": 1099,
+        "sha256": "505c5222fa9b327df331e1f02deb31e6f2ebaf91d4ed151943762da7b789640f",
+        "word_count": 1146,
         "verified_count": 1
       }
     },
@@ -861,13 +861,13 @@
       ],
       "description": "One row per installed Harbor CLI adapter: which platform-gateway route is source-proven with a retained exact-model smoke, and which is blocked by a precise source-bound reason.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-08T16:49:29Z",
+      "timestamp": "2026-09-08T17:10:13Z",
       "stale_after": "2027-09-02T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "13f9a547b6ecc90bc6618717e81b1a5d7e86c538e45645a8b50922e1bbef4039",
-        "word_count": 2035,
+        "sha256": "519009527bf4235061d5ef9a870b13754d1c4bc7594fd8fa26063d6fabacd2f8",
+        "word_count": 2042,
         "verified_count": 1
       }
     },

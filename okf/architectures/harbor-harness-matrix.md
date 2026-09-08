@@ -10,13 +10,13 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-08T17:02:23+00:00"
+timestamp: "2026-09-08T17:10:13+00:00"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "codex/model-selection-harness-readiness"
-  at: "2026-09-08T17:02:23+00:00"
+  at: "2026-09-08T17:10:13+00:00"
   method: "pinned Harbor source inspection and isolated fresh registry discovery; model selection component tests; retained smoke evidence is historical, with no new live run"
   status: pass
 stale_after: "2027-03-07"
@@ -178,3 +178,8 @@ continues to show the actual target, including a paid target hidden by Free only
 Unavailable harness names stay compact in the native dropdown; the adjacent
 **Harness compatibility** disclosure retains the server's full refusal and route
 facts. These display changes do not change launch admission or credential routing.
+
+Model route labels use the roster provider name. Unpriced native API-key models
+say **metered by the provider**; other unpriced options say **pricing unavailable**
+rather than assuming a subscription. A usable alternate route suppresses a
+refusal left over from a failed route; disabled rows retain their current reason.
