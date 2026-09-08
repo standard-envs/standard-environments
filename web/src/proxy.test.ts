@@ -4,11 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const authkitProxy = vi.fn<(options: Record<string, unknown>) => () => Response>(() => () => new Response(null));
 vi.mock("@workos-inc/authkit-nextjs", () => ({ authkitProxy }));
 
-/**
- * Devin (PR 239): the access token is consumed only server-side (`withAuth()` in
- * route handlers), so the proxy must never mirror it into a browser-readable
- * cookie via `eagerAuth`.
- */
+// Devin (PR 239): the token is consumed server-side only (`withAuth()`), so the
+// proxy must never mirror it into a browser-readable cookie via `eagerAuth`.
 describe("proxy", () => {
   beforeEach(() => {
     process.env.GE_IDENTITY__BACKEND = "oidc";

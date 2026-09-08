@@ -173,6 +173,7 @@ class GatewayUnreachableFromLane(RuntimeError):
 
 
 logger = logging.getLogger(__name__)
+_OWNER_INACTIVE_ERROR = "owner inactive: the submitting account is suspended"
 
 _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS = 60.0
 _CAPACITY_EXHAUSTED_WARNING_INTERVAL_SECONDS = 60.0
@@ -1134,18 +1135,17 @@ class JobService:
                 cancellation_attempts.add(job.job_id)
             await self._finish_cancellation(session, job)
             return job
-        if job.submitted_by is not None:
-            # Suspension must stop queued execution and spend too (Codex, PR 239).
-            owner = await session.get(User, job.submitted_by)
-            if owner is not None and not owner.is_active:
-                await self._nack(
-                    session,
-                    job,
-                    error="owner inactive: the submitting account is suspended",
-                    failure_reason="owner_inactive",
-                    failure_retryable=False,
-                )
-                return job
+        # Suspension stops queued execution and spend; terminal on the first
+        # claim, without charging a launch attempt (Codex + Devin, PR 239).
+        if await self._owner_suspended(session, job):
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=_OWNER_INACTIVE_ERROR,
+                failure_reason="owner_inactive",
+                failure_retryable=False,
+            )
+            return job
 
         # Image composition shares the durable queue and lease protocol, but it
         # is platform build work, not a Harbor run. It therefore dispatches
@@ -1451,6 +1451,14 @@ class JobService:
         # handle first, then observe that intent and let this owning worker
         # cancel the just-launched runtime without waiting for another tick.
         await session.refresh(job, attribute_names=["cancel_requested_at"])
+        if job.cancel_requested_at is None and await self._owner_suspended(
+            session, job
+        ):
+            # A suspension committed during runner.submit is a platform cancel
+            # of the just-launched runtime (Macroscope, PR 239).
+            job.cancel_requested_at = datetime.now(UTC)
+            job.last_error = _OWNER_INACTIVE_ERROR
+            await session.flush()
         if job.cancel_requested_at is not None:
             if cancellation_attempts is not None:
                 cancellation_attempts.add(job.job_id)
@@ -1462,6 +1470,14 @@ class JobService:
             handle.output_dir,
         )
         return job
+
+    @staticmethod
+    async def _owner_suspended(session: AsyncSession, job: JobSubmission) -> bool:
+        """Fresh read of the durable owner row; a missing row is not a suspension."""
+        if job.submitted_by is None:
+            return False
+        owner = await session.get(User, job.submitted_by, populate_existing=True)
+        return owner is not None and not owner.is_active
 
     async def _nack(
         self,
