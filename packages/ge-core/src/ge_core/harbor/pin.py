@@ -57,7 +57,8 @@ EXTRA = "harbor"
 _REQUIREMENT_NAME = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)")
 _FULL_COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _REQUIREMENT_EXTRAS = (
-    r"(?:\[\s*[A-Za-z0-9][A-Za-z0-9_.-]*(?:\s*,\s*[A-Za-z0-9][A-Za-z0-9_.-]*)*\s*\])?"
+    r"(?:\s*\[\s*[A-Za-z0-9][A-Za-z0-9_.-]*"
+    r"(?:\s*,\s*[A-Za-z0-9][A-Za-z0-9_.-]*)*\s*\])?"
 )
 
 
