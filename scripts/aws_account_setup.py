@@ -1,8 +1,6 @@
 """Read the execution estate's EC2 quota and any open requests. Read-only.
 
-Quota increases are never requested from here (principal, 2026-09-08): the
-previous account was suspended after automated capacity and region requests.
-"""
+Quota increases are never requested from here (principal, 2026-09-08)."""
 
 from __future__ import annotations
 

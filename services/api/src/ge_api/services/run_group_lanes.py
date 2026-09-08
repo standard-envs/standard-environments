@@ -1,9 +1,6 @@
 """Server-owned readiness for benchmark execution lanes (Ticket 161.A).
 
-The lane registry below is the one declarative row per execution provider
-(rule 13, PR 248): the readiness endpoint, the CLI choices and the web
-launcher all derive from it, so the next provider is a row, not an edit.
-"""
+EXECUTION_LANES is the one row per provider (rule 13, PR 248); API, CLI, web derive."""
 
 from __future__ import annotations
 

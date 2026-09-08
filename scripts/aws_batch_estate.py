@@ -1,11 +1,6 @@
-"""Bootstrap, plan and apply the AWS Batch estate in whichever account is signed in.
+"""Bootstrap, plan and apply the AWS Batch estate in whichever account STS reports.
 
-The account is read from STS and threaded into Terraform and the exported
-application configuration; nothing here names an account by hand. Quotas
-are read, never requested (principal, 2026-09-08). An `aws login` session
-is not readable by boto3: run `eval "$(aws configure export-credentials
---format env)"` first so the ambient chain carries it.
-"""
+Quotas are read, never requested (principal, 2026-09-08); see docs/implementation."""
 
 from __future__ import annotations
 
