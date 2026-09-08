@@ -1121,11 +1121,15 @@ async def _validate_models_for_selected_credential(
             assert service is not None
             if row.id not in served_cache:
                 assert scope is not None
-                # An explicitly selected API key is the enumeration key for its
-                # own provider; the roster's pick only stands in for a subscription.
+                # The explicitly selected credential enumerates its own provider
+                # when the adapter accepts its kind; else the roster's pick (192).
+                selected_kind_ok = credential.kind is CredentialKind.API_KEY or (
+                    credential.kind is CredentialKind.OAUTH_SUBSCRIPTION
+                    and service.supports_oauth(row.id)
+                )
                 ref = (
                     credential_ref(credential)
-                    if credential.kind is CredentialKind.API_KEY
+                    if selected_kind_ok
                     and row.credential_provider is credential.provider
                     else scope.refs.get(row.id)
                 )

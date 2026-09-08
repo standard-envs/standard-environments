@@ -3968,22 +3968,25 @@ async def test_a_static_list_cannot_readmit_a_model_the_live_catalog_dropped(
         await submit_task_job(session, task, models=["openai/gpt-5.4"], **submit)
 
 
-async def test_oauth_launch_enumerates_with_the_users_api_key_not_the_oauth_blob(
+async def test_oauth_launch_enumerates_with_the_selected_oauth_credential(
     client, api_app, session, task, tmp_path
 ) -> None:
-    """Codex P1, PR 262: with no platform key, an explicit-model claude-code
-    launch on an OAuth subscription enumerates with the user's API key."""
+    """PR 262 then 192: an OAuth launch enumerates with the selected OAuth credential
+    as a Bearer (192), even when the user also holds an API key; never x-api-key."""
     from ge_api.deps import get_model_catalogs
     from ge_core.adapters.model_catalogs import build_model_catalog_service
     from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
     api_key = "sk-ant-api03-" + "Q4mZ7pLx" * 8
-    seen: list[str | None] = []
+    oauth = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    seen: list[tuple[str | None, str | None]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request.headers.get("x-api-key"))
-        if request.headers.get("x-api-key") != api_key:
+        seen.append(
+            (request.headers.get("x-api-key"), request.headers.get("authorization"))
+        )
+        if request.headers.get("authorization") != f"Bearer {oauth}":
             return httpx.Response(401, content=b"{}")
         return httpx.Response(
             200,
@@ -4013,7 +4016,7 @@ async def test_oauth_launch_enumerates_with_the_users_api_key_not_the_oauth_blob
     try:
         for kind, secret, label in (
             ("api_key", api_key, "claude api"),
-            ("oauth_subscription", "sk-ant-oat01-" + "A9x_Kd3" * 8, "claude sub"),
+            ("oauth_subscription", oauth, "claude sub"),
         ):
             created = await client.post(
                 "/settings/credentials",
@@ -4042,7 +4045,7 @@ async def test_oauth_launch_enumerates_with_the_users_api_key_not_the_oauth_blob
         api_app.dependency_overrides.pop(get_model_catalogs)
 
     assert response.status_code == 202, response.text
-    assert seen == [api_key]
+    assert seen == [(None, f"Bearer {oauth}")]
 
 
 #: 192: a real recorded `GET /v1/models` response, obtained with the Claude
@@ -4223,3 +4226,80 @@ async def test_a_credentialless_agent_does_not_inherit_its_siblings_catalog(
         headers=as_user("dev-contributor"),
     )
     assert response.status_code == 202, response.text
+
+
+async def test_explicit_oauth_launch_enumerates_with_the_selected_oauth_credential(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Codex, PR 264: with two Anthropic OAuth credentials and no platform key, the
+    one the job selected enumerates, not the user's default (as for API keys)."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    seen: list[str] = []
+    row = MODEL_PROVIDERS["claude-code"]
+
+    class _Recording:
+        SUPPORTS_OAUTH = True
+
+        def __init__(self, provider, secret_store, *, refresh_seconds, platform_key):
+            del provider, secret_store, refresh_seconds, platform_key
+
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del freshness
+            seen.append(str(credential.credential_id) if credential else "none")
+            return ModelCatalog(
+                provider=row.credential_provider,
+                credential_id=None,
+                endpoint="fake",
+                freshness=CatalogFreshness.FRESH,
+                models=(
+                    CatalogModel(
+                        provider_model_id="claude-sonnet-5",
+                        harbor_model_name="anthropic/claude-sonnet-5",
+                        display_name="claude-sonnet-5",
+                    ),
+                ),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=1,
+            )
+
+    service = build_model_catalog_service(
+        object(), secret_store=object(), http_adapters={"claude-code": _Recording}
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        ids = []
+        for n in (1, 2):
+            created = await client.post(
+                "/settings/credentials",
+                json={
+                    "provider": "anthropic",
+                    "kind": "oauth_subscription",
+                    "label": f"sub {n}",
+                    "secret": "sk-ant-oat01-" + f"A{n}x_Kd3" * 8,
+                },
+                headers=as_user("dev-contributor"),
+            )
+            assert created.status_code == 201, created.text
+            ids.append(created.json()["credential_id"])
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["claude-code"],
+                "credential_id": ids[1],
+                "models": ["anthropic/claude-sonnet-5"],
+            },
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 202, response.text
+    assert seen == [ids[1]]

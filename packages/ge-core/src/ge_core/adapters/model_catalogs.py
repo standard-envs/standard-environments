@@ -459,6 +459,10 @@ class ModelCatalogService:
     def has_platform_key(self, provider_id: str) -> bool:
         return bool(getattr(self._sources.get(provider_id), "has_platform_key", False))
 
+    def supports_oauth(self, provider_id: str) -> bool:
+        """192: can this provider's catalog enumerate with an OAuth credential?"""
+        return bool(getattr(self._sources.get(provider_id), "SUPPORTS_OAUTH", False))
+
     def platform_keyed_provider_ids(self) -> tuple[str, ...]:
         """191: providers whose live catalog the operator's key enumerates."""
         return tuple(pid for pid in self._sources if self.has_platform_key(pid))
