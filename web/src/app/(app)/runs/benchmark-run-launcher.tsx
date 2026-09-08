@@ -485,8 +485,9 @@ function BenchmarkRunLauncherIntent({
             </select>
           </label>
           <span className="font-mono text-[11px] text-muted">
-            retries a rate-limited or transient system failure once
-            automatically
+            {automaticRetries === 0
+              ? "never retries a rate-limited or transient system failure"
+              : `retries a rate-limited or transient system failure up to ${automaticRetries} ${automaticRetries === 1 ? "time" : "times"}`}
           </span>
         </div>
         <div data-launch-step="run-on">
