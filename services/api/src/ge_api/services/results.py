@@ -471,6 +471,13 @@ def collect_atif_final_metrics(trial_dir: Path) -> dict[str, Any] | None:
 _RESOLVED_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,199}")
 
 
+def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | None:
+    """Drop a sidecar value the run-credential scrubber would alter (Codex, PR 262)."""
+    if value is None or scrub(value) != value:
+        return None
+    return value
+
+
 def collect_resolved_model_name(trial_dir: Path) -> str | None:
     """The CLI's own ``agent.model_name`` from `trajectory.json` (191): the
     model it actually ran, distinct from the requested alias in `ModelInfo`."""
@@ -1075,7 +1082,7 @@ async def ingest_trial_result(
         "model_id": model_id,
         "model_name": model_info.get("name"),
         "model_provider": model_info.get("provider"),
-        "resolved_model_name": evidence.resolved_model_name,
+        "resolved_model_name": _credential_free(evidence.resolved_model_name, scrub),
         "verifier_environment_mode": scrubbed_trial.get("verifier_environment_mode"),
         "exception_type": exception_info.get("exception_type"),
         "started_at": _timestamp(scrubbed_trial.get("started_at")),
