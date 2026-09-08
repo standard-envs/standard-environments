@@ -97,6 +97,9 @@ class ModelProvider:
     harness: str | None = None
     #: Credential kinds whose secret may enumerate this provider's live catalog (192).
     catalog_credential_kinds: tuple[CredentialKind, ...] = ()
+    #: The live catalog's list endpoint needs no credential at all (193):
+    #: treated like a platform key everywhere one is checked.
+    catalog_public: bool = False
     frozen_models: tuple[ProviderModel, ...] = ()
     #: Shape admission for a catalog that cannot be frozen; ``None`` when the
     #: frozen enumeration IS the admission rule.
@@ -127,6 +130,11 @@ class ModelProvider:
             raise ValueError("a required effort policy needs an effort selector")
         if not set(self.catalog_credential_kinds) <= set(self.credential_kinds):
             raise ValueError("a catalog credential kind must also be a launch kind")
+        if (
+            self.catalog_public
+            and self.catalog_source is not CatalogSource.LIVE_ENUMERATED
+        ):
+            raise ValueError("a public catalog fact requires live enumeration")
 
     @property
     def model_values(self) -> frozenset[str]:
@@ -171,6 +179,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 judge_selector=JudgeSelector.PROVIDER_ROUTE,
                 harbor_model_prefix=CredentialProvider.OPENROUTER.value,
                 admits=is_openrouter_judge_route,
+                catalog_public=True,
             ),
             ModelProvider(
                 id="codex",

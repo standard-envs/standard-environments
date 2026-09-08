@@ -350,7 +350,8 @@ class ModelCatalogSource(Protocol):
 class ModelGateway(Protocol):
     async def list_models(
         self,
-        credential: ModelCredentialRef,
+        #: ``None`` for a provider whose row declares its catalog public (193).
+        credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog: ...
 

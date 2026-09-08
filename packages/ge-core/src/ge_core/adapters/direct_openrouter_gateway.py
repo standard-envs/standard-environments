@@ -284,7 +284,10 @@ def _catalog_eligible(model_id: str) -> bool:
 
 
 def _normalize(
-    body: bytes, credential: ModelCredentialRef, endpoint: str, observed_at: datetime
+    body: bytes,
+    credential: ModelCredentialRef | None,
+    endpoint: str,
+    observed_at: datetime,
 ) -> ModelCatalog:
     if len(body) > _MAX_BODY:
         raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
@@ -322,7 +325,7 @@ def _normalize(
     # bound, so nothing reaches here silently partial (ticket 169).
     return ModelCatalog(
         provider=CredentialProvider.OPENROUTER,
-        credential_id=credential.credential_id,
+        credential_id=credential.credential_id if credential is not None else None,
         endpoint=endpoint,
         freshness=CatalogFreshness.FRESH,
         models=tuple(models),
@@ -430,9 +433,13 @@ class DirectOpenRouterGateway(ModelGateway):
         return self._url
 
     async def list_models(
-        self, credential: ModelCredentialRef, freshness: FreshnessRequirement
+        self,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
     ) -> ModelCatalog:
-        if (
+        #: ``None`` reaches here only for a row the catalog service already
+        #: proved public (193); anything else fetches by real credential.
+        if credential is not None and (
             credential.provider is not CredentialProvider.OPENROUTER
             or credential.kind is not CredentialKind.API_KEY
             or credential.source.value != "byo_api_key"
@@ -442,7 +449,10 @@ class DirectOpenRouterGateway(ModelGateway):
                 credential, CatalogUnavailableReason.CREDENTIAL_UNUSABLE
             )
         try:
-            key = (self._endpoint(), credential.credential_id)
+            key = (
+                self._endpoint(),
+                credential.credential_id if credential is not None else None,
+            )
         except _Failure as exc:
             return self._unavailable(credential, exc.reason)
         now = self._clock()
@@ -607,7 +617,7 @@ class DirectOpenRouterGateway(ModelGateway):
         )
 
     async def _one_flight(
-        self, key: tuple[str, object], credential: ModelCredentialRef
+        self, key: tuple[str, object], credential: ModelCredentialRef | None
     ) -> ModelCatalog:
         async with self._lock:
             task = self._flights.get(key)
@@ -624,12 +634,15 @@ class DirectOpenRouterGateway(ModelGateway):
         return await asyncio.shield(task)
 
     async def _refresh(
-        self, key: tuple[str, object], credential: ModelCredentialRef
+        self, key: tuple[str, object], credential: ModelCredentialRef | None
     ) -> ModelCatalog:
-        try:
-            secret = await self._store.get(credential.secret_ref)
-        except SecretNotFound as exc:
-            raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE) from exc
+        headers: dict[str, str] = {}
+        if credential is not None:
+            try:
+                secret = await self._store.get(credential.secret_ref)
+            except SecretNotFound as exc:
+                raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE) from exc
+            headers["Authorization"] = f"Bearer {secret}"
         endpoint = self._endpoint()
         parsed = urlsplit(endpoint)
         if parsed.scheme != "https" or parsed.hostname is None:
@@ -644,7 +657,7 @@ class DirectOpenRouterGateway(ModelGateway):
                 async with self._slots:
                     response = await self._transport.get(
                         f"{endpoint}/models",
-                        headers={"Authorization": f"Bearer {secret}"},
+                        headers=headers,
                         resolved_ip=addresses[0],
                         server_hostname=parsed.hostname,
                         follow_redirects=False,
@@ -681,7 +694,7 @@ class DirectOpenRouterGateway(ModelGateway):
     def _fallback(
         self,
         key: tuple[str, object],
-        credential: ModelCredentialRef,
+        credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
         failure: CatalogUnavailableReason,
     ) -> ModelCatalog:
@@ -712,11 +725,13 @@ class DirectOpenRouterGateway(ModelGateway):
         return self._unavailable(credential, CatalogUnavailableReason.CACHE_EXPIRED)
 
     def _unavailable(
-        self, credential: ModelCredentialRef, reason: CatalogUnavailableReason
+        self,
+        credential: ModelCredentialRef | None,
+        reason: CatalogUnavailableReason,
     ) -> ModelCatalog:
         return ModelCatalog(
             provider=CredentialProvider.OPENROUTER,
-            credential_id=credential.credential_id,
+            credential_id=credential.credential_id if credential is not None else None,
             endpoint=self._url or "",
             freshness=CatalogFreshness.UNAVAILABLE,
             models=(),
@@ -725,6 +740,12 @@ class DirectOpenRouterGateway(ModelGateway):
             stale_until=None,
             reason=reason,
         )
+
+    def clear_cache(self) -> None:
+        """ "Refresh now" (193): drop every cached catalog, credentialed or public."""
+        self._cache.clear()
+        self._weight = 0
+        self._retry_at.clear()
 
     def _cache_put(self, key: tuple[str, object], catalog: ModelCatalog) -> None:
         weight = sum(
