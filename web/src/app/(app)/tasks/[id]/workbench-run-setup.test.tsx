@@ -2,19 +2,37 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EmptyRun } from "@/components/run-setup";
 import type { AgentRosterEntry, Task } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
 import * as datasetApi from "@/data/dataset-client";
+import * as runGroupsApi from "@/data/run-groups-client";
 
 import { RunDataPending, Workbench } from "./workbench";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
+
+const LANES = [
+  { provider: "docker", description: "this worker (docker or gke)" },
+  { provider: "gcpbatch", description: "GCP Batch (private VM pair)" },
+  { provider: "awsbatch", description: "AWS Batch (private host pair)" },
+] as const;
+
+beforeEach(() => {
+  // Registry rows as the API returns them (RunGroupLaneReadinessRead).
+  vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
+    lanes: [
+      { ...LANES[0], label: "Local Docker", supportsParallelism: false, ready: true, reason: null },
+      { ...LANES[1], label: "GCP Batch", supportsParallelism: false, ready: true, reason: null },
+      { ...LANES[2], label: "AWS Batch", supportsParallelism: true, ready: false, reason: null },
+    ],
+  });
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -180,6 +198,7 @@ describe("Codex judge effort", () => {
         onPickModel={vi.fn()}
         sandboxProvider="docker"
         onPickSandbox={vi.fn()}
+        lanes={LANES}
         judgeCredentialId=""
         onPickJudgeCredential={vi.fn()}
         judgeBackend="codex"
@@ -222,7 +241,7 @@ describe("Codex judge effort", () => {
 });
 
 describe("execution lane", () => {
-  it("offers this worker by default and GCP Batch as the other lane", () => {
+  it("offers every registry lane with this worker selected by default", () => {
     const onPickSandbox = vi.fn();
     render(
       <EmptyRun
@@ -232,6 +251,7 @@ describe("execution lane", () => {
         onPickModel={vi.fn()}
         sandboxProvider="docker"
         onPickSandbox={onPickSandbox}
+        lanes={LANES}
         judgeCredentialId=""
         onPickJudgeCredential={vi.fn()}
         judgeBackend=""
@@ -444,6 +464,7 @@ describe("harness routing", () => {
         onPickModel={vi.fn()}
         sandboxProvider="docker"
         onPickSandbox={vi.fn()}
+        lanes={LANES}
         judgeCredentialId=""
         onPickJudgeCredential={vi.fn()}
         judgeBackend=""
@@ -542,6 +563,7 @@ function renderEmptyRun({
       onPickModel={onPickModel}
       sandboxProvider="docker"
       onPickSandbox={vi.fn()}
+      lanes={LANES}
       judgeCredentialId=""
       onPickJudgeCredential={vi.fn()}
       judgeBackend=""

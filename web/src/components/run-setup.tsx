@@ -844,6 +844,12 @@ export function JudgeControls({
   );
 }
 
+/** What the run-on select needs from a registry lane. */
+export interface ExecutionLaneOption {
+  readonly provider: string;
+  readonly description: string;
+}
+
 export function EmptyRun({
   agents,
   target,
@@ -851,6 +857,7 @@ export function EmptyRun({
   onPickModel,
   sandboxProvider,
   onPickSandbox,
+  lanes,
   judgeCredentialId,
   onPickJudgeCredential,
   judgeBackend,
@@ -883,6 +890,8 @@ export function EmptyRun({
   onPickModel: (providerModelId: string, gateway?: "litellm") => void;
   sandboxProvider: SandboxProvider;
   onPickSandbox: (provider: SandboxProvider) => void;
+  /** The server's lane registry; the select offers exactly these. */
+  lanes: readonly ExecutionLaneOption[];
   judgeCredentialId: string;
   onPickJudgeCredential: (id: string) => void;
   judgeBackend: string;
@@ -1062,9 +1071,14 @@ export function EmptyRun({
                 onPickSandbox(event.target.value as SandboxProvider)
               }
             >
-              <option value="docker">this worker (docker or gke)</option>
-              <option value="gcpbatch">GCP Batch (private VM pair)</option>
-              <option value="awsbatch">AWS Batch (private VM pair)</option>
+              {(lanes.some((lane) => lane.provider === sandboxProvider)
+                ? lanes
+                : [{ provider: sandboxProvider, description: sandboxProvider }, ...lanes]
+              ).map((lane) => (
+                <option key={lane.provider} value={lane.provider}>
+                  {lane.description}
+                </option>
+              ))}
             </select>
           </label>
           {unavailableReason ? (

@@ -31,7 +31,8 @@ const TASK_PAGE_SIZE = 500;
 export const MAX_SUBSET_TASKS = 500;
 
 type TaskSelectionMode = "all" | "subset";
-type RunLane = "docker" | "gcpbatch" | "awsbatch";
+/** A lane provider from the server registry; the radios render whatever it lists. */
+type RunLane = string;
 
 export function BenchmarkRunLauncher({
   datasetId,
@@ -139,15 +140,19 @@ function BenchmarkRunLauncherIntent({
       judge.judgeCredentialId,
     ) ??
     judgeRouteRefusal(judge.judgeSources, judge.judgeBackend, roster, targets);
+  const lanes = laneReadiness.data?.lanes ?? [];
+  const selectedLaneStatus =
+    lanes.find((lane) => lane.provider === runLane) ?? null;
   const parallelismRefusal =
-    runLane === "awsbatch" && parallelism &&
+    selectedLaneStatus?.supportsParallelism && parallelism &&
     (!Number.isSafeInteger(Number(parallelism)) || Number(parallelism) < 1)
       ? "Enter a positive whole number for simultaneous executions."
       : null;
-  const selectedLaneStatus = runLane ? laneReadiness.data?.[runLane] : null;
   const laneRefusal =
     runLane === null
-      ? "Choose Local Docker, GCP Batch, or AWS Batch."
+      ? lanes.length > 0
+        ? `Choose ${lanes.map((lane) => lane.label).join(", ")}.`
+        : "Choose an execution lane."
       : laneReadiness.isPending
         ? "Checking execution lane readiness…"
         : laneReadiness.error
@@ -237,7 +242,9 @@ function BenchmarkRunLauncherIntent({
         : {}),
       ...(configured.env ? { env: configured.env } : {}),
       nAttempts: rounds,
-      ...(runLane === "awsbatch" && parallelism ? { parallelism: Number(parallelism) } : {}),
+      ...(selectedLaneStatus?.supportsParallelism && parallelism
+        ? { parallelism: Number(parallelism) }
+        : {}),
       automaticRetryMaxRetries: automaticRetries,
       sandbox: runLane,
     };
@@ -464,7 +471,7 @@ function BenchmarkRunLauncherIntent({
             {plannedTrials} planned trials
           </span>
         </div>
-        {runLane === "awsbatch" ? (
+        {selectedLaneStatus?.supportsParallelism ? (
           <label className="grid gap-1 font-mono text-[11px] text-faint">
             Max simultaneous executions
             <input
@@ -522,36 +529,28 @@ function BenchmarkRunLauncherIntent({
             disabled={isSubmitting}
           >
             <legend className="text-faint">Run on</legend>
-            {(
-              [
-                ["docker", "Local Docker"],
-                ["gcpbatch", "GCP Batch"],
-                ["awsbatch", "AWS Batch"],
-              ] as const
-            ).map(([provider, label]) => {
-              const status = laneReadiness.data?.[provider];
-              return (
-                <label key={provider} className="flex items-center gap-1.5">
-                  <input
-                    type="radio"
-                    name="benchmark-run-lane"
-                    checked={runLane === provider}
-                    onChange={() => changeIntent(() => setRunLane(provider))}
-                  />
-                  {label}
-                  <span
-                    aria-hidden="true"
-                    className={status?.ready ? "text-ok" : "text-warn"}
-                  >
-                    {laneReadiness.isPending
-                      ? "checking…"
-                      : status?.ready
-                        ? "ready"
-                        : "unavailable"}
-                  </span>
-                </label>
-              );
-            })}
+            {laneReadiness.isPending ? (
+              <span className="text-faint">checking…</span>
+            ) : null}
+            {lanes.map((lane) => (
+              <label key={lane.provider} className="flex items-center gap-1.5">
+                <input
+                  type="radio"
+                  name="benchmark-run-lane"
+                  checked={runLane === lane.provider}
+                  onChange={() =>
+                    changeIntent(() => setRunLane(lane.provider))
+                  }
+                />
+                {lane.label}
+                <span
+                  aria-hidden="true"
+                  className={lane.ready ? "text-ok" : "text-warn"}
+                >
+                  {lane.ready ? "ready" : "unavailable"}
+                </span>
+              </label>
+            ))}
           </fieldset>
         </div>
         <div data-launch-step="launch" className="justify-self-start">
@@ -586,16 +585,13 @@ function BenchmarkRunLauncherIntent({
         </Button>
       </div>
 
-      {laneReadiness.data
-        ? (["docker", "gcpbatch", "awsbatch"] as const).map((provider) => {
-            const status = laneReadiness.data[provider];
-            return status?.reason ? (
-              <p key={provider} className="mb-2 font-mono text-[11px] text-warn">
-                {status.reason}
-              </p>
-            ) : null;
-          })
-        : null}
+      {lanes.map((lane) =>
+        lane.reason ? (
+          <p key={lane.provider} className="mb-2 font-mono text-[11px] text-warn">
+            {lane.reason}
+          </p>
+        ) : null,
+      )}
 
       {refusal || laneRefusal || selectedCount === 0 ? (
         <p className="mb-2 font-mono text-[11px] text-warn">

@@ -8144,27 +8144,21 @@
         "title": "RunGroupHarborAggregateRead",
         "type": "object"
       },
-      "RunGroupLaneReadinessRead": {
+      "RunGroupLaneRead": {
+        "description": "One execution lane from the registry, with its live readiness.",
         "properties": {
-          "awsbatch": {
-            "$ref": "#/components/schemas/RunGroupLaneStatusRead"
+          "description": {
+            "title": "Description",
+            "type": "string"
           },
-          "docker": {
-            "$ref": "#/components/schemas/RunGroupLaneStatusRead"
+          "label": {
+            "title": "Label",
+            "type": "string"
           },
-          "gcpbatch": {
-            "$ref": "#/components/schemas/RunGroupLaneStatusRead"
-          }
-        },
-        "required": [
-          "docker",
-          "gcpbatch"
-        ],
-        "title": "RunGroupLaneReadinessRead",
-        "type": "object"
-      },
-      "RunGroupLaneStatusRead": {
-        "properties": {
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
           "ready": {
             "title": "Ready",
             "type": "boolean"
@@ -8179,12 +8173,36 @@
               }
             ],
             "title": "Reason"
+          },
+          "supports_parallelism": {
+            "title": "Supports Parallelism",
+            "type": "boolean"
           }
         },
         "required": [
+          "provider",
+          "label",
+          "description",
+          "supports_parallelism",
           "ready"
         ],
-        "title": "RunGroupLaneStatusRead",
+        "title": "RunGroupLaneRead",
+        "type": "object"
+      },
+      "RunGroupLaneReadinessRead": {
+        "properties": {
+          "lanes": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupLaneRead"
+            },
+            "title": "Lanes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lanes"
+        ],
+        "title": "RunGroupLaneReadinessRead",
         "type": "object"
       },
       "RunGroupLaunchRequest": {
@@ -9329,7 +9347,7 @@
       },
       "SandboxSelection": {
         "additionalProperties": false,
-        "description": "Where the trial runs (121): the worker's own lane, or `gcpbatch`.\nNames only, never credentials; estate names default from configuration.",
+        "description": "Where the trial runs (121): a registered execution lane by provider.\nNames only, never credentials; estate names default from configuration.",
         "properties": {
           "machine_type": {
             "anyOf": [

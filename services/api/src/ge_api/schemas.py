@@ -526,13 +526,20 @@ class ModelTargetRequest(BaseModel):
     provider_model_id: str = Field(min_length=1, max_length=200)
 
 
+def _lane_provider_schema(schema: dict[str, Any]) -> None:
+    """OpenAPI lists the registry's providers without a second literal."""
+    from ge_api.services.run_group_lanes import lane_providers
+
+    schema["enum"] = list(lane_providers())
+
+
 class SandboxSelection(BaseModel):
-    """Where the trial runs (121): the worker's own lane, or `gcpbatch`.
+    """Where the trial runs (121): a registered execution lane by provider.
     Names only, never credentials; estate names default from configuration."""
 
     model_config = ConfigDict(extra="forbid")
 
-    provider: Literal["docker", "gcpbatch", "awsbatch"] = "docker"
+    provider: str = Field(default="docker", json_schema_extra=_lane_provider_schema)
     project_id: str | None = Field(default=None, max_length=64)
     region: str | None = Field(default=None, max_length=32)
     machine_type: str | None = Field(
@@ -540,6 +547,15 @@ class SandboxSelection(BaseModel):
     )
     #: `STANDARD` (default) or `SPOT`; spot needs PREEMPTIBLE_CPUS quota.
     provisioning_model: Literal["STANDARD", "SPOT"] | None = None
+
+    @field_validator("provider")
+    @classmethod
+    def provider_is_a_registered_lane(cls, value: str) -> str:
+        from ge_api.services.run_group_lanes import lane_providers
+
+        if value not in lane_providers():
+            raise ValueError(f"unknown execution lane {value!r}")
+        return value
 
     @model_validator(mode="after")
     def gcpbatch_names_its_estate(self) -> SandboxSelection:
@@ -710,8 +726,13 @@ class RunGroupLaunchRequest(BaseModel):
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
-        if self.parallelism is not None and self.sandbox.provider != "awsbatch":
-            raise ValueError("parallelism is currently supported by AWS Batch")
+        from ge_api.services.run_group_lanes import lane_for
+
+        if (
+            self.parallelism is not None
+            and not lane_for(self.sandbox.provider).supports_parallelism
+        ):
+            raise ValueError(f"parallelism is not supported by {self.sandbox.provider}")
         if self.targets:
             if self.agents or self.models:
                 raise ValueError("targets cannot be combined with agents or models")
@@ -742,19 +763,20 @@ class RunGroupSubmitRequest(BaseModel):
         return value
 
 
-class RunGroupLaneStatusRead(BaseModel):
+class RunGroupLaneRead(BaseModel):
+    """One execution lane from the registry, with its live readiness."""
+
+    provider: str
+    label: str
+    description: str
+    supports_parallelism: bool
     ready: bool
     reason: str | None = None
 
 
 class RunGroupLaneReadinessRead(BaseModel):
-    docker: RunGroupLaneStatusRead
-    gcpbatch: RunGroupLaneStatusRead
-    awsbatch: RunGroupLaneStatusRead = Field(
-        default_factory=lambda: RunGroupLaneStatusRead(
-            ready=False, reason="AWS Batch is not configured"
-        )
-    )
+    #: Registry order; the launcher renders exactly these, nothing hard-coded.
+    lanes: list[RunGroupLaneRead]
 
 
 class RunGroupChildRead(BaseModel):

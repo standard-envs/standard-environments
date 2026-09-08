@@ -49,6 +49,7 @@ from ge_api.db.tables import (
 )
 from ge_api.deps import get_session
 from ge_api.schemas import RunGroupSubmitRequest
+from ge_api.services import run_group_lanes as _run_group_lanes
 from ge_api.services import run_groups as run_groups_service
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.run_group_retries import (
@@ -91,12 +92,16 @@ from ge_core.retry_policy import (
 USER = "dev-contributor"
 
 
+#: The real probe, captured before the autouse fixture stubs it.
+_REAL_REQUIRE_LOCAL_DOCKER = _run_group_lanes.require_local_docker
+
+
 @pytest.fixture(autouse=True)
 def _ready_local_docker(monkeypatch) -> None:
     async def ready() -> None:
         return None
 
-    monkeypatch.setattr("ge_api.routers.run_groups.require_local_docker", ready)
+    monkeypatch.setattr("ge_api.services.run_group_lanes.require_local_docker", ready)
 
 
 class _RetryGatewayLifecycle:
@@ -375,7 +380,7 @@ async def test_stopped_docker_refuses_before_a_group_is_visible(
             "Local Docker is unavailable: Docker daemon is not running; start Docker"
         )
 
-    monkeypatch.setattr("ge_api.routers.run_groups.require_local_docker", stopped)
+    monkeypatch.setattr("ge_api.services.run_group_lanes.require_local_docker", stopped)
     response = await client.post(
         "/run-groups",
         json=_request(dataset_id, tasks, key="docker-stopped"),
@@ -393,6 +398,10 @@ async def test_stopped_docker_refuses_before_a_group_is_visible(
     assert groups.json()["items"] == []
 
 
+def _lanes(response) -> dict[str, dict]:
+    return {lane["provider"]: lane for lane in response.json()["lanes"]}
+
+
 async def test_lane_readiness_names_both_server_owned_boundaries(
     client, monkeypatch
 ) -> None:
@@ -401,22 +410,49 @@ async def test_lane_readiness_names_both_server_owned_boundaries(
             "Local Docker is unavailable: Docker daemon is not running; start Docker"
         )
 
-    monkeypatch.setattr("ge_api.routers.run_groups.require_local_docker", stopped)
+    monkeypatch.setattr("ge_api.services.run_group_lanes.require_local_docker", stopped)
     monkeypatch.setattr(
-        "ge_api.routers.run_groups.preflight_reasons",
+        "ge_api.services.run_group_lanes.preflight_reasons",
         lambda *_args, **_kwargs: ["GE_GCPBATCH__PROJECT is unset"],
     )
     response = await client.get("/run-groups/readiness", headers=as_user(USER))
 
     assert response.status_code == 200
-    assert response.json()["docker"] == {
-        "ready": False,
-        "reason": (
-            "Local Docker is unavailable: Docker daemon is not running; start Docker"
-        ),
-    }
-    assert response.json()["gcpbatch"]["ready"] is False
-    assert "GE_GCPBATCH__PROJECT" in response.json()["gcpbatch"]["reason"]
+    lanes = _lanes(response)
+    assert lanes["docker"]["ready"] is False
+    assert lanes["docker"]["reason"] == (
+        "Local Docker is unavailable: Docker daemon is not running; start Docker"
+    )
+    assert lanes["gcpbatch"]["ready"] is False
+    assert "GE_GCPBATCH__PROJECT" in lanes["gcpbatch"]["reason"]
+
+
+async def test_lane_readiness_lists_every_registered_lane_in_order(client) -> None:
+    """248: the launcher renders the registry, so AWS Batch appears as a row."""
+    from ge_api.services.run_group_lanes import EXECUTION_LANES
+
+    response = await client.get("/run-groups/readiness", headers=as_user(USER))
+
+    assert response.status_code == 200
+    lanes = response.json()["lanes"]
+    assert [lane["provider"] for lane in lanes] == [
+        lane.provider for lane in EXECUTION_LANES
+    ]
+    aws = _lanes(response)["awsbatch"]
+    assert aws["label"] == "AWS Batch"
+    assert aws["supports_parallelism"] is True
+    assert aws["ready"] is False
+    assert "GE_AWSBATCH__ENABLED is false" in aws["reason"]
+
+
+async def test_sandbox_provider_must_be_a_registered_lane() -> None:
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.run_group_lanes import lane_providers
+
+    for provider in lane_providers():
+        assert SandboxSelection(provider=provider).provider == provider
+    with pytest.raises(ValueError, match="unknown execution lane"):
+        SandboxSelection(provider="modal")
 
 
 async def test_local_docker_refuses_when_the_worker_does_not_serve_docker(
@@ -444,10 +480,11 @@ async def test_local_docker_refuses_when_the_worker_does_not_serve_docker(
         api_app.state.services = original_services
 
     assert readiness.status_code == 200
-    assert readiness.json()["docker"] == {
-        "ready": False,
-        "reason": "Local Docker is unavailable: no worker serves Docker jobs",
-    }
+    assert _lanes(readiness)["docker"]["ready"] is False
+    assert (
+        _lanes(readiness)["docker"]["reason"]
+        == "Local Docker is unavailable: no worker serves Docker jobs"
+    )
     assert response.status_code == 409
     assert response.json()["detail"] == (
         "Local Docker is unavailable: no worker serves Docker jobs"
@@ -458,8 +495,6 @@ async def test_local_docker_refuses_when_the_worker_does_not_serve_docker(
 async def test_broken_docker_cli_refuses_readiness_and_submission(
     client, session, users, monkeypatch
 ) -> None:
-    from ge_api.services.run_group_lanes import require_local_docker
-
     dataset_id, tasks = await _benchmark(session, count=1)
 
     async def broken_cli(*_args, **_kwargs):
@@ -472,8 +507,10 @@ async def test_broken_docker_cli_refuses_readiness_and_submission(
     monkeypatch.setattr(
         "ge_api.services.run_group_lanes.asyncio.create_subprocess_exec", broken_cli
     )
+    # The autouse fixture stubbed the probe; put the real one back for this test.
     monkeypatch.setattr(
-        "ge_api.routers.run_groups.require_local_docker", require_local_docker
+        "ge_api.services.run_group_lanes.require_local_docker",
+        _REAL_REQUIRE_LOCAL_DOCKER,
     )
     readiness = await client.get("/run-groups/readiness", headers=as_user(USER))
     response = await client.post(
@@ -488,8 +525,8 @@ async def test_broken_docker_cli_refuses_readiness_and_submission(
     )
 
     assert readiness.status_code == 200
-    assert readiness.json()["docker"]["ready"] is False
-    assert "cannot start Docker CLI" in readiness.json()["docker"]["reason"]
+    assert _lanes(readiness)["docker"]["ready"] is False
+    assert "cannot start Docker CLI" in _lanes(readiness)["docker"]["reason"]
     assert response.status_code == 409
     assert "cannot start Docker CLI" in response.json()["detail"]
     assert groups.json()["items"] == []

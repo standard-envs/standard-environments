@@ -139,15 +139,17 @@ const cohortWireSchema = z.object({
   ),
 });
 
-const laneStatusWireSchema = z.object({
+const laneWireSchema = z.object({
+  provider: z.string().min(1),
+  label: z.string().min(1),
+  description: z.string(),
+  supports_parallelism: z.boolean(),
   ready: z.boolean(),
   reason: z.string().nullable(),
 });
 
 const laneReadinessWireSchema = z.object({
-  docker: laneStatusWireSchema,
-  gcpbatch: laneStatusWireSchema,
-  awsbatch: laneStatusWireSchema.default({ ready: false, reason: "AWS Batch is not configured" }),
+  lanes: z.array(laneWireSchema),
 });
 
 const lineageWireSchema = z.object({
@@ -304,10 +306,18 @@ export interface RunGroupCohort {
   }[];
 }
 
+/** One execution lane from the server registry; the UI never hard-codes them. */
+export interface RunGroupLane {
+  readonly provider: string;
+  readonly label: string;
+  readonly description: string;
+  readonly supportsParallelism: boolean;
+  readonly ready: boolean;
+  readonly reason: string | null;
+}
+
 export interface RunGroupLaneReadiness {
-  readonly docker: { readonly ready: boolean; readonly reason: string | null };
-  readonly gcpbatch: { readonly ready: boolean; readonly reason: string | null };
-  readonly awsbatch?: { readonly ready: boolean; readonly reason: string | null };
+  readonly lanes: readonly RunGroupLane[];
 }
 
 export interface RunGroupAttemptExecution {
@@ -382,7 +392,8 @@ export interface SubmitRunGroupInput {
     readonly credentialId?: string;
     readonly judgeCredentialId?: string;
     readonly env?: Readonly<Record<string, string>>;
-    readonly sandbox: "docker" | "gcpbatch" | "awsbatch";
+    /** A lane provider from `fetchRunGroupLaneReadiness`. */
+    readonly sandbox: string;
   };
 }
 
@@ -499,7 +510,17 @@ export async function fetchRunGroupLaneReadiness(
       requestErrorDetail(payload, response.status, "Run group"),
     );
   }
-  return laneReadinessWireSchema.parse(payload);
+  const wire = laneReadinessWireSchema.parse(payload);
+  return {
+    lanes: wire.lanes.map((lane) => ({
+      provider: lane.provider,
+      label: lane.label,
+      description: lane.description,
+      supportsParallelism: lane.supports_parallelism,
+      ready: lane.ready,
+      reason: lane.reason,
+    })),
+  };
 }
 
 export async function fetchRunGroup(

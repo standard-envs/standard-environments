@@ -25,8 +25,8 @@ from ge_api.schemas import (
     Page,
     RunGroupAttemptExecutionRead,
     RunGroupCohortRead,
+    RunGroupLaneRead,
     RunGroupLaneReadinessRead,
-    RunGroupLaneStatusRead,
     RunGroupLineagePage,
     RunGroupOperatorRetryRead,
     RunGroupOperatorRetryRequest,
@@ -42,7 +42,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
-from ge_api.services.run_group_lanes import require_local_docker
+from ge_api.services.run_group_lanes import lane_readiness, require_docker_lane
 from ge_api.services.run_group_retries import (
     list_run_group_attempt_execution_history,
     read_run_group_operator_retry_state,
@@ -60,23 +60,13 @@ from ge_api.services.run_groups import (
     read_run_group_cohort,
 )
 from ge_api.services.sandbox import resolve_run_group_sandboxes
-from ge_core.adapters.gcp_batch_runner import preflight_reasons
-from ge_core.config import StorageBackend
-from ge_core.gcp_batch.manifest import CasLocation
+from ge_core.config import RunnerEnvironment
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.retry_policy import SystemErrorKind
 
 router = APIRouter(prefix="/run-groups", tags=["run-groups"])
 _LINEAGE_CURSOR = struct.Struct("!IIII")
-
-
-async def _require_local_docker_lane(services: CoreServices) -> None:
-    if services.runner_for("docker") is None:
-        raise JobSubmissionRefused(
-            "Local Docker is unavailable: no worker serves Docker jobs"
-        )
-    await require_local_docker()
 
 
 def _encode_lineage_cursor(cursor: tuple[int, int, int, int] | None) -> str | None:
@@ -125,43 +115,18 @@ async def read_run_group_lane_readiness(
     principal: CurrentUser, services: CoreServices
 ) -> RunGroupLaneReadinessRead:
     del principal
-    docker_reason: str | None = None
-    try:
-        await _require_local_docker_lane(services)
-    except JobSubmissionRefused as exc:
-        docker_reason = str(exc)
-
-    settings = services.settings
-    task_cas = (
-        CasLocation(
-            bucket=settings.storage.bucket,
-            project=settings.storage.project,
-        )
-        if settings.storage.backend is StorageBackend.GCS
-        and settings.storage.bucket
-        and settings.storage.project
-        else None
-    )
-    gcp_reasons = preflight_reasons(
-        settings.gcpbatch,
-        task_cas=task_cas,
-        environment_kwargs={
-            "project_id": settings.gcpbatch.project,
-            "region": settings.gcpbatch.region,
-        },
-    )
     return RunGroupLaneReadinessRead(
-        awsbatch=RunGroupLaneStatusRead(
-            ready=not settings.awsbatch.missing(),
-            reason="; ".join(settings.awsbatch.missing()) or None,
-        ),
-        docker=RunGroupLaneStatusRead(
-            ready=docker_reason is None, reason=docker_reason
-        ),
-        gcpbatch=RunGroupLaneStatusRead(
-            ready=not gcp_reasons,
-            reason="; ".join(gcp_reasons) if gcp_reasons else None,
-        ),
+        lanes=[
+            RunGroupLaneRead(
+                provider=status.lane.provider,
+                label=status.lane.label,
+                description=status.lane.description,
+                supports_parallelism=status.lane.supports_parallelism,
+                ready=status.ready,
+                reason="; ".join(status.reasons) or None,
+            )
+            for status in await lane_readiness(services)
+        ]
     )
 
 
@@ -189,8 +154,8 @@ async def create_run_group(
             return await read_run_group(session, prepared.group_id, principal)
         if body.run.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
-        if body.run.sandbox.provider == "docker":
-            await _require_local_docker_lane(services)
+        if body.run.sandbox.provider == RunnerEnvironment.DOCKER.value:
+            await require_docker_lane(services)
         credential_preflight = CredentialPreflight(
             session,
             services.secrets,
