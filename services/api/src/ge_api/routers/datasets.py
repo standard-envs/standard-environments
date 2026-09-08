@@ -13,20 +13,30 @@ there is no partial write here that a route could usefully expose.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, status
+import sqlalchemy as sa
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from ge_api.db.tables import CanonicalDatasetPublication, CanonicalDatasetTask, Dataset
 from ge_api.deps import ApiConfig, CurrentUser, DbSession
 from ge_api.schemas import (
     DatasetComponentRead,
     DatasetDetail,
+    DatasetFacets,
+    DatasetFacetValue,
     DatasetPage,
     DatasetRead,
     DatasetTaskRead,
     Page,
     TaskRead,
+)
+from ge_api.services.dataset_filters import (
+    PublicationFilters,
+    matching_members,
+    publication_conditions,
 )
 from ge_api.services.dataset_reads import (
     PublicationRow,
@@ -54,6 +64,7 @@ def _summary(row: PublicationRow) -> DatasetRead:
         version=publication.version,
         task_count=row.dataset.task_count,
         scored_run_count=row.scored_run_count,
+        matching_task_count=row.matching_task_count,
         description=row.dataset.description,
         license_expression=publication.license_expression,
         source_revision_kind=publication.source_revision_kind,
@@ -63,12 +74,25 @@ def _summary(row: PublicationRow) -> DatasetRead:
     )
 
 
+def publication_filters(
+    q: str = "",
+    domain: str = "",
+    category: str = "",
+    search_tasks: bool = False,
+) -> PublicationFilters:
+    return PublicationFilters(q.strip(), domain.strip(), category.strip(), search_tasks)
+
+
+Filters = Annotated[PublicationFilters, Depends(publication_filters)]
+
+
 @router.get(
     "",
     response_model=DatasetPage,
     summary="List canonical dataset publications",
 )
 async def list_datasets(
+    filters: Filters,
     principal: CurrentUser,
     session: DbSession,
     settings: ApiConfig,
@@ -80,7 +104,9 @@ async def list_datasets(
     Publication rows are public; run counts and therefore ordering are principal-scoped.
     """
     limit = min(limit, settings.max_page_size)
-    listing = await list_publications(session, principal, limit=limit, offset=offset)
+    listing = await list_publications(
+        session, principal, limit=limit, offset=offset, filters=filters
+    )
     return DatasetPage(
         items=[_summary(row) for row in listing.rows],
         total=listing.total,
@@ -88,6 +114,51 @@ async def list_datasets(
         offset=offset,
         order_digest=listing.order_digest,
     )
+
+
+@router.get("/facets", response_model=DatasetFacets)
+async def dataset_facets(
+    principal: CurrentUser,
+    session: DbSession,
+    filters: Filters,
+) -> DatasetFacets:
+    scoped = replace(filters, domain="", category="")
+    members = (
+        matching_members(principal, scoped)
+        .join(
+            CanonicalDatasetPublication,
+            CanonicalDatasetPublication.dataset_id == CanonicalDatasetTask.dataset_id,
+        )
+        .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
+        .where(*publication_conditions(principal, scoped, membership_joined=True))
+        .cte("visible_benchmark_members")
+    )
+    queries = []
+    for field, other, selected in (
+        ("domain", "category", filters.category),
+        ("category", "domain", filters.domain),
+    ):
+        column = members.c[field]
+        count = sa.func.count(sa.distinct(members.c.dataset_id))
+        query = sa.select(
+            sa.literal(field).label("field"),
+            column.label("value"),
+            count.label("benchmark_count"),
+        ).where(column.is_not(None), sa.func.trim(column) != "")
+        if selected:
+            query = query.where(members.c[other] == selected)
+        queries.append(query.group_by(column))
+    rows = await session.execute(
+        sa.union_all(*queries).order_by(
+            "field",
+            sa.desc("benchmark_count"),
+            "value",
+        )
+    )
+    values: dict[str, list[DatasetFacetValue]] = {"domain": [], "category": []}
+    for field, value, total in rows:
+        values[field].append(DatasetFacetValue(value=value, benchmark_count=total))
+    return DatasetFacets(domains=values["domain"], categories=values["category"])
 
 
 @router.get(

@@ -1,0 +1,111 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import * as api from "@/data/dataset-client";
+import * as identityStore from "@/lib/identity-store";
+
+import { BenchmarksIndex } from "./benchmarks-index";
+
+const benchmark: api.DatasetSummary = {
+  id: "health", org: "tests", name: "health", version: "1", taskCount: 500,
+  scoredRunCount: 2, licenseExpression: null, sourceRevision: null,
+  description: "Clinical conversations", sourcePublishedAt: null, derived: false,
+};
+
+function mount() {
+  return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}>
+    <BenchmarksIndex />
+  </QueryClientProvider>);
+}
+
+beforeEach(() => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  window.history.replaceState(null, "", "/benchmarks");
+  vi.spyOn(api, "fetchDatasets").mockResolvedValue({ items: [benchmark], total: 1 });
+  vi.spyOn(api, "fetchDatasetFacets").mockResolvedValue({
+    domains: [{ value: "Finance", benchmark_count: 1 }, { value: "Health", benchmark_count: 1 }],
+    categories: [{ value: "Research", benchmark_count: 1 }],
+  });
+});
+afterEach(() => vi.restoreAllMocks());
+
+it("debounces metadata search and explicitly opts into tasks", async () => {
+  const user = userEvent.setup();
+  mount();
+  const input = screen.getByRole("searchbox", { name: "Search benchmarks" });
+  await user.type(input, "health");
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(String), expect.any(AbortSignal), {
+    q: "health", domain: "", category: "", searchTasks: false,
+  }));
+  expect(input).toHaveFocus();
+  expect(new URLSearchParams(window.location.search).get("q")).toBe("health");
+  await user.click(screen.getByRole("checkbox", { name: /Search within tasks/ }));
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(String), expect.any(AbortSignal), expect.objectContaining({ searchTasks: true })));
+});
+
+it("selects searchable facets by keyboard and clears all filters", async () => {
+  const user = userEvent.setup();
+  mount();
+  const domain = screen.getByRole("combobox", { name: "Domain" });
+  await waitFor(() => expect(domain).toBeEnabled());
+  await user.click(domain);
+  await user.type(domain, "fin");
+  expect(screen.queryByRole("option", { name: /Health/ })).not.toBeInTheDocument();
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(String), expect.any(AbortSignal), expect.objectContaining({ domain: "Finance" })));
+  expect(screen.getByRole("button", { name: "Remove domain filter" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(window.location.search).toBe("");
+});
+
+it("restores URL filters and back navigation while cancelling pending keyword edits", async () => {
+  window.history.replaceState(null, "", "/benchmarks?q=health&domain=Health&search_tasks=true");
+  mount();
+  const input = screen.getByRole("searchbox");
+  expect(input).toHaveValue("health");
+  expect(screen.getByRole("checkbox")).toBeChecked();
+  fireEvent.change(input, { target: { value: "discard this" } });
+  act(() => {
+    window.history.replaceState(null, "", "/benchmarks?q=finance");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  expect(input).toHaveValue("finance");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)); });
+  expect(window.location.search).toBe("?q=finance");
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+});
+
+it("does not show stale results after the filter changes", async () => {
+  let resolveOld!: (value: api.DatasetCollection) => void;
+  vi.mocked(api.fetchDatasets).mockImplementation((_user, _signal, filters) => filters?.q === "old"
+    ? new Promise((resolve) => { resolveOld = resolve; })
+    : Promise.resolve({ items: [benchmark], total: 1 }));
+  window.history.replaceState(null, "", "/benchmarks?q=old");
+  mount();
+  await waitFor(() => expect(resolveOld).toBeDefined());
+  act(() => {
+    window.history.replaceState(null, "", "/benchmarks?q=health");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await screen.findByRole("heading", { name: "Health" });
+  await act(async () => resolveOld({ items: [{ ...benchmark, name: "obsolete" }], total: 1 }));
+  expect(screen.queryByRole("heading", { name: "Obsolete" })).not.toBeInTheDocument();
+});
+
+it("labels matching tasks separately and distinguishes no matches from failures", async () => {
+  window.history.replaceState(null, "", "/benchmarks?domain=Health");
+  vi.mocked(api.fetchDatasets).mockResolvedValue({ items: [{ ...benchmark, matchingTaskCount: 12 }], total: 1 });
+  const view = mount();
+  await screen.findByText("12 matching tasks · 500 tasks total");
+  view.unmount();
+  vi.mocked(api.fetchDatasets).mockResolvedValue({ items: [], total: 0 });
+  const empty = mount();
+  await screen.findByText(/No benchmarks match these filters/);
+  empty.unmount();
+  vi.mocked(api.fetchDatasets).mockRejectedValue(new Error("Search unavailable"));
+  mount();
+  await screen.findByRole("alert");
+  expect(screen.queryByText(/No benchmarks match these filters/)).not.toBeInTheDocument();
+});

@@ -1656,3 +1656,197 @@ async def test_no_answer_backfill_rechecks_rewards_changed_during_evidence_read(
     await session.refresh(reward)
     assert "_ge_score_reason" not in trial.harbor_payload
     assert reward.value == 1.0
+
+
+@pytest.fixture
+async def filter_corpus(session, users):
+    alpha = await _publication(session, name="alpha", seed="filter-a", task_count=3)
+    beta = await _publication(
+        session, name="beta-health", seed="filter-b", task_count=1
+    )
+    for ordinal, domain, category, summary in (
+        (0, "Finance", "Research", "health economics 100% growth"),
+        (1, "Health", "Code", "clinical systems"),
+        (2, "Finance", "Research", "annual outlook"),
+    ):
+        task = await _member(session, alpha, ordinal=ordinal, seed="filter-a")
+        task.domain, task.category, task.summary = domain, category, summary
+        task.tags = ["special-tag"]
+    task = await _member(session, beta, ordinal=0, seed="filter-b")
+    task.domain, task.category = "Health", "Research"
+    await session.commit()
+    return alpha, beta
+
+
+async def test_benchmark_keywords_are_metadata_only_until_opted_in(
+    client, filter_corpus
+):
+    alpha, beta = filter_corpus
+    base = (await client.get("/datasets?q= HeALth ", headers=as_user(READER))).json()
+    assert [row["dataset_id"] for row in base["items"]] == [str(beta)]
+    assert base["items"][0]["matching_task_count"] is None
+    expanded = (
+        await client.get(
+            "/datasets?q=health&search_tasks=true", headers=as_user(READER)
+        )
+    ).json()
+    assert {
+        row["dataset_id"]: row["matching_task_count"] for row in expanded["items"]
+    } == {str(alpha): 2, str(beta): 1}
+    tag = (
+        await client.get(
+            "/datasets?q=special-tag&search_tasks=true", headers=as_user(READER)
+        )
+    ).json()
+    assert [row["dataset_id"] for row in tag["items"]] == [str(alpha)]
+    literal = (
+        await client.get(
+            "/datasets",
+            params={"q": "%", "search_tasks": True},
+            headers=as_user(READER),
+        )
+    ).json()
+    assert literal["total"] == 1
+    assert literal["items"][0]["matching_task_count"] == 1
+
+
+async def test_benchmark_filters_require_same_member_and_count_without_duplicates(
+    client, filter_corpus
+):
+    alpha, _ = filter_corpus
+    page = (
+        await client.get(
+            "/datasets?domain=Finance&category=Research", headers=as_user(READER)
+        )
+    ).json()
+    assert page["total"] == 1
+    assert page["items"][0]["dataset_id"] == str(alpha)
+    assert page["items"][0]["task_count"] == 3
+    assert page["items"][0]["matching_task_count"] == 2
+    for query in (
+        "domain=Finance&category=Code",
+        "domain=Finance&q=clinical&search_tasks=true",
+    ):
+        empty = (await client.get(f"/datasets?{query}", headers=as_user(READER))).json()
+        assert empty["items"] == []
+        assert empty["total"] == 0
+    narrowed = (
+        await client.get(
+            "/datasets?domain=Finance&q=health&search_tasks=true",
+            headers=as_user(READER),
+        )
+    ).json()
+    assert narrowed["items"][0]["matching_task_count"] == 1
+
+
+async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
+    client, filter_corpus
+):
+    all_facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
+    assert all_facets["domains"] == [
+        {"value": "Health", "benchmark_count": 2},
+        {"value": "Finance", "benchmark_count": 1},
+    ]
+    scoped = (
+        await client.get(
+            "/datasets/facets?domain=Finance&category=Research", headers=as_user(READER)
+        )
+    ).json()
+    assert scoped["domains"] == [
+        {"value": "Finance", "benchmark_count": 1},
+        {"value": "Health", "benchmark_count": 1},
+    ]
+    assert scoped["categories"] == [{"value": "Research", "benchmark_count": 1}]
+    searched = (
+        await client.get(
+            "/datasets/facets?q=clinical&search_tasks=true", headers=as_user(READER)
+        )
+    ).json()
+    assert searched["domains"] == [{"value": "Health", "benchmark_count": 1}]
+    assert searched["categories"] == [{"value": "Code", "benchmark_count": 1}]
+
+
+async def test_filtered_pagination_digest_and_empty_queries(client, filter_corpus):
+    all_rows = (await client.get("/datasets", headers=as_user(READER))).json()
+    blank = (await client.get("/datasets?q=   ", headers=as_user(READER))).json()
+    assert blank == all_rows
+    first = (
+        await client.get("/datasets?domain=Health&limit=1", headers=as_user(READER))
+    ).json()
+    second = (
+        await client.get(
+            "/datasets?domain=Health&limit=1&offset=1", headers=as_user(READER)
+        )
+    ).json()
+    assert first["total"] == second["total"] == 2
+    assert first["order_digest"] == second["order_digest"]
+    assert first["items"][0]["dataset_id"] != second["items"][0]["dataset_id"]
+    finance = (
+        await client.get("/datasets?domain=Finance", headers=as_user(READER))
+    ).json()
+    assert finance["order_digest"] != first["order_digest"]
+
+
+async def test_filters_and_facets_exclude_old_publications_and_private_members(
+    client, session, users
+):
+    old = await _publication(session, name="editions", seed="old-filter", task_count=1)
+    task = await _member(session, old, ordinal=0, seed="old-filter")
+    task.domain = "Retired"
+    await session.execute(
+        sa.update(CanonicalDatasetPublication)
+        .where(CanonicalDatasetPublication.dataset_id == old)
+        .values(created_at=datetime(2025, 1, 1, tzinfo=UTC))
+    )
+    await session.flush()
+    new = await _publication(
+        session, name="editions", version="2.0.0", seed="new-filter", task_count=1
+    )
+    private = await _member(
+        session,
+        new,
+        ordinal=0,
+        seed="private-filter",
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+    )
+    private.domain, private.summary = "Secret", "hidden-keyword"
+    await session.commit()
+    for query in (
+        "domain=Retired",
+        "domain=Secret",
+        "q=hidden-keyword&search_tasks=true",
+    ):
+        result = (
+            await client.get(f"/datasets?{query}", headers=as_user(READER))
+        ).json()
+        assert result["total"] == 0, (query, result)
+    facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
+    assert facets == {"domains": [], "categories": []}
+    owner = (
+        await client.get("/datasets?domain=Secret", headers=as_user(CURATOR))
+    ).json()
+    assert owner["total"] == 1
+
+
+async def test_benchmark_filters_keep_the_published_task_version(
+    client, session, users
+):
+    dataset_id = await _publication(session, name="pinned", seed="pins", task_count=2)
+    pinned = await _member(session, dataset_id, ordinal=0, seed="pinned-filter")
+    replacement = await _member(
+        session, dataset_id, ordinal=1, seed="replacement-filter"
+    )
+    pinned.domain, pinned.category = "Finance", "Research"
+    pinned.superseded_by_task_id = replacement.task_id
+    replacement.domain = "Health"
+    await session.flush()
+    page = (
+        await client.get("/datasets?domain=Finance", headers=as_user(READER))
+    ).json()
+    assert page["total"] == 1
+    assert page["items"][0]["matching_task_count"] == 1
+    facets = (
+        await client.get("/datasets/facets?category=Research", headers=as_user(READER))
+    ).json()
+    assert facets["domains"] == [{"value": "Finance", "benchmark_count": 1}]
