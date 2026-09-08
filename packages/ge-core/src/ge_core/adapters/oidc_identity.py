@@ -15,6 +15,9 @@ import jwt
 from ge_core.config import IdentitySettings
 from ge_core.ports.identity import Principal, PrincipalRepository
 
+#: One deadline for the whole JWKS fetch; httpx times out per chunk (Macroscope, 239).
+_JWKS_DEADLINE_SECONDS = 5.0
+
 
 class OidcIdentity:
     def __init__(
@@ -64,6 +67,7 @@ class OidcIdentity:
             self._refresh_after = now + 30
             try:
                 async with (
+                    asyncio.timeout(_JWKS_DEADLINE_SECONDS),
                     httpx.AsyncClient(
                         transport=self._transport, timeout=5, follow_redirects=False
                     ) as client,
@@ -98,7 +102,13 @@ class OidcIdentity:
                     keys[name] = jwt.PyJWK.from_dict(row, algorithm="RS256")
                 self._keys = keys
                 self._expires_at = self._clock() + 300
-            except (httpx.HTTPError, ValueError, TypeError, jwt.PyJWTError):
+            except (
+                httpx.HTTPError,
+                TimeoutError,
+                ValueError,
+                TypeError,
+                jwt.PyJWTError,
+            ):
                 return None
             return self._keys.get(kid)
 

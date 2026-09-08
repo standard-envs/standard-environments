@@ -45,11 +45,12 @@ def setup_identity(key, *, handler=None, audience=None, clock=time.monotonic):
     jwk["kid"] = "key_1"
     requests = []
 
-    def serve(request):
+    async def serve(request):
         requests.append(request)
-        return (
-            handler(request) if handler else httpx.Response(200, json={"keys": [jwk]})
-        )
+        if handler is None:
+            return httpx.Response(200, json={"keys": [jwk]})
+        result = handler(request)
+        return await result if asyncio.iscoroutine(result) else result
 
     identity = OidcIdentity(
         IdentitySettings(
@@ -245,3 +246,26 @@ async def test_key_rotation_and_expired_cache_during_outage(signing_key):
 def test_invalid_configuration_fails_at_wiring(settings):
     with pytest.raises(ValueError):
         OidcIdentity(settings, AsyncMock())
+
+
+async def test_a_stalled_jwks_stream_fails_the_refresh_within_the_deadline(
+    signing_key, monkeypatch
+) -> None:
+    """Macroscope (PR 239): a slow JWKS body must not hold the key lock; the whole
+    fetch has one deadline and a stall is a failed refresh, not a hang."""
+    from ge_core.adapters import oidc_identity as module
+
+    monkeypatch.setattr(module, "_JWKS_DEADLINE_SECONDS", 0.2)
+    stall = asyncio.Event()
+
+    async def never_finishes(request):
+        await stall.wait()
+        return httpx.Response(200, json={"keys": []})
+
+    identity, _, _ = setup_identity(signing_key, handler=never_finishes)
+    principal = await asyncio.wait_for(
+        identity.authenticate({"Authorization": f"Bearer {token(signing_key)}"}),
+        timeout=3,
+    )
+    assert principal is None
+    stall.set()

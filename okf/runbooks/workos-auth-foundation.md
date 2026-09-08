@@ -3,7 +3,7 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-05T00:00:00Z"
+timestamp: "2026-09-08T16:58:40Z"
 tags: [workos, identity, sessions, security]
 sources:
   - resource: "services/api/src/ge_api/cli.py"
@@ -74,7 +74,7 @@ Use an isolated GE database, not an automatic reassignment of existing shared de
 rows. Missing repository or invalid OIDC configuration refuses startup. No backend
 WorkOS administrative API key is needed merely to verify these JWTs.
 
-The operator-only `ge-ingest gcpbatch-reconcile` command constructs the Batch runner
+The operator-only `ge-ingest gcpbatch reconcile` command constructs the Batch runner
 directly, so OIDC does not require an unrelated request identity repository there.
 Its cloud authority still comes from the configured worker credential. Synthetic
 regressions verify queue filtering, reporting and missing-configuration refusal.
