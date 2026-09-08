@@ -1261,7 +1261,8 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
     assert row.model_catalog.reason is None
     assert [m.provider_model_id for m in row.model_catalog.models] == ["openai/gpt-4.1"]
     assert row.reason == (
-        "OpenRouter credential revoked during discovery; register a usable key to launch."
+        "OpenRouter credential revoked during discovery; "
+        "register a usable key to launch."
     )
 
 
