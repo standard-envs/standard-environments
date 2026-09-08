@@ -3026,6 +3026,8 @@ class JobService:
 
         async def poll_one(job_id: UUID) -> int:
             async with semaphore, self._sessionmaker() as poll_session:
+                # NO KEY UPDATE: the grader allocation journal inserts rows
+                # keyed on this job while the poll runs (FK takes KEY SHARE).
                 job = await poll_session.scalar(
                     sa.select(JobSubmission)
                     .where(
@@ -3033,7 +3035,7 @@ class JobService:
                         JobSubmission.status == RunStatus.RUNNING,
                         JobSubmission.cancel_requested_at.is_(None),
                     )
-                    .with_for_update(skip_locked=True)
+                    .with_for_update(skip_locked=True, key_share=True)
                 )
                 if job is None:
                     return 0

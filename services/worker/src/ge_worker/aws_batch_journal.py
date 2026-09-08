@@ -29,12 +29,18 @@ class PostgresAllocationJournal:
             group = await session.get(RunGroup, intent.group_id)
             if group is None and intent.slot_ids != [intent.group_id]:
                 raise ValueError("allocation scope has no run group or standalone job")
+            # Advisory locks serialize competing intents without touching the
+            # job row, which the polling worker already holds FOR UPDATE (248).
+            for job_id in sorted(intent.slot_ids):
+                await session.execute(
+                    sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                    {"key": f"aws-allocation/{job_id}"},
+                )
             jobs = list(
                 await session.scalars(
                     sa.select(JobSubmission.job_id)
                     .where(JobSubmission.job_id.in_(intent.slot_ids))
                     .order_by(JobSubmission.job_id)
-                    .with_for_update()
                 )
             )
             if set(jobs) != set(intent.slot_ids):

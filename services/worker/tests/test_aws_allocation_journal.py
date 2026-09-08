@@ -106,3 +106,25 @@ async def test_only_definite_shortfall_can_move_region_within_original_deadline(
                 }
             )
         )
+
+
+async def test_grader_intent_is_written_while_the_poll_holds_the_job_row(
+    isolated_engine,
+):
+    """PR 248 live run: `_poll_aws_jobs` holds the job row (FOR NO KEY UPDATE,
+    the lock `JobService._poll_aws_jobs` takes) while the runner advances to
+    the grader; the journal's FK inserts must not wait on it."""
+    import sqlalchemy as sa
+
+    journal, intent = await journal_job(isolated_engine)
+    await journal.create(intent)
+    grader = intent.model_copy(update={"id": uuid4(), "phase": "grader"})
+    async with journal.sessions() as poll_session:
+        await poll_session.execute(
+            sa.select(JobSubmission)
+            .where(JobSubmission.job_id == intent.group_id)
+            .with_for_update(skip_locked=True, key_share=True)
+        )
+        await asyncio.wait_for(journal.create(grader), timeout=5)
+    recovered = await journal.lookup(intent.group_id, "grader")
+    assert recovered is not None and recovered.id == grader.id
