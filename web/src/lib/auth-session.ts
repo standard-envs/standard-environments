@@ -1,6 +1,6 @@
 import "server-only";
 
-import { withAuth } from "@workos-inc/authkit-nextjs";
+import { signOut, withAuth } from "@workos-inc/authkit-nextjs";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
@@ -27,10 +27,9 @@ export async function authenticatedIdentity(): Promise<Identity> {
     headers: { Authorization: `Bearer ${session.accessToken}` },
     cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000),
   });
-  // 401 means the session WorkOS still trusts is no longer valid GE-side --
-  // e.g. an identity deleted or remapped by reconciliation (PR 241) -- so the
-  // fix is signing in again, not a dead-end error (ticket 403).
-  if (response.status === 401) toSignIn(returnTo);
+  // 401: WorkOS still trusts a session GE no longer does (PR 241 reconciliation). End
+  // that session first, or AuthKit re-issues it silently and sign-in loops (ticket 403).
+  if (response.status === 401) await signOut({ returnTo: `${authConfiguration().origin}/auth/signed-out?reason=unverified` });
   if (!response.ok) throw new Error("Your GE account could not be verified. Please try again.");
   const principal = principalSchema.parse(await response.json());
   return {

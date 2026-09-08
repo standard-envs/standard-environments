@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
-vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: vi.fn() }));
+vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: vi.fn(), signOut: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers({ "x-ge-return-to": "/tasks/123?tab=history" })) }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn((url: string) => { throw new Error(`redirect:${url}`); }) }));
-import { withAuth } from "@workos-inc/authkit-nextjs";
+import { signOut, withAuth } from "@workos-inc/authkit-nextjs";
 import { authenticatedIdentity } from "./auth-session";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
@@ -32,8 +32,11 @@ it.each([403, 503])("does not fall back to a development account when API return
   await expect(authenticatedIdentity()).rejects.toThrow("could not be verified");
 });
 
-it("sends the caller back to sign-in, not a dead-end error, when the API returns 401 (ticket 403)", async () => {
+it("ends the WorkOS session on a 401 instead of bouncing to sign-in, which AuthKit would answer with the same session (ticket 403)", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
+  vi.stubEnv("GE_WEB_ORIGIN", "https://ge.test");
   vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret" } as never);
+  vi.mocked(signOut).mockImplementation(async (options) => { throw new Error(`signout:${options?.returnTo}`); });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("untrusted detail", { status: 401 })));
-  await expect(authenticatedIdentity()).rejects.toThrow("redirect:/auth/sign-in?returnTo=%2Ftasks%2F123%3Ftab%3Dhistory");
+  await expect(authenticatedIdentity()).rejects.toThrow("signout:https://ge.test/auth/signed-out?reason=unverified");
 });

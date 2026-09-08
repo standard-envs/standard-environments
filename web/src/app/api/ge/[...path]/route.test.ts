@@ -25,8 +25,8 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function request(path: string) {
-  return { request: new Request(`https://ge.test/api/ge/${path}`), context: { params: Promise.resolve({ path: path.split("/") }) } };
+function request(path: string, origin = "http://localhost:3000") {
+  return { request: new Request(`${origin}/api/ge/${path}`), context: { params: Promise.resolve({ path: path.split("/") }) } };
 }
 
 it("forwards through the OIDC bridge with the session's bearer token", async () => {
@@ -74,6 +74,22 @@ it("defaults to dev-contributor when no dev identity cookie is set", async () =>
   await GET(req, context);
 
   expect(forwardDevHeaderRequest).toHaveBeenCalledWith(req, ["tasks"], expect.anything(), "dev-contributor");
+});
+
+it.each(["http://192.168.1.10:3000", "https://ge.test", "http://[::1]:3000"])("serves the dev bridge to loopback callers only: %s (TM-01)", async (origin) => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "dev_header");
+  vi.stubEnv("GE_ENVIRONMENT_NAME", "local");
+  cookieStore.set("ge-dev-user", "dev-admin");
+  const { request: req, context } = request("tasks", origin);
+
+  const response = await GET(req, context);
+
+  if (origin.includes("[::1]")) {
+    expect(await response.text()).toBe("dev-ok");
+  } else {
+    expect(response.status).toBe(403);
+    expect(forwardDevHeaderRequest).not.toHaveBeenCalled();
+  }
 });
 
 it("fails closed rather than serving the dev bridge outside local", async () => {

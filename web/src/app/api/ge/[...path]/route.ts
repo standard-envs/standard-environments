@@ -5,6 +5,14 @@ import { authConfiguration, workosEnabled } from "@/lib/auth-config";
 import { forwardAuthenticatedRequest, forwardDevHeaderRequest } from "@/lib/api-transport";
 import { DEV_USER_COOKIE } from "@/lib/identity-store";
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** TM-01: the dev bridge answers loopback callers only; `next dev -H 127.0.0.1` is the first fence. */
+function loopbackCaller(request: Request): boolean {
+  const host = request.headers.get("host") ?? new URL(request.url).host;
+  return LOOPBACK_HOSTS.has(host.replace(/:\d+$/, ""));
+}
+
 /**
  * `workosEnabled()` throws for any backend other than `oidc`/local `dev_header`
  * (ticket 403), so reaching the `else` branch below always means dev_header.
@@ -21,6 +29,9 @@ async function handle(request: Request, context: { params: Promise<{ path: strin
     return forwardAuthenticatedRequest(request, path, authConfiguration(), session.accessToken);
   }
 
+  if (!loopbackCaller(request)) return Response.json({ detail: "The development identity bridge serves loopback callers only" }, {
+    status: 403, headers: { "Cache-Control": "no-store" },
+  });
   const devUserId = (await cookies()).get(DEV_USER_COOKIE)?.value ?? "dev-contributor";
   return forwardDevHeaderRequest(request, path, authConfiguration(), devUserId);
 }
