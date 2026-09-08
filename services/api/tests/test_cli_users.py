@@ -385,7 +385,7 @@ async def test_set_role_completes_on_a_single_connection_pool(
     """Codex (PR 276): set-role checked the tombstone through a second session
     while the outer session_scope() session was open; a pool of one starves."""
     single = create_async_engine(
-        str(isolated_engine.url), pool_size=1, max_overflow=0, pool_timeout=3
+        isolated_engine.url, pool_size=1, max_overflow=0, pool_timeout=3
     )
     try:
         sessions = async_sessionmaker(single, expire_on_commit=False)
