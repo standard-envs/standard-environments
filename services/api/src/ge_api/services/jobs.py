@@ -1090,8 +1090,7 @@ async def _validate_models_for_selected_credential(
         None,
     )
     # Every model is assigned to every agent (`task_job_config`), so each agent
-    # must admit all of them; a union across agents let one agent's catalog
-    # vouch for another's (Devin, PR 262).
+    # must admit all of them; no union across agents (Devin, PR 262).
     served_cache: dict[str, ModelCatalog] = {}
     # The enumeration credential is the roster's choice (an API key, never the
     # launch subscription), so submit and roster read the same list (PR 262).
