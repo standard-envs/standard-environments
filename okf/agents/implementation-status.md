@@ -10,10 +10,17 @@ sources:
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/README.md"
   - resource: "packages/ge-core/tests/test_agent_catalog.py"
   - resource: "services/api/tests/test_agent_catalog_api.py"
+  - resource: "services/api/src/ge_api/routers/agents.py"
+  - resource: "web/src/components/openrouter-model-combobox.tsx"
+  - resource: "docs/spike/benchmark-native-free-20260908/summary.json"
+  - resource: "docs/spike/benchmark-native-free-20260908/debug-followup.json"
+  - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_runner.py"
+  - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_recovery.py"
+  - resource: "docs/spike/benchmark-native-free-20260908/recovery-followup.json"
 generated:
   by: "process:benchmark-native-harness-implementation"
-  at: "2026-09-08T18:58:41Z"
-stale_after: "2026-12-08T18:58:41Z"
+  at: "2026-09-08T21:20:00Z"
+stale_after: "2026-12-08T21:20:00Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -25,8 +32,8 @@ supersedes: []
 
 # Benchmark-native harness implementation checkpoint
 
-This is a local implementation checkpoint, not completion of live benchmark
-validation or a deployment approval. Work is isolated on
+This is a local implementation and sampled live-trial checkpoint, not complete
+benchmark validation or a deployment approval. Work is isolated on
 `feat/benchmark-native-harnesses`, based on `4c470ab9`.
 
 ## Implemented
@@ -88,10 +95,10 @@ conflicting dependencies into the GE worker environment.
 
 ## Remaining gates
 
-1. Select the approved model-route configuration and benchmark sandbox/task
-   pairing. Record image/task digests, adapter/upstream revisions and model
-   route, run actual Harbor trials, inspect graders and retained artifacts.
-   No paid model route or benchmark sandbox was assumed in this implementation.
+1. Expand the sampled live trials below into representative retained-proof
+   validation for each intended adapter/task pairing. Inspect model completion
+   semantics, output delivery, graders, task/image digests and trajectory fidelity
+   before changing admission. No other adapter inherits Archipelago's evidence.
 2. Implement the task-owned game/desktop lifecycle contracts documented beside
    the FM-Bench, ALE and OSWorld seams, including packaging, cancellation,
    snapshot ownership, artifact conversion and real grader execution.
@@ -103,6 +110,268 @@ conflicting dependencies into the GE worker environment.
 5. Resolve the catalog's remaining license/provenance blockers before copying
    source or adding runtime bindings. Additional discoveries are research
    candidates, not implied implementations.
+
+## Route selection follow-up, 2026-09-08
+
+The user selected the configured LiteLLM gateway with an OpenRouter free model;
+Codex OAuth is an additional route for the supported Codex harness, not an API
+key to pass to arbitrary native agents. Read-only database inspection found
+the existing OpenRouter API-key and OpenAI OAuth-subscription credential rows.
+No credential values were logged or copied into this repository.
+
+Reuse the existing model picker's `GET /agents/openrouter/models?free_only=true`
+feature. Its `single_provider_catalog` and `rank_and_filter_models` path checks
+reported applicable prices, not a model-name suffix. A fresh live query returned
+20 free models. `inclusionai/ling-3.0-flash-fin:free` supports tools, appears in
+the database, and was used by 93 existing gateway-route records. The configured
+LiteLLM gateway passed its readiness check.
+
+A bounded live route smoke then ran the actual pinned Archipelago Singleshot
+implementation through the boundary runner against the gateway alias
+`openrouter/inclusionai/ling-3.0-flash-fin:free`. The first 128-token attempt
+returned reasoning without a final answer. With a 1,024-token cap, the agent
+completed with exit 0 and returned exactly `ROUTE_OK`: native accounting reported
+17 prompt tokens, 2 completion/final-answer tokens and 151 reasoning tokens.
+Those upstream counters are retained as separate categories, not represented
+as a reconciled billing total. Only the single free model was allowed on each
+five-minute virtual key, requests set zero provider price ceilings, and each
+key was revoked in cleanup. No paid fallback was configured.
+
+This smoke used a real model but no benchmark environment, tools or grader.
+It establishes route connectivity, not Harbor task compatibility. The inspected
+converted Handbook task lacks the upstream adapter's sibling `system_prompt.md`
+because conversion folded that prompt into `instruction.md`; native pairing
+must restore the correct prompt boundary and install the pinned runner before
+attempting a representative trial. All custom bindings remain unavailable.
+
+## Sampled live task follow-up, 2026-09-08
+
+The user requested one or two tasks across a couple of benchmarks. These are
+diagnostics of **Archipelago Loop** through Harbor, not claims that the native
+Handbook OpenHands or MCP Atlas adapters passed. The model remains the existing
+free-catalog selection `openrouter/inclusionai/ling-3.0-flash-fin:free`, routed
+through the configured LiteLLM gateway. The shipped installer fetched the exact
+Archipelago revision and installed its frozen lock into each derived task image.
+The shared dataset roots were not modified.
+
+### Handbook: receiving report and SOP execution
+
+Task: `handbook/logistics-prairie-star-creamery-7b63c60d`. Only the copied task's
+Dockerfile base changed to add the native runtime; instructions, initial files,
+simulated services and separate deterministic verifier remained unchanged.
+This intentionally uses the converted standard-Harbor prompt boundary, not
+the upstream OpenHands system/user prompt split.
+
+| Run | Model calls / tool calls | Raw reward | Interpretation |
+| --- | --- | --- | --- |
+| No-op control | 0 / 0 | 0.0303 | Existing initial-state partial credit; 0/3 rubrics passed |
+| Archipelago Loop, 4,096 response-token cap | 6 / 9 | 0.0303 | Read-only work; final provider response had `finish_reason=length` and no answer |
+| Archipelago Loop, 8,192 response-token cap | 7 / 14 | 0.3056 | Workbook mutation, simulated email and Slack messages; 0/3 complete rubrics passed |
+
+All three Harbor trials finished without exceptions. The higher-cap agent run
+took 129.45 seconds end-to-end and ended with `finish_reason=stop`. Its failure
+details require exact SOP wording: the workbook disposition lacked `quarantine`,
+the escalation message missed the required prefix/incident-report phrase, and
+the email lacked `Director assessment required`. The verifier was not relaxed
+and the task was not edited to improve the score. Partial credit is not a pass.
+
+The lower-cap native loop classified its empty length-limited response as
+`completed` and finalized `No content`. The adapter faithfully retained that
+upstream status and all tool observations; **native completed is not evidence
+of task completion**. Treat response exhaustion as a promotion concern, not
+an environment failure or a passing capability result.
+
+Each live trial used an expiring virtual key restricted to the chosen free
+alias. Agent requests additionally set zero provider price ceilings; no paid
+fallback was configured. Keys were revoked after their trials. Model-native
+usage counters remain separate from any gateway billing reconciliation.
+
+### APEX-Accounting: settled-case journal entry
+
+Task: `apex-accounting/world-9-task-4`. Its copied manifest selects a derived
+image and healthcheck that starts a FastMCP 3.2.0 stdio-to-HTTP proxy over the
+same six task-declared `apex-mcp` servers. That version is already pinned in
+Archipelago's frozen runtime. The adapter receives the explicit proxy URL;
+the original instructions, world and grader are unchanged. This is a local
+transport experiment, not a published new dataset or a general gateway adapter.
+
+Archipelago Loop made 17 tool calls and received seven successful model
+responses. A later tool invocation omitted its required `request` argument.
+The following model request received repeated OpenRouter/Novita HTTP 400
+`invalid_request_error` responses, exhausting the upstream five-attempt retry
+loop. The provider response did not establish the precise rejection cause;
+do not label it a confirmed context overflow. Harbor retained `RuntimeError`,
+native status `error`, all 17 tool calls and no verifier score. Total elapsed
+time was 479.07 seconds, including MCP startup and failed-call retries.
+
+The separate grader was configured for the same free alias through LiteLLM,
+with other task-declared credentials explicitly blank, but was **not reached**.
+Its model routing and grading therefore remain unverified. Even if a future
+same-model judge succeeds, that is a diagnostic score, not independent grading
+evidence. The small launch script initially masked its final console summary
+with an attribute-name error; its cleanup still revoked the key and Harbor's
+persisted failure record was unaffected. The retained driver corrects that typo.
+
+### Retained evidence and scope
+
+[Machine-readable results](../../docs/spike/benchmark-native-free-20260908/summary.json)
+record task checksums, model/upstream identity, timings, raw rewards, native
+usage categories, finish reasons, tool counts and SHA-256 artifact checksums.
+Full sanitized trials, copied tasks, image recipes, bridge and launch driver
+are retained locally under this worktree's ignored
+`.ge-data/benchmark-native-trials-jUtYdS/`, not just in temporary storage.
+The private per-process staging directories are excluded; native JSON/logs,
+ATIF, final answers, grader logs and collected artifacts are retained.
+Use a fresh trial name/directory when reproducing a retained driver run.
+
+Derived image IDs:
+
+- Handbook: `sha256:4aaecf6d5e4071c907577cf1294705aa80f78cfe3daab181e8a2cad7b807a11f`
+- APEX-Accounting: `sha256:47b711970afb21cb565e2bf5c38f2813fe50a8d60946ee7a69507b8fbbf32f08`
+
+These trials use fresh disposable task services, not shared benchmark state.
+Trial containers were removed and all three live-trial virtual keys revoked.
+Images and sanitized evidence remain available for debugging. No API admission
+guard, source benchmark, upstream agent loop or rubric was changed.
+
+## Debugging follow-up: empty terminal replies and malformed history
+
+The provider-history failure is now isolated with a minimal live reproduction.
+Two requests used the same free alias, prompt, tool schema, tool error and
+generation settings. With malformed JSON in the preceding assistant tool-call
+arguments the route returned HTTP 400 / Novita `invalid_request_error`; changing
+only those arguments to syntactically valid JSON returned HTTP 200 with
+`finish_reason=stop`. No tool or model-proposed command was executed by this
+probe. The retained APEX trajectory has exactly this defect: its last assistant
+tool call contains invalid JSON, while all sixteen preceding calls contain
+JSON objects. This supports malformed history as the rejection mechanism,
+not the earlier context-overflow hypothesis.
+
+At this checkpoint no automatic argument repair or history rewriting was
+introduced. Malformed-call recovery was still unresolved; silently repairing an
+attempted shell command would change the benchmark agent's behavior. The
+reproduction and sanitized response evidence are retained in the worktree's
+`.ge-data/benchmark-native-request-debug-ujw2Ss/`. Its temporary key was revoked.
+
+The empty-response issue has a narrow Harbor-boundary fix. Loop and Truncated
+Tools native `status=completed` remains verbatim, but an empty/whitespace-only
+terminal assistant message without tool calls adds `runtime_status=incomplete`.
+The standalone runner exits nonzero, and Harbor raises after retaining native
+artifacts, ATIF, usage and both statuses in agent metadata. A literal nonempty
+answer of `No content` is not mistaken for the upstream placeholder. This does
+not detect every nonempty truncated response, patch upstream, or resume a loop.
+
+Regression evidence: seven new assertions failed before the change; the two
+literal-answer controls passed. After the fix, 33 focused adapter, actual
+native-loop, process and catalog tests passed. Ruff formatting/lint and mypy
+on both changed source files passed. The isolated native probes exercise the
+unchanged pinned implementations; only model/MCP transports are fixtures.
+
+An actual **Handbook rerun with the original 4,096-token cap** confirmed the
+fix: four model responses, eleven tool calls, then `finish_reason=length` with
+empty terminal content. In 48.58 seconds Harbor retained the native completed
+status but reported `runtime_status=incomplete` and `RuntimeError`, with **no
+score**. Its task checksum matches both earlier Handbook runs. No benchmark
+pass is implied. The trial key was revoked and its container removed.
+
+[Follow-up evidence](../../docs/spike/benchmark-native-free-20260908/debug-followup.json)
+retains the live result, artifact hashes and minimal provider comparison.
+The earlier four-trial evidence remains unchanged. All admission guards remain
+in place; this fixes false completion acceptance, not task capability or APEX
+recovery.
+
+## Explicit recovery and additional harness validation
+
+`tool_call_recovery=true` now enables the opt-in GE policy
+`regenerate-invalid-tool-calls-v1` for Loop and Truncated Tools Chat Completions.
+This is a recorded compatibility mode, not a claim of unmodified upstream
+behavior. The default remains unchanged and upstream files are not patched.
+Any response containing non-object or invalid JSON tool arguments is withheld
+in full, including valid sibling calls. The model receives the rejected message
+as plain text and feedback; two regeneration attempts are permitted per native
+generation call. No proposed command is repaired or executed from the rejected
+response. Exhaustion retains upstream's `failed` status. Transport errors and
+cancellation propagate without an extra wrapper retry.
+
+Native JSON retains rejected messages/raw usage; metadata and ATIF extras
+identify the policy and discarded counters. Harbor usage includes known
+discarded-response counters without altering upstream usage. Cost is unknown
+when rejected responses make the native cost incomplete. Recovery rejects
+native token/cost budgets and non-default accounting modes; use gateway spend
+limits and the outer runtime limit. Native step limits are not total request
+limits once regeneration is enabled.
+
+The first recovery-enabled APEX rerun rejected one two-call response, regenerated
+valid calls and continued through fifteen native model responses. Neither
+rejected call ID has an executed tool observation. It stopped at the configured
+15-step limit after 301.63 seconds, with no final delivery or score. Rejected
+usage (26,422 prompt, 345 completion, 25,088 cached tokens) remains separately
+auditable and is included in Harbor counters. This is live evidence of recovery,
+not an APEX pass.
+
+A fresh 30-step / 900-second APEX run reached seven native responses but exhausted
+its 8,192-token response allowance on reasoning and ended without terminal
+content. The incomplete-response guard raised; no grader score is reported.
+This run needed no malformed-call recovery. Increasing a step limit does not
+resolve a model's failure to deliver its final answer.
+
+A second freshly catalogued free model, `openrouter/cohere/north-mini-code:free`,
+ran four successful model responses and four tools before OpenRouter returned
+HTTP 429: the shared free-tier daily allowance had **0/1,000** requests remaining.
+A separate probe from the actual APEX grader image, using its LiteLLM proxy
+provider with strict JSON schema and `reasoning_effort=medium`, hit the same
+quota. Neither this trial nor the probe validates the APEX model judge. The
+reported reset is **2026-09-09 00:00 UTC (September 8, 8 p.m. EDT)**. No paid
+fallback or alternate subscription was used. All four new trial keys and the
+judge-probe key were revoked; their disposable containers were removed.
+
+The free quota is the current external blocker. After reset, rerun a fresh
+APEX trial with the retained driver, `apex=True`, `recovery=True`,
+`max_steps=30`, `timeout=900`, and `max_tokens=16384`, using the fresh free
+catalog selection. The verifier must use `REWARDKIT_JUDGE=litellm_proxy/<alias>`
+and the scoped `LITELLM_PROXY_API_BASE` / `LITELLM_PROXY_API_KEY`, not a generic
+OpenAI model mapping that rejects RewardKit's reasoning parameter locally.
+Before promotion, require actual answer delivery, nonempty native termination,
+real judge execution without an exception, and matching usage/artifact receipts.
+Keep the prior failures; do not reuse a trial directory or manufacture an answer
+from the model's retained reasoning.
+
+Archipelago **Truncated Tools** also ran the copied Handbook task through the
+real deterministic grader, with recovery disabled. Reward was **0.2778**,
+0/3 complete rubrics passed. It mutated the workbook and sent simulated messages
+but missed quarantine/H-Q and exact escalation wording. This establishes a
+second native harness's sampled task execution, not task success.
+
+Fresh regression verification: **247 passed, 7 optional native-runtime skips**,
+including the actual pinned Archipelago loops with deterministic transports.
+The command must explicitly select root configuration (`pytest -c pyproject.toml`)
+when only package paths are supplied. Earlier package-root runs omitted the
+root autouse environment-reset fixture and failed three existing local-runner
+tests; the root-config rerun passed without changing those assertions or runner.
+Python lint/format and typing (298 source files), web typing/lint, and wheel
+runtime/catalog contents passed. The unrelated trial-extraction web fixture
+requires a restrictive umask: with inherited `002` it hit the writable-parent
+guard before the intended swap check; `umask 022` passed all 57 tests unchanged.
+The full web rerun with `umask 022` passed **1,333 tests across 77 files**.
+
+The simplify pass made one readability-only expression change (quality: 1;
+reuse: 0; efficiency: 0). Shared retry utilities govern different transports and
+failure semantics, so no generic retry abstraction replaced the bounded policy.
+No security checks or source pins were removed. Following the repository's
+explicit ruling, no unsolicited independent review was dispatched.
+
+Representative packaging and scoped task/image/model admission remain separate
+work. All ten custom API bindings stay gated; the catalog now describes the
+sampled evidence instead of claiming no live trials exist. See the
+[retained recovery evidence](../../docs/spike/benchmark-native-free-20260908/recovery-followup.json)
+for exact settings, outcomes and artifact hashes.
+
+For rollout, watch `runtime_status=incomplete`, native `failed`/`error`,
+`recovery.discarded_response_count`, and gateway 429s. Healthy recovery has at
+most two regeneration requests per native call, zero rejected-call executions,
+and reconciled discarded usage. Disable the opt-in flag if those invariants
+fail; keep API admission closed until retained pairing evidence is accepted.
+This branch has not been pushed, deployed or promoted.
 
 ## Review notes
 

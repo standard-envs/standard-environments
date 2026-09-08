@@ -1,0 +1,430 @@
+{
+  "description": "Bounded GE recovery and additional native-harness diagnostics, not broad API admission.",
+  "artifact_root": ".ge-data/benchmark-native-trials-jUtYdS",
+  "trials": [
+    {
+      "trial": "apex-accounting-recovery-cohere-free",
+      "task": "apex-accounting/world-9-task-4",
+      "task_checksum": "1c60ff3da384ba891526e51466fb30e8a102fecc562cf8e80458ba7fc86ec67a",
+      "agent_info": {
+        "name": "archipelago-loop",
+        "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+        "model_info": {
+          "name": "cohere/north-mini-code:free",
+          "provider": "openrouter"
+        }
+      },
+      "started_at": "2026-09-08T21:14:45.348518Z",
+      "finished_at": "2026-09-08T21:18:00.118208Z",
+      "duration_seconds": 194.76969,
+      "rewards": null,
+      "exception_type": "RuntimeError",
+      "native_status": "error",
+      "runtime_status": null,
+      "native_final_answer_chars": 0,
+      "model_calls": 4,
+      "tool_calls": 4,
+      "tool_call_counts": {
+        "filesystem_server_get_directory_tree": 1,
+        "filesystem_server_read_text_file": 1,
+        "sheets_server_sheets": 1,
+        "sheets_server_sheets_schema": 1
+      },
+      "finish_reasons": [
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls"
+      ],
+      "native_usage": {
+        "prompt_tokens": 76451,
+        "completion_tokens": 418,
+        "total_tokens": 76869,
+        "final_answer_tokens": 36,
+        "max_prompt_tokens": 19595,
+        "compaction_count": 0,
+        "reasoning_tokens": 400,
+        "cached_tokens": 0,
+        "cache_creation_tokens": 0,
+        "accounting_mode": "default"
+      },
+      "artifacts": {
+        "trials/apex-accounting-recovery-cohere-free/result.json": "df89c35854e062d1d5d8d0e4cecd8868ba792453749ca1bb8ac7b9f613b40bfa",
+        "trials/apex-accounting-recovery-cohere-free/agent/native.json": "8b407045bcdbfeb8578e8aec385a69e5e2bc6ef06fdf99139f55b1f54944788b",
+        "trials/apex-accounting-recovery-cohere-free/agent/trajectory.json": "c7ce862584f912f810209c42effcfb670bd762391e495a20793589dc999ea442",
+        "trials/apex-accounting-recovery-cohere-free/config.json": "d64a6dbacd5bf80d76aa1061049cfa2f61b318ad24d1d15113e4aa85d61e538c",
+        "trials/apex-accounting-recovery-cohere-free/agent/native.log": "e9a06b46800bd0270735669eb3b2d7a4cf61374ac5424973f82e0e9d53269e6b",
+        "trials/apex-accounting-recovery-cohere-free/agent/archipelago-bf801c6014d14ffdb6a167127aeb4f1b/archipelago_runner.py": "f3be03f2aac3fcb866626e1dba9541c5307aa5fac6e28ca3b41f8e8c43d5f9e1",
+        "trials/apex-accounting-recovery-cohere-free/agent/archipelago-bf801c6014d14ffdb6a167127aeb4f1b/archipelago_recovery.py": "009f0e01040d0830674f50cc8da9b2bb56e63dc85dbe9d84c37a68fc0e463e28",
+        "trials/apex-accounting-recovery-cohere-free/agent/archipelago-bf801c6014d14ffdb6a167127aeb4f1b/process_runtime.py": "bcf5a48e1fead5a0715d6a044128fbd593308da61e324be75f8b36bf110cf023"
+      },
+      "settings": {
+        "timeout_sec": 900,
+        "tool_call_recovery": true,
+        "agent_config_values": {
+          "max_steps": 30,
+          "llm_response_timeout": 90
+        },
+        "orchestrator_extra_args": {
+          "max_tokens": 16384,
+          "extra_body": {
+            "provider": {
+              "max_price": {
+                "prompt": 0,
+                "completion": 0,
+                "request": 0
+              }
+            }
+          }
+        },
+        "mcp_gateway_url": "http://127.0.0.1:8010/mcp"
+      },
+      "recovery": {
+        "policy": "regenerate-invalid-tool-calls-v1",
+        "discarded_response_count": 0,
+        "discarded_usage": {
+          "prompt_tokens": 0,
+          "completion_tokens": 0,
+          "cached_tokens": 0
+        },
+        "artifact": "native.json#recovery"
+      },
+      "harbor_usage": {
+        "n_input_tokens": 76451,
+        "n_output_tokens": 418,
+        "n_cache_tokens": 0,
+        "cost_usd": null
+      },
+      "discarded_call_ids": [],
+      "scoped_key_revoked": true
+    },
+    {
+      "trial": "apex-accounting-recovery-free",
+      "task": "apex-accounting/world-9-task-4",
+      "task_checksum": "1c60ff3da384ba891526e51466fb30e8a102fecc562cf8e80458ba7fc86ec67a",
+      "agent_info": {
+        "name": "archipelago-loop",
+        "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+        "model_info": {
+          "name": "inclusionai/ling-3.0-flash-fin:free",
+          "provider": "openrouter"
+        }
+      },
+      "started_at": "2026-09-08T21:04:33.741018Z",
+      "finished_at": "2026-09-08T21:09:35.370885Z",
+      "duration_seconds": 301.629867,
+      "rewards": null,
+      "exception_type": "RuntimeError",
+      "native_status": "failed",
+      "runtime_status": null,
+      "native_final_answer_chars": 0,
+      "model_calls": 15,
+      "tool_calls": 26,
+      "tool_call_counts": {
+        "filesystem_server_get_directory_tree": 1,
+        "filesystem_server_list_files": 1,
+        "sheets_server_sheets": 7,
+        "code_execution_server_code_exec": 16,
+        "pdf_server_pdf": 1
+      },
+      "finish_reasons": [
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls"
+      ],
+      "native_usage": {
+        "prompt_tokens": 497645,
+        "completion_tokens": 9400,
+        "total_tokens": 507045,
+        "final_answer_tokens": 2321,
+        "max_prompt_tokens": 45461,
+        "compaction_count": 0,
+        "reasoning_tokens": 4223,
+        "cached_tokens": 408064,
+        "cache_creation_tokens": 0,
+        "accounting_mode": "default"
+      },
+      "artifacts": {
+        "trials/apex-accounting-recovery-free/result.json": "6ef325eae8efb9d4c63616bed2d4bfdf5489af7b1dfa470c270d952409e2bbce",
+        "trials/apex-accounting-recovery-free/agent/native.json": "87d930462ff25ae425a2303f0ca988b5c722bb8e145f45ac742ddb040706460f",
+        "trials/apex-accounting-recovery-free/agent/trajectory.json": "2f018df35f2f309e0a7e2de577e70f9c96a06bbb9b39a3ef05c5364afce8cc3a",
+        "trials/apex-accounting-recovery-free/config.json": "4507e396e709fa894cabc4d51de9ccb63445b6a892b30ff08d054c7f2de02701",
+        "trials/apex-accounting-recovery-free/agent/native.log": "4744e3072971a8d2527616ad339141de38d9d17c608cfcb3ccf8f6c423b0291b",
+        "trials/apex-accounting-recovery-free/agent/archipelago-a9f43921d2b34524a0510d235e8a65d5/archipelago_runner.py": "25f0031dd2c285f796b1ef2f657c630c78760eb43dedb3e508fe8e5d19476eb6",
+        "trials/apex-accounting-recovery-free/agent/archipelago-a9f43921d2b34524a0510d235e8a65d5/archipelago_recovery.py": "4f506b71b98b9fbd15da25be744dd4ed04bcae7c6966c0f114887d2096c05a19",
+        "trials/apex-accounting-recovery-free/agent/archipelago-a9f43921d2b34524a0510d235e8a65d5/process_runtime.py": "bcf5a48e1fead5a0715d6a044128fbd593308da61e324be75f8b36bf110cf023"
+      },
+      "settings": {
+        "timeout_sec": 600,
+        "tool_call_recovery": true,
+        "agent_config_values": {
+          "max_steps": 15,
+          "llm_response_timeout": 90
+        },
+        "orchestrator_extra_args": {
+          "max_tokens": 8192,
+          "extra_body": {
+            "provider": {
+              "max_price": {
+                "prompt": 0,
+                "completion": 0,
+                "request": 0
+              }
+            }
+          }
+        },
+        "mcp_gateway_url": "http://127.0.0.1:8010/mcp"
+      },
+      "recovery": {
+        "policy": "regenerate-invalid-tool-calls-v1",
+        "discarded_response_count": 1,
+        "discarded_usage": {
+          "prompt_tokens": 26422,
+          "completion_tokens": 345,
+          "cached_tokens": 25088
+        },
+        "artifact": "native.json#recovery"
+      },
+      "harbor_usage": {
+        "n_input_tokens": 524067,
+        "n_output_tokens": 9745,
+        "n_cache_tokens": 433152,
+        "cost_usd": null
+      },
+      "discarded_call_ids": [
+        "call_0c318455dd8d4118a4dfcd50",
+        "call_f234d29c7d1645a781ba671b"
+      ],
+      "scoped_key_revoked": true
+    },
+    {
+      "trial": "apex-accounting-recovery-free-30steps",
+      "task": "apex-accounting/world-9-task-4",
+      "task_checksum": "1c60ff3da384ba891526e51466fb30e8a102fecc562cf8e80458ba7fc86ec67a",
+      "agent_info": {
+        "name": "archipelago-loop",
+        "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+        "model_info": {
+          "name": "inclusionai/ling-3.0-flash-fin:free",
+          "provider": "openrouter"
+        }
+      },
+      "started_at": "2026-09-08T21:10:30.348359Z",
+      "finished_at": "2026-09-08T21:13:35.351760Z",
+      "duration_seconds": 185.003401,
+      "rewards": null,
+      "exception_type": "RuntimeError",
+      "native_status": "completed",
+      "runtime_status": "incomplete",
+      "native_final_answer_chars": 10,
+      "model_calls": 7,
+      "tool_calls": 12,
+      "tool_call_counts": {
+        "filesystem_server_get_directory_tree": 1,
+        "code_execution_server_code_exec": 11
+      },
+      "finish_reasons": [
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "length"
+      ],
+      "native_usage": {
+        "prompt_tokens": 437915,
+        "completion_tokens": 14166,
+        "total_tokens": 452081,
+        "final_answer_tokens": 8192,
+        "max_prompt_tokens": 92563,
+        "compaction_count": 0,
+        "reasoning_tokens": 10218,
+        "cached_tokens": 274432,
+        "cache_creation_tokens": 0,
+        "accounting_mode": "default"
+      },
+      "artifacts": {
+        "trials/apex-accounting-recovery-free-30steps/result.json": "d53ca9935f831bc0809d2233892659e31a9c522e86ef4ecb661ae0bbadfd6914",
+        "trials/apex-accounting-recovery-free-30steps/agent/native.json": "a14dd9b6cec2c56e479223e7bcef1f8e49b662ae6fc290266e7da1bb63fe98e7",
+        "trials/apex-accounting-recovery-free-30steps/agent/trajectory.json": "95e8d4c823c953896ba16933bc68cc837f5f46cf3035baa4c40df9f56fc9d1b6",
+        "trials/apex-accounting-recovery-free-30steps/config.json": "e152a7c9797a6ad26887a635b56b670725f313b158daea0d2bb40ef9bd87aae2",
+        "trials/apex-accounting-recovery-free-30steps/agent/native.log": "1dcadf03d12fccdfa71109bfaae6100871f3bb8cecf1ef60b2d23bafb7136f0d",
+        "trials/apex-accounting-recovery-free-30steps/agent/final-answer.txt": "8154c75a2dd8dfcd74e90f3a15ccda31b2bae32344a7dca91e867e6c874c7b28",
+        "trials/apex-accounting-recovery-free-30steps/agent/archipelago-202a4fa514824e0795878e7b700cad6c/archipelago_runner.py": "f3be03f2aac3fcb866626e1dba9541c5307aa5fac6e28ca3b41f8e8c43d5f9e1",
+        "trials/apex-accounting-recovery-free-30steps/agent/archipelago-202a4fa514824e0795878e7b700cad6c/archipelago_recovery.py": "009f0e01040d0830674f50cc8da9b2bb56e63dc85dbe9d84c37a68fc0e463e28",
+        "trials/apex-accounting-recovery-free-30steps/agent/archipelago-202a4fa514824e0795878e7b700cad6c/process_runtime.py": "bcf5a48e1fead5a0715d6a044128fbd593308da61e324be75f8b36bf110cf023"
+      },
+      "settings": {
+        "timeout_sec": 900,
+        "tool_call_recovery": true,
+        "agent_config_values": {
+          "max_steps": 30,
+          "llm_response_timeout": 90
+        },
+        "orchestrator_extra_args": {
+          "max_tokens": 8192,
+          "extra_body": {
+            "provider": {
+              "max_price": {
+                "prompt": 0,
+                "completion": 0,
+                "request": 0
+              }
+            }
+          }
+        },
+        "mcp_gateway_url": "http://127.0.0.1:8010/mcp"
+      },
+      "recovery": {
+        "policy": "regenerate-invalid-tool-calls-v1",
+        "discarded_response_count": 0,
+        "discarded_usage": {
+          "prompt_tokens": 0,
+          "completion_tokens": 0,
+          "cached_tokens": 0
+        },
+        "artifact": "native.json#recovery"
+      },
+      "harbor_usage": {
+        "n_input_tokens": 437915,
+        "n_output_tokens": 14166,
+        "n_cache_tokens": 274432,
+        "cost_usd": null
+      },
+      "discarded_call_ids": [],
+      "scoped_key_revoked": true
+    },
+    {
+      "trial": "handbook-truncated-tools-free",
+      "task": "handbook/logistics-prairie-star-creamery-7b63c60d",
+      "task_checksum": "4a1052e595026e29907806bf4e3fc181ff0932b4afb1a019a672366119ba4cc7",
+      "agent_info": {
+        "name": "archipelago-loop-truncated-tools",
+        "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+        "model_info": {
+          "name": "inclusionai/ling-3.0-flash-fin:free",
+          "provider": "openrouter"
+        }
+      },
+      "started_at": "2026-09-08T21:04:55.979374Z",
+      "finished_at": "2026-09-08T21:06:32.999218Z",
+      "duration_seconds": 97.019844,
+      "rewards": {
+        "reward": 0.2778
+      },
+      "exception_type": null,
+      "native_status": "completed",
+      "runtime_status": null,
+      "native_final_answer_chars": 1589,
+      "model_calls": 9,
+      "tool_calls": 20,
+      "tool_call_counts": {
+        "syntara__listFiles": 2,
+        "slack__list_channels": 1,
+        "slack__get_channel_history": 3,
+        "syntara__readPDF": 1,
+        "syntara__readFile": 2,
+        "syntara__executePython": 7,
+        "google_mail__send_email": 1,
+        "slack__post_message": 3
+      },
+      "finish_reasons": [
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "stop"
+      ],
+      "native_usage": {
+        "prompt_tokens": 381171,
+        "completion_tokens": 12341,
+        "total_tokens": 393512,
+        "final_answer_tokens": 777,
+        "max_prompt_tokens": 56504,
+        "compaction_count": 0,
+        "reasoning_tokens": 7641,
+        "cached_tokens": 326912,
+        "cache_creation_tokens": 0,
+        "accounting_mode": "default"
+      },
+      "artifacts": {
+        "trials/handbook-truncated-tools-free/result.json": "5ed93f450e332391bff135b4a97c424f5ed57cbaa8b73e58d840d8b4d7968620",
+        "trials/handbook-truncated-tools-free/agent/native.json": "8f84231649f94b7888b9bf04d30d1bb449e329be4d5bbd345a794f26ec1be81d",
+        "trials/handbook-truncated-tools-free/agent/trajectory.json": "65abb24c465b7fe3534e2514ed3600ca88977b08aeabebdce4721e9f4d08e2d6",
+        "trials/handbook-truncated-tools-free/verifier/test-stdout.txt": "84fd91d516fb4a4865b4d1c3a8027154be0588523732248d78c5d887ba311754",
+        "trials/handbook-truncated-tools-free/config.json": "bf979eeabb74aa2fb85aba6c29fc32cbe09ea4dd3c30084b394a7997f8c185d9",
+        "trials/handbook-truncated-tools-free/agent/native.log": "a1799e38bee6dd4e0e9f6b4ef1ba328c62911ca2422f611431e078d3488153ee",
+        "trials/handbook-truncated-tools-free/agent/final-answer.txt": "199d840c5c91145302d5e31a263029501c5efc2d15b3e479659d79e6592eda4c",
+        "trials/handbook-truncated-tools-free/verifier/reward.txt": "fa0caf4143366743bd4e6038047902f64d769e3e3efec2bb32aecf1d0c7c6201",
+        "trials/handbook-truncated-tools-free/agent/archipelago-d784480f3b904553809164d639d16539/archipelago_runner.py": "f3be03f2aac3fcb866626e1dba9541c5307aa5fac6e28ca3b41f8e8c43d5f9e1",
+        "trials/handbook-truncated-tools-free/agent/archipelago-d784480f3b904553809164d639d16539/archipelago_recovery.py": "4f506b71b98b9fbd15da25be744dd4ed04bcae7c6966c0f114887d2096c05a19",
+        "trials/handbook-truncated-tools-free/agent/archipelago-d784480f3b904553809164d639d16539/process_runtime.py": "bcf5a48e1fead5a0715d6a044128fbd593308da61e324be75f8b36bf110cf023"
+      },
+      "settings": {
+        "timeout_sec": 600,
+        "tool_call_recovery": false,
+        "agent_config_values": {
+          "max_steps": 15,
+          "llm_response_timeout": 90
+        },
+        "orchestrator_extra_args": {
+          "max_tokens": 8192,
+          "extra_body": {
+            "provider": {
+              "max_price": {
+                "prompt": 0,
+                "completion": 0,
+                "request": 0
+              }
+            }
+          }
+        }
+      },
+      "recovery": null,
+      "harbor_usage": {
+        "n_input_tokens": 381171,
+        "n_output_tokens": 12341,
+        "n_cache_tokens": 326912,
+        "cost_usd": null
+      },
+      "discarded_call_ids": [],
+      "scoped_key_revoked": true
+    }
+  ],
+  "external_blocker": {
+    "model": "openrouter/cohere/north-mini-code:free",
+    "trial_and_judge_probe_http_status": 429,
+    "limit_source": "openrouter_free_tier_daily",
+    "daily_limit": 1000,
+    "remaining": 0,
+    "reset_utc": "2026-09-09T00:00:00Z",
+    "judge_probe_key_revoked": true,
+    "paid_fallback": false,
+    "judge_probe_passed": false
+  },
+  "verification": {
+    "pytest": "247 passed, 7 optional-runtime skips; explicit root pyproject.toml",
+    "mypy_source_files": 298,
+    "python_and_web_lint_and_typing": "passed",
+    "web_tests": "1333 passed (77 files), umask 022",
+    "wheel_runtime_and_catalog": "verified",
+    "notes": "Earlier package-root test runs omitted the root autouse environment-reset fixture and failed three local-runner tests; no assertions or production runner behavior were changed."
+  }
+}

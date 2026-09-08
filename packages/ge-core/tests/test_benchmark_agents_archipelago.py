@@ -96,6 +96,67 @@ def test_runtime_uses_only_explicit_trial_credentials(tmp_path, monkeypatch):
     assert runtime["LITELLM_PROXY_API_BASE"] == "http://proxy/v1"
 
 
+def test_recovery_is_explicit_and_rejects_incompatible_native_budgets(tmp_path):
+    agent = ArchipelagoLoopAgent(
+        logs_dir=tmp_path,
+        model_name="openai/model",
+        mcp_gateway_url="http://gateway/mcp",
+        tool_call_recovery=True,
+    )
+    assert agent.build_input("task")["tool_call_recovery"] is True
+    with pytest.raises(ValueError, match="budget"):
+        ArchipelagoLoopAgent(
+            logs_dir=tmp_path,
+            model_name="openai/model",
+            tool_call_recovery=True,
+            agent_config_values={"token_budget": 100},
+        )
+    with pytest.raises(ValueError, match="Loop"):
+        ArchipelagoResponsesAgent(
+            logs_dir=tmp_path, model_name="openai/model", tool_call_recovery=True
+        )
+
+
+@pytest.mark.asyncio
+async def test_discarded_model_usage_is_counted_and_recovery_is_visible(tmp_path):
+    agent = ArchipelagoLoopAgent(
+        logs_dir=tmp_path,
+        model_name="openai/model",
+        mcp_gateway_url="http://gateway/mcp",
+        tool_call_recovery=True,
+    )
+    native = {
+        "status": "completed",
+        "messages": [{"role": "assistant", "content": "done"}],
+        "usage": {"prompt_tokens": 20, "completion_tokens": 8, "cached_tokens": 5},
+        "recovery": {
+            "policy": "regenerate-invalid-tool-calls-v1",
+            "discarded_responses": [{"message": {}}],
+            "discarded_usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 4,
+                "cached_tokens": 3,
+            },
+        },
+    }
+    context = AgentContext()
+    await agent.run("task", Environment(native), context)
+    assert context.n_input_tokens == 30
+    assert context.n_output_tokens == 12
+    assert context.n_cache_tokens == 8
+    assert context.metadata["recovery"]["policy"] == "regenerate-invalid-tool-calls-v1"
+    assert (
+        json.loads((tmp_path / "native.json").read_text())["usage"]["prompt_tokens"]
+        == 20
+    )
+    assert (
+        json.loads((tmp_path / "trajectory.json").read_text())["extra"]["recovery"][
+            "discarded_response_count"
+        ]
+        == 1
+    )
+
+
 class Environment:
     def __init__(self, native=None, cancel=False):
         self.native = native
@@ -135,6 +196,32 @@ async def test_failed_native_status_is_not_success_and_keeps_usage(tmp_path):
     assert context.n_input_tokens == 23
     assert context.n_output_tokens == 5
     assert (tmp_path / "trajectory.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_incomplete_runtime_is_not_success_and_preserves_native_status(tmp_path):
+    agent = ArchipelagoLoopAgent(
+        logs_dir=tmp_path,
+        model_name="openai/model",
+        mcp_gateway_url="http://gateway/mcp",
+    )
+    environment = Environment(
+        {
+            "status": "completed",
+            "runtime_status": "incomplete",
+            "messages": [{"role": "assistant", "content": None}],
+            "usage": {"prompt_tokens": 23, "completion_tokens": 5},
+        }
+    )
+    context = AgentContext()
+    with pytest.raises(RuntimeError, match="incomplete"):
+        await agent.run("task", environment, context)
+    assert context.n_input_tokens == 23
+    assert context.metadata["native_status"] == "completed"
+    assert context.metadata["runtime_status"] == "incomplete"
+    trajectory = json.loads((tmp_path / "trajectory.json").read_text())
+    assert trajectory["extra"]["native_status"] == "completed"
+    assert trajectory["extra"]["runtime_status"] == "incomplete"
 
 
 @pytest.mark.asyncio

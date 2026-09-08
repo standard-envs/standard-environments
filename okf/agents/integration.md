@@ -10,10 +10,11 @@ status: draft
 sources:
   - resource: "okf/agents/catalog.json"
   - resource: "scripts/agents/inventory.py"
+  - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_recovery.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-08T18:00:00Z"
-stale_after: "2026-12-08T18:00:00Z"
+  at: "2026-09-08T21:17:30Z"
+stale_after: "2026-12-08T21:17:30Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/survey.md"
@@ -48,6 +49,23 @@ Preserve prompts, tool names and descriptions, observation formats, loop budgets
 Resolve credentials from the selected platform route and pass only the required values to the isolated runtime. Preserve model wire protocol requirements: a Chat Completions endpoint alone does not establish Responses API support.
 
 This stage is complete when deterministic fixtures demonstrate the same relevant decisions, tool calls and stopping behavior as the pinned source, and missing prerequisites produce actionable errors.
+
+### Explicit compatibility policies
+
+If interoperability requires changing model interaction, make the policy opt-in
+and record it in native artifacts, Harbor metadata and normalized trajectories.
+Never present those results as unchanged upstream behavior or inherit their
+admission evidence into the default mode. Keep the pinned source unmodified.
+
+Archipelago Loop/Truncated Tools currently offer
+`tool_call_recovery=true` (`regenerate-invalid-tool-calls-v1`) on Chat Completions:
+withhold the whole malformed response, ask the model to regenerate at most twice,
+and execute no rejected sibling calls. Preserve raw rejected usage and account
+for it in Harbor counters. Native token/cost budgets and non-default accounting
+modes are incompatible because withheld responses bypass native accounting;
+require gateway/outer runtime limits instead. Test default-mode parity,
+mixed-batch non-execution, exhaustion, transport failure and cancellation against
+the actual pinned loops before accepting a policy change.
 
 ## Retain evidence and promote availability
 

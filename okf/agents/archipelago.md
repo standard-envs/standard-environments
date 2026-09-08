@@ -9,13 +9,15 @@ tags:
 status: draft
 sources:
   - resource: "okf/agents/catalog.json"
+  - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_recovery.py"
+  - resource: "okf/agents/implementation-status.md"
   - resource: "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py"
   - resource: "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py"
   - resource: "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-08T18:00:00Z"
-stale_after: "2026-12-08T18:00:00Z"
+  at: "2026-09-08T21:10:00Z"
+stale_after: "2026-12-08T21:10:00Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -41,6 +43,24 @@ Integration wave 1 must preserve the pinned runner models, configured prompts, M
 | `archipelago-react-toolbelt` | Archipelago ReAct Toolbelt | adapting |
 | `archipelago-singleshot` | Archipelago Singleshot | adapting |
 | `archipelago-responses` | Archipelago Responses | adapting |
+
+## Sampled trials and explicit recovery mode
+
+Sampled Harbor runs now cover Loop on Handbook and APEX-Accounting, and
+Truncated Tools on Handbook. Their results and limitations are maintained in
+the [implementation checkpoint](implementation-status.md); a completed trial
+is not necessarily a benchmark pass or broad API launch approval.
+
+Loop and Truncated Tools expose an optional GE compatibility policy,
+`tool_call_recovery=true`, for Chat Completions. It withholds an entire response
+containing malformed tool arguments and asks the model to regenerate, at most
+twice. It never repairs a proposed command or executes a rejected sibling call.
+The default remains upstream-faithful. Recovery-enabled results are explicitly
+labelled in native JSON, ATIF extras and Harbor agent metadata, with rejected
+response usage retained. Native token/cost budgets and non-default accounting
+modes are incompatible with this policy; use gateway and outer runtime limits.
+See the [runtime contract](../../packages/ge-core/src/ge_core/benchmark_agents/README.md)
+for exact behavior and constraints. No catalog identity is promoted by this option.
 
 ## Reviewed source entrypoints
 

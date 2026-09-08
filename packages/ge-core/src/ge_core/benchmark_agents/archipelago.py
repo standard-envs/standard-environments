@@ -16,6 +16,8 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from harbor.models.trajectories.trajectory import Trajectory
 
+from .archipelago_recovery import recovery_summary, validate_recovery
+
 UPSTREAM_REVISION = "5782671c5bfefb154fd13210b21705feb29e38f0"
 RUNTIME_ROOT = "/opt/ge-agents/archipelago"
 RUNTIME_PYTHON = f"{RUNTIME_ROOT}/source/agents/.venv/bin/python"
@@ -119,6 +121,8 @@ def native_to_atif(
         "steps": steps,
         "extra": {
             "native_status": native.get("status"),
+            "runtime_status": native.get("runtime_status"),
+            "recovery": recovery_summary(native),
             "native_usage": native.get("usage"),
             "native_artifact": "native.json",
             "upstream_revision": UPSTREAM_REVISION,
@@ -140,6 +144,7 @@ class _ArchipelagoAgent(BaseAgent):
         system_prompt: str | None = None,
         mcp_gateway_url: str | None = None,
         timeout_sec: int = 10800,
+        tool_call_recovery: bool = False,
         **kwargs: Any,
     ):
         super().__init__(*args, **kwargs)
@@ -153,6 +158,10 @@ class _ArchipelagoAgent(BaseAgent):
             raise ValueError("timeout_sec must be a positive integer")
         self.timeout_sec = timeout_sec
         self.agent_config_values = dict(agent_config_values or {})
+        validate_recovery(
+            tool_call_recovery, self.VARIANT, self.model_name, self.agent_config_values
+        )
+        self.tool_call_recovery = tool_call_recovery
         self.orchestrator_extra_args = dict(orchestrator_extra_args or {})
         for key in ("api_key", "api_base", "base_url", "extra_headers", "headers"):
             if key in self.orchestrator_extra_args:
@@ -194,6 +203,7 @@ class _ArchipelagoAgent(BaseAgent):
         messages.append({"role": "user", "content": instruction})
         return {
             "trajectory_id": str(self.context_id or self._run_id),
+            "tool_call_recovery": self.tool_call_recovery,
             "initial_messages": messages,
             "mcp_gateway_url": gateway,
             "mcp_gateway_auth_token": None,
@@ -274,6 +284,10 @@ class _ArchipelagoAgent(BaseAgent):
             Path(__file__).with_name("process_runtime.py"),
             f"{self._remote_dir}/process_runtime.py",
         )
+        await environment.upload_file(
+            Path(__file__).with_name("archipelago_recovery.py"),
+            f"{self._remote_dir}/archipelago_recovery.py",
+        )
         with tempfile.TemporaryDirectory(prefix="ge-archipelago-") as temporary:
             input_path = Path(temporary) / "input.json"
             input_path.write_text(json.dumps(payload))
@@ -311,12 +325,20 @@ class _ArchipelagoAgent(BaseAgent):
             )
         native = json.loads(native_path.read_text())
         usage = native.get("usage") or {}
+        recovery = recovery_summary(native)
         for source, target in (
             ("prompt_tokens", "n_input_tokens"),
             ("completion_tokens", "n_output_tokens"),
             ("cached_tokens", "n_cache_tokens"),
         ):
             value = usage.get(source)
+            if recovery and recovery["discarded_response_count"]:
+                discarded = recovery["discarded_usage"].get(source)
+                value = (
+                    value + discarded
+                    if type(value) is int and type(discarded) is int
+                    else None
+                )
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 setattr(context, target, value)
         costs = [call.get("cost_usd") for call in usage.get("call_log", [])]
@@ -325,10 +347,14 @@ class _ArchipelagoAgent(BaseAgent):
             for cost in costs
         ):
             context.cost_usd = sum(costs)
+        if recovery and recovery["discarded_response_count"]:
+            context.cost_usd = None
         context.metadata = {
             **(context.metadata or {}),
             "upstream_revision": UPSTREAM_REVISION,
             "native_status": native.get("status"),
+            "runtime_status": native.get("runtime_status"),
+            "recovery": recovery,
             "final_answer": native.get("final_answer"),
         }
         trajectory = native_to_atif(
@@ -339,6 +365,8 @@ class _ArchipelagoAgent(BaseAgent):
             (self.logs_dir / "final-answer.txt").write_text(str(native["final_answer"]))
         if native.get("runtime_status") == "timeout":
             raise TimeoutError("Archipelago exceeded the outer runtime timeout")
+        if native.get("runtime_status") == "incomplete":
+            raise RuntimeError("Archipelago returned an incomplete terminal response")
         if result.return_code or native.get("status") != "completed":
             raise RuntimeError(
                 f"Archipelago native run status={native.get('status')}, "

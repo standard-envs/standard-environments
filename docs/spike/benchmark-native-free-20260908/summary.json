@@ -1,0 +1,205 @@
+{
+  "trials": [
+    {
+      "trial": "apex-accounting-archipelago-loop-free",
+      "task": "apex-accounting/world-9-task-4",
+      "task_checksum": "1c60ff3da384ba891526e51466fb30e8a102fecc562cf8e80458ba7fc86ec67a",
+      "agent_info": {
+        "name": "archipelago-loop",
+        "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+        "model_info": {
+          "name": "inclusionai/ling-3.0-flash-fin:free",
+          "provider": "openrouter"
+        }
+      },
+      "started_at": "2026-09-08T19:36:55.424619Z",
+      "finished_at": "2026-09-08T19:44:54.495997Z",
+      "duration_seconds": 479.071378,
+      "rewards": null,
+      "exception_type": "RuntimeError",
+      "native_status": "error",
+      "native_final_answer_chars": 0,
+      "model_calls": 7,
+      "tool_calls": 17,
+      "tool_call_counts": {
+        "filesystem_server_list_files": 1,
+        "filesystem_server_get_directory_tree": 1,
+        "code_execution_server_code_exec": 15
+      },
+      "finish_reasons": [
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls"
+      ],
+      "native_usage": {
+        "prompt_tokens": 435122,
+        "completion_tokens": 9853,
+        "total_tokens": 444975,
+        "final_answer_tokens": 3221,
+        "max_prompt_tokens": 88061,
+        "compaction_count": 0,
+        "reasoning_tokens": 3966,
+        "cached_tokens": 342080,
+        "cache_creation_tokens": 0,
+        "accounting_mode": "default"
+      },
+      "artifacts": {
+        "trials/apex-accounting-archipelago-loop-free/result.json": "7acb88a111cfbbd8cf8b8b7720c9f5ed003ce86e8c247f5b3d4d69a117f29427",
+        "trials/apex-accounting-archipelago-loop-free/agent/native.json": "43d06a96e5dfa3a60e79f6070254559c7f6fec0d4008896f596b3df582af0901",
+        "trials/apex-accounting-archipelago-loop-free/agent/trajectory.json": "767d9fac77d177a1ea274dc039a07ac17cfa3635598d7dcfeaf345888720a300"
+      }
+    },
+    {
+      "trial": "handbook-archipelago-loop-free",
+      "task": "handbook/logistics-prairie-star-creamery-7b63c60d",
+      "task_checksum": "4a1052e595026e29907806bf4e3fc181ff0932b4afb1a019a672366119ba4cc7",
+      "agent_info": {
+        "name": "archipelago-loop",
+        "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+        "model_info": {
+          "name": "inclusionai/ling-3.0-flash-fin:free",
+          "provider": "openrouter"
+        }
+      },
+      "started_at": "2026-09-08T19:34:04.935962Z",
+      "finished_at": "2026-09-08T19:35:12.544878Z",
+      "duration_seconds": 67.608916,
+      "rewards": {
+        "reward": 0.0303
+      },
+      "exception_type": null,
+      "native_status": "completed",
+      "native_final_answer_chars": 10,
+      "model_calls": 6,
+      "tool_calls": 9,
+      "tool_call_counts": {
+        "syntara__listFiles": 1,
+        "syntara__readFile": 3,
+        "syntara__readPDF": 1,
+        "syntara__executeBash": 2,
+        "slack__search_messages": 2
+      },
+      "finish_reasons": [
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "length"
+      ],
+      "native_usage": {
+        "prompt_tokens": 242820,
+        "completion_tokens": 5341,
+        "total_tokens": 248161,
+        "final_answer_tokens": 4096,
+        "max_prompt_tokens": 53503,
+        "compaction_count": 0,
+        "reasoning_tokens": 4183,
+        "cached_tokens": 189760,
+        "cache_creation_tokens": 0,
+        "accounting_mode": "default"
+      },
+      "artifacts": {
+        "trials/handbook-archipelago-loop-free/result.json": "213221e761b29f9466d4dd7079d87b3a8b80efa0ac7c5f14970f33909805c7d3",
+        "trials/handbook-archipelago-loop-free/agent/native.json": "97ca088feb9a6259de08216590ddeb846732b78bcc1fa4b2e59022a47553b195",
+        "trials/handbook-archipelago-loop-free/agent/trajectory.json": "654c16d9ce4e250b8a285c23b73577e642f51cb6ad48e7ce629294a457c5dbb1",
+        "trials/handbook-archipelago-loop-free/verifier/test-stdout.txt": "0a388407d799f7b7924ba427f5d3fdeb7909bec459e000fd6c077ebd9dd30f95"
+      }
+    },
+    {
+      "trial": "handbook-archipelago-loop-free-8k",
+      "task": "handbook/logistics-prairie-star-creamery-7b63c60d",
+      "task_checksum": "4a1052e595026e29907806bf4e3fc181ff0932b4afb1a019a672366119ba4cc7",
+      "agent_info": {
+        "name": "archipelago-loop",
+        "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+        "model_info": {
+          "name": "inclusionai/ling-3.0-flash-fin:free",
+          "provider": "openrouter"
+        }
+      },
+      "started_at": "2026-09-08T19:36:55.691423Z",
+      "finished_at": "2026-09-08T19:39:05.141966Z",
+      "duration_seconds": 129.450543,
+      "rewards": {
+        "reward": 0.3056
+      },
+      "exception_type": null,
+      "native_status": "completed",
+      "native_final_answer_chars": 1474,
+      "model_calls": 7,
+      "tool_calls": 14,
+      "tool_call_counts": {
+        "syntara__listFiles": 1,
+        "slack__get_channel_history": 2,
+        "syntara__readFile": 1,
+        "slack__list_channels": 1,
+        "syntara__readPDF": 1,
+        "syntara__executeBash": 1,
+        "syntara__executePython": 1,
+        "google_mail__send_email": 1,
+        "slack__post_message": 2,
+        "slack__send_dm": 3
+      },
+      "finish_reasons": [
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "stop"
+      ],
+      "native_usage": {
+        "prompt_tokens": 295708,
+        "completion_tokens": 10202,
+        "total_tokens": 305910,
+        "final_answer_tokens": 868,
+        "max_prompt_tokens": 56729,
+        "compaction_count": 0,
+        "reasoning_tokens": 6391,
+        "cached_tokens": 214976,
+        "cache_creation_tokens": 0,
+        "accounting_mode": "default"
+      },
+      "artifacts": {
+        "trials/handbook-archipelago-loop-free-8k/result.json": "afff4adb45d5ba3db5eca605cb23f8090ad315cc05ee14d1b4a24b7c5dcde53c",
+        "trials/handbook-archipelago-loop-free-8k/agent/native.json": "bd85cb4e838cb3e9cf75cfc36554d053af1d0c678026520c9e9b66b4f74405ce",
+        "trials/handbook-archipelago-loop-free-8k/agent/trajectory.json": "cd42d6f3a5e3c5e966495d37969d300b211aac3acef0905cb2026e264ed9df8b",
+        "trials/handbook-archipelago-loop-free-8k/verifier/test-stdout.txt": "a5a499a4eda145f709bf3f90bc334ee5eed262ae142586ae76123a4df6e3f66e"
+      }
+    },
+    {
+      "trial": "handbook-nop-control",
+      "task": "handbook/logistics-prairie-star-creamery-7b63c60d",
+      "task_checksum": "4a1052e595026e29907806bf4e3fc181ff0932b4afb1a019a672366119ba4cc7",
+      "agent_info": {
+        "name": "nop",
+        "version": "1.0.0",
+        "model_info": null
+      },
+      "started_at": "2026-09-08T19:37:58.097965Z",
+      "finished_at": "2026-09-08T19:39:12.442950Z",
+      "duration_seconds": 74.344985,
+      "rewards": {
+        "reward": 0.0303
+      },
+      "exception_type": null,
+      "native_status": null,
+      "native_final_answer_chars": 0,
+      "model_calls": 0,
+      "tool_calls": 0,
+      "tool_call_counts": {},
+      "finish_reasons": [],
+      "native_usage": {},
+      "artifacts": {
+        "trials/handbook-nop-control/result.json": "c4ce2584560cddf02ec3af64c48d7d5b729e69cf5af4b8d4d8fc27482615dfe5",
+        "trials/handbook-nop-control/verifier/test-stdout.txt": "0a388407d799f7b7924ba427f5d3fdeb7909bec459e000fd6c077ebd9dd30f95"
+      }
+    }
+  ]
+}

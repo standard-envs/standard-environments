@@ -41,6 +41,8 @@ async def tools(*args, **kwargs):
 
 async def tool(*args, **kwargs):
     call = args[1]
+    if mode in ("recovery", "recovery_exhausted"):
+        assert call.id not in ("rejected", "deferred")
     if call.id == "bad":
         raise RuntimeError("fixture tool failure")
     return CallToolResult(content=[TextContent(type="text", text="x" * 2000)])
@@ -59,9 +61,23 @@ async def completion(*args, **kwargs):
         message["tool_calls"] = [{"id": identity, "type": "function",
             "function": {"name": "echo", "arguments": "{}"}}
             for identity in ("good", "bad")]
+    elif mode in ("empty_length", "empty_stop", "blank_stop", "literal_no_content"):
+        endings = {"empty_length": None, "empty_stop": None,
+                   "blank_stop": "   ", "literal_no_content": "No content"}
+        message["content"] = endings[mode]
+    if mode in ("recovery", "recovery_exhausted", "recovery_disabled"):
+        if calls == 1 or mode == "recovery_exhausted":
+            message["tool_calls"] = [{"id": "rejected", "type": "function",
+                "function": {"name": "echo", "arguments": '{"broken":'}},
+                {"id": "deferred", "type": "function",
+                 "function": {"name": "echo", "arguments": "{}"}}]
+        elif calls == 2 and mode == "recovery":
+            message["tool_calls"] = [{"id": "good", "type": "function",
+                "function": {"name": "echo", "arguments": "{}"}}]
     return ModelResponse(model="openai/gpt-4o", choices=[{
         "index": 0, "message": message,
-        "finish_reason": "tool_calls" if message.get("tool_calls") else "stop"}],
+        "finish_reason": "tool_calls" if message.get("tool_calls") else
+                         "length" if mode == "empty_length" else "stop"}],
         usage={"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14})
 
 async def responses(*args, **kwargs):
@@ -86,12 +102,15 @@ if max_steps == "resum":
     initial = [{"role": "user", "content": "Long prior fixture context " * 100}
                for _ in range(12)]
     max_steps = "3"
-if mode == "timeout":
+if mode in ("timeout", "empty_length", "empty_stop", "blank_stop",
+            "literal_no_content", "recovery", "recovery_exhausted",
+            "recovery_disabled"):
     max_steps = "3"
 payload = {"trajectory_id": "fixture", "initial_messages": initial,
     "mcp_gateway_url": "http://fixture.invalid/mcp", "mcp_gateway_auth_token": None,
     "orchestrator_model": "openai/gpt-4o", "orchestrator_extra_args": {},
     "agent_config_values": {"max_steps": int(max_steps), "max_output_chars": 60}}
+payload["tool_call_recovery"] = mode in ("recovery", "recovery_exhausted")
 path = Path(directory)
 path.mkdir(exist_ok=True)
 (path / "input.json").write_text(json.dumps(payload))
@@ -221,3 +240,89 @@ def test_outer_timeout_is_distinct_even_when_native_catches_cancellation(tmp_pat
     native = json.loads((tmp_path / "native.json").read_text())
     assert native["runtime_status"] == "timeout"
     assert native["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("variant", ["loop_agent", "loop_truncated_tools_agent"])
+@pytest.mark.parametrize(
+    "mode", ["empty_length", "empty_stop", "blank_stop", "literal_no_content"]
+)
+def test_empty_terminal_response_does_not_certify_native_completion(
+    tmp_path, variant, mode
+):
+    python = os.environ.get("GE_ARCHIPELAGO_TEST_PYTHON")
+    source = os.environ.get("GE_ARCHIPELAGO_TEST_SOURCE")
+    if not python or not source:
+        pytest.skip("requires an isolated frozen Archipelago runtime")
+    result = subprocess.run(
+        [
+            python,
+            "-c",
+            PROBE,
+            str(Path(archipelago_runner.__file__)),
+            str(tmp_path),
+            variant,
+            mode,
+        ],
+        env={**os.environ, "PYTHONPATH": source},
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=True,
+    )
+    native = json.loads((tmp_path / "native.json").read_text())
+    assert native["status"] == "completed"
+    assert len([m for m in native["messages"] if m["role"] == "tool"]) == 2
+    if mode == "literal_no_content":
+        assert json.loads(result.stdout)["exit_code"] == 0
+        assert native.get("runtime_status") is None
+    else:
+        assert json.loads(result.stdout)["exit_code"] == 1
+        assert native["runtime_status"] == "incomplete"
+
+
+@pytest.mark.parametrize("variant", ["loop_agent", "loop_truncated_tools_agent"])
+@pytest.mark.parametrize(
+    "mode", ["recovery", "recovery_exhausted", "recovery_disabled"]
+)
+def test_native_loop_regenerates_without_executing_rejected_batch(
+    tmp_path, variant, mode
+):
+    python = os.environ.get("GE_ARCHIPELAGO_TEST_PYTHON")
+    source = os.environ.get("GE_ARCHIPELAGO_TEST_SOURCE")
+    if not python or not source:
+        pytest.skip("requires an isolated frozen Archipelago runtime")
+    result = subprocess.run(
+        [
+            python,
+            "-c",
+            PROBE,
+            str(Path(archipelago_runner.__file__)),
+            str(tmp_path),
+            variant,
+            mode,
+        ],
+        env={**os.environ, "PYTHONPATH": source},
+        capture_output=True,
+        text=True,
+        timeout=45,
+        check=True,
+    )
+    native = json.loads((tmp_path / "native.json").read_text())
+    observed_ids = [
+        m["tool_call_id"] for m in native["messages"] if m["role"] == "tool"
+    ]
+    if mode == "recovery_disabled":
+        assert observed_ids == ["rejected", "deferred"]
+        assert "recovery" not in native
+    elif mode == "recovery":
+        assert observed_ids == ["good"]
+        assert json.loads(result.stdout)["calls"] == 3
+        assert native["status"] == "completed"
+        assert native["usage"]["prompt_tokens"] == 20
+        assert native["recovery"]["discarded_usage"]["prompt_tokens"] == 10
+    else:
+        assert observed_ids == []
+        assert json.loads(result.stdout)["calls"] == 3
+        assert json.loads(result.stdout)["exit_code"] == 1
+        assert native["status"] == "failed"
+        assert native["recovery"]["discarded_usage"]["prompt_tokens"] == 30

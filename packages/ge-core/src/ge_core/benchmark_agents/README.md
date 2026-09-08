@@ -28,7 +28,39 @@ to retain upstream settings, plus optional `system_prompt` and `timeout_sec`
 (default 10,800 seconds). Harbor instruction becomes the final initial user
 message. Existing native timeout, step, truncation, compaction, accounting and
 termination behavior remains upstream's responsibility. The outer timeout also
-bounds native code that exceeds its internal limits.
+bounds native code that exceeds its internal limits. For Loop and Truncated
+Tools, an empty terminal assistant reply is separately classified as
+`runtime_status=incomplete` and raises at the Harbor boundary, even when the
+native status says `completed`. The original status, messages and usage remain
+intact. This guard covers empty replies, not every partially truncated answer;
+it does not repair malformed tool arguments or resume an upstream loop.
+
+### Explicit malformed-call regeneration
+
+For Loop and Truncated Tools **Chat Completions** routes only, set the Harbor
+agent kwarg `tool_call_recovery=true` to enable GE's
+`regenerate-invalid-tool-calls-v1` compatibility policy. It is **off by default**
+and changes model interaction; recovery-enabled results must not be presented
+as unmodified upstream-agent results. The pinned upstream files remain unchanged.
+
+Before upstream sees a response, the wrapper checks that every tool call has
+arguments containing a valid JSON object. If any fails, the entire response is
+withheld: no sibling call executes. The model receives the rejected response as
+plain text with feedback and may regenerate at most twice per native step.
+Nothing repairs arguments, alters commands or relaxes the tool schema. Three
+invalid responses fail the run; provider errors and cancellation propagate.
+
+`native.json#recovery` retains rejected messages and raw usage. Agent metadata
+and ATIF extras identify the policy, discarded-response count and usage totals.
+Harbor token counters include known discarded usage; unknown counters remain
+unknown, and cost is unset when a discarded response would make native cost
+incomplete. Upstream usage remains verbatim for comparison. Native token/cost
+budgets and non-default accounting modes are rejected with recovery enabled
+because upstream cannot account for withheld responses. Use gateway-enforced
+spend limits and the outer runtime limit; do not treat native step limits as a
+total model-request cap. This policy does not add API roster admission.
+
+### Environment and artifacts
 
 Loop, Truncated Tools and ReAct require exactly one `streamable-http` MCP server
 in Harbor task configuration, or an explicit multiplexed `mcp_gateway_url` /

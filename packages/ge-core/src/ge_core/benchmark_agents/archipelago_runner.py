@@ -14,6 +14,9 @@ from pathlib import Path
 cancel = importlib.import_module(
     f"{__package__}.process_runtime" if __package__ else "process_runtime"
 ).cancel
+recovery_module = importlib.import_module(
+    f"{__package__}.archipelago_recovery" if __package__ else "archipelago_recovery"
+)
 
 VARIANTS = (
     "loop_agent",
@@ -41,6 +44,9 @@ async def execute(args: argparse.Namespace) -> int:
     payload["mcp_gateway_auth_token"] = os.getenv("GE_ARCHIPELAGO_MCP_AUTH_TOKEN")
     payload["mcp_gateway_actor_id"] = os.getenv("GE_ARCHIPELAGO_MCP_ACTOR_ID")
     native = None
+    recovery = None
+    implementation = None
+    original_generate = None
     final_answer = None
     secrets = [
         value
@@ -69,6 +75,17 @@ async def execute(args: argparse.Namespace) -> int:
         # Direct import preserves each implementation and native configuration
         # defaults. Do not invoke Archipelago's sandbox/orchestration runner.
         implementation = importlib.import_module(f"runner.agents.{args.variant}.main")
+        enabled = payload.pop("tool_call_recovery", False)
+        recovery_module.validate_recovery(
+            enabled,
+            args.variant,
+            payload["orchestrator_model"],
+            payload.get("agent_config_values") or {},
+        )
+        if enabled:
+            original_generate = vars(implementation)["generate_response"]
+            recovery = recovery_module.ToolCallRecovery(original_generate)
+            vars(implementation)["generate_response"] = recovery
         async with asyncio.timeout(args.timeout) as deadline:
             output = await implementation.run(AgentRunInput.model_validate(payload))
         native = json.loads(output.model_dump_json())
@@ -76,10 +93,26 @@ async def execute(args: argparse.Namespace) -> int:
             # Some native loops catch CancelledError and return partial output.
             # Keep that output and identify the outer deadline distinctly.
             native["runtime_status"] = "timeout"
+        elif (
+            args.variant in ("loop_agent", "loop_truncated_tools_agent")
+            and native.get("status") == "completed"
+        ):
+            terminal = (native.get("messages") or [{}])[-1]
+            content = terminal.get("content")
+            if (
+                terminal.get("role") == "assistant"
+                and not terminal.get("tool_calls")
+                and (not content or isinstance(content, str) and not content.strip())
+            ):
+                # Preserve upstream status; classify the empty terminal turn
+                # separately instead of accepting its "No content" placeholder.
+                native["runtime_status"] = "incomplete"
         if native.get("final_answer") is None:
             native["final_answer"] = final_answer
         return (
-            0 if native.get("status") == "completed" and not deadline.expired() else 1
+            0
+            if native.get("status") == "completed" and not native.get("runtime_status")
+            else 1
         )
     except BaseException as error:
         status = "cancelled" if isinstance(error, asyncio.CancelledError) else "error"
@@ -99,7 +132,11 @@ async def execute(args: argparse.Namespace) -> int:
         }
         return 130 if status == "cancelled" else 1
     finally:
+        if original_generate is not None and implementation is not None:
+            vars(implementation)["generate_response"] = original_generate
         if native is not None:
+            if recovery is not None:
+                native["recovery"] = recovery.audit()
             temporary = directory / "native.json.tmp"
             temporary.write_text(redact(json.dumps(native, ensure_ascii=False)))
             temporary.replace(directory / "native.json")

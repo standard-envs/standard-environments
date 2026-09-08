@@ -18,7 +18,7 @@
       ],
       "status": "adapting",
       "blockers": [
-        "Representative Harbor trials with a retained task image and model route are pending; a pinned install recipe and deterministic native probes exist."
+        "Sampled Handbook and APEX-Accounting trials are retained in the implementation checkpoint. Broader task/image/model compatibility and scoped API admission remain pending; opt-in GE recovery results are not unmodified upstream results."
       ],
       "runtime_requirements": [
         "Python 3.13 isolated runner",
@@ -47,7 +47,7 @@
       ],
       "status": "adapting",
       "blockers": [
-        "Representative Harbor trial evidence is pending; pinned runtime installation and native truncation fixtures pass."
+        "A retained Handbook trial reached the real grader with partial credit. Broader task/image/model validation and scoped API admission remain pending; native truncation fixtures also pass."
       ],
       "runtime_requirements": [
         "Python 3.13 isolated runner",

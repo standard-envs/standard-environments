@@ -1,0 +1,88 @@
+{
+  "description": "Follow-up: classify empty native terminal replies and isolate provider history validation; not a benchmark pass.",
+  "live_trial": {
+    "trial": "handbook-empty-guard-4k",
+    "task": "handbook/logistics-prairie-star-creamery-7b63c60d",
+    "task_checksum": "4a1052e595026e29907806bf4e3fc181ff0932b4afb1a019a672366119ba4cc7",
+    "agent_info": {
+      "name": "archipelago-loop",
+      "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+      "model_info": {
+        "name": "inclusionai/ling-3.0-flash-fin:free",
+        "provider": "openrouter"
+      }
+    },
+    "started_at": "2026-09-08T20:07:25.494622Z",
+    "finished_at": "2026-09-08T20:08:14.076421Z",
+    "duration_seconds": 48.581799,
+    "rewards": null,
+    "exception_type": "RuntimeError",
+    "native_status": "completed",
+    "runtime_status": "incomplete",
+    "native_final_answer_chars": 10,
+    "model_calls": 4,
+    "tool_calls": 11,
+    "tool_call_counts": {
+      "syntara__listFiles": 1,
+      "google_calendar__list_events": 1,
+      "slack__get_channel_history": 2,
+      "syntara__readPDF": 1,
+      "syntara__readFile": 2,
+      "slack__search_messages": 1,
+      "slack__list_channels": 1,
+      "syntara__executeBash": 2
+    },
+    "finish_reasons": [
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "length"
+    ],
+    "native_usage": {
+      "prompt_tokens": 136273,
+      "completion_tokens": 5113,
+      "total_tokens": 141386,
+      "final_answer_tokens": 4096,
+      "max_prompt_tokens": 52456,
+      "compaction_count": 0,
+      "reasoning_tokens": 3754,
+      "cached_tokens": 83776,
+      "cache_creation_tokens": 0,
+      "accounting_mode": "default"
+    },
+    "artifacts": {
+      "trials/handbook-empty-guard-4k/result.json": "859bf2634ab5705bf21ecf66dcb99b0661bc94a69b6eb22f85dfe53410a1863e",
+      "trials/handbook-empty-guard-4k/agent/native.json": "6bc7453303616d4b83bae173901b3617c6a59777064c36fbfaec135bc40d9a94",
+      "trials/handbook-empty-guard-4k/agent/trajectory.json": "feaf61b33d5eec625451debf4c1192e79cf9581342693382b81c448ea55e8f20"
+    }
+  },
+  "provider_replay": {
+    "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+    "tool_execution": false,
+    "cases": [
+      {
+        "case": "malformed_json",
+        "http_status": 400,
+        "provider": "Novita",
+        "error_type": "invalid_request_error"
+      },
+      {
+        "case": "valid_json",
+        "http_status": 200,
+        "finish_reason": "stop"
+      }
+    ],
+    "scoped_key_revoked": true
+  },
+  "verification": {
+    "red": {
+      "failed": 7,
+      "passed": 2
+    },
+    "green": {
+      "passed": 33
+    },
+    "ruff": "passed",
+    "mypy_source_files": 2
+  }
+}
