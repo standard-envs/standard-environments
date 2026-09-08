@@ -846,11 +846,8 @@ async def test_submission_freezes_explicit_automatic_retry_authority(
 async def test_submission_defaults_to_one_automatic_retry(
     client, session, users
 ) -> None:
-    """194: the default budget is 1 (principal ruling 2026-09-08), not 0.
-
-    `nop` is a free harness, so the derived ceiling (scope item 2) is still 0
-    -- a $0 job needs no spend authority to retry once.
-    """
+    """194: the default budget is 1 (principal, 2026-09-08); `nop` costs $0, so
+    the derived ceiling stays 0 and a free job needs no spend authority."""
     dataset_id, tasks = await _benchmark(session, count=1)
 
     response = await client.post(
@@ -916,9 +913,8 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     group = await session.get(RunGroup, UUID(created.json()["group_id"]))
     assert group is not None
     group.request_digest = legacy_digest
-    # 194: the pre-154 backfill shape the legacy-digest fallback recognizes is
-    # 0/0 (the migration's server_default), not today's default (max_retries
-    # 1, a derived ceiling) -- simulate a genuinely pre-154 row.
+    # 194: the legacy-digest fallback recognizes the pre-154 backfill shape 0/0,
+    # not today's default (1, derived ceiling); simulate a genuine pre-154 row.
     group.retry_max_retries = 0
     group.retry_spend_ceiling_usd = Decimal(0)
     await session.flush()
@@ -1025,10 +1021,8 @@ async def test_automatic_retry_replaces_each_current_failed_slot_once(
 async def test_default_automatic_retry_budget_schedules_exactly_one_retry(
     client, session, users
 ) -> None:
-    """194: default `max_retries` is 1 (principal ruling 2026-09-08) -- a
-    rate-limited attempt gets one scheduled replacement, and the replacement's
-    own rate-limit failure exhausts the frozen budget.
-    """
+    """194: default `max_retries` is 1 (principal, 2026-09-08): one scheduled
+    replacement for a rate-limited attempt, and its own rate limit exhausts it."""
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="automatic-retry-default-budget")
     run = request["run"]
@@ -1084,11 +1078,8 @@ async def test_default_automatic_retry_budget_schedules_exactly_one_retry(
 def test_default_retry_spend_ceiling_derives_a_positive_budget_from_launch_cost() -> (
     None
 ):
-    """194 scope item 2, direction 2: an omitted ceiling must not stay 0 when
-    the launch itself costs money -- 0 would refuse the one retry outright.
-    Same per-slot math as `_estimated_slot_spend`: $2.00 / (1 target x 2
-    attempts) = $1.00 per attempt, x max_retries=1.
-    """
+    """194 scope 2, direction 2: a costed launch must not derive a $0 ceiling;
+    one $2 job with two slots and one retry each may spend $2 more."""
     job = JobSubmission(estimated_usd=2.0)
     snapshot = run_groups_service.ExecutionSnapshot(
         targets=(("aider", "vendor/model"),),
@@ -1107,9 +1098,8 @@ def test_default_retry_spend_ceiling_derives_a_positive_budget_from_launch_cost(
         [job], snapshot, max_retries=1
     )
 
-    assert ceiling == Decimal("1.00")
-    # And direction 1: that derived, positive ceiling actually permits the
-    # retry a bare 0 would have refused (the reported bug).
+    assert ceiling == Decimal("2.0")
+    # Direction 1: the derived ceiling permits the retry a bare 0 refused.
     schedule = decide_retry_schedule(
         RetryClassification(
             RetryDisposition.RETRY_ELIGIBLE, SystemErrorKind.RATE_LIMIT
@@ -1127,10 +1117,47 @@ def test_default_retry_spend_ceiling_derives_a_positive_budget_from_launch_cost(
     assert schedule.reason is RetryScheduleReason.SCHEDULED
 
 
+def test_default_retry_spend_ceiling_covers_every_slot_in_the_group() -> None:
+    """194 (controller): the ceiling is group-wide, so two $2 tasks with one
+    retry each need $4, or the second rate-limited task is refused."""
+    jobs = [JobSubmission(estimated_usd=2.0), JobSubmission(estimated_usd=2.0)]
+    snapshot = run_groups_service.ExecutionSnapshot(
+        targets=(("aider", "vendor/model"),),
+        credentials=(),
+        env=(),
+        gateway=None,
+        n_attempts=1,
+        environment="docker",
+        sandbox_project_id=None,
+        sandbox_region=None,
+        sandbox_machine_type=None,
+        sandbox_provisioning_model=None,
+    )
+
+    ceiling = run_groups_service._default_retry_spend_ceiling_usd(
+        jobs, snapshot, max_retries=1
+    )
+
+    assert ceiling == Decimal("4.00")
+    second = decide_retry_schedule(
+        RetryClassification(
+            RetryDisposition.RETRY_ELIGIBLE, SystemErrorKind.RATE_LIMIT
+        ),
+        retry_attempt_count=0,
+        max_retries=1,
+        cumulative_spend_usd=Decimal("2.00"),
+        estimated_next_spend_usd=Decimal("2.00"),
+        spend_ceiling_usd=ceiling,
+        base_delay=timedelta(seconds=10),
+        max_delay=timedelta(minutes=5),
+        jitter=timedelta(0),
+        now=datetime.now(UTC),
+    )
+    assert second.reason is RetryScheduleReason.SCHEDULED
+
+
 def test_default_retry_spend_ceiling_stays_zero_for_a_free_launch() -> None:
-    """194: a $0 job (e.g. a credentialless harness) derives a $0 ceiling --
-    no magic non-zero floor is invented where the launch truly costs nothing.
-    """
+    """194: a $0 job derives a $0 ceiling; no non-zero floor is invented."""
     job = JobSubmission(estimated_usd=None)
     snapshot = run_groups_service.ExecutionSnapshot(
         targets=(("nop", None),),

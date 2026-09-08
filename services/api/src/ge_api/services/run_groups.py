@@ -269,17 +269,16 @@ def _group_comparison_fingerprint(
 def _default_retry_spend_ceiling_usd(
     jobs: list[JobSubmission], snapshot: ExecutionSnapshot, max_retries: int
 ) -> Decimal:
-    """194: an omitted ceiling derives from this launch's own per-attempt cost.
-
-    Same per-slot math as `_estimated_slot_spend` (job cost / slot count), so
-    the frozen budget covers exactly the retries `max_retries` allows.
-    """
-    estimated_usd = jobs[0].estimated_usd
-    if not estimated_usd:
-        return Decimal(0)
-    slot_count = len(snapshot.targets) * snapshot.n_attempts
-    per_attempt = Decimal(str(estimated_usd)) / Decimal(slot_count)
-    return per_attempt * Decimal(max_retries)
+    """194: an omitted ceiling lets every slot in the group spend its full retry
+    budget -- the group-wide sum of job estimates times `max_retries`."""
+    del snapshot  # slots x per-slot cost is the job estimate; no denominator needed
+    total = Decimal(0)
+    for job in jobs:
+        if job.estimated_usd is not None:
+            total += Decimal(str(job.estimated_usd))
+        elif job.model_route is not None:
+            total += job.model_route.total_estimated_usd
+    return Decimal(0) if total == 0 else total * Decimal(max_retries)
 
 
 def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
