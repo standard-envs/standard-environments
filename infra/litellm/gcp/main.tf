@@ -65,17 +65,20 @@ resource "google_sql_database_instance" "litellm" {
   name                = "${local.name}-pg"
   database_version    = "POSTGRES_16"
   region              = var.region
-  deletion_protection = false
+  deletion_protection = true
   settings {
     # Shared-core tiers exist only on the Enterprise edition; the API defaults to Enterprise Plus.
-    edition           = "ENTERPRISE"
-    tier              = var.sql_tier
-    availability_type = "ZONAL"
-    disk_size         = 10
-    disk_type         = "PD_HDD"
+    edition                     = "ENTERPRISE"
+    tier                        = var.sql_tier
+    availability_type           = "ZONAL"
+    disk_size                   = 10
+    disk_type                   = "PD_HDD"
+    deletion_protection_enabled = true
+    connector_enforcement       = "REQUIRED"
     ip_configuration {
       # Reached only through the Cloud SQL connector; no authorized networks.
       ipv4_enabled = true
+      ssl_mode     = "ENCRYPTED_ONLY"
     }
     backup_configuration {
       enabled = false
