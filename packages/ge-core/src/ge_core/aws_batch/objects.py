@@ -11,6 +11,9 @@ from botocore.exceptions import ClientError
 from ge_core.adapters.s3_storage import missing
 from ge_core.gcp_batch.objects import NamedObjectMissing
 
+CREATE_CONFLICT_RETRIES = 3
+CREATE_CONFLICT_BACKOFF = 0.05
+
 
 class S3NamedObjectStore:
     def __init__(self, bucket: str, *, client: Any, prefix: str = "") -> None:
@@ -69,20 +72,30 @@ class S3NamedObjectStore:
         )
 
     async def create(self, name: str, data: bytes) -> bool:
-        try:
-            await asyncio.to_thread(
-                self.client.put_object,
-                Bucket=self.bucket,
-                Key=self.key(name),
-                Body=data,
-                ContentType="application/json",
-                IfNoneMatch="*",
-            )
-        except ClientError as exc:
-            if exc.response["Error"]["Code"] == "PreconditionFailed":
-                return False
-            raise
-        return True
+        # A 409 means another conditional write is in flight on this key; once it
+        # settles the retry either wins or sees the 412 that says it lost.
+        for attempt in range(CREATE_CONFLICT_RETRIES + 1):
+            try:
+                await asyncio.to_thread(
+                    self.client.put_object,
+                    Bucket=self.bucket,
+                    Key=self.key(name),
+                    Body=data,
+                    ContentType="application/json",
+                    IfNoneMatch="*",
+                )
+            except ClientError as exc:
+                code = exc.response["Error"]["Code"]
+                if code == "PreconditionFailed":
+                    return False
+                if code == "ConditionalRequestConflict" and attempt < (
+                    CREATE_CONFLICT_RETRIES
+                ):
+                    await asyncio.sleep(CREATE_CONFLICT_BACKOFF * (attempt + 1))
+                    continue
+                raise
+            return True
+        raise AssertionError("unreachable")
 
     async def exists(self, name: str) -> bool:
         try:

@@ -2969,7 +2969,14 @@ class JobService:
                     job_id: (group_id, number > 0)
                     for job_id, group_id, number, _ in rows
                 }
-                deadlines = {group_id: deadline for _, group_id, _, deadline in rows}
+                # A group deadline that has already passed belonged to an earlier
+                # tick's admission; jobs claimed now get their own window.
+                now = datetime.now(UTC)
+                deadlines = {
+                    group_id: deadline
+                    for _, group_id, _, deadline in rows
+                    if deadline is None or deadline > now
+                }
                 jobs = list(
                     await admission_session.scalars(
                         sa.select(JobSubmission).where(

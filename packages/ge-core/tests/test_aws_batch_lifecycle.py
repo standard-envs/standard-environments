@@ -287,3 +287,34 @@ async def test_missing_failed_result_uses_worker_missing_artifact_contract(tmp_p
     typed.terminal_status = RunStatus.FAILED
     with pytest.raises(FileNotFoundError):
         await runner.collect(runner._handle(typed))
+
+
+def _aged_out(service, region, method, **kwargs):
+    """What AWS returns once a terminated host or finished Batch job has aged out."""
+    if method == "describe_instances":
+        from botocore.exceptions import ClientError
+
+        raise ClientError(
+            {"Error": {"Code": "InvalidInstanceID.NotFound", "Message": "gone"}},
+            "DescribeInstances",
+        )
+    if method == "describe_jobs":
+        return {"jobs": []}
+    raise AssertionError(method)
+
+
+async def test_durable_termination_is_inactive_after_aws_records_expire(tmp_path):
+    """Codex PR 248: a terminated, terminal phase must not stay UNKNOWN forever."""
+    runner, typed = runner_and_handle(tmp_path)
+    typed.agent.terminated = True
+    typed.agent.state = "SUCCEEDED"
+    typed.terminal_status = RunStatus.SUCCEEDED
+    runner.clients = SimpleNamespace(call=AsyncMock(side_effect=_aged_out))
+    assert await runner.runtime_state(typed.job_id) == RuntimeState.INACTIVE
+
+
+async def test_expired_records_without_durable_termination_stay_unknown(tmp_path):
+    runner, typed = runner_and_handle(tmp_path)
+    typed.agent.state = "RUNNING"
+    runner.clients = SimpleNamespace(call=AsyncMock(side_effect=_aged_out))
+    assert await runner.runtime_state(typed.job_id) == RuntimeState.UNKNOWN

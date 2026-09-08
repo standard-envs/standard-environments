@@ -2,7 +2,7 @@
 
 import asyncio
 from dataclasses import replace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -173,3 +173,50 @@ async def test_real_aws_runner_refusal_is_acknowledged_without_a_retry_loop(
     assert all(
         str(job_id) in call.kwargs["SecretId"] for call in clients.call.await_args_list
     )
+
+
+async def test_late_initial_group_jobs_get_a_fresh_acquisition_window(isolated_engine):
+    """Codex PR 248: jobs beyond the per-tick cap must not inherit an expired
+    group deadline (set by `_start_aws_admission`) and be refused unattempted."""
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from test_placement_decision import _seed_group, _seed_users
+
+    from ge_api.db.tables.run_groups import RunGroup
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    admitted: list[tuple[UUID, object]] = []
+
+    async def admit(group_id, jobs, *, phase="agent", deadline=None):
+        admitted.append((group_id, deadline))
+        return {job_id: {"status": "refused"} for job_id in jobs}
+
+    async with factory() as session:
+        await _seed_users(session)
+        group_id, jobs = await _seed_group(session, count=2)
+        for job in jobs:
+            # The frozen AWS columns finalize_run_group writes (sandbox.py
+            # resolve_aws_sandbox -> Resources), already claimed by the tick.
+            job.environment = "awsbatch"
+            job.sandbox_project_id = job.sandbox_region = None
+            job.sandbox_vcpus, job.sandbox_memory_mib, job.sandbox_disk_gib = (
+                4,
+                8192,
+                100,
+            )
+            job.status = RunStatus.RUNNING
+        group = await session.get(RunGroup, group_id)
+        group.environment = "awsbatch"
+        group.aws_admission_deadline = datetime.now(UTC) - timedelta(seconds=5)
+        await session.commit()
+        service = make_service(session, FakeRunner(), WorkerSettings())
+        service._sessionmaker = factory
+        service._services = replace(
+            service._services,
+            runners={"awsbatch": SimpleNamespace(admit=admit)},
+        )
+        service.claim_and_launch = AsyncMock()
+    await service._launch_aws_jobs([job.job_id for job in jobs], set())
+    assert [deadline for _, deadline in admitted] == [None]

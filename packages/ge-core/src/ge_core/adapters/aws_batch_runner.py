@@ -1000,17 +1000,28 @@ class AwsBatchRunner:
                     instance_ids = intent.instance_ids
                 else:
                     instance_ids = [record.instance_id] if record.instance_id else []
+                # AWS ages out terminated hosts and finished jobs; the durable
+                # terminated flag and terminal state then stand in as proof.
+                settled = record.terminated and record.state in _TERMINAL
                 for instance_id in instance_ids:
-                    response = await self.clients.call(
-                        "ec2",
-                        record.region,
-                        "describe_instances",
-                        InstanceIds=[instance_id],
-                    )
+                    try:
+                        response = await self.clients.call(
+                            "ec2",
+                            record.region,
+                            "describe_instances",
+                            InstanceIds=[instance_id],
+                        )
+                    except ClientError as exc:
+                        if (
+                            exc.response["Error"]["Code"]
+                            != "InvalidInstanceID.NotFound"
+                        ):
+                            raise
+                        response = {"Reservations": []}
                     instances = [
                         i for r in response["Reservations"] for i in r["Instances"]
                     ]
-                    if not instances:
+                    if not instances and not settled:
                         return RuntimeState.UNKNOWN
                     if any(i["State"]["Name"] != "terminated" for i in instances):
                         return RuntimeState.ACTIVE
@@ -1022,9 +1033,11 @@ class AwsBatchRunner:
                             "describe_jobs",
                             jobs=[provider_job_id],
                         )
-                        if not response["jobs"]:
+                        if not response["jobs"] and not settled:
                             return RuntimeState.UNKNOWN
-                        if response["jobs"][0]["status"] not in _TERMINAL:
+                        if response["jobs"] and (
+                            response["jobs"][0]["status"] not in _TERMINAL
+                        ):
                             return RuntimeState.ACTIVE
             return RuntimeState.INACTIVE
         except Exception:
