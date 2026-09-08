@@ -7,6 +7,7 @@ import {
   fetchOpenRouterModelSearch,
   type OpenRouterModelSearchResult,
 } from "@/data/client";
+import { gatewayModelId } from "@/lib/harness-routing";
 import {
   catalogModelToOption,
   directModelOptions,
@@ -198,6 +199,12 @@ export function OpenRouterModelCombobox({
   // mislabeled "direct"; only a native OpenRouter credential path is direct.
   const liveRoute: ModelRoute =
     agent.credentialProvider === "openrouter" ? "direct" : "platform";
+  // A dual-route agent's live rows ride both routes; the wildcard accepts any id.
+  const liveRoutes = useMemo<readonly ModelRoute[]>(
+    () =>
+      liveRoute === "direct" && agent.gatewayModels ? ["direct", "platform"] : [liveRoute],
+    [liveRoute, agent.gatewayModels],
+  );
 
   // Every loaded live page is an overlay merged onto the embedded catalog,
   // never a replacement -- a live-only pick still shows up (ticket 169 §2).
@@ -205,30 +212,33 @@ export function OpenRouterModelCombobox({
     const embedded = directModelOptions(agent);
     if (!fetcher || liveError) return embedded;
     // A live "stale" or "unavailable" response outranks an embedded snapshot
-    // (PR 236, Codex P2): disable, never OR-rescue it back to selectable.
+    // (PR 236, Codex P2), but only for the route the verdict is about (193).
     if (liveResult?.freshness === "unavailable" || liveResult?.freshness === "stale") {
+      if (liveRoute !== "direct") return embedded;
       return embedded.map((option) => ({
         ...option,
         available: false,
         availabilityReason: liveResult.reason ?? option.availabilityReason,
       }));
     }
-    const overlay = liveItems.map((model) =>
-      catalogModelToOption(model, liveRoute, liveResult?.freshness),
-    );
+    const overlay = liveItems.map((model) => ({
+      ...catalogModelToOption(model, liveRoute, liveResult?.freshness),
+      routes: [...liveRoutes],
+    }));
     return mergeModelOptions(embedded, overlay);
-  }, [fetcher, liveItems, liveError, liveResult, agent, liveRoute]);
+  }, [fetcher, liveItems, liveError, liveResult, agent, liveRoute, liveRoutes]);
 
   const merged = useMemo(() => {
     const base = mergeModelOptions(directOptions, platformModelOptions(agent));
     if (liveResult?.freshness !== "unavailable" && liveResult?.freshness !== "stale") {
       return base;
     }
-    // 193: when the live verdict is about the platform catalog, its embedded
-    // platform rows are disabled too, never left selectable as a stale snapshot.
+    // 193: a platform verdict disables embedded platform rows, except the
+    // retained smoke model, whose proof is the route's, not the live list's.
     if (liveRoute === "platform") {
+      const smoke = gatewayModelId(agent);
       return base.map((option) =>
-        option.routes.includes("platform")
+        option.routes.includes("platform") && option.providerModelId !== smoke
           ? {
               ...option,
               available: false,

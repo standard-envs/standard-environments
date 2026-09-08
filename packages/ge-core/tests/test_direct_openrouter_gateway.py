@@ -192,3 +192,52 @@ async def test_public_row_is_fetched_anonymously_even_when_the_caller_holds_a_ke
     source = GatewayCatalogSource(MODEL_PROVIDERS["openrouter"], gateway)
     await source.list_models(_credential(), FreshnessRequirement.DISPLAY_ALLOW_STALE)
     assert gateway.credentials == [None]
+
+
+async def test_a_joiner_after_refresh_starts_a_fresh_flight() -> None:
+    """193 (Greptile): a joiner arriving after `clear_cache` must not adopt the
+    pre-refresh flight; it fetches anew and only the new result is cached."""
+    transport = _BlockingTransport(_OPENROUTER_FIXTURE.read_bytes())
+    gateway = _gateway(transport, secret_store=_SecretStore())
+    first = asyncio.create_task(
+        gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    )
+    await asyncio.sleep(0)
+    gateway.clear_cache()
+    second = asyncio.create_task(
+        gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    )
+    await asyncio.sleep(0)
+    transport.release.set()
+    await asyncio.gather(first, second)
+    assert len(transport.calls) == 2
+    await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    assert len(transport.calls) == 2  # the post-refresh result is the cached one
+
+
+class _RateLimitedThenOkTransport(_BlockingTransport):
+    async def get(self, url, **kwargs):
+        await self.release.wait()
+        self.calls.append({"url": url, **kwargs})
+        if len(self.calls) == 1:
+            return HttpResponse(
+                status_code=429, headers={"retry-after": "30"}, body=b""
+            )
+        return HttpResponse(status_code=200, headers={}, body=self._body)
+
+
+async def test_a_429_landing_after_refresh_leaves_no_retry_deadline() -> None:
+    """193 (Macroscope): a cleared flight's 429 must not block the replacement
+    fetch for the retry window; the next read fetches immediately."""
+    transport = _RateLimitedThenOkTransport(_OPENROUTER_FIXTURE.read_bytes())
+    gateway = _gateway(transport, secret_store=_SecretStore())
+    first = asyncio.create_task(
+        gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    )
+    await asyncio.sleep(0)
+    gateway.clear_cache()
+    transport.release.set()
+    await first
+    catalog = await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    assert len(transport.calls) == 2
+    assert catalog.freshness is CatalogFreshness.FRESH

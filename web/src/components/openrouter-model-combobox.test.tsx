@@ -393,6 +393,7 @@ describe("OpenRouterModelCombobox", () => {
       freshness: "unavailable",
       reason: "provider_unavailable",
     });
+    const smoke = "inclusionai/ling-3.0-flash-fin:free";
     render(
       <OpenRouterModelCombobox
         id="target-0-model"
@@ -400,8 +401,13 @@ describe("OpenRouterModelCombobox", () => {
         agent={agent({
           name: "goose",
           credentialProvider: undefined,
-          modelCatalog: { state: "gateway_proven", choices: [ling], freshness: "fresh" },
-          gatewayModels: { state: "gateway_proven", choices: [ling], freshness: "fresh" },
+          routing: {
+            ...agent().routing,
+            gatewaySmokeProven: true,
+            gatewaySmokeModel: `openrouter/${smoke}`,
+          },
+          modelCatalog: { state: "gateway_proven", choices: [ling, smoke], freshness: "fresh" },
+          gatewayModels: { state: "gateway_proven", choices: [ling, smoke], freshness: "fresh" },
         })}
         value=""
         onSelect={vi.fn()}
@@ -414,6 +420,88 @@ describe("OpenRouterModelCombobox", () => {
     const option = await screen.findByRole("option", { name: /ling-3\.0-flash-sante/ });
     await waitFor(() => expect(option).toBeDisabled());
     expect(option).toHaveAttribute("title", expect.stringMatching(/provider_unavailable/));
+    // The retained smoke model's proof is the route's, so it stays launchable.
+    expect(screen.getByRole("option", { name: /ling-3\.0-flash-fin/ })).not.toBeDisabled();
+  });
+
+  it("keeps native models selectable when a platform-route live verdict is unavailable (193)", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "unavailable",
+      reason: "provider_unavailable",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="claude-code model"
+        agent={agent({
+          name: "claude-code",
+          credentialProvider: "anthropic",
+          modelCatalog: {
+            state: "credential_derived",
+            choices: ["claude-sonnet-5"],
+            freshness: "fresh",
+            models: [model("claude-sonnet-5")],
+          },
+          gatewayModels: {
+            state: "gateway_proven",
+            choices: ["inclusionai/ling-3.0-flash-sante:free"],
+            freshness: "fresh",
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() => expect(searchModels).toHaveBeenCalled());
+    const platformRow = await screen.findByRole("option", { name: /ling-3\.0-flash-sante/ });
+    await waitFor(() => expect(platformRow).toBeDisabled());
+    expect(screen.getByRole("option", { name: /claude-sonnet-5/ })).not.toBeDisabled();
+  });
+
+  it("gives a dual-route agent's live results both routes (193)", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [model("inclusionai/ling-3.0-flash-sante:free")],
+      total: 1,
+      limit: 20,
+      offset: 0,
+      providerTotal: 409,
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          gatewayModels: { state: "gateway_proven", choices: [], freshness: "fresh" },
+        })}
+        value=""
+        onSelect={onSelect}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await user.type(
+      screen.getByRole("combobox", { name: "aider model" }),
+      "ling-3.0-flash-sante",
+    );
+    await user.click(await screen.findByRole("option", { name: /ling-3\.0-flash-sante/ }));
+
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        providerModelId: "inclusionai/ling-3.0-flash-sante:free",
+        routes: ["direct", "platform"],
+      }),
+    );
   });
 
   it("clears the typed query on Escape", async () => {
