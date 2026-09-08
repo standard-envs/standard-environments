@@ -244,7 +244,7 @@ describe("fork comparison client", () => {
   it("builds compact bundle deltas and isolates the task identity-only TOML change", async () => {
     mockComparisonFetch();
 
-    const comparison = await loadForkComparison(DRAFT_ID, "dev-contributor");
+    const comparison = await loadForkComparison(DRAFT_ID);
 
     expect(comparison.diff.instruction).toEqual({
       status: "changed",
@@ -325,7 +325,7 @@ describe("fork comparison client", () => {
         }),
       });
 
-      const comparison = await loadForkComparison(DRAFT_ID, "dev-contributor");
+      const comparison = await loadForkComparison(DRAFT_ID);
 
       expect(comparison.diff.criteria.changes).toEqual([
         {
@@ -371,7 +371,7 @@ describe("fork comparison client", () => {
       }),
     });
 
-    const comparison = await loadForkComparison(DRAFT_ID, "dev-contributor");
+    const comparison = await loadForkComparison(DRAFT_ID);
 
     expect(comparison.diff.criteria.changes).toEqual([
       {
@@ -414,7 +414,7 @@ describe("fork comparison client", () => {
       }),
     });
 
-    const comparison = await loadForkComparison(DRAFT_ID, "dev-contributor");
+    const comparison = await loadForkComparison(DRAFT_ID);
 
     expect(comparison.diff.criteria.changes).toEqual([
       {
@@ -451,7 +451,7 @@ describe("fork comparison client", () => {
       parent: parentWorkspace(null, { task_toml: parentToml }),
     });
 
-    const comparison = await loadForkComparison(DRAFT_ID, "dev-contributor");
+    const comparison = await loadForkComparison(DRAFT_ID);
 
     expect(comparison.diff.taskToml.status).toBe("changed");
     expect(
@@ -479,7 +479,7 @@ describe("fork comparison client", () => {
       parent: parentWorkspace(null, { instruction: parentInstruction }),
     });
 
-    const comparison = await loadForkComparison(DRAFT_ID, "dev-contributor");
+    const comparison = await loadForkComparison(DRAFT_ID);
 
     expect(comparison.diff.instruction).toEqual({
       status: "changed",
@@ -498,10 +498,10 @@ describe("fork comparison client", () => {
 
   it("aggregates hint and attribution evidence independent of response order", async () => {
     mockComparisonFetch({ diagnostic: diagnostics(false) });
-    const forward = await loadForkComparison(DRAFT_ID, "dev-contributor");
+    const forward = await loadForkComparison(DRAFT_ID);
     vi.unstubAllGlobals();
     mockComparisonFetch({ diagnostic: diagnostics(true) });
-    const reversed = await loadForkComparison(DRAFT_ID, "dev-contributor");
+    const reversed = await loadForkComparison(DRAFT_ID);
 
     expect(reversed.parent.instruments.hintCurve).toEqual(
       forward.parent.instruments.hintCurve,
@@ -528,7 +528,7 @@ describe("fork comparison client", () => {
     mockComparisonFetch({
       parent: parentWorkspace(measuredGate("oracle_below_one", 0, 0.75)),
     });
-    const authoritative = await loadForkComparison(DRAFT_ID, "dev-contributor");
+    const authoritative = await loadForkComparison(DRAFT_ID);
     expect(authoritative.parent.instruments.gate).toEqual({
       status: "measured",
       summary: "oracle below one · nop 0.00 · oracle 0.75",
@@ -536,7 +536,7 @@ describe("fork comparison client", () => {
 
     vi.unstubAllGlobals();
     mockComparisonFetch();
-    const fallback = await loadForkComparison(DRAFT_ID, "dev-contributor");
+    const fallback = await loadForkComparison(DRAFT_ID);
     expect(fallback.parent.instruments.gate).toEqual({
       status: "measured",
       summary: "passing · nop 0.00 · oracle 1.00",
@@ -565,7 +565,7 @@ describe("fork comparison client", () => {
     ];
     mockComparisonFetch({ diagnostic });
 
-    const comparison = await loadForkComparison(DRAFT_ID, "dev-contributor");
+    const comparison = await loadForkComparison(DRAFT_ID);
 
     expect(comparison.parent.instruments.gate).toEqual({
       status: "measured",
@@ -589,7 +589,7 @@ describe("fork comparison client", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(draft)));
 
     await expect(
-      loadForkComparison(DRAFT_ID, "dev-contributor"),
+      loadForkComparison(DRAFT_ID),
     ).rejects.toThrow("not one coherent revision");
   });
 
@@ -608,7 +608,7 @@ describe("fork comparison client", () => {
     );
 
     await expect(
-      loadForkComparison(DRAFT_ID, "dev-contributor"),
+      loadForkComparison(DRAFT_ID),
     ).rejects.toThrow("not a fork with a visible parent");
   });
 
@@ -621,7 +621,7 @@ describe("fork comparison client", () => {
     });
 
     await expect(
-      loadForkComparison(DRAFT_ID, "dev-contributor"),
+      loadForkComparison(DRAFT_ID),
     ).rejects.toThrow("lineage changed");
   });
 
@@ -629,7 +629,7 @@ describe("fork comparison client", () => {
     mockComparisonFetch({ diagnostic: diagnostics(false, FORK_DIGEST) });
 
     await expect(
-      loadForkComparison(DRAFT_ID, "dev-contributor"),
+      loadForkComparison(DRAFT_ID),
     ).rejects.toThrow("diagnostics changed");
   });
 
@@ -637,7 +637,7 @@ describe("fork comparison client", () => {
     const fetch = vi.fn().mockResolvedValue(response({ job_id: PARENT_ID }));
     vi.stubGlobal("fetch", fetch);
 
-    await runForkGate(DRAFT_ID, REVISION_ID, 0.5, "dev-contributor");
+    await runForkGate(DRAFT_ID, REVISION_ID, 0.5);
 
     expect(fetch).toHaveBeenCalledWith(
       apiUrl(`/drafts/${DRAFT_ID}/gate`),
@@ -668,7 +668,7 @@ describe("fork comparison client", () => {
     );
 
     await expect(
-      runForkGate(DRAFT_ID, REVISION_ID, 0.5, "dev-contributor"),
+      runForkGate(DRAFT_ID, REVISION_ID, 0.5),
     ).rejects.toMatchObject({
       name: "ComparisonGateRunError",
       code: "stale_revision",
@@ -691,7 +691,7 @@ describe("fork comparison client", () => {
     );
 
     await expect(
-      runForkGate(DRAFT_ID, REVISION_ID, 0.5, "dev-contributor"),
+      runForkGate(DRAFT_ID, REVISION_ID, 0.5),
     ).rejects.toMatchObject({
       name: "ComparisonGateRunError",
       code: "credential_conflict",

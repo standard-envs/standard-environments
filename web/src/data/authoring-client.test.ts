@@ -157,7 +157,7 @@ it("loads a task whose taxonomy is awaiting backfill", async () => {
     ),
   );
 
-  const workspace = await loadTaskPreviewWorkspace(TASK_ID, "dev-contributor");
+  const workspace = await loadTaskPreviewWorkspace(TASK_ID);
 
   expect(workspace.task.domain).toBeNull();
   expect(workspace.task.authorRunStatus).toBe("not_applicable");
@@ -166,7 +166,6 @@ it("loads a task whose taxonomy is awaiting backfill", async () => {
 it("shares only the narrow authoring document contract", () => {
   const loader: (
     draftId: string,
-    principalId: string,
     signal: AbortSignal,
   ) => Promise<DraftAuthoringWorkspace> = loadDraftAuthoringWorkspace;
 
@@ -180,7 +179,6 @@ it("projects only an exact draft subject without fake task metadata", async () =
 
   const workspace = await loadDraftAuthoringWorkspace(
     DRAFT_ID,
-    "dev-contributor",
     signal,
   );
 
@@ -224,7 +222,7 @@ it("projects only an exact draft subject without fake task metadata", async () =
 
   fetch.mockResolvedValue(response(draftWorkspaceWire({ instruction: 42 })));
   await expect(
-    loadDraftAuthoringWorkspace(DRAFT_ID, "dev-contributor", signal),
+    loadDraftAuthoringWorkspace(DRAFT_ID, signal),
   ).rejects.toThrow();
 });
 
@@ -279,7 +277,7 @@ it("loads the pinned schema and sends the same typed batch to preview and compil
     })));
   vi.stubGlobal("fetch", fetch);
   const signal = new AbortController().signal;
-  const schema = await loadAuthoringTaskSchema("dev-contributor", signal);
+  const schema = await loadAuthoringTaskSchema(signal);
   expect(schema).toMatchObject({ harborVersion: "0.21.0", schemaDigest });
 
   const base = {
@@ -287,9 +285,9 @@ it("loads the pinned schema and sends the same typed batch to preview and compil
     revisionId: REVISION_ID,
   } as DraftAuthoringWorkspace;
   const operations = [{ op: "set" as const, path: ["artifacts"], value: ["/tmp/out"] }];
-  const preview = await previewDraftAuthoring(base, schemaDigest, operations, [], "dev-contributor", signal);
+  const preview = await previewDraftAuthoring(base, schemaDigest, operations, [], signal);
   expect(preview.wouldChange).toBe(true);
-  await compileDraftAuthoring(base, schemaDigest, operations, [], "dev-contributor", signal);
+  await compileDraftAuthoring(base, schemaDigest, operations, [], signal);
   expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
     expected_revision_id: REVISION_ID,
     schema_digest: schemaDigest,
@@ -345,7 +343,7 @@ it("maps structured preview diagnostics and rejects an incoherent compile reload
   const workspace = { draftId: DRAFT_ID, revisionId: REVISION_ID } as DraftAuthoringWorkspace;
   const signal = new AbortController().signal;
 
-  const preview = await previewDraftAuthoring(workspace, `sha256:${"9".repeat(64)}`, [], [], "dev-contributor", signal);
+  const preview = await previewDraftAuthoring(workspace, `sha256:${"9".repeat(64)}`, [], [], signal);
   expect(preview.diagnostics).toEqual([{
     severity: "warning",
     code: "provider_unverified",
@@ -355,7 +353,7 @@ it("maps structured preview diagnostics and rejects an incoherent compile reload
     source: "provider",
   }]);
   await expect(
-    compileDraftAuthoring(workspace, `sha256:${"9".repeat(64)}`, [], [], "dev-contributor", signal),
+    compileDraftAuthoring(workspace, `sha256:${"9".repeat(64)}`, [], [], signal),
   ).rejects.toThrow("Compile did not return one coherent revision");
 });
 
@@ -372,7 +370,6 @@ it("encodes nested file paths and rejects files from a different revision", asyn
   await expect(loadDraftTextFile(
     workspace,
     "environment/my file.txt",
-    "dev-contributor",
     signal,
   )).resolves.toBe("hello");
   expect(fetch).toHaveBeenCalledWith(
@@ -388,7 +385,6 @@ it("encodes nested file paths and rejects files from a different revision", asyn
   await expect(loadDraftTextFile(
     workspace,
     "environment/my file.txt",
-    "dev-contributor",
     signal,
   )).rejects.toThrow("not from the loaded revision");
 });
@@ -402,7 +398,6 @@ it("fails closed when nested and root draft lineage describe different revisions
   await expect(
     loadDraftAuthoringWorkspace(
       DRAFT_ID,
-      "dev-contributor",
       new AbortController().signal,
     ),
   ).rejects.toThrow("not one coherent revision");
@@ -414,7 +409,6 @@ it("shows the current revision and reload or retry guidance after a stale draft 
   const signal = new AbortController().signal;
   const workspace = await loadDraftAuthoringWorkspace(
     DRAFT_ID,
-    "dev-contributor",
     signal,
   );
   fetch.mockResolvedValue(
@@ -431,7 +425,6 @@ it("shows the current revision and reload or retry guidance after a stale draft 
   const error = await writeDraftInstruction(
     workspace,
     "Newer local instruction",
-    "dev-contributor",
     signal,
   ).catch((caught: unknown) => caught);
 
@@ -568,7 +561,7 @@ describe("loadAuthoringWorkspace", () => {
       );
     vi.stubGlobal("fetch", fetch);
 
-    const workspace = await loadAuthoringWorkspace(TASK_ID, "dev-contributor");
+    const workspace = await loadAuthoringWorkspace(TASK_ID);
 
     expect(workspace).toMatchObject({
       draftId: DRAFT_ID,
@@ -670,7 +663,6 @@ describe("writeAuthoringInstruction", () => {
     const updated = await writeAuthoringInstruction(
       workspace,
       "New instruction",
-      "dev-contributor",
     );
 
     expect(updated).toMatchObject({
@@ -752,7 +744,6 @@ describe("updateAuthoringCriterion", () => {
       loadedWorkspace(),
       "judge-ledger",
       { statement: "New statement", weight: 3 },
-      "dev-contributor",
     );
 
     expect(updated).toMatchObject({
@@ -812,7 +803,6 @@ describe("removeAuthoringCriterion", () => {
     const updated = await removeAuthoringCriterion(
       loadedWorkspace(),
       "judge/ledger",
-      "dev-contributor",
     );
 
     expect(updated.revisionId).toBe(nextRevision);

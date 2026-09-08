@@ -146,7 +146,7 @@ it("normalizes a non-JSON accepted retry response", async () => {
     vi.fn(async () => new Response("accepted", { status: 202 })),
   );
 
-  await expect(retryTrialGrading(TRIAL, "dev-contributor")).rejects.toThrow(
+  await expect(retryTrialGrading(TRIAL)).rejects.toThrow(
     "Grading retry returned an invalid response",
   );
 });

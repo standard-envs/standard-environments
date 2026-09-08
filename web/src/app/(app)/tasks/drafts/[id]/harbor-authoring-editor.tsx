@@ -297,7 +297,7 @@ export function HarborAuthoringEditor({
   const queryKey = queryKeys.draftAuthoring(workspace.draftId, principalId);
   const schema = useQuery({
     queryKey: ["authoring-task-schema", principalId],
-    queryFn: ({ signal }) => loadAuthoringTaskSchema(principalId, signal),
+    queryFn: ({ signal }) => loadAuthoringTaskSchema(signal),
     staleTime: Infinity,
   });
   const [operations, setOperations] = useState<AuthoringConfigOperation[]>([]);
@@ -324,7 +324,7 @@ export function HarborAuthoringEditor({
 
   const file = useQuery({
     queryKey: ["draft-text-file", workspace.draftId, workspace.revisionId, selectedPath],
-    queryFn: ({ signal }) => loadDraftTextFile(workspace, selectedPath, principalId, signal),
+    queryFn: ({ signal }) => loadDraftTextFile(workspace, selectedPath, signal),
     enabled: workspace.tree.some(
       (entry) => !entry.directory && entry.path === selectedPath,
     ),
@@ -336,7 +336,7 @@ export function HarborAuthoringEditor({
       previewController.current?.abort();
       const controller = new AbortController();
       previewController.current = controller;
-      void previewDraftAuthoring(workspace, schema.data.schemaDigest, operations, [], principalId, controller.signal)
+      void previewDraftAuthoring(workspace, schema.data.schemaDigest, operations, [], controller.signal)
         .then(setPreview)
         .catch((error: unknown) => {
           if (!controller.signal.aborted) setPreview((current) => ({ ...current, valid: false, diagnostics: [{ severity: "error", code: error instanceof AuthoringRequestError ? (error.code ?? "preview_failed") : "preview_failed", message: error instanceof Error ? error.message : "Preview failed", configPath: null, filePath: null, source: "authoring" }] }));
@@ -351,7 +351,7 @@ export function HarborAuthoringEditor({
       const controller = new AbortController();
       compileController.current = controller;
       if (!schema.data || !schemaMatches) throw new Error("The draft schema changed. Reload before compiling.");
-      return compileDraftAuthoring(workspace, schema.data.schemaDigest, operations, fileMutations, principalId, controller.signal);
+      return compileDraftAuthoring(workspace, schema.data.schemaDigest, operations, fileMutations, controller.signal);
     },
     onSuccess: (updated) => {
       setOperations([]);

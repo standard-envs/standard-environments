@@ -193,7 +193,7 @@ export function usePlatformRun(
   const subjectKey = runSubjectKey(subject);
   const taskResolution = useQuery({
     queryKey: queryKeys.launchTask(subjectKey, devUserId),
-    queryFn: () => api.resolveLaunchTaskId(taskId as string, devUserId),
+    queryFn: () => api.resolveLaunchTaskId(taskId as string),
     enabled: taskId !== null,
     retry: false,
   });
@@ -217,7 +217,6 @@ export function usePlatformRun(
     queryFn: async ({ signal }) => {
       const active = await api.fetchActiveJob(
         taskId ?? { draftRevisionId: draftSubject!.revisionId },
-        devUserId,
         signal,
       );
       return {
@@ -238,7 +237,7 @@ export function usePlatformRun(
   const launchedJobId = exactJobId ?? activeRun.data?.trackedJobId;
   const job = useQuery({
     queryKey: queryKeys.job(launchedJobId ?? "", devUserId),
-    queryFn: () => api.fetchJob(launchedJobId as string, devUserId),
+    queryFn: () => api.fetchJob(launchedJobId as string),
     enabled: Boolean(launchedJobId),
     refetchInterval: (query) => {
       const current = query.state.data;
@@ -253,7 +252,7 @@ export function usePlatformRun(
       : null;
   const visibleJob = exactJobMismatch ? undefined : (job.data ?? activeJob);
   const cancelMutation = useMutation({
-    mutationFn: (jobId: string) => api.cancelRun(jobId, devUserId),
+    mutationFn: (jobId: string) => api.cancelRun(jobId),
     onSuccess: (cancelled) => {
       void job.refetch();
       return cancelled;
@@ -298,7 +297,6 @@ export function usePlatformRun(
           ...(env ? { env } : {}),
           ...(sandbox ? { sandbox } : {}),
           ...(gateway ? { gateway } : {}),
-          devUserId,
         });
         await queryClient.invalidateQueries({
           queryKey: queryKeys.activeRun(subjectKey, devUserId),
@@ -372,7 +370,7 @@ export function useTrialAssociation(
 export function useDraftList(devUserId: string) {
   return useQuery({
     queryKey: queryKeys.draftList(devUserId),
-    queryFn: ({ signal }) => authoringApi.fetchDraftList(devUserId, signal),
+    queryFn: ({ signal }) => authoringApi.fetchDraftList(signal),
   });
 }
 
@@ -395,7 +393,7 @@ export function useTaskList(
   return useQuery({
     queryKey,
     queryFn: ({ signal }) =>
-      api.fetchTaskList(devUserId, offset, limit, signal, {
+      api.fetchTaskList(offset, limit, signal, {
         contributorId,
         provenance,
       }),
@@ -409,14 +407,14 @@ export function useTaskList(
 export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
   return useQuery({
     queryKey: [...queryKeys.datasets(devUserId), "facets", filters],
-    queryFn: ({ signal }) => datasetApi.fetchDatasetFacets(devUserId, filters, signal),
+    queryFn: ({ signal }) => datasetApi.fetchDatasetFacets(filters, signal),
   });
 }
 
 export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
   return useQuery({
     queryKey: [...queryKeys.datasets(devUserId), filters],
-    queryFn: ({ signal }) => datasetApi.fetchDatasets(devUserId, signal, filters),
+    queryFn: ({ signal }) => datasetApi.fetchDatasets(signal, filters),
   });
 }
 
@@ -427,7 +425,7 @@ export function useDataset(datasetId: string, devUserId: string) {
     // resolution as a bug and throws, and "the route is not deployed" is a
     // legitimate answer this surface has to render.
     queryFn: async ({ signal }) =>
-      (await datasetApi.fetchDataset(datasetId, devUserId, signal)) ?? null,
+      (await datasetApi.fetchDataset(datasetId, signal)) ?? null,
   });
 }
 
@@ -439,7 +437,7 @@ export function useCorpusTasks(
   return useQuery({
     queryKey: queryKeys.corpusTasks(devUserId, query),
     queryFn: ({ signal }) =>
-      datasetApi.fetchCorpusTaskPage(devUserId, query, signal),
+      datasetApi.fetchCorpusTaskPage(query, signal),
     enabled,
     // Keeps `1–50 of 480` steady while the next page loads instead of
     // collapsing the header to a dash on every click.
@@ -451,7 +449,7 @@ export function useTaskInspection(taskId: string, devUserId: string) {
   return useQuery({
     queryKey: queryKeys.taskInspection(taskId, devUserId),
     queryFn: ({ signal }) =>
-      datasetApi.fetchTaskInspection(taskId, devUserId, signal),
+      datasetApi.fetchTaskInspection(taskId, signal),
   });
 }
 
@@ -459,7 +457,7 @@ export function useTaskManifest(taskId: string, devUserId: string) {
   return useQuery({
     queryKey: queryKeys.taskManifest(taskId, devUserId),
     queryFn: async ({ signal }) =>
-      (await datasetApi.fetchTaskManifest(taskId, devUserId, signal)) ?? null,
+      (await datasetApi.fetchTaskManifest(taskId, signal)) ?? null,
   });
 }
 
@@ -470,7 +468,7 @@ export function useTaxonomyFacets(
   return useQuery({
     queryKey: queryKeys.taxonomyFacets(field, devUserId),
     queryFn: ({ signal }) =>
-      datasetApi.fetchTaxonomyFacets(field, devUserId, signal),
+      datasetApi.fetchTaxonomyFacets(field, signal),
     // The derived path walks the whole corpus, so re-tallying it on every
     // navigation back to the index is real waste for a set that changes only
     // when a benchmark is published.
@@ -489,7 +487,6 @@ export function useBenchmarkTaxonomyFacets(
       datasetApi.fetchBenchmarkTaxonomyFacets(
         datasetId,
         field,
-        devUserId,
         signal,
       ),
     // Same rationale as the corpus taxonomy facets: this reads the benchmark's
@@ -508,7 +505,7 @@ export function useBenchmarkTaskNames(
   return useQuery({
     queryKey: queryKeys.benchmarkTaskNames(datasetId, devUserId),
     queryFn: ({ signal }) =>
-      datasetApi.fetchBenchmarkTaskNames(datasetId, devUserId, signal),
+      datasetApi.fetchBenchmarkTaskNames(datasetId, signal),
     enabled,
     staleTime: 5 * 60_000,
     refetchInterval: options.refetchInterval ?? false,
@@ -524,7 +521,7 @@ export function useTaskRuns(
   return useQuery({
     queryKey: queryKeys.taskRuns(taskId, devUserId),
     queryFn: ({ signal }) =>
-      datasetApi.fetchTaskRuns(taskId, taskDigest, devUserId, signal),
+      datasetApi.fetchTaskRuns(taskId, taskDigest, signal),
     enabled,
   });
 }
@@ -532,7 +529,7 @@ export function useTaskRuns(
 export function useAgentRoster(devUserId: string) {
   return useQuery({
     queryKey: queryKeys.agents(devUserId),
-    queryFn: ({ signal }) => api.fetchAgentRoster(devUserId, signal),
+    queryFn: ({ signal }) => api.fetchAgentRoster(signal),
     select: (page) => page.items,
   });
 }
@@ -542,7 +539,7 @@ export function useAgentRoster(devUserId: string) {
 export function useJudgeCatalog(devUserId: string) {
   return useQuery({
     queryKey: queryKeys.judgeCatalog(devUserId),
-    queryFn: ({ signal }) => api.fetchJudgeCatalog(devUserId, signal),
+    queryFn: ({ signal }) => api.fetchJudgeCatalog(signal),
     staleTime: 60_000,
   });
 }
@@ -573,7 +570,7 @@ export function useForkComparison(
   const draft = useQuery({
     queryKey: draftKey,
     queryFn: ({ signal }) =>
-      forkComparisonApi.loadForkDraftSnapshot(draftId, devUserId, signal),
+      forkComparisonApi.loadForkDraftSnapshot(draftId, signal),
     enabled: Boolean(draftId) && Boolean(devUserId),
     refetchInterval: (query) => {
       const grace = startedGatePollingGrace.current;
@@ -605,7 +602,6 @@ export function useForkComparison(
       forkComparisonApi.loadForkParentSnapshot(
         parentTaskId,
         parentDigest,
-        devUserId,
         signal,
       ),
     enabled: Boolean(parentTaskId) && Boolean(parentDigest) && Boolean(devUserId),
@@ -636,7 +632,6 @@ export function useForkComparison(
         draftId,
         current.gateRun.revisionId,
         current.gateRun.estimatedUsd,
-        devUserId,
       );
     },
     onError: () =>
@@ -699,7 +694,7 @@ export function useWorkspace(
   const authoring = useQuery({
     queryKey: authoringKey,
     queryFn: () =>
-      authoringApi.loadAuthoringWorkspace(taskId as string, devUserId as string),
+      authoringApi.loadAuthoringWorkspace(taskId as string),
     enabled: authoringMode && Boolean(taskId) && Boolean(devUserId),
   });
 
@@ -712,10 +707,7 @@ export function useWorkspace(
   const previewWorkspace = useQuery({
     queryKey: queryKeys.previewWorkspace(taskId, devUserId),
     queryFn: () =>
-      authoringApi.loadTaskPreviewWorkspace(
-        taskId as string,
-        devUserId as string,
-      ),
+      authoringApi.loadTaskPreviewWorkspace(taskId as string),
     enabled: liveWorkspace && !authoringMode,
   });
   const task = useQuery({
@@ -739,11 +731,7 @@ export function useWorkspace(
        task had (principal, 2026-08-26: "it doesn't even show as run"). */
     queryFn: async () => {
       if (!devUserId) return api.fetchTrials(taskId as string);
-      const runs = await datasetApi.fetchTaskRuns(
-        taskId as string,
-        null,
-        devUserId,
-      );
+      const runs = await datasetApi.fetchTaskRuns(taskId as string, null);
       /* Newest-first, unstarted (null) rows explicitly on top — a ￿
          localeCompare sentinel is locale-dependent (Devin, PR 101). */
       const ordered = [...runs.items].sort((a, b) => {
@@ -788,7 +776,7 @@ export function useWorkspace(
       if (recorded.steps.length > 0 || !devUserId || !api.isApiTrialId(trialId as string)) {
         return recorded;
       }
-      const source = await fetchRecordedTrajectory(trialId as string, devUserId);
+      const source = await fetchRecordedTrajectory(trialId as string);
       if (source === null) return recorded;
       if (source.kind === "truncated") return truncatedTranscript(recorded, source);
       const projected = transcriptFromAtif(
@@ -832,7 +820,6 @@ export function useWorkspace(
       return await authoringApi.writeAuthoringInstruction(
         workspace,
         instruction,
-        devUserId,
       );
     },
     onSuccess: (workspace) => {
@@ -865,7 +852,6 @@ export function useWorkspace(
         workspace,
         id,
         { weight },
-        devUserId,
       );
     },
     onSuccess: (workspace) => {
@@ -894,7 +880,6 @@ export function useWorkspace(
         workspace,
         id,
         { statement },
-        devUserId,
       );
     },
     onSuccess: (workspace) => {
@@ -919,7 +904,7 @@ export function useWorkspace(
         authoringKey,
       );
       if (!workspace || !devUserId) throw new Error("Authoring workspace is not loaded.");
-      return await authoringApi.removeAuthoringCriterion(workspace, id, devUserId);
+      return await authoringApi.removeAuthoringCriterion(workspace, id);
     },
     onSuccess: (workspace) => {
       if (authoringMode && workspace) {
@@ -981,7 +966,7 @@ export function useWorkspace(
   const runGate = useMutation({
     mutationFn: async () => {
       if (!taskId || !devUserId) throw new Error("No task to gate.");
-      await api.startGateRun(taskId, devUserId);
+      await api.startGateRun(taskId);
     },
     onSettled: () => invalidateTaskView(),
   });
@@ -1199,7 +1184,7 @@ export function useLiveTranscript(
     const run = async () => {
       while (active && !terminal) {
         try {
-          await streamTrial(trialId, devUserId, onEvent, controller.signal, cursor);
+          await streamTrial(trialId, onEvent, controller.signal, cursor);
           retry = 0;
         } catch (error) {
           if (!active || controller.signal.aborted) return;
@@ -1857,7 +1842,7 @@ export function useVault(devUserId: string): Vault {
 
   const credentials = useQuery({
     queryKey: credentialKey,
-    queryFn: ({ signal }) => api.fetchCredentials(devUserId, signal),
+    queryFn: ({ signal }) => api.fetchCredentials(signal),
   });
 
   const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
@@ -1868,7 +1853,7 @@ export function useVault(devUserId: string): Vault {
    */
   const endpoints = useQuery({
     queryKey: endpointKey,
-    queryFn: ({ signal }) => api.fetchEndpoints(devUserId, signal),
+    queryFn: ({ signal }) => api.fetchEndpoints(signal),
     refetchInterval: (query) => {
       const rows = query.state.data ?? [];
       if (
@@ -1907,38 +1892,38 @@ export function useVault(devUserId: string): Vault {
   const actions: ActionEnvelope = useMemo(
     () => ({
       "credentials.add": async (draft: CredentialDraft) => {
-        await api.addCredential(draft, devUserId);
+        await api.addCredential(draft);
         await invalidatePrivateMetadata();
       },
       "credentials.revoke": async (credentialId: string) => {
-        await api.revokeCredential(credentialId, devUserId);
+        await api.revokeCredential(credentialId);
         await invalidatePrivateMetadata();
       },
       "credentials.setDefault": async (credentialId: string) => {
-        await api.setDefaultCredential(credentialId, devUserId);
+        await api.setDefaultCredential(credentialId);
         await invalidatePrivateMetadata();
       },
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.
       "endpoints.create": async (draft: EndpointDraft) => {
-        const created = await api.createEndpoint(draft, devUserId);
+        const created = await api.createEndpoint(draft);
         await invalidatePrivateMetadata();
         return created;
       },
       "endpoints.revoke": async (endpointId: string) => {
-        await api.revokeEndpoint(endpointId, devUserId);
+        await api.revokeEndpoint(endpointId);
         await invalidatePrivateMetadata();
       },
       "endpoints.refresh": async (endpointId: string) => {
-        await api.refreshEndpoint(endpointId, devUserId);
+        await api.refreshEndpoint(endpointId);
         await invalidatePrivateMetadata();
       },
       "endpoints.certifyJudge": async (endpointId: string, gatewayAlias: string) => {
-        await api.certifyEndpointJudge(endpointId, gatewayAlias, devUserId);
+        await api.certifyEndpointJudge(endpointId, gatewayAlias);
         await invalidatePrivateMetadata();
       },
     }),
-    [devUserId, invalidatePrivateMetadata],
+    [invalidatePrivateMetadata],
   );
 
   /**
@@ -1951,7 +1936,7 @@ export function useVault(devUserId: string): Vault {
    */
   const roster = useQuery({
     queryKey: queryKeys.agents(devUserId),
-    queryFn: ({ signal }) => api.fetchAgentRoster(devUserId, signal),
+    queryFn: ({ signal }) => api.fetchAgentRoster(signal),
     select: (page) => page.items,
   });
 

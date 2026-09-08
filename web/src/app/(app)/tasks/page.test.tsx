@@ -101,7 +101,7 @@ afterEach(() => {
 describe("TasksPage", () => {
   it("keeps only the current bounded visible page", async () => {
     vi.spyOn(api, "fetchTaskList").mockImplementation(
-      async (_devUserId, offset) =>
+      async (offset) =>
         offset === 0 ? taskPage(0, "Page zero") : taskPage(1, "Page one"),
     );
     const user = userEvent.setup();
@@ -141,7 +141,6 @@ describe("TasksPage", () => {
       "dev-contributor",
       "my-first-task",
       "",
-      "dev-contributor",
       expect.anything(),
     );
     expect(routerPush).toHaveBeenCalledWith(
@@ -183,7 +182,6 @@ describe("TasksPage", () => {
     await screen.findByText("Mine");
 
     expect(load).toHaveBeenCalledWith(
-      "dev-contributor",
       0,
       50,
       expect.anything(),
@@ -369,11 +367,9 @@ describe("TasksPage", () => {
   });
 
   it("hides writes and ignores stale fork success in the response navigation gap", async () => {
-    vi.spyOn(api, "fetchTaskList").mockImplementation(async (devUserId) =>
-      devUserId === "dev-contributor"
-        ? taskPage(0, "Page zero")
-        : { items: [], total: 0, limit: 50, offset: 0 },
-    );
+    vi.spyOn(api, "fetchTaskList")
+      .mockResolvedValueOnce(taskPage(0, "Page zero"))
+      .mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({

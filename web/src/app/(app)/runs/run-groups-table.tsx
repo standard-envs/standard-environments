@@ -184,7 +184,7 @@ function GroupRow({
     expanded,
   );
   const cancellation = useMutation({
-    mutationFn: () => cancelRunGroup(group.groupId, devUserId),
+    mutationFn: () => cancelRunGroup(group.groupId),
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({
@@ -209,7 +209,7 @@ function GroupRow({
         maxReplacements: 256,
         spendCeilingUsd: retrySpend,
       });
-      return retryRunGroupFailures(group.groupId, devUserId, intent);
+      return retryRunGroupFailures(group.groupId, intent);
     },
     onSuccess: async () => {
       retryIntent.current = null;

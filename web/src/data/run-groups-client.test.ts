@@ -71,7 +71,6 @@ it("reads one retained run-group lineage page", async () => {
   vi.stubGlobal("fetch", fetchMock);
 
   const page = await fetchRunGroupLineage(
-    "dev-contributor",
     GROUP_ID,
     { limit: 25, cursor: "previous-cursor" },
   );
@@ -129,7 +128,7 @@ it("reads receipt-eligible pooled cohort membership through the owner boundary",
   vi.stubGlobal("fetch", fetchMock);
 
   await expect(
-    fetchRunGroupCohort("dev-contributor", GROUP_ID, { limit: 25 }),
+    fetchRunGroupCohort(GROUP_ID, { limit: 25 }),
   ).resolves.toMatchObject({
     fingerprint: {
       version: "ge.comparison-fingerprint/v1",
@@ -163,7 +162,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
   vi.stubGlobal("fetch", fetchMock);
 
   await expect(
-    fetchRunGroupRetryState("dev-contributor", GROUP_ID),
+    fetchRunGroupRetryState(GROUP_ID),
   ).resolves.toEqual({
     activeCount: 0,
     pendingCount: 2,
@@ -226,7 +225,7 @@ it("reads one benchmark run-group page through the principal boundary", async ()
   );
   vi.stubGlobal("fetch", fetchMock);
 
-  const page = await fetchRunGroups("dev-contributor", DATASET_ID, {
+  const page = await fetchRunGroups(DATASET_ID, {
     limit: 25,
   });
 
@@ -296,7 +295,7 @@ it("rejects a run-group response that omits the server fingerprint field", async
     ),
   );
 
-  await expect(fetchRunGroups("dev-contributor", DATASET_ID)).rejects.toThrow(
+  await expect(fetchRunGroups(DATASET_ID)).rejects.toThrow(
     "comparison_fingerprint",
   );
 });
@@ -344,20 +343,17 @@ it("submits the launch selection and rounds through the run-groups contract", as
   );
   vi.stubGlobal("fetch", fetchMock);
 
-  const group = await submitRunGroup(
-    {
-      datasetId: DATASET_ID,
-      selection: { mode: "subset", taskIds: [TASK_ID] },
-      idempotencyKey: "stable-browser-intent",
-      run: {
-        targets: [{ harness: "aider", providerModelId: "vendor/model" }],
-        credentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
-        nAttempts: 4,
-        sandbox: "docker",
-      },
+  const group = await submitRunGroup({
+    datasetId: DATASET_ID,
+    selection: { mode: "subset", taskIds: [TASK_ID] },
+    idempotencyKey: "stable-browser-intent",
+    run: {
+      targets: [{ harness: "aider", providerModelId: "vendor/model" }],
+      credentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      nAttempts: 4,
+      sandbox: "docker",
     },
-    "dev-contributor",
-  );
+  });
 
   const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
   expect(url).toBe(apiUrl("/run-groups"));
@@ -389,7 +385,7 @@ it("reads server-owned readiness for both execution lanes", async () => {
   );
   vi.stubGlobal("fetch", fetchMock);
 
-  const readiness = await fetchRunGroupLaneReadiness("dev-contributor");
+  const readiness = await fetchRunGroupLaneReadiness();
 
   expect(fetchMock).toHaveBeenCalledWith(
     apiUrl("/run-groups/readiness"),
@@ -417,15 +413,12 @@ it("reports FastAPI validation details for a rejected launch", async () => {
   );
 
   await expect(
-    submitRunGroup(
-      {
-        datasetId: DATASET_ID,
-        selection: { mode: "subset", taskIds: [] },
-        idempotencyKey: "invalid-browser-intent",
-        run: { agents: ["codex"], nAttempts: 1, sandbox: "docker" },
-      },
-      "dev-contributor",
-    ),
+    submitRunGroup({
+      datasetId: DATASET_ID,
+      selection: { mode: "subset", taskIds: [] },
+      idempotencyKey: "invalid-browser-intent",
+      run: { agents: ["codex"], nAttempts: 1, sandbox: "docker" },
+    }),
   ).rejects.toThrow("List should have at least 1 item");
 });
 
@@ -472,7 +465,7 @@ it("requests cancellation through the owner-scoped group boundary", async () => 
   );
   vi.stubGlobal("fetch", fetchMock);
 
-  const group = await cancelRunGroup(GROUP_ID, "dev-contributor");
+  const group = await cancelRunGroup(GROUP_ID);
 
   expect(fetchMock).toHaveBeenCalledWith(
     apiUrl(`/run-groups/${GROUP_ID}/cancel`),
@@ -500,7 +493,6 @@ it("retries failed group slots through the operator boundary and retains respons
 
   const result = await retryRunGroupFailures(
     GROUP_ID,
-    "dev-contributor",
     {
       idempotencyKey: "stable-retry-intent",
       reasonCodes: ["sandbox_startup_loss", "rate_limit"],

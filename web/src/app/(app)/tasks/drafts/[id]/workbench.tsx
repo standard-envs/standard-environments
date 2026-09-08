@@ -51,12 +51,12 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
   const workspace = useQuery({
     queryKey,
     queryFn: ({ signal }) =>
-      loadDraftAuthoringWorkspace(draftId, identity.userId, signal),
+      loadDraftAuthoringWorkspace(draftId, signal),
     retry: false,
   });
   const catalog = useQuery({
     queryKey: queryKeys.appSelectionCatalog(identity.userId),
-    queryFn: ({ signal }) => loadAppSelectionCatalog(identity.userId, signal),
+    queryFn: ({ signal }) => loadAppSelectionCatalog(signal),
     retry: false,
   });
   const selectApps = useMutation({
@@ -78,7 +78,6 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
         baseImageId,
         appIds,
         wireStateDumps,
-        identity.userId,
         controller.signal,
       );
     },
@@ -92,7 +91,6 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
       return writeDraftInstruction(
         workspace.data,
         instruction,
-        identity.userId,
         controller.signal,
       );
     },
@@ -270,7 +268,7 @@ function DraftRunControls({
     start,
   } = setup;
   const submit = useMutation({
-    mutationFn: () => submitDraftForReview(workspace, identity.userId),
+    mutationFn: () => submitDraftForReview(workspace),
     onSuccess: () =>
       queryClient.invalidateQueries({
         queryKey: queryKeys.draftAuthoring(workspace.draftId, identity.userId),

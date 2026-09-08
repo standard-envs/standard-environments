@@ -92,7 +92,7 @@ describe("workbench run actions", () => {
     const cancelButton = screen.getByRole("button", { name: "Cancel" });
     expect(cancelButton).toBeEnabled();
     await userEvent.click(cancelButton);
-    expect(cancel).toHaveBeenCalledWith(jobId, "dev-contributor");
+    expect(cancel).toHaveBeenCalledWith(jobId);
     expect(active).not.toHaveBeenCalled();
   });
 

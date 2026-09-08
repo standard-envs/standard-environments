@@ -106,12 +106,10 @@ export function OutputLinkBoundary({
 
 function OutputDownload({
   trialId,
-  devUserId,
   archive,
   member,
 }: {
   trialId: string;
-  devUserId: string;
   archive: string | null;
   member: string;
 }) {
@@ -124,8 +122,8 @@ function OutputDownload({
         setState("busy");
         try {
           const file = archive
-            ? await fetchTrialOutputDownload(trialId, archive, member, devUserId)
-            : await fetchTrialTraceDownload(trialId, member, devUserId);
+            ? await fetchTrialOutputDownload(trialId, archive, member)
+            : await fetchTrialTraceDownload(trialId, member);
           saveBlob(file.filename, file.blob);
           setState("idle");
         } catch {
@@ -187,9 +185,8 @@ export function TrialOutputs({
             trialId,
             open!.archive,
             open!.member.name,
-            devUserId,
           )
-        : fetchTrialTrace(trialId, open!.member.name, devUserId),
+        : fetchTrialTrace(trialId, open!.member.name),
     enabled: open !== null,
   });
   if (items.length === 0) return null;
@@ -243,7 +240,6 @@ export function TrialOutputs({
                 )}
                 <OutputDownload
                   trialId={trialId}
-                  devUserId={devUserId}
                   archive={archive}
                   member={member.name}
                 />

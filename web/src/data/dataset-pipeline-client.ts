@@ -187,7 +187,6 @@ function requestError(payload: unknown, status: number): DatasetPipelineRequestE
 
 async function pipelineJson(
   path: string,
-  devUserId: string,
   method: "GET" | "POST",
   signal?: AbortSignal,
 ): Promise<unknown> {
@@ -250,7 +249,6 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): DatasetPipelineRun {
 }
 
 export async function fetchDatasetPipelineDefinitions(
-  devUserId: string,
   page: PipelinePageRequest,
   signal?: AbortSignal,
 ): Promise<DatasetPipelinePage<DatasetPipelineDefinition>> {
@@ -259,13 +257,12 @@ export async function fetchDatasetPipelineDefinitions(
     offset: String(page.offset),
   });
   const wire = pageWireSchema(definitionWireSchema).parse(
-    await pipelineJson(`/dataset-pipelines?${query}`, devUserId, "GET", signal),
+    await pipelineJson(`/dataset-pipelines?${query}`, "GET", signal),
   );
   return { ...wire, items: wire.items.map(definitionFromWire) };
 }
 
 export async function fetchDatasetPipelineRuns(
-  devUserId: string,
   page: PipelinePageRequest,
   signal?: AbortSignal,
 ): Promise<DatasetPipelinePage<DatasetPipelineRun>> {
@@ -276,7 +273,6 @@ export async function fetchDatasetPipelineRuns(
   const wire = pageWireSchema(runWireSchema).parse(
     await pipelineJson(
       `/dataset-pipelines/runs?${query}`,
-      devUserId,
       "GET",
       signal,
     ),
@@ -285,10 +281,9 @@ export async function fetchDatasetPipelineRuns(
 }
 
 export async function syncDatasetPipelineCatalog(
-  devUserId: string,
 ): Promise<DatasetCatalogSync> {
   const wire = syncWireSchema.parse(
-    await pipelineJson("/dataset-pipelines/sync", devUserId, "POST"),
+    await pipelineJson("/dataset-pipelines/sync", "POST"),
   );
   return {
     active: wire.active,
@@ -299,12 +294,10 @@ export async function syncDatasetPipelineCatalog(
 
 export async function startDatasetPipelineRun(
   definitionId: string,
-  devUserId: string,
 ): Promise<DatasetPipelineRun> {
   const wire = runWireSchema.parse(
     await pipelineJson(
       `/dataset-pipelines/${encodeURIComponent(definitionId)}/runs`,
-      devUserId,
       "POST",
     ),
   );
@@ -313,12 +306,10 @@ export async function startDatasetPipelineRun(
 
 export async function cancelDatasetPipelineRun(
   runId: string,
-  devUserId: string,
 ): Promise<DatasetPipelineRun> {
   const wire = runWireSchema.parse(
     await pipelineJson(
       `/dataset-pipelines/runs/${encodeURIComponent(runId)}/cancel`,
-      devUserId,
       "POST",
     ),
   );

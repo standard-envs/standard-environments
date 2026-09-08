@@ -77,10 +77,10 @@ export function TrialGradingRetryControl({
   const queryClient = useQueryClient();
   const state = useQuery({
     queryKey: ["trial", trialId, "grading-retry", devUserId],
-    queryFn: () => fetchTrialRetryState(trialId, devUserId),
+    queryFn: () => fetchTrialRetryState(trialId),
   });
   const retry = useMutation({
-    mutationFn: () => retryTrialGrading(trialId, devUserId),
+    mutationFn: () => retryTrialGrading(trialId),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
         queryKey: ["trial", trialId, "grading-retry", devUserId],
@@ -165,14 +165,14 @@ export function TrialReview({ trialId }: { trialId: string }) {
      preview trials, which have no server row to read. */
   const verifier = useQuery({
     queryKey: ["trial", trialId, "verifier", identity.userId],
-    queryFn: () => fetchTrialVerifier(trialId, identity.userId),
+    queryFn: () => fetchTrialVerifier(trialId),
     enabled: apiTrial,
   });
 
   /* "you see all traces available in the run" (principal, round 2). */
   const traces = useQuery({
     queryKey: ["trial", trialId, "traces", identity.userId],
-    queryFn: () => fetchTrialTraces(trialId, identity.userId),
+    queryFn: () => fetchTrialTraces(trialId),
     enabled: apiTrial,
   });
 
@@ -252,7 +252,6 @@ export function TrialReview({ trialId }: { trialId: string }) {
         {apiTrial && traces.data?.some((row) => row.name === TRAJECTORY) ? (
           <DownloadTrace
             trialId={trialId}
-            devUserId={identity.userId}
             name={TRAJECTORY}
             label="Download ATIF"
             title="Downloads the recorded trajectory as run. This is not the generated analysis report."
@@ -356,13 +355,11 @@ export function TrialReview({ trialId }: { trialId: string }) {
 /** Fetch the whole scrubbed artifact with the caller's identity, then save it. */
 function DownloadTrace({
   trialId,
-  devUserId,
   name,
   label,
   title,
 }: {
   trialId: string;
-  devUserId: string;
   name: string;
   label: string;
   title?: string;
@@ -377,7 +374,7 @@ function DownloadTrace({
       onClick={async () => {
         setState("busy");
         try {
-          const file = await fetchTrialTraceDownload(trialId, name, devUserId);
+          const file = await fetchTrialTraceDownload(trialId, name);
           saveBlob(file.filename, file.blob);
           setState("idle");
         } catch {
@@ -440,7 +437,7 @@ export function Traces({
   const [open, setOpen] = useState<string | null>(null);
   const content = useQuery({
     queryKey: ["trial", trialId, "trace", open, devUserId],
-    queryFn: () => fetchTrialTrace(trialId, open as string, devUserId),
+    queryFn: () => fetchTrialTrace(trialId, open as string),
     enabled: open !== null,
   });
   const parsedTranscript = useMemo(() => {
@@ -485,7 +482,6 @@ export function Traces({
                   only the download serves the whole thing. */}
               <DownloadTrace
                 trialId={trialId}
-                devUserId={devUserId}
                 name={row.name}
                 label="download"
               />

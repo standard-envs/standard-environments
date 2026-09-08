@@ -289,7 +289,7 @@ describe("fetchJudgeCatalog", () => {
       ),
     );
 
-    const sources = await client.fetchJudgeCatalog("dev-contributor");
+    const sources = await client.fetchJudgeCatalog();
 
     expect(sources[0]?.models[0]).toEqual({
       slug: "gpt-5.6-sol",
@@ -309,7 +309,7 @@ describe("fetchTaskList", () => {
           new Response(JSON.stringify(taskPageWire()), { status: 200 }),
         ),
     );
-    const page = await client.fetchTaskList("dev-contributor", 0, 50);
+    const page = await client.fetchTaskList(0, 50);
     expect(page.items.length).toBeGreaterThan(0);
     for (const row of page.items) {
       expect(() => taskSummarySchema.parse(row)).not.toThrow();
@@ -325,7 +325,7 @@ describe("fetchTaskList", () => {
           new Response(JSON.stringify(taskPageWire()), { status: 200 }),
         ),
     );
-    const page = await client.fetchTaskList("dev-contributor", 0, 50);
+    const page = await client.fetchTaskList(0, 50);
     expect(new Set(page.items.map((task) => task.id)).size).toBe(
       page.items.length,
     );
@@ -343,13 +343,12 @@ describe("fetchTaskList", () => {
     vi.stubGlobal("fetch", fetch);
     const signal = new AbortController().signal;
     const loadPage = client.fetchTaskList as unknown as (
-      devUserId: string,
       offset: number,
       limit: number,
       signal: AbortSignal,
     ) => Promise<Page<TaskSummary>>;
 
-    const page = await loadPage("dev-contributor", 0, 50, signal);
+    const page = await loadPage(0, 50, signal);
 
     expect(page).toEqual({
       items: [
@@ -383,7 +382,6 @@ describe("fetchTaskList", () => {
 
   it("refuses malformed or failed source pages without fallback", async () => {
     const loadPage = client.fetchTaskList as unknown as (
-      devUserId: string,
       offset: number,
       limit: number,
       signal?: AbortSignal,
@@ -434,7 +432,7 @@ describe("fetchTaskList", () => {
     for (const testCase of cases) {
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(testCase.response));
       try {
-        await loadPage("dev-contributor", 0, 50);
+        await loadPage(0, 50);
         outcomes.push(`${testCase.label}: resolved fixtures`);
       } catch {
         outcomes.push(`${testCase.label}: rejected`);
@@ -455,7 +453,7 @@ describe("fetchTaskList", () => {
     );
 
     await expect(
-      client.fetchTaskList("dev-contributor", 0, 50),
+      client.fetchTaskList(0, 50),
     ).rejects.toThrow("Task request failed with HTTP 503");
   });
 });
@@ -669,7 +667,7 @@ describe("fetchAgentRoster", () => {
     );
     vi.stubGlobal("fetch", fetch);
 
-    const page = await client.fetchAgentRoster("dev-contributor");
+    const page = await client.fetchAgentRoster();
 
     expect(page).toMatchObject({ total: 3, limit: 50, offset: 0 });
     expect(page.items).toEqual([
@@ -793,7 +791,7 @@ describe("fetchAgentRoster", () => {
       ),
     );
 
-    const page = await client.fetchAgentRoster("dev-contributor");
+    const page = await client.fetchAgentRoster();
 
     expect(page.items[0]?.modelCatalog.reason).toBe("platform_key_unusable");
   });
@@ -879,7 +877,7 @@ describe("fetchAgentRoster", () => {
       ),
     );
 
-    const model = (await client.fetchAgentRoster("dev-contributor")).items[0]
+    const model = (await client.fetchAgentRoster()).items[0]
       ?.modelCatalog.models?.[0];
 
     expect(model).toEqual({
@@ -971,7 +969,7 @@ describe("fetchAgentRoster", () => {
       ),
     );
 
-    const model = (await client.fetchAgentRoster("dev-contributor")).items[0]
+    const model = (await client.fetchAgentRoster()).items[0]
       ?.modelCatalog.models?.[0];
 
     expect(model?.harborModelName).toBe("openai/gpt-5.6-sol");
@@ -1010,7 +1008,7 @@ describe("fetchAgentRoster", () => {
       ),
     );
 
-    await expect(client.fetchAgentRoster("dev-contributor")).rejects.toThrow();
+    await expect(client.fetchAgentRoster()).rejects.toThrow();
   });
 
   it("rejects a malformed server roster instead of inventing availability", async () => {
@@ -1029,7 +1027,7 @@ describe("fetchAgentRoster", () => {
       ),
     );
 
-    await expect(client.fetchAgentRoster("dev-contributor")).rejects.toThrow();
+    await expect(client.fetchAgentRoster()).rejects.toThrow();
   });
 
   it("does not disturb the cached trial replay", async () => {
@@ -1045,7 +1043,7 @@ describe("fetchAgentRoster", () => {
         ),
     );
     const before = await client.fetchTrials(fixtures.TASK_ID);
-    await client.fetchAgentRoster("dev-contributor");
+    await client.fetchAgentRoster();
     const after = await client.fetchTrials(fixtures.TASK_ID);
 
     expect(after).toEqual(before);
@@ -1286,7 +1284,6 @@ describe("platform jobs", () => {
       agent: "codex",
       model: "openai/gpt-5.4",
       credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
-      devUserId: "dev-contributor",
     });
 
     expect(job).toMatchObject({
@@ -1339,7 +1336,6 @@ describe("platform jobs", () => {
         { harness: "aider", providerModelId: "vendor/first" },
       ],
       credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
-      devUserId: "dev-contributor",
     });
 
     const [, init] = fetch.mock.calls[1] as [string, RequestInit];
@@ -1385,7 +1381,6 @@ describe("platform jobs", () => {
         },
       ],
       gateway: "litellm",
-      devUserId: "dev-contributor",
     });
 
     const [, init] = fetch.mock.calls[1] as [string, RequestInit];
@@ -1422,7 +1417,6 @@ describe("platform jobs", () => {
       expectedRevisionId: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
       agent: "codex",
       model: "openai/gpt-5.4",
-      devUserId: "dev-contributor",
     });
 
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -1443,7 +1437,6 @@ describe("platform jobs", () => {
       client.startRun({
         taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
         targets: [{ harness: "aider", providerModelId: "vendor/model" }],
-        devUserId: "dev-contributor",
       }),
     ).rejects.toThrow(/one credential/);
     expect(fetch).not.toHaveBeenCalled();
@@ -1462,7 +1455,6 @@ describe("platform jobs", () => {
       client.startRun({
         taskId: fixtures.TASK_ID,
         agent: "codex",
-        devUserId: "dev-contributor",
       }),
     ).rejects.toThrow("task not found");
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -1492,7 +1484,6 @@ describe("platform jobs", () => {
 
     const job = await client.fetchJob(
       "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
-      "dev-contributor",
     );
 
     expect(job.status).toBe("succeeded");
@@ -1532,11 +1523,9 @@ describe("platform jobs", () => {
 
     const active = await client.fetchActiveJob(
       "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
-      "dev-contributor",
     );
     const cleared = await client.fetchActiveJob(
       "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
-      "dev-contributor",
     );
 
     expect(active?.id).toBe("7db115b0-5575-4d8a-a6f1-dd2481988ceb");
@@ -1567,7 +1556,6 @@ describe("platform jobs", () => {
     await expect(
       client.fetchActiveJob(
         "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
-        "dev-contributor",
       ),
     ).rejects.toMatchObject({ status: 409 });
   });
@@ -1585,7 +1573,6 @@ describe("platform jobs", () => {
     await expect(
       client.fetchActiveJob(
         { draftRevisionId: "a21c4102-86f0-408d-b39e-00b0a4f3aa42" },
-        "dev-contributor",
       ),
     ).resolves.toBeNull();
     expect(fetch).toHaveBeenCalledWith(
@@ -1613,7 +1600,6 @@ describe("platform jobs", () => {
 
     const cancelled = await client.cancelRun(
       "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
-      "dev-contributor",
     );
 
     expect(cancelled.status).toBe("running");
@@ -1643,7 +1629,6 @@ describe("platform jobs", () => {
       client.startRun({
         taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
         agent: "codex",
-        devUserId: "dev-contributor",
       }),
     ).rejects.toThrow("estimated $1.50 exceeds the remaining $0.40");
   });
@@ -1671,7 +1656,6 @@ describe("platform jobs", () => {
       client.startRun({
         taskId: "not-a-uuid",
         agent: "claude-code",
-        devUserId: "dev-contributor",
       }),
     ).rejects.toThrow("preview-only and has no API task mapping");
   });
@@ -1837,7 +1821,7 @@ describe("the fixture seam", () => {
         ),
     );
     let resolved = false;
-    const promise = client.fetchTaskList("dev-contributor", 0, 50).then(() => {
+    const promise = client.fetchTaskList(0, 50).then(() => {
       resolved = true;
     });
     expect(resolved).toBe(false);
@@ -1910,7 +1894,7 @@ describe("credentials", () => {
       );
     vi.stubGlobal("fetch", fetch);
 
-    const credentials = await client.fetchCredentials("dev-contributor");
+    const credentials = await client.fetchCredentials();
 
     expect(credentials).toHaveLength(1);
     expect(credentialSchema.parse(credentials[0])).toMatchObject({
@@ -1933,15 +1917,12 @@ describe("credentials", () => {
       );
     vi.stubGlobal("fetch", fetch);
 
-    const created = await client.addCredential(
-      {
-        provider: "openrouter",
-        kind: "api_key",
-        label: "personal router",
-        secret,
-      },
-      "dev-contributor",
-    );
+    const created = await client.addCredential({
+      provider: "openrouter",
+      kind: "api_key",
+      label: "personal router",
+      secret,
+    });
 
     const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(apiUrl("/settings/credentials"));
@@ -1962,15 +1943,12 @@ describe("credentials", () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     await expect(
-      client.addCredential(
-        {
-          provider: "openrouter",
-          kind: "api_key",
-          label: "short",
-          secret: "1",
-        },
-        "dev-contributor",
-      ),
+      client.addCredential({
+        provider: "openrouter",
+        kind: "api_key",
+        label: "short",
+        secret: "1",
+      }),
     ).rejects.toThrow(/artifact scrubber/);
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -1990,7 +1968,6 @@ describe("credentials", () => {
 
     await client.revokeCredential(
       "d13b3791-bba3-4ba8-a328-ad21f0696510",
-      "dev-contributor",
     );
 
     expect(fetch).toHaveBeenCalledWith(
@@ -2009,7 +1986,6 @@ describe("credentials", () => {
 
     const credential = await client.setDefaultCredential(
       "d13b3791-bba3-4ba8-a328-ad21f0696510",
-      "dev-contributor",
     );
 
     expect(credential.isDefault).toBe(true);
@@ -2102,7 +2078,7 @@ describe("self-hosted endpoints (ticket 144)", () => {
       );
     vi.stubGlobal("fetch", fetch);
 
-    const endpoints = await client.fetchEndpoints("dev-contributor");
+    const endpoints = await client.fetchEndpoints();
 
     expect(endpoints).toEqual([
       {
@@ -2157,7 +2133,7 @@ describe("self-hosted endpoints (ticket 144)", () => {
       ),
     );
 
-    const endpoints = await client.fetchEndpoints("dev-contributor");
+    const endpoints = await client.fetchEndpoints();
 
     expect(endpoints.map((row) => row.status)).toEqual(["connected", "unknown"]);
   });
@@ -2191,15 +2167,12 @@ describe("self-hosted endpoints (ticket 144)", () => {
     );
     vi.stubGlobal("fetch", fetch);
 
-    const created = await client.createEndpoint(
-      {
-        access: "relay",
-        label: "workstation",
-        localPort: 1234,
-        upstreamApiKey: "lm-token",
-      },
-      "dev-contributor",
-    );
+    const created = await client.createEndpoint({
+      access: "relay",
+      label: "workstation",
+      localPort: 1234,
+      upstreamApiKey: "lm-token",
+    });
 
     const [url, init] = fetch.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(apiUrl("/settings/endpoints"));
@@ -2244,10 +2217,10 @@ describe("self-hosted endpoints (ticket 144)", () => {
     );
 
     await expect(
-      client.createEndpoint(
-        { access: "public_url", publicUrl: "http://models.example.net" },
-        "dev-contributor",
-      ),
+      client.createEndpoint({
+        access: "public_url",
+        publicUrl: "http://models.example.net",
+      }),
     ).rejects.toThrow("public URL must use https");
   });
 
@@ -2281,10 +2254,10 @@ describe("self-hosted endpoints (ticket 144)", () => {
     vi.stubGlobal("fetch", fetch);
     const id = "1a2b3c4d-0000-4000-8000-000000000001";
 
-    const refreshed = await client.refreshEndpoint(id, "dev-contributor");
+    const refreshed = await client.refreshEndpoint(id);
     expect(refreshed.probeReason).toBe("provider_unavailable");
-    await client.certifyEndpointJudge(id, ALIAS, "dev-contributor");
-    const revoked = await client.revokeEndpoint(id, "dev-contributor");
+    await client.certifyEndpointJudge(id, ALIAS);
+    const revoked = await client.revokeEndpoint(id);
     expect(revoked.status).toBe("revoked");
 
     expect(
@@ -2334,7 +2307,7 @@ describe("self-hosted endpoints (ticket 144)", () => {
       ),
     );
 
-    const sources = await client.fetchJudgeCatalog("dev-contributor");
+    const sources = await client.fetchJudgeCatalog();
 
     expect(sources[0]).toMatchObject({
       id: "self-hosted",
@@ -2382,7 +2355,7 @@ describe("fetchOpenRouterModelSearch", () => {
     );
     vi.stubGlobal("fetch", fetch);
 
-    const result = await client.fetchOpenRouterModelSearch("dev-contributor", {
+    const result = await client.fetchOpenRouterModelSearch({
       q: "ling",
       freeOnly: true,
       limit: 20,
@@ -2428,7 +2401,7 @@ describe("fetchOpenRouterModelSearch", () => {
     );
     vi.stubGlobal("fetch", fetch);
 
-    await client.fetchOpenRouterModelSearch("dev-contributor");
+    await client.fetchOpenRouterModelSearch();
 
     const [url] = fetch.mock.calls[0] as [string];
     expect(url).toBe(apiUrl("/agents/openrouter/models"));
@@ -2445,7 +2418,7 @@ describe("fetchOpenRouterModelSearch", () => {
     );
 
     await expect(
-      client.fetchOpenRouterModelSearch("dev-contributor"),
+      client.fetchOpenRouterModelSearch(),
     ).rejects.toThrow();
   });
 });

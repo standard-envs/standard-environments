@@ -256,7 +256,7 @@ describe("TaskInspector", () => {
     expect(screen.getByText("Every entry is reconciled")).toBeInTheDocument();
     // The pane header and the gate row both name the outcome.
     expect(screen.getAllByText("passing")).toHaveLength(2);
-    expect(load).toHaveBeenCalledWith(TASK_ID, "dev-contributor", expect.anything());
+    expect(load).toHaveBeenCalledWith(TASK_ID, expect.anything());
   });
 
   it("renders no status chip for an imported benchmark task", async () => {

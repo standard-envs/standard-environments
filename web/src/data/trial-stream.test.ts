@@ -61,7 +61,6 @@ it("reads a completed trial analysis report from its trial-owned endpoint", asyn
 
   const analysis = await fetchTrialAnalysis(
     "36af7554-ad7d-4141-b9bb-d31b12933aa0",
-    "dev-contributor",
   );
 
   expect(analysis?.report?.summary).toBe(
@@ -98,7 +97,6 @@ describe("streamTrial", () => {
 
     await streamTrial(
       "7db115b0-5575-4d8a-a6f1-dd2481988ceb:codex-0",
-      "dev-contributor",
       (event) => {
         events.push(event);
       },
@@ -136,7 +134,7 @@ describe("streamTrial", () => {
     );
 
     await expect(
-      streamTrial("trial-ref", "dev-contributor", () => undefined),
+      streamTrial("trial-ref", () => undefined),
     ).rejects.toMatchObject({ retryable: false, status: null });
   });
 
@@ -151,7 +149,7 @@ describe("streamTrial", () => {
     );
 
     await expect(
-      streamTrial("trial-ref", "dev-contributor", () => undefined),
+      streamTrial("trial-ref", () => undefined),
     ).rejects.toSatisfy(
       (error: unknown) =>
         error instanceof TrialStreamError &&
@@ -173,7 +171,7 @@ describe("streamTrial", () => {
       );
 
       await expect(
-        streamTrial("trial-ref", "dev-contributor", () => undefined),
+        streamTrial("trial-ref", () => undefined),
       ).rejects.toMatchObject({ status, retryable: false });
     }
   });
@@ -190,7 +188,7 @@ describe("streamTrial", () => {
     );
 
     await expect(
-      streamTrial("trial-ref", "dev-contributor", () => undefined),
+      streamTrial("trial-ref", () => undefined),
     ).rejects.toMatchObject({ retryable: false });
   });
 
@@ -201,7 +199,7 @@ describe("streamTrial", () => {
     );
 
     await expect(
-      streamTrial("trial-ref", "dev-contributor", () => undefined, undefined, 0, {
+      streamTrial("trial-ref", () => undefined, undefined, 0, {
         maxFrameBytes: 128,
       }),
     ).rejects.toMatchObject({ retryable: false });
@@ -230,7 +228,7 @@ describe("streamTrial", () => {
     );
 
     await expect(
-      streamTrial("trial-ref", "dev-contributor", () => undefined),
+      streamTrial("trial-ref", () => undefined),
     ).rejects.toMatchObject({ retryable: false });
     expect(cancelled).toBe(true);
   });
@@ -246,7 +244,7 @@ describe("streamTrial", () => {
     );
 
     await expect(
-      streamTrial("trial-ref", "dev-contributor", () => undefined),
+      streamTrial("trial-ref", () => undefined),
     ).rejects.toMatchObject({ status: null, retryable: true });
   });
 
@@ -274,7 +272,6 @@ describe("streamTrial", () => {
 
     const streaming = streamTrial(
       "trial-ref",
-      "dev-contributor",
       () => undefined,
       abort.signal,
     );
@@ -294,7 +291,7 @@ describe("streamTrial", () => {
     );
 
     await expect(
-      streamTrial("trial-ref", "dev-contributor", () => undefined),
+      streamTrial("trial-ref", () => undefined),
     ).rejects.toMatchObject({ status: null, retryable: true });
   });
 
@@ -322,7 +319,7 @@ describe("streamTrial", () => {
       ),
     );
 
-    await streamTrial("trial-ref", "dev-contributor", () => undefined);
+    await streamTrial("trial-ref", () => undefined);
     expect(cancelled).toBe(true);
   });
 
@@ -353,7 +350,7 @@ describe("streamTrial", () => {
     );
     const events: TrialStreamEvent[] = [];
 
-    await streamTrial("trial-ref", "dev-contributor", (event) => {
+    await streamTrial("trial-ref", (event) => {
       events.push(event);
     });
 
@@ -392,7 +389,7 @@ describe("streamTrial", () => {
     const events: TrialStreamEvent[] = [];
 
     const start = performance.now();
-    await streamTrial("trial-ref", "dev-contributor", (event) => {
+    await streamTrial("trial-ref", (event) => {
       events.push(event);
     });
     const elapsed = performance.now() - start;
@@ -437,7 +434,7 @@ describe("trial traces", () => {
       }),
     );
 
-    const traces = await fetchTrialTraces(TRIAL, "dev-contributor");
+    const traces = await fetchTrialTraces(TRIAL);
 
     expect(traces).toEqual([
       {
@@ -475,7 +472,7 @@ describe("trial traces", () => {
       }),
     );
 
-    const rows = await fetchTrialTraces(TRIAL, "dev-contributor");
+    const rows = await fetchTrialTraces(TRIAL);
 
     expect(rows[0]).toMatchObject({
       kind: "output-archive",
@@ -514,13 +511,11 @@ describe("trial traces", () => {
       TRIAL,
       "artifacts/tmp/apex_final.tar.gz",
       "app/answer.md",
-      "dev-contributor",
     );
     const file = await fetchTrialOutputDownload(
       TRIAL,
       "artifacts/tmp/apex_final.tar.gz",
       "app/answer.md",
-      "dev-contributor",
     );
 
     expect(content).toMatchObject({
@@ -537,9 +532,9 @@ describe("trial traces", () => {
   it("treats a 404 as no traces rather than as a failure", async () => {
     vi.stubGlobal("fetch", routed({}));
 
-    await expect(fetchTrialTraces(TRIAL, "dev-contributor")).resolves.toEqual([]);
+    await expect(fetchTrialTraces(TRIAL)).resolves.toEqual([]);
     await expect(
-      fetchTrialTrace(TRIAL, "harbor.log", "dev-contributor"),
+      fetchTrialTrace(TRIAL, "harbor.log"),
     ).resolves.toBeNull();
   });
 
@@ -569,7 +564,7 @@ describe("trial traces", () => {
       }),
     );
 
-    const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+    const source = await fetchRecordedTrajectory(TRIAL);
 
     expect(source?.kind).toBe("trajectory");
     expect(source?.kind === "trajectory" && source.trajectory.agent.name).toBe(
@@ -598,7 +593,7 @@ describe("trial traces", () => {
       }),
     );
 
-    const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+    const source = await fetchRecordedTrajectory(TRIAL);
 
     expect(
       source?.kind === "trajectory" && source.trajectory.steps[0]?.message,
@@ -633,7 +628,7 @@ describe("trial traces", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+    const source = await fetchRecordedTrajectory(TRIAL);
 
     expect(source?.kind).toBe("trajectory");
     expect(source?.kind === "trajectory" && source.trajectory.steps[0]?.message).toBe(
@@ -675,7 +670,7 @@ describe("trial traces", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+    await fetchRecordedTrajectory(TRIAL);
 
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining("/download"),
@@ -716,7 +711,7 @@ describe("trial traces", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+    await fetchRecordedTrajectory(TRIAL);
 
     // The reader stopped at the limit instead of draining the whole body.
     expect(sent).toBeLessThan(chunkCount);
@@ -756,7 +751,7 @@ describe("trial traces", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const result = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+    const result = await fetchRecordedTrajectory(TRIAL);
 
     expect(result).toEqual({ kind: "trajectory", trajectory });
   });
@@ -789,7 +784,7 @@ describe("trial traces", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+    const source = await fetchRecordedTrajectory(TRIAL);
 
     expect(source?.kind).toBe("trajectory");
     expect(source?.kind === "trajectory" && source.trajectory.steps[0]?.message).toBe(
@@ -821,7 +816,7 @@ describe("trial traces", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+    const source = await fetchRecordedTrajectory(TRIAL);
 
     expect(source?.kind).toBe("truncated");
     expect(fetchMock).not.toHaveBeenCalledWith(
@@ -847,7 +842,7 @@ describe("trial traces", () => {
       }),
     );
 
-    const source = await fetchRecordedTrajectory(TRIAL, "dev-contributor");
+    const source = await fetchRecordedTrajectory(TRIAL);
 
     expect(source).toEqual({
       kind: "truncated",
@@ -866,7 +861,6 @@ describe("trial traces", () => {
     const file = await fetchTrialTraceDownload(
       TRIAL,
       "agent/trajectory.json",
-      "dev-contributor",
     );
 
     expect(file.filename).toBe(`${TRIAL}-agent-trajectory.json`);
@@ -891,7 +885,7 @@ describe("trial traces", () => {
     );
 
     await expect(
-      fetchTrialTraceDownload(TRIAL, "agent/trajectory.json", "dev-contributor"),
+      fetchTrialTraceDownload(TRIAL, "agent/trajectory.json"),
     ).rejects.toThrow("HTTP 404");
   });
 
@@ -916,7 +910,7 @@ describe("trial traces", () => {
       }),
     );
 
-    const verifier = await fetchTrialVerifier(TRIAL, "dev-contributor");
+    const verifier = await fetchTrialVerifier(TRIAL);
 
     // An errored dimension is not a zero, so it never enters the reward map.
     expect(verifier?.reward).toEqual({ reward: 0.5 });
@@ -937,7 +931,7 @@ describe("trial traces", () => {
       }),
     );
 
-    const verifier = await fetchTrialVerifier(TRIAL, "dev-contributor");
+    const verifier = await fetchTrialVerifier(TRIAL);
 
     // `null`, not `{}`: the panel prints "—" for a void trial and a zero bar
     // for a graded one, and an empty map would make it print the zero.

@@ -84,7 +84,7 @@ describe("dataset pipeline client", () => {
       ),
     );
 
-    const page = await fetchDatasetPipelineDefinitions("dev-admin", {
+    const page = await fetchDatasetPipelineDefinitions({
       limit: 50,
       offset: 0,
     });
@@ -125,7 +125,7 @@ describe("dataset pipeline client", () => {
       ),
     );
 
-    const page = await fetchDatasetPipelineRuns("dev-admin", {
+    const page = await fetchDatasetPipelineRuns({
       limit: 25,
       offset: 0,
     });
@@ -156,9 +156,9 @@ describe("dataset pipeline client", () => {
       .mockResolvedValueOnce(response(runWire({ status: "cancel_requested" })));
     vi.stubGlobal("fetch", request);
 
-    const sync = await syncDatasetPipelineCatalog("dev-admin");
-    const started = await startDatasetPipelineRun(DEFINITION_ID, "dev-admin");
-    const cancelled = await cancelDatasetPipelineRun(RUN_ID, "dev-admin");
+    const sync = await syncDatasetPipelineCatalog();
+    const started = await startDatasetPipelineRun(DEFINITION_ID);
+    const cancelled = await cancelDatasetPipelineRun(RUN_ID);
 
     expect(sync).toEqual({
       active: 76,
@@ -194,7 +194,7 @@ describe("dataset pipeline client", () => {
       ),
     );
 
-    const caught = await cancelDatasetPipelineRun(RUN_ID, "dev-admin").catch(
+    const caught = await cancelDatasetPipelineRun(RUN_ID).catch(
       (error: unknown) => error,
     );
 
@@ -222,7 +222,7 @@ describe("dataset pipeline client", () => {
     );
 
     await expect(
-      fetchDatasetPipelineDefinitions("dev-admin", { limit: 50, offset: 0 }),
+      fetchDatasetPipelineDefinitions({ limit: 50, offset: 0 }),
     ).rejects.toMatchObject({ name: "ZodError" });
   });
 });

@@ -244,7 +244,7 @@ export function Workbench({
           onClick={() => {
             setSubmitting(true);
             setSubmissionError(null);
-            void submitTaskForReview(task.id, identity.userId)
+            void submitTaskForReview(task.id)
               .then(() =>
                 queryClient.invalidateQueries({
                   queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
