@@ -196,3 +196,25 @@ class IdentityEventCursor(Base):
     checked_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True), nullable=False
     )
+
+
+class ApiKey(Base):
+    """A durable API key (SPEC 402): `prefix` is the only clear part stored;
+    `key_hash` is sha256(salt + secret) and the secret never reaches this table."""
+
+    __tablename__ = "api_keys"
+
+    prefix: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    user_id: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    salt: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    key_hash: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    label: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = created_at()
+    last_used_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))

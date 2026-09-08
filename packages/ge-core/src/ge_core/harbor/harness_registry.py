@@ -102,14 +102,17 @@ class GatewaySmokeProof:
         ):
             raise ValueError("gateway smoke model must be a self-hosted alias")
         gateway_protocol_definition(self.protocol)
-        try:
-            channel = gateway_channel_for(self.harness)
-        except ValueError as exc:
-            raise ValueError(
-                "gateway smoke harness has no source-proven route"
-            ) from exc
-        if self.harbor_model != channel.harbor_model(self.gateway_model):
-            raise ValueError("gateway smoke model mapping is incoherent")
+        # Historical route mappings belong to their original pin. Admission
+        # below still requires an exact match with the currently installed source.
+        if self.harbor_source == _current_source():
+            try:
+                channel = gateway_channel_for(self.harness)
+            except ValueError as exc:
+                raise ValueError(
+                    "gateway smoke harness has no source-proven route"
+                ) from exc
+            if self.harbor_model != channel.harbor_model(self.gateway_model):
+                raise ValueError("gateway smoke model mapping is incoherent")
         if len(self.harness_source_sha256) != 64:
             raise ValueError("gateway smoke harness source digest is invalid")
         if not self.trial_id or not self.trial_result_sha256.startswith("sha256:"):

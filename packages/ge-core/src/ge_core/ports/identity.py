@@ -83,6 +83,13 @@ class PrincipalRepository(Protocol):
 
 
 @runtime_checkable
+class ApiKeyAuthenticator(Protocol):
+    """Resolves a presented API key string to its owning Principal (SPEC 402)."""
+
+    async def authenticate(self, key: str) -> Principal | None: ...
+
+
+@runtime_checkable
 class IdentityProvider(Protocol):
     """Resolves a caller into a Principal.
 

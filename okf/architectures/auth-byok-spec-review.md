@@ -3,8 +3,13 @@ type: research
 title: "Identity and BYOK Specification Review Ledger"
 description: "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification."
 status: draft
-timestamp: "2026-09-05T00:00:00Z"
+timestamp: "2026-09-08T20:15:00Z"
 tags: [security, byok, specification, review]
+verified:
+  by: "claude/ticket-402-api-keys"
+  at: "2026-09-08T20:15:00Z"
+  method: "source-inspection; re-attested only because ticket 402's identity-port addition (ApiKeyAuthenticator, durable hashed API keys) touched the sibling run-security-spec this ledger reviews -- no open decision or review round below changed"
+  status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
   - resource: "okf/architectures/auth-byok-run-security-spec.md"

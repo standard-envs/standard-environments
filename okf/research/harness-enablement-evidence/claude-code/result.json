@@ -1,0 +1,125 @@
+{
+    "id": "8847caa1-07ba-4273-8ab6-9a9e78177aee",
+    "task_name": "ge/demo-mcp",
+    "trial_name": "demo-mcp__ksrsiPa",
+    "trial_uri": "file:///Users/djb/Projects/general-environments/.worktrees/harness-enablement/.ge-data/runs/gateway-smokes/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8/demo-mcp__ksrsiPa",
+    "task_id": {
+        "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp"
+    },
+    "source": null,
+    "task_checksum": "79845565e90110b118ba42b984ec03584f47a8b88cf09d6e13e4a306a87e7698",
+    "config": {
+        "task": {
+            "path": "/Users/djb/Projects/general-environments/.worktrees/harness-enablement/cli/example/demo-mcp",
+            "git_url": null,
+            "git_commit_id": null,
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": null
+        },
+        "trial_name": "demo-mcp__ksrsiPa",
+        "trials_dir": "jobs/96f57fcb-1e05-4a9e-ae2b-e439e3d133c8",
+        "install_only": false,
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": null,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": "claude-code",
+            "import_path": null,
+            "model_name": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+            "n_concurrent": null,
+            "concurrency_group": null,
+            "skills": [],
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "resume_trajectory": false,
+            "load_trajectory": null,
+            "extra_allowed_hosts": [],
+            "kwargs": {},
+            "env": {
+                "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+                "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+            },
+            "mcp_servers": []
+        },
+        "user_agent": null,
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": null,
+            "override_memory_mb": null,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "override_tpu": null,
+            "mounts": null,
+            "extra_docker_compose": [],
+            "kwargs": {},
+            "extra_allowed_hosts": []
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "env": {
+                "ANTHROPIC_API_KEY": "sk-Y****Lmv",
+                "ANTHROPIC_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app"
+            },
+            "disable": false
+        },
+        "artifacts": [],
+        "extra_instruction_paths": [],
+        "extra_instructions": [],
+        "job_id": "382c7de7-08b6-43d7-9450-fbebf3e44b13",
+        "source_trial": null
+    },
+    "agent_info": {
+        "name": "claude-code",
+        "version": "2.1.263",
+        "model_info": {
+            "name": "inclusionai/ling-3.0-flash-fin:free",
+            "provider": "anthropic"
+        }
+    },
+    "agent_result": {
+        "n_input_tokens": 85459,
+        "n_cache_tokens": 68032,
+        "n_output_tokens": 719,
+        "cost_usd": 0.13912599999999997,
+        "rollout_details": null,
+        "metadata": null
+    },
+    "verifier_result": {
+        "rewards": {
+            "reward": 1.0
+        }
+    },
+    "verifier_environment_mode": "separate",
+    "exception_info": null,
+    "started_at": "2026-09-08T19:40:38.371498Z",
+    "finished_at": "2026-09-08T19:41:45.877730Z",
+    "environment_setup": {
+        "started_at": "2026-09-08T19:40:38.464548Z",
+        "finished_at": "2026-09-08T19:40:40.451072Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-09-08T19:40:40.451142Z",
+        "finished_at": "2026-09-08T19:41:21.956237Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-09-08T19:41:21.956444Z",
+        "finished_at": "2026-09-08T19:41:33.077662Z"
+    },
+    "verifier": {
+        "started_at": "2026-09-08T19:41:37.817462Z",
+        "finished_at": "2026-09-08T19:41:45.877681Z"
+    },
+    "step_results": null
+}

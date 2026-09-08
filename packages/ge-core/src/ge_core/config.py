@@ -164,6 +164,13 @@ class IdentitySettings(BaseModel):
     #: is coerced and validated at the single point of use.
     default_task_visibility: str | None = None
 
+    @field_validator("api_key_prefix")
+    @classmethod
+    def _prefix_not_empty(cls, value: str) -> str:
+        if not value:
+            raise ValueError("api_key_prefix must not be empty (SPEC 402)")
+        return value
+
 
 class RunnerSettings(BaseModel):
     environment: RunnerEnvironment = RunnerEnvironment.DOCKER
