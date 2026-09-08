@@ -102,6 +102,10 @@ class OidcIdentity:
                     keys[name] = jwt.PyJWK.from_dict(row, algorithm="RS256")
                 self._keys = keys
                 self._expires_at = self._clock() + 300
+            except asyncio.CancelledError:
+                # A cancelled fetch must not hold the 30s backoff (Macroscope, 239).
+                self._refresh_after = 0.0
+                raise
             except (
                 httpx.HTTPError,
                 TimeoutError,

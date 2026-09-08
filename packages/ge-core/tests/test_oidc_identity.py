@@ -50,7 +50,9 @@ def setup_identity(key, *, handler=None, audience=None, clock=time.monotonic):
         if handler is None:
             return httpx.Response(200, json={"keys": [jwk]})
         result = handler(request)
-        return await result if asyncio.iscoroutine(result) else result
+        result = await result if asyncio.iscoroutine(result) else result
+        # A handler returning None defers to the default JWKS.
+        return result or httpx.Response(200, json={"keys": [jwk]})
 
     identity = OidcIdentity(
         IdentitySettings(
@@ -269,3 +271,28 @@ async def test_a_stalled_jwks_stream_fails_the_refresh_within_the_deadline(
     )
     assert principal is None
     stall.set()
+
+
+async def test_a_cancelled_first_jwks_fetch_does_not_hold_the_refresh_backoff(
+    signing_key,
+) -> None:
+    """Macroscope (PR 239): a request cancelled mid-fetch (client disconnect) must
+    not leave every other login failing for the 30-second backoff window."""
+    stall = asyncio.Event()
+    serve_keys = False
+
+    async def handler(request):
+        if not serve_keys:
+            await stall.wait()
+        return None  # setup_identity serves the real JWKS for a None result
+
+    identity, _, _ = setup_identity(signing_key, handler=handler)
+    bearer = {"Authorization": f"Bearer {token(signing_key)}"}
+    first = asyncio.create_task(identity.authenticate(bearer))
+    await asyncio.sleep(0.05)
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+
+    serve_keys = True
+    assert await identity.authenticate(bearer) is not None

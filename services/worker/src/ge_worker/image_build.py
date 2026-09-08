@@ -460,7 +460,7 @@ async def process_image_build(
             raise store.StaleLease(
                 f"image_build job {job.job_id} lost its lease while composing"
             )
-        if job.cancel_requested_at is not None:
+        if job.cancel_requested_at is not None or await cancel_requested():
             await store.ack(session, job, status=RunStatus.CANCELLED)
             return LiveStreamState.CANCELLED
 

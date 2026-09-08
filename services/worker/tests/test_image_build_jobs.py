@@ -1050,3 +1050,40 @@ async def test_exhausted_expired_build_fails_referenced_spec_on_digest_mismatch(
     assert job.status is RunStatus.FAILED
     assert row.status is ImageBuildStatus.FAILED
     assert row.build_error == "image build lease expired after 1 attempt(s)"
+
+
+async def test_a_submitter_suspended_during_compose_cancels_the_image_build(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    """Macroscope (PR 239): a suspension that lands during the minutes-long compose
+    must cancel the build instead of recording a usable image for the owner."""
+    configured_catalog = tmp_path / "configured-catalog"
+    shutil.copytree(CATALOG_ROOT / "clock", configured_catalog / "clock")
+    spec, row, job = await _pending_spec_and_job(session)
+    assert job.submitted_by is not None
+    submitter = job.submitted_by
+
+    async def compose(
+        persisted: BuildSpec, *, progress=None, cancelled=None
+    ) -> ComposeResult:
+        del progress, cancelled
+        await session.execute(
+            sa.update(User).where(User.user_id == submitter).values(is_active=False)
+        )
+        await session.commit()
+        return ComposeResult(
+            spec=persisted,
+            report=_contract_report(persisted, ok=True),
+            status=ImageBuildStatus.BUILT,
+        )
+
+    monkeypatch.setattr(image_compose, "compose_build_spec", compose, raising=False)
+    service, _ = _service(session, tmp_path, mcp_catalog_root=configured_catalog)
+
+    await service.tick()
+
+    await session.refresh(job)
+    await session.refresh(row)
+    assert job.status is RunStatus.CANCELLED
+    assert row.built_image_id is None
+    assert row.status is not ImageBuildStatus.BUILT

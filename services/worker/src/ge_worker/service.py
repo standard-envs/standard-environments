@@ -1153,13 +1153,15 @@ class JobService:
         if job.kind == IMAGE_BUILD_KIND:
 
             async def image_cancel_requested() -> bool:
+                # A suspended submitter cancels the build too (Macroscope, PR 239).
                 async with self._sessionmaker() as cancellation_session:
                     requested = await cancellation_session.scalar(
                         sa.select(JobSubmission.cancel_requested_at).where(
                             JobSubmission.job_id == job.job_id
                         )
                     )
-                return requested is not None
+                    suspended = await self._owner_suspended(cancellation_session, job)
+                return requested is not None or suspended
 
             terminal_stream_state: LiveStreamState | None = None
             try:
