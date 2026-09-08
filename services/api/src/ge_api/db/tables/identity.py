@@ -199,12 +199,8 @@ class IdentityEventCursor(Base):
 
 
 class ApiKey(Base):
-    """A durable, hashed API key (SPEC 402).
-
-    `prefix` is the primary key and the only part of the key ever stored in
-    the clear -- it is what an operator names to `revoke`. `key_hash` is
-    sha256(salt + secret); the secret itself never reaches this table.
-    """
+    """A durable API key (SPEC 402): `prefix` is the only clear part stored;
+    `key_hash` is sha256(salt + secret) and the secret never reaches this table."""
 
     __tablename__ = "api_keys"
 

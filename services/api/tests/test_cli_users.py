@@ -1,9 +1,5 @@
-"""The operator CLI's user surface: promote a role, issue and revoke API keys.
-
-Ticket 402's own story: a friend signs in through WorkOS (provisioned
-automatically as a contributor), and the operator runs these commands to make
-them an admin and, optionally, hand them a CLI key.
-"""
+"""Operator CLI user surface (402): a WorkOS first login provisions a contributor;
+the operator promotes the role and, optionally, issues or revokes a CLI key."""
 
 from __future__ import annotations
 

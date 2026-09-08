@@ -1,9 +1,5 @@
-"""Layers durable API-key auth in front of any `IdentityProvider` (SPEC 402).
-
-A bearer token carrying the configured key prefix is a presented API key, not
-a token for the wrapped provider -- so a wrong or expired key is a failure,
-never a fallthrough to `delegate` (the same rule `dev_identity.py` applies).
-"""
+"""API-key auth in front of any `IdentityProvider` (SPEC 402); a prefixed
+bearer is a presented key and a bad one fails closed, never falls through."""
 
 from __future__ import annotations
 
