@@ -3,7 +3,7 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-08T16:58:40Z"
+timestamp: "2026-09-08T20:25:26Z"
 tags: [workos, identity, sessions, security]
 sources:
   - resource: "services/api/src/ge_api/cli.py"
@@ -57,6 +57,14 @@ are honored. An inactive user fails both request authentication and worker looku
 No migration of existing owners occurs automatically. New accounts receive a qualifying
 contributor profile with zero earned standing, so first-time authors enter the qualifying
 review queue. Existing mapped accounts keep their current contributor standing.
+
+Ticket 403 (2026-09-08): the dev header left the OpenAPI contract (`deps.py` no
+longer declares it; `DevHeaderIdentity` still reads `request.headers`). The
+`/api/ge` bridge now also serves `dev_header` mode, attaching `X-Dev-User`
+server-side from a `ge-dev-user` cookie the role switcher writes, rather than
+the browser sending the header itself; existing `web/src/data/*` fetches still
+send it directly pending that migration. `authenticatedIdentity()` now sends a
+401 from `/identity/current` back through sign-in instead of a dead-end error.
 
 ## Backend configuration
 

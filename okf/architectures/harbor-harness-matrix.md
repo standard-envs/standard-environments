@@ -10,14 +10,14 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-08T17:10:13+00:00"
+timestamp: "2026-09-08T20:25:26+00:00"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "codex/model-selection-harness-readiness"
-  at: "2026-09-08T17:10:13+00:00"
-  method: "pinned Harbor source inspection and isolated fresh registry discovery; model selection component tests; retained smoke evidence is historical, with no new live run"
+  by: "claude/lane-403-dev-header"
+  at: "2026-09-08T20:25:26+00:00"
+  method: "ticket 403: services/api/ge_api/deps.py's get_current_user dropped the OpenAPI-only x_dev_user parameter; DevHeaderIdentity still reads request.headers directly, so harness/roster routing through this dependency is unaffected; then as before: pinned Harbor source inspection and isolated fresh registry discovery; model selection component tests; retained smoke evidence is historical, with no new live run"
   status: pass
 stale_after: "2027-03-07"
 related:
