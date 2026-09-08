@@ -194,9 +194,8 @@ export function OpenRouterModelCombobox({
       });
   }, [fetcher, isLoadingMore, liveItemsCurrent, currentLiveKey, query, freeOnly, liveItems.length]);
 
-  // A gateway-only row (no native OpenRouter credential path) searches the
-  // same platform catalog junie's own credential does (193): the live page
-  // overlays as "platform", never mislabeled "direct".
+  // 193: a gateway-only row's live page overlays as "platform", never
+  // mislabeled "direct"; only a native OpenRouter credential path is direct.
   const liveRoute: ModelRoute =
     agent.credentialProvider === "openrouter" ? "direct" : "platform";
 

@@ -394,9 +394,8 @@ export function AgentSelector({
                     agent.credentialProvider,
                   ) ?? agent.modelCatalog.reason)
                 : undefined;
-          // A gateway-only row (goose etc.) searches the same platform
-          // OpenRouter catalog junie's own credential does (193): no BYO
-          // credential path is required for the live combobox to apply.
+          // 193: a gateway-only row searches the same platform OpenRouter
+          // catalog a BYO credential does; no credential path is required.
           const searchesOpenRouter =
             agent.credentialProvider === "openrouter" ||
             agent.modelCatalog.state === "gateway_proven";

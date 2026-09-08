@@ -1,7 +1,5 @@
-"""193: the openrouter row's list endpoint needs no credential -- a caller
-with none still reaches the live platform catalog, keyed by the row's own
-`catalog_public` fact rather than a copy of the credential-scoped fetch path.
-"""
+"""193: the openrouter row's `catalog_public` fact lets a caller with no
+credential reach the live platform catalog through the one fetch path."""
 
 from __future__ import annotations
 
@@ -25,10 +23,8 @@ from ge_core.ports.model_gateway import (
     ModelCredentialRef,
 )
 
-#: The recorded (and trimmed) `GET https://openrouter.ai/api/v1/models`
-#: response body (controller, 2026-09-08) -- exact item shape, 10 eligible
-#: rows: `inclusionai/ling-3.0-flash-sante:free`, one `openrouter/` meta id,
-#: one `~` alias id, one `:batch` id, and a handful of ordinary rows.
+#: Recorded, trimmed `GET https://openrouter.ai/api/v1/models` body (2026-09-08):
+#: exact item shape, 10 eligible rows incl. the Ling Sante model, one meta, one alias.
 _OPENROUTER_FIXTURE = (
     Path(__file__).resolve().parents[3]
     / "packages/ge-core/tests/fixtures/openrouter-v1-models-2026-09-08.json"
@@ -86,9 +82,8 @@ def _gateway(
 
 
 async def test_keyless_fetch_sends_no_authorization_header() -> None:
-    """The named 193 test: a credential-less fetch of the recorded catalog
-    sends no `Authorization` header and still surfaces the model whose
-    absence from LiteLLM's frozen table opened this ticket."""
+    """193: a credential-less fetch sends no `Authorization` header and still
+    surfaces the model whose absence from LiteLLM's table opened the ticket."""
     body = _OPENROUTER_FIXTURE.read_bytes()
     transport = _RecordingTransport(body)
     store = _SecretStore()
@@ -126,9 +121,8 @@ async def test_a_credentialed_fetch_still_sends_the_bearer_header() -> None:
 
 
 async def test_keyless_and_credentialed_fetches_cache_independently() -> None:
-    """The anonymous platform catalog and a caller's own credential-scoped
-    fetch never collide in the single-flight cache (193: same code path,
-    a `None`-safe key, not a copy)."""
+    """193: the anonymous catalog and a credential-scoped fetch never collide
+    in the single-flight cache (same path, a `None`-safe key)."""
     body = _OPENROUTER_FIXTURE.read_bytes()
     transport = _RecordingTransport(body)
     gateway = _gateway(transport, secret_store=_SecretStore())

@@ -42,9 +42,8 @@ from ge_core.models.credential import (
 
 
 class _NoOpenRouterGateway:
-    """Stands in for `model_gateway` in helpers that don't exercise OpenRouter:
-    193's public catalog now reaches this even with no caller credential,
-    where the old credential-scoped-only gateway never did."""
+    """Stands in for `model_gateway` where OpenRouter is not exercised; 193's
+    public catalog reaches it even with no caller credential."""
 
     async def list_models(self, credential, freshness):
         from ge_core.adapters.model_catalogs import unavailable_catalog
@@ -868,10 +867,8 @@ async def test_a_model_past_the_roster_page_is_reachable_via_search(
 async def test_retained_gateway_transport_uses_the_live_platform_catalog_not_litellm(
     session: AsyncSession,
 ) -> None:
-    """193: LiteLLM's frozen `/v1/models` table no longer decides what a
-    gateway row offers -- the platform's own live OpenRouter catalog does,
-    reachable with no caller credential and carrying a model LiteLLM never
-    compiled in (the exact `inclusionai/ling-3.0-flash-sante:free` gap)."""
+    """193: a gateway row offers the platform's live OpenRouter catalog, not
+    LiteLLM's frozen table, including a model LiteLLM never compiled in."""
     from ge_api.services.agents import list_agent_roster
     from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
 

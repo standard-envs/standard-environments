@@ -269,9 +269,8 @@ async def test_revoking_the_credential_falls_back_to_the_public_platform_catalog
 async def test_no_openrouter_credential_still_reaches_the_public_platform_catalog(
     client: httpx.AsyncClient, api_app, users: dict[str, str]
 ) -> None:
-    """193: `GET /agents/openrouter/models` answers a caller with no
-    OpenRouter credential from the platform's own public catalog, fresh,
-    with the live eligible count -- not the old credential-scoped emptiness."""
+    """193: the paged search answers a caller with no OpenRouter credential
+    from the public platform catalog, fresh, with the live eligible count."""
     headers = as_user(users["contributor"])
     models = (
         CatalogModel(

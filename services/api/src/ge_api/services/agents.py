@@ -271,9 +271,8 @@ async def list_agent_roster(
             and platform_gateway_available
             and gateway_model is not None
         ):
-            # The platform's live OpenRouter catalog, not LiteLLM's frozen
-            # table, decides what a gateway row offers (193): the wildcard
-            # route in `infra/litellm/config.yaml` accepts every id in it.
+            # 193: the live platform OpenRouter catalog decides what a gateway row
+            # offers; LiteLLM's `openrouter/*` wildcard accepts every id in it.
             fresh_platform_models = (
                 platform_openrouter_catalog is not None
                 and platform_openrouter_catalog.freshness is CatalogFreshness.FRESH

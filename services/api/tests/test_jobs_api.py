@@ -338,10 +338,8 @@ async def test_explicit_litellm_gateway_persists_one_opaque_route(
 async def test_gateway_launch_admits_a_live_model_absent_from_the_smoke_pin(
     client, api_app, session, task, tmp_path
 ) -> None:
-    """193: `_platform_gateway_intent` proves the harness's gateway *route*,
-    not one pinned model -- a live OpenRouter model LiteLLM never compiled
-    into its frozen table, and that is not the harness's retained smoke
-    model either, is still admitted."""
+    """193: gateway admission proves the route, not one pinned model; a live
+    OpenRouter model absent from LiteLLM's table and the smoke pin is admitted."""
     _with_meter(api_app, tmp_path, max_job_usd=10.0)
     _with_gateway_registry(api_app, smoke_proven=True)  # smoke model: openai/gpt-4.1
     lifecycle = _RecordingGatewayRouteLifecycle()
