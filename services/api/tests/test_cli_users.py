@@ -3,6 +3,7 @@ the operator promotes the role and, optionally, issues or revokes a CLI key."""
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
 
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import ge_api.cli as api_cli
 from ge_api.db.tables.identity import ApiKey, Contributor, User
+from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.identity_lifecycle import DeletionEvent, IdentityLifecycle
 from ge_core.config import IdentityBackend
@@ -351,3 +353,47 @@ def test_expires_in_days_rejects_non_integer(capsys) -> None:
 
     assert excinfo.value.code == 2
     assert "not an integer" in capsys.readouterr().err
+
+
+async def test_concurrent_promotions_to_contributor_all_succeed(
+    isolated_engine, monkeypatch, capsys
+) -> None:
+    """Macroscope/Greptile (PR 276): two overlapping set-role calls must not race
+    on the contributor row; ON CONFLICT DO NOTHING keeps both exits at 0."""
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    await _seed_user(sessions, "labby", Role.LAB)
+    args = api_cli.build_parser().parse_args(
+        ["users", "set-role", "labby", "contributor"]
+    )
+    results = await asyncio.gather(
+        *(api_cli._run_users_set_role(args) for _ in range(4))
+    )
+    assert results == [0, 0, 0, 0]
+    async with sessions() as session:
+        rows = await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(Contributor)
+            .where(Contributor.user_id == "labby")
+        )
+        assert rows == 1
+
+
+async def test_issue_refuses_a_tombstoned_owner_inside_the_insert_transaction(
+    isolated_engine,
+) -> None:
+    """Macroscope (PR 276): the repository itself re-checks the owner under a
+    share lock, so the CLI's earlier check cannot be raced by a reconcile."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    user_id = await _seed_tombstoned_user(sessions)
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    with pytest.raises(ApiKeyRefused):
+        await repo.issue(user_id)
+    async with sessions() as session:
+        assert (
+            await session.scalar(
+                sa.select(sa.func.count())
+                .select_from(ApiKey)
+                .where(ApiKey.user_id == user_id)
+            )
+            == 0
+        )

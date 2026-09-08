@@ -14,7 +14,7 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables.identity import ApiKey
+from ge_api.db.tables.identity import ApiKey, User
 from ge_core.ports.identity import Principal, PrincipalRepository
 
 _SECRET_BYTES = 32
@@ -43,6 +43,10 @@ def _parse(presented: str, key_prefix: str) -> tuple[str, str] | None:
     if not sep or not prefix or not secret:
         return None
     return prefix, secret
+
+
+class ApiKeyRefused(RuntimeError):
+    """Issuance refused: the owner cannot authenticate (inactive or tombstoned)."""
 
 
 class ApiKeyRepository:
@@ -74,9 +78,8 @@ class ApiKeyRepository:
             if not hmac.compare_digest(_hash(secret, row.salt), row.key_hash):
                 return None
             user_id = row.user_id
-        # Best-effort: a failed touch must never fail authentication. The
-        # staleness check itself lives in the UPDATE's WHERE clause, not here,
-        # so concurrent callers race in Postgres rather than in Python.
+        # Best-effort: a failed touch never fails authentication; the staleness
+        # test lives in the UPDATE's WHERE so concurrent callers race in Postgres.
         with contextlib.suppress(Exception):
             await self._touch_last_used(prefix, now)
         return await self._principals.principal_for(user_id)
@@ -116,6 +119,15 @@ class ApiKeyRepository:
             prefix = _generate_prefix()
             try:
                 async with self._sessions() as session, session.begin():
+                    # FOR SHARE on the owner row serialises with the lifecycle's
+                    # FOR UPDATE, so no tombstone lands between check and insert.
+                    await session.execute(
+                        sa.select(User.user_id)
+                        .where(User.user_id == user_id)
+                        .with_for_update(read=True)
+                    )
+                    if await self._principals.principal_for(user_id) is None:
+                        raise ApiKeyRefused(f"{user_id!r} cannot authenticate")
                     session.add(
                         ApiKey(
                             prefix=prefix,

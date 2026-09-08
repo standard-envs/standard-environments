@@ -46,6 +46,7 @@ from pathlib import Path, PurePosixPath
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import dispose_engine, get_sessionmaker, session_scope
@@ -58,7 +59,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.schemas import SandboxSelection
-from ge_api.services.api_keys import ApiKeyRepository
+from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundles import BundleError
 from ge_api.services.cli_run_artifacts import (
@@ -2653,9 +2654,8 @@ async def _run_users_set_role(args: argparse.Namespace) -> int:
         if not user.is_active:
             print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
             return 2
-        # A tombstoned identity leaves `is_active` untouched (identity_lifecycle.py
-        # only inserts the deletion row), so the row check above is not enough --
-        # this is the same check `authenticate()` relies on to resolve the caller.
+        # A tombstone leaves `is_active` untouched, so the row check is not
+        # enough; this is the check `authenticate()` itself relies on.
         repo = DatabasePrincipalRepository(get_sessionmaker())
         if await repo.principal_for(args.user_id) is None:
             print(
@@ -2667,17 +2667,17 @@ async def _run_users_set_role(args: argparse.Namespace) -> int:
         before = user.role
         new_role = Role(args.role)
         user.role = new_role
-        if new_role is Role.CONTRIBUTOR and (
-            await session.get(Contributor, args.user_id) is None
-        ):
-            # Mirrors first-login provisioning (services/identity.py) so a lab
-            # account promoted this way also enters the qualifying review queue.
-            session.add(
-                Contributor(
+        if new_role is Role.CONTRIBUTOR:
+            # Mirrors first-login provisioning; ON CONFLICT keeps two concurrent
+            # promotions from racing on the contributor row (Macroscope, PR 276).
+            await session.execute(
+                pg_insert(Contributor)
+                .values(
                     user_id=user.user_id,
                     handle=user.user_id,
                     status=ContributorStatus.QUALIFYING,
                 )
+                .on_conflict_do_nothing(index_elements=["user_id"])
             )
     print(f"{args.user_id}: {before.value} -> {args.role}")
     return 0
@@ -2693,9 +2693,8 @@ def _api_key_repository() -> ApiKeyRepository:
 
 
 async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
-    # `build_identity_provider` only ever wraps the OIDC provider in
-    # `ApiKeyIdentity` (ge_core/adapters/factory.py); under dev_header the API
-    # never checks the api_keys table, so a key issued there would never work.
+    # Only the OIDC provider is wrapped in `ApiKeyIdentity`; under dev_header
+    # the API never reads api_keys, so a key issued there would never work.
     if get_settings().identity.backend is not IdentityBackend.OIDC:
         print(
             "error: API keys require GE_IDENTITY__BACKEND=oidc "
@@ -2719,9 +2718,13 @@ async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-    key = await _api_key_repository().issue(
-        args.user_id, label=args.label, expires_in_days=args.expires_in_days
-    )
+    try:
+        key = await _api_key_repository().issue(
+            args.user_id, label=args.label, expires_in_days=args.expires_in_days
+        )
+    except ApiKeyRefused as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     # Printed once and never logged elsewhere -- this is the only copy.
     print(key)
     return 0

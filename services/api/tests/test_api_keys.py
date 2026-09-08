@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables.identity import ApiKey, User
 from ge_api.services import api_keys as api_keys_module
-from ge_api.services.api_keys import ApiKeyRepository
+from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_core.adapters.api_key_identity import ApiKeyIdentity
 from ge_core.ports.identity import Principal, Role
@@ -227,7 +227,7 @@ async def test_issue_does_not_swallow_an_unknown_user_error(isolated_engine):
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
 
-    with pytest.raises(sa.exc.IntegrityError):
+    with pytest.raises(ApiKeyRefused):
         await repo.issue("no-such-user")
 
 
