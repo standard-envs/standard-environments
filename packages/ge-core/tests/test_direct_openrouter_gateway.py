@@ -20,6 +20,7 @@ from ge_core.models.credential import (
 from ge_core.models.market import CredentialSource
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
+    CatalogUnavailableReason,
     FreshnessRequirement,
     ModelCredentialRef,
 )
@@ -241,3 +242,31 @@ async def test_a_429_landing_after_refresh_leaves_no_retry_deadline() -> None:
     catalog = await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     assert len(transport.calls) == 2
     assert catalog.freshness is CatalogFreshness.FRESH
+
+
+class _SlowOkThenFast429Transport(_BlockingTransport):
+    async def get(self, url, **kwargs):
+        self.calls.append({"url": url, **kwargs})
+        if len(self.calls) == 1:
+            await self.release.wait()
+            return HttpResponse(status_code=200, headers={}, body=self._body)
+        return HttpResponse(status_code=429, headers={"retry-after": "30"}, body=b"")
+
+
+async def test_a_stale_flight_cannot_erase_the_newer_flights_retry_deadline() -> None:
+    """193 (Devin, round three): a pre-refresh fetch that succeeds late must not
+    clear the rate-limit deadline the replacement fetch recorded."""
+    transport = _SlowOkThenFast429Transport(_OPENROUTER_FIXTURE.read_bytes())
+    gateway = _gateway(transport, secret_store=_SecretStore())
+    first = asyncio.create_task(
+        gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    )
+    await asyncio.sleep(0)
+    gateway.clear_cache()
+    limited = await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    assert limited.reason is CatalogUnavailableReason.PROVIDER_RATE_LIMITED
+    transport.release.set()
+    await first
+    held = await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    assert held.reason is CatalogUnavailableReason.PROVIDER_RATE_LIMITED
+    assert len(transport.calls) == 2  # the deadline stood; no third fetch

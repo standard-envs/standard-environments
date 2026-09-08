@@ -700,7 +700,8 @@ class DirectOpenRouterGateway(ModelGateway):
             raise _Failure(CatalogUnavailableReason.PROVIDER_RATE_LIMITED)
         if response.status_code != 200:
             raise _Failure(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
-        self._retry_at.pop(key, None)
+        if generation == self._generation:  # a stale flight owns no deadline either
+            self._retry_at.pop(key, None)
         return _normalize(
             response.body, credential, endpoint, self._clock()
         ), generation
