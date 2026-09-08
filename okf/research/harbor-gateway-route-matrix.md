@@ -77,8 +77,7 @@ Canary model: `openrouter/inclusionai/ling-3.0-flash-fin:free`. Proof ledger: `o
 
 ## Enablement follow-up (2026-09-08)
 
-A fresh isolated `ge registry refresh-harnesses --output /tmp/harnesses.json
---force` discovered 41 harnesses at the installed and declared Harbor pin
+A fresh isolated `ge registry refresh-harnesses --output /tmp/harnesses.json --force` discovered 41 harnesses at the installed and declared Harbor pin
 `d18be1ce740308cb3a6dbd6098b78ecef029988c`. Seventeen carry retained gateway proofs, matching the 17 unique harnesses in
 `gateway-smokes.json`.
 This was source/registry inspection, not a new live run. The failed-smoke results
@@ -103,8 +102,7 @@ at this pin. Refreshing the registry alone cannot turn these failures into proof
 
 Adapter changes belong in Harbor first. After pinning a reviewed Harbor revision,
 update the source-bound registry evidence and run one trusted canary per affected
-harness through `ge registry smoke-gateway --harness <name> --task <trusted-task>
---model <exact-gateway-model> --timeout-seconds 300`. This requires the configured
+harness through `ge registry smoke-gateway --harness <name> --task <trusted-task> --model <exact-gateway-model> --timeout-seconds 300`. This requires the configured
 platform gateway and a working Docker execution environment. Retain the resulting
 trial proof, refresh the registry, and verify `/agents` and launch admission agree.
 A smoke failure remains unavailable; do not manufacture a ledger entry or route a
