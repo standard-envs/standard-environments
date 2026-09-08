@@ -26,6 +26,7 @@ import {
 } from "@/data/run-setup";
 
 const MAX_ROUNDS = 8;
+const MAX_AUTOMATIC_RETRIES = 8;
 const TASK_PAGE_SIZE = 500;
 export const MAX_SUBSET_TASKS = 500;
 
@@ -90,6 +91,8 @@ function BenchmarkRunLauncherIntent({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [targets, setTargets] = useState<readonly RunTargetSelection[]>([]);
   const [rounds, setRounds] = useState(1);
+  // 194: default budget is 1 automatic retry, matching the server default.
+  const [automaticRetries, setAutomaticRetries] = useState(1);
   const [runLane, setRunLane] = useState<RunLane | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -228,6 +231,7 @@ function BenchmarkRunLauncherIntent({
         : {}),
       ...(configured.env ? { env: configured.env } : {}),
       nAttempts: rounds,
+      automaticRetryMaxRetries: automaticRetries,
       sandbox: runLane,
     };
     setIsSubmitting(true);
@@ -451,6 +455,38 @@ function BenchmarkRunLauncherIntent({
           </span>
           <span className="font-mono text-[11px] text-muted">
             {plannedTrials} planned trials
+          </span>
+        </div>
+        <div
+          data-launch-step="automatic-retries"
+          className="grid justify-items-start gap-1"
+        >
+          <label className="grid gap-1 font-mono text-[11px] text-faint">
+            Automatic retries
+            <select
+              aria-label="Automatic retries"
+              className="input w-20"
+              disabled={isSubmitting}
+              value={automaticRetries}
+              onChange={(event) =>
+                changeIntent(() =>
+                  setAutomaticRetries(Number(event.target.value)),
+                )
+              }
+            >
+              {Array.from(
+                { length: MAX_AUTOMATIC_RETRIES + 1 },
+                (_unused, index) => index,
+              ).map((retries) => (
+                <option key={retries} value={retries}>
+                  {retries}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="font-mono text-[11px] text-muted">
+            retries a rate-limited or transient system failure once
+            automatically
           </span>
         </div>
         <div data-launch-step="run-on">
