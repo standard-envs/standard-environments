@@ -4303,3 +4303,90 @@ async def test_explicit_oauth_launch_enumerates_with_the_selected_oauth_credenti
 
     assert response.status_code == 202, response.text
     assert seen == [ids[1]]
+
+
+async def test_oauth_launch_with_two_non_default_api_keys_enumerates_with_its_oauth(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Devin, PR 264: two non-default API keys made the roster's pick ambiguous;
+    the selected OAuth credential must still enumerate its own catalog."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    seen: list[str] = []
+    row = MODEL_PROVIDERS["claude-code"]
+
+    class _Recording:
+        SUPPORTS_OAUTH = True
+
+        def __init__(self, provider, secret_store, *, refresh_seconds, platform_key):
+            del provider, secret_store, refresh_seconds, platform_key
+
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del freshness
+            seen.append(str(credential.credential_id) if credential else "none")
+            return ModelCatalog(
+                provider=row.credential_provider,
+                credential_id=None,
+                endpoint="fake",
+                freshness=CatalogFreshness.FRESH,
+                models=(
+                    CatalogModel(
+                        provider_model_id="claude-sonnet-5",
+                        harbor_model_name="anthropic/claude-sonnet-5",
+                        display_name="claude-sonnet-5",
+                    ),
+                ),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=1,
+            )
+
+    service = build_model_catalog_service(
+        object(), secret_store=object(), http_adapters={"claude-code": _Recording}
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        for n in (1, 2):
+            created = await client.post(
+                "/settings/credentials",
+                json={
+                    "provider": "anthropic",
+                    "kind": "api_key",
+                    "label": f"key {n}",
+                    "secret": "sk-ant-api03-" + f"K{n}mZ7pLx" * 8,
+                },
+                headers=as_user("dev-contributor"),
+            )
+            assert created.status_code == 201, created.text
+        created = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "anthropic",
+                "kind": "oauth_subscription",
+                "label": "sub",
+                "secret": "sk-ant-oat01-" + "A9x_Kd3" * 8,
+            },
+            headers=as_user("dev-contributor"),
+        )
+        assert created.status_code == 201, created.text
+        oauth_id = created.json()["credential_id"]
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["claude-code"],
+                "credential_id": oauth_id,
+                "models": ["anthropic/claude-sonnet-5"],
+            },
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 202, response.text
+    assert seen == [oauth_id]
