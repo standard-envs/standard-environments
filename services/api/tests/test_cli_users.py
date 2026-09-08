@@ -4,14 +4,46 @@ the operator promotes the role and, optionally, issues or revokes a CLI key."""
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 import ge_api.cli as api_cli
-from ge_api.db.tables.identity import ApiKey, User
+from ge_api.db.tables.identity import ApiKey, Contributor, User
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.identity_lifecycle import DeletionEvent, IdentityLifecycle
+from ge_core.config import IdentityBackend
 from ge_core.ports.identity import Role
+
+PROVIDER = "oidc:https://api.workos.com/:client_test"
+
+
+def _deletion_event(subject: str):
+    return {
+        "id": "event_a",
+        "event": "user.deleted",
+        "created_at": "2026-09-08T00:00:00Z",
+        "data": {"id": subject},
+    }
+
+
+async def _seed_tombstoned_user(sessions) -> str:
+    """A first-login user whose sole identity is later tombstoned (SPEC 402).
+
+    `is_active` stays true -- `identity_lifecycle.reconcile()` never touches it
+    -- so this reproduces the case a plain `is_active` check misses.
+    """
+    repository = DatabasePrincipalRepository(sessions)
+    principal = await repository.resolve(PROVIDER, "user_ghost")
+    lifecycle = IdentityLifecycle(sessions, PROVIDER)
+    await lifecycle.reconcile(
+        AsyncMock(
+            return_value=[DeletionEvent.model_validate(_deletion_event("user_ghost"))]
+        )
+    )
+    return principal.user_id
 
 
 def _wire_real_db(monkeypatch: pytest.MonkeyPatch, isolated_engine):
@@ -35,6 +67,10 @@ def _wire_real_db(monkeypatch: pytest.MonkeyPatch, isolated_engine):
 async def _seed_user(sessions, user_id: str, role: Role = Role.CONTRIBUTOR) -> None:
     async with sessions() as session, session.begin():
         session.add(User(user_id=user_id, role=role, is_active=True))
+
+
+def _use_oidc_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GE_IDENTITY__BACKEND", "oidc")
 
 
 async def test_set_role_updates_an_existing_user(isolated_engine, monkeypatch, capsys):
@@ -85,6 +121,7 @@ async def test_set_role_on_inactive_user_is_refused(
 async def test_api_key_issue_prints_plaintext_once_and_writes_a_hashed_row(
     isolated_engine, monkeypatch, capsys
 ):
+    _use_oidc_backend(monkeypatch)
     sessions = _wire_real_db(monkeypatch, isolated_engine)
     await _seed_user(sessions, "alice")
 
@@ -108,6 +145,7 @@ async def test_api_key_issue_prints_plaintext_once_and_writes_a_hashed_row(
 async def test_api_key_issue_for_unknown_user_fails(
     isolated_engine, monkeypatch, capsys
 ):
+    _use_oidc_backend(monkeypatch)
     _wire_real_db(monkeypatch, isolated_engine)
 
     args = api_cli.build_parser().parse_args(["users", "api-key", "issue", "ghost"])
@@ -120,6 +158,7 @@ async def test_api_key_issue_for_unknown_user_fails(
 async def test_api_key_issue_for_inactive_user_is_refused(
     isolated_engine, monkeypatch, capsys
 ):
+    _use_oidc_backend(monkeypatch)
     sessions = _wire_real_db(monkeypatch, isolated_engine)
     async with sessions() as session, session.begin():
         session.add(User(user_id="bob", role=Role.CONTRIBUTOR, is_active=False))
@@ -135,6 +174,7 @@ async def test_api_key_issue_for_inactive_user_is_refused(
 
 
 async def test_api_key_revoke_disables_the_key(isolated_engine, monkeypatch, capsys):
+    _use_oidc_backend(monkeypatch)
     sessions = _wire_real_db(monkeypatch, isolated_engine)
     await _seed_user(sessions, "alice")
     issue_args = api_cli.build_parser().parse_args(
@@ -176,6 +216,7 @@ async def test_api_key_revoke_unknown_prefix_is_idempotent(
 async def test_api_key_revoke_already_revoked_is_idempotent(
     isolated_engine, monkeypatch, capsys
 ):
+    _use_oidc_backend(monkeypatch)
     sessions = _wire_real_db(monkeypatch, isolated_engine)
     await _seed_user(sessions, "alice")
     issue_args = api_cli.build_parser().parse_args(
@@ -194,6 +235,104 @@ async def test_api_key_revoke_already_revoked_is_idempotent(
 
     assert rc == 0
     assert "already revoked or unknown" in capsys.readouterr().out
+
+
+async def test_set_role_refuses_a_tombstoned_identity_and_writes_nothing(
+    isolated_engine, monkeypatch, capsys
+):
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    user_id = await _seed_tombstoned_user(sessions)
+
+    args = api_cli.build_parser().parse_args(["users", "set-role", user_id, "admin"])
+    rc = await api_cli._run_users_set_role(args)
+
+    assert rc == 2
+    assert "deleted identity" in capsys.readouterr().err
+    async with sessions() as session:
+        user = await session.get(User, user_id)
+        assert user.role is Role.CONTRIBUTOR
+
+
+async def test_api_key_issue_refuses_a_tombstoned_identity_and_writes_nothing(
+    isolated_engine, monkeypatch, capsys
+):
+    _use_oidc_backend(monkeypatch)
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    user_id = await _seed_tombstoned_user(sessions)
+
+    args = api_cli.build_parser().parse_args(["users", "api-key", "issue", user_id])
+    rc = await api_cli._run_users_api_key_issue(args)
+
+    assert rc == 2
+    assert "deleted identity" in capsys.readouterr().err
+    async with sessions() as session:
+        count = await session.scalar(sa.select(sa.func.count()).select_from(ApiKey))
+        assert count == 0
+
+
+async def test_api_key_issue_requires_the_oidc_backend(
+    isolated_engine, monkeypatch, capsys
+):
+    """A dev_header-issued key would never authenticate (build_identity_provider
+    only wraps OIDC in ApiKeyIdentity), so issuance must refuse it up front."""
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    await _seed_user(sessions, "alice")
+    args = api_cli.build_parser().parse_args(["users", "api-key", "issue", "alice"])
+
+    monkeypatch.setenv("GE_IDENTITY__BACKEND", "dev_header")
+    rc = await api_cli._run_users_api_key_issue(args)
+    assert rc == 2
+    assert "GE_IDENTITY__BACKEND=oidc" in capsys.readouterr().err
+    async with sessions() as session:
+        assert await session.scalar(sa.select(sa.func.count()).select_from(ApiKey)) == 0
+
+    from ge_core.config import get_settings
+
+    get_settings.cache_clear()
+    monkeypatch.setenv("GE_IDENTITY__BACKEND", "oidc")
+    rc = await api_cli._run_users_api_key_issue(args)
+    assert rc == 0
+    assert get_settings().identity.backend is IdentityBackend.OIDC
+
+
+async def test_set_role_to_contributor_creates_a_missing_contributor_row(
+    isolated_engine, monkeypatch, capsys
+):
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    await _seed_user(sessions, "lab-account", Role.LAB)
+
+    args = api_cli.build_parser().parse_args(
+        ["users", "set-role", "lab-account", "contributor"]
+    )
+    rc = await api_cli._run_users_set_role(args)
+
+    assert rc == 0
+    async with sessions() as session:
+        contributor = await session.get(Contributor, "lab-account")
+        assert contributor is not None
+        assert contributor.handle == "lab-account"
+
+
+async def test_set_role_to_contributor_leaves_an_existing_row_unchanged(
+    isolated_engine, monkeypatch, capsys
+):
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    await _seed_user(sessions, "alice", Role.LAB)
+    async with sessions() as session, session.begin():
+        session.add(
+            Contributor(user_id="alice", handle="custom-handle", accepted_task_count=3)
+        )
+
+    args = api_cli.build_parser().parse_args(
+        ["users", "set-role", "alice", "contributor"]
+    )
+    rc = await api_cli._run_users_set_role(args)
+
+    assert rc == 0
+    async with sessions() as session:
+        contributor = await session.get(Contributor, "alice")
+        assert contributor.handle == "custom-handle"
+        assert contributor.accepted_task_count == 3
 
 
 @pytest.mark.parametrize("bad_value", ["0", "-1", "999999"])

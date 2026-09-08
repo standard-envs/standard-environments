@@ -7,7 +7,10 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
+import sqlalchemy as sa
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -71,20 +74,28 @@ class ApiKeyRepository:
             if not hmac.compare_digest(_hash(secret, row.salt), row.key_hash):
                 return None
             user_id = row.user_id
-            stale = row.last_used_at is None or now - row.last_used_at >= (
-                _LAST_USED_THROTTLE
-            )
-        if stale:
-            # Best-effort: a failed touch must never fail authentication.
-            with contextlib.suppress(Exception):
-                await self._touch_last_used(prefix, now)
+        # Best-effort: a failed touch must never fail authentication. The
+        # staleness check itself lives in the UPDATE's WHERE clause, not here,
+        # so concurrent callers race in Postgres rather than in Python.
+        with contextlib.suppress(Exception):
+            await self._touch_last_used(prefix, now)
         return await self._principals.principal_for(user_id)
 
-    async def _touch_last_used(self, prefix: str, now: datetime) -> None:
+    async def _touch_last_used(self, prefix: str, now: datetime) -> int:
+        cutoff = now - _LAST_USED_THROTTLE
         async with self._sessions() as session, session.begin():
-            row = await session.get(ApiKey, prefix)
-            if row is not None:
-                row.last_used_at = now
+            result = await session.execute(
+                sa.update(ApiKey)
+                .where(
+                    ApiKey.prefix == prefix,
+                    sa.or_(
+                        ApiKey.last_used_at.is_(None),
+                        ApiKey.last_used_at < cutoff,
+                    ),
+                )
+                .values(last_used_at=now)
+            )
+            return cast(CursorResult[Any], result).rowcount or 0
 
     async def issue(
         self,

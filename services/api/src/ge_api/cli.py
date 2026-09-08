@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import dispose_engine, get_sessionmaker, session_scope
 from ge_api.db.tables import (
+    Contributor,
     JobSubmission,
     Task,
     User,
@@ -176,10 +177,11 @@ from ge_core.adapters.factory import (
     build_secret_store,
 )
 from ge_core.adapters.model_catalogs import build_model_catalog_service
-from ge_core.config import get_settings
+from ge_core.config import IdentityBackend, get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import GateRung, TaskProvenance
+from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import IdentityProvider, Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
@@ -2651,8 +2653,32 @@ async def _run_users_set_role(args: argparse.Namespace) -> int:
         if not user.is_active:
             print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
             return 2
+        # A tombstoned identity leaves `is_active` untouched (identity_lifecycle.py
+        # only inserts the deletion row), so the row check above is not enough --
+        # this is the same check `authenticate()` relies on to resolve the caller.
+        repo = DatabasePrincipalRepository(get_sessionmaker())
+        if await repo.principal_for(args.user_id) is None:
+            print(
+                f"error: {args.user_id!r} has a deleted identity and cannot "
+                "be granted a role",
+                file=sys.stderr,
+            )
+            return 2
         before = user.role
-        user.role = Role(args.role)
+        new_role = Role(args.role)
+        user.role = new_role
+        if new_role is Role.CONTRIBUTOR and (
+            await session.get(Contributor, args.user_id) is None
+        ):
+            # Mirrors first-login provisioning (services/identity.py) so a lab
+            # account promoted this way also enters the qualifying review queue.
+            session.add(
+                Contributor(
+                    user_id=user.user_id,
+                    handle=user.user_id,
+                    status=ContributorStatus.QUALIFYING,
+                )
+            )
     print(f"{args.user_id}: {before.value} -> {args.role}")
     return 0
 
@@ -2667,6 +2693,16 @@ def _api_key_repository() -> ApiKeyRepository:
 
 
 async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
+    # `build_identity_provider` only ever wraps the OIDC provider in
+    # `ApiKeyIdentity` (ge_core/adapters/factory.py); under dev_header the API
+    # never checks the api_keys table, so a key issued there would never work.
+    if get_settings().identity.backend is not IdentityBackend.OIDC:
+        print(
+            "error: API keys require GE_IDENTITY__BACKEND=oidc "
+            "(the dev_header backend never accepts them)",
+            file=sys.stderr,
+        )
+        return 2
     async with session_scope() as session:
         user = await session.get(User, args.user_id)
         if user is None:
@@ -2674,6 +2710,14 @@ async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
             return 2
         if not user.is_active:
             print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
+            return 2
+        repo = DatabasePrincipalRepository(get_sessionmaker())
+        if await repo.principal_for(args.user_id) is None:
+            print(
+                f"error: {args.user_id!r} has a deleted identity and cannot "
+                "be issued a key",
+                file=sys.stderr,
+            )
             return 2
     key = await _api_key_repository().issue(
         args.user_id, label=args.label, expires_in_days=args.expires_in_days

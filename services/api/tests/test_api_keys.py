@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -67,19 +68,54 @@ async def test_two_back_to_back_authentications_produce_one_last_used_write(
     repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
     key = await repo.issue("alice")
 
-    touches: list[str] = []
+    rowcounts: list[int] = []
     original = repo._touch_last_used
 
     async def spy(prefix, now):
-        touches.append(prefix)
-        await original(prefix, now)
+        count = await original(prefix, now)
+        rowcounts.append(count)
+        return count
 
     monkeypatch.setattr(repo, "_touch_last_used", spy)
 
     await repo.authenticate(key)
     await repo.authenticate(key)
 
-    assert len(touches) == 1
+    # Staleness is now the UPDATE's WHERE clause (SPEC 402 hardening), so both
+    # calls reach `_touch_last_used`; only the first actually changes a row.
+    assert len(rowcounts) == 2
+    assert sum(rowcounts) == 1
+
+
+async def test_concurrent_authentications_produce_exactly_one_last_used_write(
+    isolated_engine, monkeypatch
+):
+    """The staleness check must live in the UPDATE's WHERE clause, not a prior
+    SELECT -- otherwise concurrent callers all observe "stale" and all write."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    await _seed_user(sessions, "alice")
+    repo = ApiKeyRepository(sessions, DatabasePrincipalRepository(sessions))
+    key = await repo.issue("alice")
+    prefix = key[len("ge-sk-") :].split(".", 1)[0]
+    stale = datetime.now(UTC) - timedelta(minutes=10)
+    async with sessions() as session, session.begin():
+        row = await session.get(ApiKey, prefix)
+        row.last_used_at = stale
+
+    rowcounts: list[int] = []
+    original = repo._touch_last_used
+
+    async def spy(prefix_arg, now):
+        count = await original(prefix_arg, now)
+        rowcounts.append(count)
+        return count
+
+    monkeypatch.setattr(repo, "_touch_last_used", spy)
+
+    results = await asyncio.gather(*(repo.authenticate(key) for _ in range(8)))
+
+    assert all(principal is not None for principal in results)
+    assert sum(rowcounts) == 1
 
 
 async def test_last_used_at_is_rewritten_after_the_throttle_window(isolated_engine):
