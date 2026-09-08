@@ -10,14 +10,14 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-08T14:00:00Z"
+timestamp: "2026-09-08T16:49:29+00:00"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "claude/lane-193"
-  at: "2026-09-08T14:00:00Z"
-  method: "source review; re-attested for ticket 193, which changed which source supplies a gateway_proven row's offered OpenRouter models (the platform's live catalog, not LiteLlmProxyClient.list_model_ids()) without changing this page's routing classification, mechanism, or credential-channel matrix; then as before: source review for ticket 192 (AnthropicModelsCatalog accepts an oauth_subscription credential via Bearer + anthropic-beta, gated by a SUPPORTS_OAUTH class flag; credential_scope falls back to a runnable OAuth credential when the caller holds no API key; corrected the prose claiming an Anthropic API key is required); then as before: source review after PR 262 findings (platform_key_missing reason, admin-only refresh, honest cleared list); then as before: source review; re-attested and extended for ticket 191 (openai and google direct-API-key provider rows, claude-code's catalog moved from the local CLI probe to a direct Anthropic /v1/models fetch)"
+  by: "codex/model-selection-harness-readiness"
+  at: "2026-09-08T16:49:29+00:00"
+  method: "pinned Harbor source inspection and isolated fresh registry discovery; model selection component tests; retained smoke evidence is historical, with no new live run"
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -42,6 +42,7 @@ covers:
   - "services/api/src/ge_api/services/model_catalogs.py"
   - "services/api/src/ge_api/services/agents.py"
   - "web/src/components/agent-selector.tsx"
+  - "web/src/components/openrouter-model-combobox.tsx"
   - "packages/ge-core/src/ge_core/adapters/provider_http_catalogs.py"
   - "packages/ge-core/src/ge_core/adapters/model_catalogs.py"
   - "packages/ge-core/src/ge_core/models/model_providers.py"
@@ -162,3 +163,14 @@ the caller is then admitted for that harness through
 Until a proof is retained the roster offers no self-hosted alias for that
 harness and the settings page says so; the launcher disables the harness
 with its reason.
+
+## Model selection feedback
+
+The model picker keeps a separate **Selected model** summary with the full model
+name and ID. The selected result carries a checkmark and selected label; hovering
+or moving keyboard focus uses a neutral highlight and does not change the target
+until click or Enter. Search and Free only filter the results, while the summary
+continues to show the actual target, including a paid target hidden by Free only.
+Unavailable harness names stay compact in the native dropdown; the adjacent
+**Harness compatibility** disclosure retains the server's full refusal and route
+facts. These display changes do not change launch admission or credential routing.

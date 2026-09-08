@@ -344,11 +344,21 @@ export function AgentSelector({
               title={reason}
             >
               {agent.name}
-              {reason ? ` — ${reason}` : ""}
+              {reason ? ` — ${agent.state === "unavailable" ? "unavailable" : reason}` : ""}
             </option>
           ))}
         </select>
       </div>
+      {addable.length > 0 ? (
+        <details className="max-w-full font-mono text-[10px] text-faint">
+          <summary className="cursor-pointer">Harness compatibility</summary>
+          <ul className="mt-1 grid gap-1">
+            {addable.map(({ agent, reason }) => (
+              <li key={agent.name}>{harnessOptionLabel(agent, reason)}</li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
       <ol aria-label="Selected run targets" className="grid min-w-0 gap-2">
         {targets.map((target, index) => {
           const agent = agents.find(
@@ -668,17 +678,6 @@ export function AgentSelector({
           );
         })}
       </ol>
-
-      {addable.length > 0 ? (
-        <details className="max-w-full font-mono text-[10px] text-faint">
-          <summary className="cursor-pointer">Harness compatibility</summary>
-          <ul className="mt-1 grid gap-1">
-            {addable.map(({ agent, reason }) => (
-              <li key={agent.name}>{harnessOptionLabel(agent, reason)}</li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
     </fieldset>
   );
 }

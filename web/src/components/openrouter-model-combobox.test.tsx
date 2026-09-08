@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry } from "@/contracts";
@@ -53,6 +54,51 @@ function agent(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
 }
 
 describe("OpenRouterModelCombobox", () => {
+  it("confirms the selected model while hover, keyboard focus, and filters browse other models", async () => {
+    const user = userEvent.setup();
+    const lingId = "inclusionai/ling-3.0-flash-sante:free";
+    const otherId = "nvidia/nemotron-3-super:free";
+    function Picker() {
+      const [value, setValue] = useState("");
+      return <OpenRouterModelCombobox id="pi-model" label="pi model" value={value}
+        agent={agent({ modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh",
+          models: [model(lingId, { displayName: "Ling 3.0 Flash Sante" }), model(otherId, { displayName: "Nemotron 3 Super" })],
+        } })}
+        onSelect={(option) => setValue(option.providerModelId)} />;
+    }
+    render(<Picker />);
+    const selection = screen.getByRole("status", { name: "pi model selection" });
+    expect(selection).toHaveTextContent("No model selected");
+    const ling = screen.getByRole("option", { name: /Ling 3.0 Flash Sante/ });
+    const other = screen.getByRole("option", { name: /Nemotron 3 Super/ });
+    await user.click(ling);
+    expect(selection).toHaveTextContent("✓ Selected model");
+    expect(selection).toHaveTextContent(lingId);
+    expect(within(ling).getByText("✓ Selected")).toBeVisible();
+    await user.hover(other);
+    expect(selection).toHaveTextContent(lingId);
+    expect(within(other).queryByText("✓ Selected")).not.toBeInTheDocument();
+    const input = screen.getByRole("combobox", { name: "pi model" });
+    await user.click(input);
+    await user.keyboard("{Enter}");
+    expect(selection).toHaveTextContent(otherId);
+    expect(other).toHaveAttribute("aria-selected", "true");
+    expect(within(ling).queryByText("✓ Selected")).not.toBeInTheDocument();
+    await user.type(input, "Ling");
+    expect(selection).toHaveTextContent(otherId);
+  });
+
+  it("keeps the selected summary visible when Free only hides a paid selection", async () => {
+    const user = userEvent.setup();
+    render(<OpenRouterModelCombobox id="paid" label="paid model" value="acme/paid" onSelect={vi.fn()}
+      agent={agent({ modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh",
+        models: [model("acme/paid", { isFree: false })],
+      } })} />);
+    await user.click(screen.getByRole("checkbox", { name: "Free only" }));
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "paid model selection" })).toHaveTextContent("acme/paid");
+  });
+
   it("consumes the search endpoint with q, free_only, limit, and offset", async () => {
     const user = userEvent.setup();
     const searchModels = vi.fn().mockResolvedValue({
@@ -1090,7 +1136,7 @@ describe("OpenRouterModelCombobox", () => {
 
     // A failed page keeps loaded items and offers a retry, never falling
     // back to the embedded (empty) catalog.
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/retry/));
+    await waitFor(() => expect(screen.getByRole("status", { name: "" })).toHaveTextContent(/retry/));
     expect(screen.getByRole("option", { name: /acme\/a/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /acme\/b/ })).toBeInTheDocument();
     const button = screen.getByRole("button", { name: "Show more" });

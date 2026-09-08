@@ -337,6 +337,7 @@ export function OpenRouterModelCombobox({
       : selfHostedOptions;
 
   const rows = [...openRouterRows, ...selfHostedRows];
+  const selectedOption = pinnedFromSelfHosted ?? pinnedOpenRouter;
   const openRouterCount = openRouterRows.length;
   // Derived, not stored: a shrinking result set must not leave `active`
   // pointing past the end without a render-time effect writing state back.
@@ -377,6 +378,28 @@ export function OpenRouterModelCombobox({
 
   return (
     <div className="grid min-w-0 gap-1">
+      <div
+        role="status"
+        aria-label={`${label} selection`}
+        aria-live="polite"
+        aria-atomic="true"
+        className={cn(
+          "grid min-w-0 gap-1 rounded-sm border p-2 font-mono text-[11px]",
+          value ? "border-accent bg-accent-dim" : "border-border text-faint",
+        )}
+      >
+        <span className="font-semibold text-accent">
+          {value ? "✓ Selected model" : "No model selected"}
+        </span>
+        {selectedOption ? (
+          <>
+            <span className="break-words font-semibold text-text">{selectedOption.displayName}</span>
+            {selectedOption.displayName !== value ? (
+              <span className="break-all text-muted">{value}</span>
+            ) : null}
+          </>
+        ) : null}
+      </div>
       <label htmlFor={id} className="sr-only">
         {label}
       </label>
@@ -467,6 +490,7 @@ export function OpenRouterModelCombobox({
                 type="button"
                 id={`${id}-option-${index}`}
                 role="option"
+                aria-label={optionAccessibleName(option)}
                 aria-selected={isCurrent}
                 disabled={!enabled}
                 title={reason}
@@ -475,14 +499,20 @@ export function OpenRouterModelCombobox({
                   if (enabled) select(option);
                 }}
                 className={cn(
-                  "flex min-w-0 items-center gap-2 px-1.5 py-1 text-left font-mono text-[11px] text-muted disabled:opacity-50",
-                  isCurrent && "font-semibold",
-                  index === activeIndex && "bg-accent-dim text-accent",
+                  "flex min-w-0 items-start gap-2 rounded-sm border px-1.5 py-1 text-left font-mono text-[11px] text-muted disabled:opacity-50",
+                  isCurrent ? "border-accent bg-accent-dim text-accent" : "border-transparent",
+                  index === activeIndex && !isCurrent && "border-border bg-elev",
                 )}
               >
-                <span className="min-w-0 flex-1 truncate">
-                  {optionAccessibleName(option)}
+                <span className="grid min-w-0 flex-1 gap-0.5">
+                  <span className="break-words font-semibold">{option.displayName}</span>
+                  <span className="break-all text-[10px] text-faint">{option.providerModelId}</span>
+                  <span className="text-[10px] text-faint">
+                    {[optionSummary(option), option.routes.map(routeLabel).join(" + ")].filter(Boolean).join(" · ")}
+                  </span>
+                  {reason ? <span className="text-[10px] text-warn">{reason}</span> : null}
                 </span>
+                {isCurrent ? <span aria-hidden="true" className="shrink-0 font-semibold">✓ Selected</span> : null}
               </button>
             );
           })
