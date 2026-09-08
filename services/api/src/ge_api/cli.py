@@ -39,6 +39,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import sys
 import tempfile
 from dataclasses import asdict, replace
@@ -46,10 +47,12 @@ from pathlib import Path, PurePosixPath
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import dispose_engine, get_sessionmaker, session_scope
 from ge_api.db.tables import (
+    Contributor,
     JobSubmission,
     Task,
     User,
@@ -57,7 +60,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.schemas import SandboxSelection
-from ge_api.services.api_keys import ApiKeyRepository
+from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundles import BundleError
 from ge_api.services.cli_run_artifacts import (
@@ -176,10 +179,11 @@ from ge_core.adapters.factory import (
     build_secret_store,
 )
 from ge_core.adapters.model_catalogs import build_model_catalog_service
-from ge_core.config import get_settings
+from ge_core.config import IdentityBackend, get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import GateRung, TaskProvenance
+from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import IdentityProvider, Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
@@ -2642,6 +2646,30 @@ async def _run_credentials_list(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _provision_contributor(session: AsyncSession, user_id: str) -> None:
+    """Mirrors first-login provisioning. Retries under a savepoint because
+    `handle` is unique on its own and independent of `user_id` (Codex, PR 276)."""
+    handle = user_id
+    for _ in range(3):
+        try:
+            async with session.begin_nested():
+                await session.execute(
+                    pg_insert(Contributor)
+                    .values(
+                        user_id=user_id,
+                        handle=handle,
+                        status=ContributorStatus.QUALIFYING,
+                    )
+                    .on_conflict_do_nothing(index_elements=["user_id"])
+                )
+            return
+        except sa.exc.IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "23505":
+                raise
+            handle = f"{user_id}-{secrets.token_hex(2)}"
+    raise RuntimeError(f"could not allocate a contributor handle for {user_id!r}")
+
+
 async def _run_users_set_role(args: argparse.Namespace) -> int:
     async with session_scope() as session:
         user = await session.get(User, args.user_id)
@@ -2651,8 +2679,23 @@ async def _run_users_set_role(args: argparse.Namespace) -> int:
         if not user.is_active:
             print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
             return 2
+        # A tombstone leaves `is_active` untouched; the locked read on this same
+        # session serialises with reconcile() and never starves the pool (PR 276).
+        if (
+            await DatabasePrincipalRepository.locked_principal(session, args.user_id)
+            is None
+        ):
+            print(
+                f"error: {args.user_id!r} has a deleted identity and cannot "
+                "be granted a role",
+                file=sys.stderr,
+            )
+            return 2
         before = user.role
-        user.role = Role(args.role)
+        new_role = Role(args.role)
+        user.role = new_role
+        if new_role is Role.CONTRIBUTOR:
+            await _provision_contributor(session, user.user_id)
     print(f"{args.user_id}: {before.value} -> {args.role}")
     return 0
 
@@ -2667,6 +2710,15 @@ def _api_key_repository() -> ApiKeyRepository:
 
 
 async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
+    # Only the OIDC provider is wrapped in `ApiKeyIdentity`; under dev_header
+    # the API never reads api_keys, so a key issued there would never work.
+    if get_settings().identity.backend is not IdentityBackend.OIDC:
+        print(
+            "error: API keys require GE_IDENTITY__BACKEND=oidc "
+            "(the dev_header backend never accepts them)",
+            file=sys.stderr,
+        )
+        return 2
     async with session_scope() as session:
         user = await session.get(User, args.user_id)
         if user is None:
@@ -2675,9 +2727,22 @@ async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
         if not user.is_active:
             print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
             return 2
-    key = await _api_key_repository().issue(
-        args.user_id, label=args.label, expires_in_days=args.expires_in_days
-    )
+        # Same-session check (see _run_users_set_role); `issue()` re-checks
+        # this itself under lock, so this is a fast, friendlier-message path.
+        if await DatabasePrincipalRepository._principal(session, args.user_id) is None:
+            print(
+                f"error: {args.user_id!r} has a deleted identity and cannot "
+                "be issued a key",
+                file=sys.stderr,
+            )
+            return 2
+    try:
+        key = await _api_key_repository().issue(
+            args.user_id, label=args.label, expires_in_days=args.expires_in_days
+        )
+    except ApiKeyRefused as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     # Printed once and never logged elsewhere -- this is the only copy.
     print(key)
     return 0

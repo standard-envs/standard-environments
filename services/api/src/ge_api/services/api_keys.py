@@ -7,16 +7,20 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 
+import sqlalchemy as sa
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables.identity import ApiKey
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_core.ports.identity import Principal, PrincipalRepository
 
 _SECRET_BYTES = 32
 _SALT_BYTES = 16
-#: Collision odds at 9 raw bytes (~12 url-safe chars) are astronomically low;
+#: Collision odds at 6 raw bytes (12 hex chars) are negligible;
 #: retried anyway so a collision is a retry, never a 500.
 _PREFIX_ATTEMPTS = 5
 #: `last_used_at` is a health signal, not an audit log -- one write per
@@ -29,7 +33,9 @@ def _hash(secret: str, salt: str) -> str:
 
 
 def _generate_prefix() -> str:
-    return secrets.token_urlsafe(9)
+    # Hex only: a url-safe prefix can start with '-', which argparse rejects
+    # as an option when an operator passes it to `api-key revoke` (PR 276).
+    return secrets.token_hex(6)
 
 
 def _parse(presented: str, key_prefix: str) -> tuple[str, str] | None:
@@ -40,6 +46,10 @@ def _parse(presented: str, key_prefix: str) -> tuple[str, str] | None:
     if not sep or not prefix or not secret:
         return None
     return prefix, secret
+
+
+class ApiKeyRefused(RuntimeError):
+    """Issuance refused: the owner cannot authenticate (inactive or tombstoned)."""
 
 
 class ApiKeyRepository:
@@ -71,20 +81,32 @@ class ApiKeyRepository:
             if not hmac.compare_digest(_hash(secret, row.salt), row.key_hash):
                 return None
             user_id = row.user_id
-            stale = row.last_used_at is None or now - row.last_used_at >= (
+            # A warm key skips the second transaction; a possibly-stale one
+            # still goes through the UPDATE's WHERE, so callers race in Postgres.
+            maybe_stale = row.last_used_at is None or now - row.last_used_at >= (
                 _LAST_USED_THROTTLE
             )
-        if stale:
+        if maybe_stale:
             # Best-effort: a failed touch must never fail authentication.
             with contextlib.suppress(Exception):
                 await self._touch_last_used(prefix, now)
         return await self._principals.principal_for(user_id)
 
-    async def _touch_last_used(self, prefix: str, now: datetime) -> None:
+    async def _touch_last_used(self, prefix: str, now: datetime) -> int:
+        cutoff = now - _LAST_USED_THROTTLE
         async with self._sessions() as session, session.begin():
-            row = await session.get(ApiKey, prefix)
-            if row is not None:
-                row.last_used_at = now
+            result = await session.execute(
+                sa.update(ApiKey)
+                .where(
+                    ApiKey.prefix == prefix,
+                    sa.or_(
+                        ApiKey.last_used_at.is_(None),
+                        ApiKey.last_used_at < cutoff,
+                    ),
+                )
+                .values(last_used_at=now)
+            )
+            return cast(CursorResult[Any], result).rowcount or 0
 
     async def issue(
         self,
@@ -105,6 +127,14 @@ class ApiKeyRepository:
             prefix = _generate_prefix()
             try:
                 async with self._sessions() as session, session.begin():
+                    # Locked on this session, never a nested one (PR 276).
+                    if (
+                        await DatabasePrincipalRepository.locked_principal(
+                            session, user_id
+                        )
+                        is None
+                    ):
+                        raise ApiKeyRefused(f"{user_id!r} cannot authenticate")
                     session.add(
                         ApiKey(
                             prefix=prefix,

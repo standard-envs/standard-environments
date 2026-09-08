@@ -203,3 +203,26 @@ def test_empty_api_key_prefix_is_rejected_at_startup() -> None:
     """402: an empty prefix would make every bearer token look like a key."""
     with pytest.raises(ValueError, match="api_key_prefix"):
         IdentitySettings(api_key_prefix="")
+
+
+def test_default_api_key_prefix_is_accepted() -> None:
+    assert IdentitySettings().api_key_prefix == "ge-sk-"
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    ["ge sk-", "ey", "ge_sk", "ab-", "e", "eyJ", "ge$sk-"],
+)
+def test_malformed_api_key_prefixes_are_rejected(bad_value: str) -> None:
+    """Whitespace, JWT-like ('ey'/'eyJ'), no-trailing-dash, too-short, and
+    off-charset prefixes must all fail closed (post-402 hardening)."""
+    with pytest.raises(ValueError, match="api_key_prefix"):
+        IdentitySettings(api_key_prefix=bad_value)
+
+
+def test_a_prefix_starting_with_the_jwt_marker_is_rejected() -> None:
+    """Codex (PR 276): the check was `"eyJ".startswith(value)`, which can
+    never fire once length>=4 is enforced; it must reject the other direction."""
+    with pytest.raises(ValueError, match="api_key_prefix"):
+        IdentitySettings(api_key_prefix="eyJ-")
+    assert IdentitySettings(api_key_prefix="ge-sk-").api_key_prefix == "ge-sk-"
