@@ -82,9 +82,6 @@ class _CachedHttpCatalog:
 
     ENDPOINT: str
     _PLATFORM_CACHE_KEY = "platform"
-    #: 192: an adapter opts in to a caller's own OAuth credential (Anthropic
-    #: does); one that has not reviewed the header shape stays API-key only.
-    SUPPORTS_OAUTH: bool = False
 
     def __init__(
         self,
@@ -119,11 +116,8 @@ class _CachedHttpCatalog:
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
         del freshness  # a weekly wholesale fetch has no stale-but-usable tier
-        accepted_kinds = (
-            (CredentialKind.API_KEY, CredentialKind.OAUTH_SUBSCRIPTION)
-            if self.SUPPORTS_OAUTH
-            else (CredentialKind.API_KEY,)
-        )
+        # The provider row says which credential kinds may enumerate (192).
+        accepted_kinds = self._provider.catalog_credential_kinds
         if self._platform_key is not None:
             key, secret, credential_id, kind = (
                 self._PLATFORM_CACHE_KEY,
@@ -260,7 +254,6 @@ class AnthropicModelsCatalog(_CachedHttpCatalog):
     #: Matches `ge_core.credentials.live_probe.ANTHROPIC_OAUTH_BETA` -- the
     #: header the OAuth access token needs to authenticate this endpoint.
     _OAUTH_BETA = "oauth-2025-04-20"
-    SUPPORTS_OAUTH = True
 
     async def _fetch(
         self, secret: str, kind: CredentialKind
@@ -334,7 +327,7 @@ class OpenAIModelsCatalog(_CachedHttpCatalog):
     async def _fetch(
         self, secret: str, kind: CredentialKind
     ) -> tuple[CatalogModel, ...]:
-        del kind  # SUPPORTS_OAUTH is False; list_models never passes OAuth here
+        del kind  # this row admits API keys only, so no OAuth reaches here
         body = await self._get(
             self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
         )
@@ -372,7 +365,7 @@ class GoogleModelsCatalog(_CachedHttpCatalog):
     async def _fetch(
         self, secret: str, kind: CredentialKind
     ) -> tuple[CatalogModel, ...]:
-        del kind  # SUPPORTS_OAUTH is False; list_models never passes OAuth here
+        del kind  # this row admits API keys only, so no OAuth reaches here
         models: list[CatalogModel] = []
         token: str | None = None
         for _ in range(_MAX_PAGES):

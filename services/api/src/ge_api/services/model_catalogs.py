@@ -106,7 +106,11 @@ def credential_scope(
                     and credential_health(credential) in RUNNABLE_HEALTH
                 ]
                 selected = preferred_credential(runnable_api_key)
-                if not runnable_api_key and adapter.SUPPORTS_OAUTH:
+                if (
+                    not runnable_api_key
+                    and CredentialKind.OAUTH_SUBSCRIPTION
+                    in provider.catalog_credential_kinds
+                ):
                     runnable_oauth = [
                         credential
                         for credential in credentials

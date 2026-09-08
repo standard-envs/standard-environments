@@ -95,6 +95,8 @@ class ModelProvider:
     harbor_model_prefix: str
     #: The Harbor agent this provider's catalog drives on the run surface.
     harness: str | None = None
+    #: Credential kinds whose secret may enumerate this provider's live catalog (192).
+    catalog_credential_kinds: tuple[CredentialKind, ...] = ()
     frozen_models: tuple[ProviderModel, ...] = ()
     #: Shape admission for a catalog that cannot be frozen; ``None`` when the
     #: frozen enumeration IS the admission rule.
@@ -123,6 +125,8 @@ class ModelProvider:
             raise ValueError("an effort selector and its closed values travel together")
         if self.effort_required and self.effort_env is None:
             raise ValueError("a required effort policy needs an effort selector")
+        if not set(self.catalog_credential_kinds) <= set(self.credential_kinds):
+            raise ValueError("a catalog credential kind must also be a launch kind")
 
     @property
     def model_values(self) -> frozenset[str]:
@@ -201,6 +205,10 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 harbor_model_prefix=CredentialProvider.ANTHROPIC.value,
                 harness="claude-code",
                 admits=is_claude_judge_model,
+                catalog_credential_kinds=(
+                    CredentialKind.API_KEY,
+                    CredentialKind.OAUTH_SUBSCRIPTION,
+                ),
             ),
             ModelProvider(
                 id="agy",
@@ -245,6 +253,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 access_mode=AccessMode.API_KEY,
                 credential_provider=CredentialProvider.OPENAI,
                 credential_kinds=(CredentialKind.API_KEY,),
+                catalog_credential_kinds=(CredentialKind.API_KEY,),
                 catalog_source=CatalogSource.LIVE_ENUMERATED,
                 surfaces=_RUN_ONLY,
                 judge_selector=JudgeSelector.PROVIDER_ROUTE,
@@ -257,6 +266,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 access_mode=AccessMode.API_KEY,
                 credential_provider=CredentialProvider.GOOGLE,
                 credential_kinds=(CredentialKind.API_KEY,),
+                catalog_credential_kinds=(CredentialKind.API_KEY,),
                 catalog_source=CatalogSource.LIVE_ENUMERATED,
                 surfaces=_RUN_ONLY,
                 judge_selector=JudgeSelector.PROVIDER_ROUTE,

@@ -1121,18 +1121,17 @@ async def _validate_models_for_selected_credential(
             assert service is not None
             if row.id not in served_cache:
                 assert scope is not None
-                # The explicitly selected credential enumerates its own provider
-                # when the adapter accepts its kind; else the roster's pick (192).
-                selected_kind_ok = credential.kind is CredentialKind.API_KEY or (
-                    credential.kind is CredentialKind.OAUTH_SUBSCRIPTION
-                    and service.supports_oauth(row.id)
+                # Same preference as the roster (API key first); the selected
+                # credential wins only where the roster's pick is absent or OAuth too.
+                scope_ref = scope.refs.get(row.id)
+                use_selected = row.credential_provider is credential.provider and (
+                    credential.kind is CredentialKind.API_KEY
+                    or (
+                        service.catalog_accepts(row.id, credential.kind)
+                        and (scope_ref is None or scope_ref.kind is credential.kind)
+                    )
                 )
-                ref = (
-                    credential_ref(credential)
-                    if selected_kind_ok
-                    and row.credential_provider is credential.provider
-                    else scope.refs.get(row.id)
-                )
+                ref = credential_ref(credential) if use_selected else scope_ref
                 served_cache[row.id] = await service.catalog(row.id, credential=ref)
             served = served_cache[row.id]
             if served.freshness is CatalogFreshness.UNAVAILABLE and served.reason:

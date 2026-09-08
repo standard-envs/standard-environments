@@ -3968,11 +3968,11 @@ async def test_a_static_list_cannot_readmit_a_model_the_live_catalog_dropped(
         await submit_task_job(session, task, models=["openai/gpt-5.4"], **submit)
 
 
-async def test_oauth_launch_enumerates_with_the_selected_oauth_credential(
+async def test_oauth_launch_beside_an_api_key_enumerates_with_the_api_key(
     client, api_app, session, task, tmp_path
 ) -> None:
-    """PR 262 then 192: an OAuth launch enumerates with the selected OAuth credential
-    as a Bearer (192), even when the user also holds an API key; never x-api-key."""
+    """PR 262/264: when the user holds both kinds, admission follows the roster's
+    preference (API key first), so picker and admission see the same list."""
     from ge_api.deps import get_model_catalogs
     from ge_core.adapters.model_catalogs import build_model_catalog_service
     from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
@@ -3986,7 +3986,7 @@ async def test_oauth_launch_enumerates_with_the_selected_oauth_credential(
         seen.append(
             (request.headers.get("x-api-key"), request.headers.get("authorization"))
         )
-        if request.headers.get("authorization") != f"Bearer {oauth}":
+        if request.headers.get("x-api-key") != api_key:
             return httpx.Response(401, content=b"{}")
         return httpx.Response(
             200,
@@ -4045,7 +4045,7 @@ async def test_oauth_launch_enumerates_with_the_selected_oauth_credential(
         api_app.dependency_overrides.pop(get_model_catalogs)
 
     assert response.status_code == 202, response.text
-    assert seen == [(None, f"Bearer {oauth}")]
+    assert seen == [(api_key, None)]
 
 
 #: 192: a real recorded `GET /v1/models` response, obtained with the Claude
@@ -4243,8 +4243,6 @@ async def test_explicit_oauth_launch_enumerates_with_the_selected_oauth_credenti
     row = MODEL_PROVIDERS["claude-code"]
 
     class _Recording:
-        SUPPORTS_OAUTH = True
-
         def __init__(self, provider, secret_store, *, refresh_seconds, platform_key):
             del provider, secret_store, refresh_seconds, platform_key
 
@@ -4320,8 +4318,6 @@ async def test_oauth_launch_with_two_non_default_api_keys_enumerates_with_its_oa
     row = MODEL_PROVIDERS["claude-code"]
 
     class _Recording:
-        SUPPORTS_OAUTH = True
-
         def __init__(self, provider, secret_store, *, refresh_seconds, platform_key):
             del provider, secret_store, refresh_seconds, platform_key
 

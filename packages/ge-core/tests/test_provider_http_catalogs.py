@@ -665,7 +665,7 @@ async def test_anthropic_api_key_credential_still_uses_x_api_key_not_bearer() ->
 
 
 async def test_openai_adapter_still_refuses_an_oauth_credential() -> None:
-    """192 scope: only an adapter that opts in (`SUPPORTS_OAUTH`) accepts an
+    """192 scope: only a row whose `catalog_credential_kinds` includes OAuth accepts an
     OAuth credential; OpenAI has not reviewed the header shape and refuses."""
     calls = 0
 
