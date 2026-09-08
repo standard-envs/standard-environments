@@ -53,6 +53,7 @@ from ge_api.db.tables import (
     JobSubmission,
     Trial,
     TrialReward,
+    User,
     UserCredential,
     ValidityGateRun,
 )
@@ -1133,6 +1134,18 @@ class JobService:
                 cancellation_attempts.add(job.job_id)
             await self._finish_cancellation(session, job)
             return job
+        if job.submitted_by is not None:
+            # Suspension must stop queued execution and spend too (Codex, PR 239).
+            owner = await session.get(User, job.submitted_by)
+            if owner is not None and not owner.is_active:
+                await self._nack(
+                    session,
+                    job,
+                    error="owner inactive: the submitting account is suspended",
+                    failure_reason="owner_inactive",
+                    failure_retryable=False,
+                )
+                return job
 
         # Image composition shares the durable queue and lease protocol, but it
         # is platform build work, not a Harbor run. It therefore dispatches

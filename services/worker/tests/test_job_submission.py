@@ -2423,3 +2423,38 @@ async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(
     assert job.status is RunStatus.FAILED
     assert job.terminal_status is RunStatus.FAILED
     assert job.failure_reason == "agent_no_model_calls"
+
+
+async def test_a_suspended_owner_has_queued_jobs_refused_at_claim(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Codex (PR 239): `users.is_active = false` must stop queued execution and
+    spend, not only new API requests; the worker checks the owner before launch."""
+    data_dir = tmp_path / "suspended-data"
+    runner = FakeRunner(
+        job_result([rung_trial("nop", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    job.max_attempts = 1
+    await session.execute(
+        sa.update(User).where(User.user_id == "dev-contributor").values(is_active=False)
+    )
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "owner_inactive"
+    assert job.failure_retryable is False
+    assert runner.submissions == []
