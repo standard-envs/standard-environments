@@ -3,12 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-08T22:10:00Z"
+timestamp: "2026-09-08T22:34:41Z"
 tags: [workos, identity, sessions, security]
 verified:
-  by: "claude/ticket-402-api-keys"
-  at: "2026-09-08T22:10:00Z"
-  method: "source-inspection and focused pytest runs (services/api/tests/test_api_keys.py, test_cli_users.py, packages/ge-core/tests/test_config.py); PR 275 review round -- corrected the collaborator onboarding section to name the real database variable (GE_API_DATABASE_URL, services/api/src/ge_api/settings.py), split its .env table across the repo-root .env (API/CLI, pydantic-settings) and web/.env.local (the separate Next.js process), and documented exactly how GE_IDENTITY__BACKEND in web/.env.local becomes NEXT_PUBLIC_GE_AUTH_BACKEND (web/next.config.ts) which web/src/lib/api-base.ts branches on to route browser data calls through /api/ge, while web/src/lib/auth-config.ts reads GE_IDENTITY__BACKEND directly at request time -- traced both call sites in source rather than guessing. Also updated the revoke and --expires-in-days steps for their now-idempotent/validated CLI behavior. No .env.example exists at the repo root or in web/ to update. The rest of this runbook's evidence predates this section"
+  by: "claude/lane-248-aws"
+  at: "2026-09-08T22:34:41Z"
+  method: "PR 248: cli.py imports the execution-lane registry for --sandbox choices; auth surface unchanged; then as before: source-inspection and focused pytest runs (services/api/tests/test_api_keys.py, test_cli_users.py, packages/ge-core/tests/test_config.py); PR 275 review round -- corrected the collaborator onboarding section to name the real database variable (GE_API_DATABASE_URL, services/api/src/ge_api/settings.py), split its .env table across the repo-root .env (API/CLI, pydantic-settings) and web/.env.local (the separate Next.js process), and documented exactly how GE_IDENTITY__BACKEND in web/.env.local becomes NEXT_PUBLIC_GE_AUTH_BACKEND (web/next.config.ts) which web/src/lib/api-base.ts branches on to route browser data calls through /api/ge, while web/src/lib/auth-config.ts reads GE_IDENTITY__BACKEND directly at request time -- traced both call sites in source rather than guessing. Also updated the revoke and --expires-in-days steps for their now-idempotent/validated CLI behavior. No .env.example exists at the repo root or in web/ to update. The rest of this runbook's evidence predates this section"
   status: pass
 sources:
   - resource: "services/api/src/ge_api/cli.py"

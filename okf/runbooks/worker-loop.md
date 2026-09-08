@@ -53,8 +53,9 @@ API submission -> PostgreSQL lease -> worker -> JobRunner -> Harbor
 ```
 
 The runner selects local Docker or GCP Batch through configured adapters.
-The disabled [AWS lane](../architectures/aws-batch.md) adds separate acquisition,
-dispatch and polling; its live acceptance remains pending. Harbor
+The [AWS lane](../architectures/aws-batch.md) adds separate acquisition,
+dispatch and polling; the poll holds the job row FOR NO KEY UPDATE so the grader
+allocation journal's foreign-key inserts never wait on it (PR 248). Harbor
 owns task execution and grading; the worker owns durable coordination. Run-group
 retries retain the original physical execution and link its replacement.
 

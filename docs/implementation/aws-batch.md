@@ -1,193 +1,154 @@
 # AWS Batch implementation ledger
 
-Branch/worktree: `aws-batch`, based on `526ea80d`. Main was not edited.
-The AWS application setting remains **disabled**. Code and Ohio infrastructure
-are prepared; live Harbor execution has not passed acceptance.
+Branch `aws-batch` (PR 248), merged with `origin/main` at `b9534427`. The lane
+runs in AWS account `076463784618`, home region `us-east-2`, and passed a live
+single-job acceptance on 2026-09-08. The application switch (`GE_AWSBATCH__ENABLED`)
+stays off by default; the estate CLI exports a disabled configuration.
+
+## Standing rules for this account
+
+The first account (`304104589301`) was suspended after automated capacity and
+region requests. From this lane on (principal, 2026-09-08):
+
+- **Read quotas, never request them.** `scripts/aws_account_setup.py` is
+  read-only; `scripts/aws_batch_estate.py` refuses any Terraform plan that
+  contains an `aws_servicequotas_*` or `aws_support*` resource or targets another
+  region. No support cases, no region enablement, no account-wide opt-ins.
+- **One region, `us-east-2`.** Quotas read on 2026-09-08: Running On-Demand
+  Standard instances 1,920 vCPUs; All Standard Spot requests 384 vCPUs. Neither
+  was touched.
+- **Root credentials only for setup, never persisted.** The CLI, Terraform and
+  the image mirror use the ambient credential chain (`aws login` sessions need
+  `eval "$(aws configure export-credentials --format env)"`). Nothing under the
+  repository names an account or a key.
 
 ## Accepted behavior
 
-- Explicit platform-operated AWS selection beside Docker and GCP.
-- Inspect configured regional estates for quota headroom, eligible instance
-  types, zones and subnet addresses. Instant EC2 Fleet establishes acquisition.
+- Explicit platform-operated AWS selection beside Docker and GCP, from one
+  execution-lane registry (`ge_api.services.run_group_lanes.EXECUTION_LANES`).
+- Regional inspection of quota headroom, eligible instance types, zones and subnet
+  addresses; instant EC2 Fleet establishes acquisition.
 - At most 30 seconds to acquire; at most five minutes from acquisition to Harbor
-  startup. Run the acquired subset and refuse the remainder as manually retryable.
-- No automatic capacity retries. Default admission includes every requested
-  execution; an explicit positive concurrency limit creates deliberate waves.
-- Freeze task/Compose CPU and memory needs and a minimum 100 GiB disk requirement.
-  Agent and grader each use a fresh, single-use host and separate credential channels.
+  startup. Run the acquired subset and refuse the remainder as a typed retryable
+  system failure.
+- Capacity and startup refusals are rows in the shared retry-policy registry
+  (`capacity_unavailable`, `grader_capacity_unavailable`, `startup_timeout`) and
+  are bounded by the group's frozen automatic-retry budget like every provider.
+- Frozen task/Compose CPU and memory needs, minimum 100 GiB disk; agent and
+  grader each get a fresh, single-use host and separate credential channels.
 
-## Implemented
+## Estate
 
-The API validates stored task resources and image readiness, freezes normalized
-resource fields, and creates one AWS job per task/target/sample. The UI exposes
-AWS readiness and optional concurrency. Single-task AWS submissions must contain
-one execution; fan-out uses the run-group endpoint. Docker/GCP behavior remains
-covered by compatibility tests.
-
-The worker has independent AWS admission/dispatch limits, bounded concurrent SQL
-sessions, and a durable initial-group acquisition deadline across ticks.
-PostgreSQL commits allocation intent before Fleet; S3 mirrors support recovery.
-A definite shortfall can try another region within that same window. Unknown
-outcomes prevent another allocation. Agent and grader capacity refusal are
-manually retryable through the existing lineage-aware operator flow.
-
-The runtime uses unmanaged AWS Batch CPU-class pools, whole-host reservation,
-a conditional permanent host lease, ECS draining and a startup grant. Submission
-intent precedes Batch submission; paginated discovery adopts interrupted jobs
-and stops duplicates. Cancellation waits for runtime proof. Reconciliation covers
-orphan allocations and unused reservations. Failed phase results retain Harbor
-artifacts; a missing result follows the worker's normal missing-evidence contract.
-
-S3 transport validates content hashes and supports streamed copies and conditional
-multipart publication. Task aliases map to immutable regional ECR images, with
-Harbor's egress sidecar always included. Embedded registry digest references are
-refused before execution because retagging cannot redirect them while preserving
-the immutable task. Both phase runtimes reuse Harbor's existing execution/evidence
-path; completion receipts do not replace validity checks.
-
-## AWS resources and receipts
-
-Account `304104589301`; home `us-east-2`. Default root CLI profile was preserved.
-The `ge-awsbatch-deployer` profile has the deployment policy; its key is in the
-local AWS credential store, not the repository or image build context.
-
-Ohio contains the VPC, three private AZ subnets, NAT, S3 endpoint, security group,
-private encrypted S3, immutable ECR, logs, IAM, and ten unmanaged Batch pools:
-agent/grader for each of 2, 4, 8, 16 and 32 vCPUs. There are no managed worker
-instances. Idle NAT and storage resources may incur charges.
-
-Terraform state is private, encrypted, versioned and locked in
-`ge-awsbatch-304104589301-state-us-east-2`:
-
-- Global: `global/terraform.tfstate`.
-- Ohio: `regions/us-east-2/terraform.tfstate`.
-- Additional regions: `regions/<region>/terraform.tfstate` through the estate CLI.
-
-The final saved Ohio plan changed only the two runtime job definitions, with
-zero resources added or destroyed. Both definitions are revision 2.
-Published ECR repository: `304104589301.dkr.ecr.us-east-2.amazonaws.com/ge-awsbatch`.
-
-- Runtime tag `runtime-20260905-03`:
-  `sha256:a8e2e03c52118f2b7d16daf1350405e223be23e7c2a6d83ee475c793fe6e562e`.
-- Egress tag `egress-20260905-01`:
-  `sha256:ac3bd2d2149414bad921ea297e88739302313b7699439e0f6e1044b8b4cd8594`.
-
-The runtime was built on the isolated amd64 builder `ge-awsbatch-build` on beast,
-without changing the user's default builder. A live image-mirror copy and its
-idempotent repeat returned identical digests. Mirroring an amd64 manifest can
-produce a different digest from the source multi-platform index; the CLI records
-the actual target digest.
-
-Ignored receipts are under `.ge-data/aws-bootstrap/`, including
-`final-estate-plan.log`, `final-estate-apply.log`, `runtime-build-03.log`,
-`runtime-image-metadata-03.json`, `image-mirror-repeat.log` and quota snapshots.
-Exported application configuration is `.ge-data/aws-estates/configuration.json`
-with `enabled: false`. Terraform plans, state, credentials and `.env.bak-*` are
-not source artifacts and must not be committed.
-
-## Quota status
-
-There are 17 existing regional requests, each asking for a 2,000 standard
-On-Demand vCPU ceiling. The user explicitly directed that these remain open.
-Do not duplicate requests or close support cases. Ohio case: `178865449900043`.
-
-Initial observations were 5 applied vCPUs per region; subsequent observations
-were zero in all 17. Ohio was rechecked during final validation and still returned
-`0.0`. The cause of that change is unverified. The boot-only acceptance probe was
-refused before Fleet. No EC2 worker or Batch acceptance job has launched.
-
-## Reproduction and rollout
-
-From this worktree, using its `.venv`:
+Provisioned with `scripts/aws_batch_estate.py`; the account is read from STS and
+passed to Terraform as `account_id`, never typed:
 
 ```sh
-.venv/bin/python scripts/aws_batch_estate.py plan --regions us-east-2
-.venv/bin/python scripts/aws_batch_estate.py apply --regions us-east-2
-.venv/bin/python scripts/aws_batch_estate.py outputs --regions us-east-2
+eval "$(aws configure export-credentials --format env)"   # aws login session
+uv run python scripts/aws_batch_estate.py global          # state bucket, worker identity
+uv run python scripts/aws_batch_estate.py worker-profile  # one key for ge-awsbatch-worker
+uv run python scripts/aws_batch_estate.py plan --regions us-east-2 \
+  --runner-digest sha256:… --egress-sidecar-digest sha256:…
+uv run python scripts/aws_batch_estate.py apply --regions us-east-2
+uv run python scripts/aws_batch_estate.py outputs --regions us-east-2 --image-map <regional map>
 ```
 
-Plan preserves the current runtime/sidecar digests and disk size unless overridden.
-Apply consumes the exact saved plan. Each region uses a separate Terraform data
-directory and state key. Outputs preserve prior regions and task image maps and
-always export a disabled application setting. Omitting `--regions` discovers all
-enabled AWS Batch regions; do that only when ready to provision their idle estate.
+`global` bootstraps `ge-awsbatch-076463784618-state-us-east-2` with local state,
+migrates that state into the bucket, and applies the rest: bucket versioning,
+public-access block, SSE, TLS-only policy, the `ec2fleet.amazonaws.com`
+service-linked role, and the `ge-awsbatch-worker` IAM user with a managed policy
+listing exactly the calls `AwsBatchRunner` makes (STS identity, quota reads, EC2
+describes, CreateFleet/RunInstances, tag-on-launch, TerminateInstances on
+`ge:managed=awsbatch` hosts, PassRole on the host role, ECS container-instance
+lease, Batch submit/describe/list/terminate/tag on `ge-awsbatch-*`, Secrets
+Manager on `ge/awsbatch/*`, S3 on `ge-awsbatch-<account>-*`). The regional
+module applied 61 resources plus two digest-pinned job definitions: VPC, one
+public and three private subnets, NAT and its EIP, S3 gateway endpoint, security
+group, encrypted private S3, immutable ECR, log group (14-day retention), IAM host,
+phase and Batch service roles, and ten unmanaged Batch pools (agent/grader × 2, 4,
+8, 16, 32 vCPUs). Pools hold no hosts when idle. Plan summaries for every apply
+read `{"actions": {"create": …}}` with no quota, support or foreign-region entries.
+
+Terraform state: `ge-awsbatch-076463784618-state-us-east-2`, keys
+`global/terraform.tfstate` and `regions/us-east-2/terraform.tfstate`, S3
+lockfile locking. Work directories and the exported configuration live under
+`.ge-data/aws-estates/<account>/` (ignored).
+
+Two defects surfaced only in the live run and are fixed in this branch:
+
+1. The phase roles allowed `s3:ListBucket` only for their own prefix, so the
+   runtime's poll for a not-yet-written `control/…/grant.json` received 403
+   instead of 404 and the first job died at boot (job `ca8f338e`). ListBucket now
+   covers `inputs/*`, `control/*` and the phase prefix (grader adds `agent/*`).
+2. `_poll_aws_jobs` held the job row `FOR UPDATE` for the whole poll; the grader
+   allocation journal's write-ahead insert takes a KEY SHARE lock on that row
+   through its foreign key and blocked until the 30 s deadline, so every grader
+   acquisition reported `grader_capacity_unavailable` without a fleet request
+   (job `5fc9c534`). The poll now locks `FOR NO KEY UPDATE` and the journal
+   serializes intents with per-job advisory locks
+   (`test_grader_intent_is_written_while_the_poll_holds_the_job_row`).
+
+## Images
+
+Built on beast through the existing publish process and mirrored from Artifact
+Registry; nothing is built locally and Docker Hub is never contacted.
+
+| Purpose | Artifact Registry source | ECR mirror (`076463784618.dkr.ecr.us-east-2.amazonaws.com/ge-awsbatch@`) |
+|---|---|---|
+| Runtime (`--provider awsbatch`, tag `awsbatch-b9534427`) | `ge/batch-runner@sha256:a96b8cadc8280c31bf7a5ced0baaf5b0b9a75920d20168f2198eba653a036add` | `sha256:0183ec8d9f41114cd520a29b5366ec72520a204e246990bb72d91f47ee0a6952` |
+| Egress sidecar (`:main`) | `ge/harbor-egress-sidecar@sha256:2dc5b0be4d4c6540b68ac1d091bf0aeb0109fb998745afa38fa2bd8acf08f473` | `sha256:3ffa890ffc4639852259b7308fb734ac0af8fdede39b616f6ceefc94ca7375d8` |
+| `agencybench-env:0.1.0` | `ge/agencybench-env@sha256:f743dc4a566a10f9b0ce45882d4575a4654ef17e097b42a988eead210ce69773` | `sha256:986dea668adf0f855b0e788a84ad2d57b7b21c12e88afa29706aca9e3db193db` |
+| `agencybench-grader:0.1.0` | `ge/agencybench-grader@sha256:1bc589e23a5c1af15d14439bfbed75a92d1e0c4a19915680503de598aa4db94d` | `sha256:60710ce12d47cd2a8491ff37b335b9687e6b504c02d5640c3390188259416e91` |
 
 ```sh
-.venv/bin/python scripts/aws_batch_images.py \
-  --images task-image-sources.json --regions us-east-2 \
-  --output regional-task-images.json
-.venv/bin/python scripts/aws_batch_estate.py outputs \
-  --regions us-east-2 --image-map regional-task-images.json
+DOCKER_HOST=ssh://beast uv run python scripts/build_batch_runner_image.py \
+  --registry us-east1-docker.pkg.dev/<project>/ge --provider awsbatch --image-version awsbatch-<sha>
+uv run python scripts/aws_batch_images.py --images <alias -> registry@digest map> \
+  --regions us-east-2 --output <regional map>
 ```
 
-The source map is `local-alias -> registry/repository@sha256:<digest>`. The output
-map is region -> alias -> immutable regional ECR reference. It does not modify
-GCP catalog rows. Re-run preflight against the exact selected tasks before launch.
-`aws_account_setup.py` inventories by default; do not pass `--request-quotas`
-while the existing requests are open.
+## Live acceptance (2026-09-08)
 
-## Validation
+Local API on `:8011` and worker against database `ge_dev_aws248`, storage backend
+`local`, `GE_AWSBATCH` set to the exported configuration with `enabled: true`,
+worker profile `ge-awsbatch-worker`. `GET /run-groups/readiness` listed
+`awsbatch` ready beside `docker` (ready) and `gcpbatch` (unconfigured).
 
-- Full web unit suite: 1,253 passed; web type check and ESLint passed.
-- Python mypy: 288 source files passed; Ruff lint and formatting passed.
-- Focused real-runner worker refusal test passed: terminal failure, manual retry,
-  inactive runtime proof and no compute API call.
-- AWS tests cover deadlines, late allocation, partial fallback, journal races and
-  restart, resource sizing, image preflight, S3 integrity/multipart, cancellation,
-  phase evidence and local 1/10/500 dispatch.
-- Full Python suite: 5,110 passed, 3 skipped, 8 warnings; includes migration head
-  and schema/model comparison. Receipt: `full-python-final.log`.
-- Both Terraform modules validate. OpenAPI was regenerated and its drift check
-  passed. OKF validation has no errors/warnings and impact has no missing updates.
+```
+uv run ge-ingest job-submit f5868429-486f-4473-a569-597571c063bd --agent nop --sandbox awsbatch
+```
 
-## Remaining acceptance and limits
+Job `3d6369e4-1e1b-4455-ac1b-b039d5f19416`, task `agencybench/code-scenario1`,
+frozen resources 4 vCPU / 6,144 MiB / 100 GiB (host class 4):
 
-1. Obtain usable applied EC2 quota through the existing cases. Then prove boot,
-   real agent/grader execution, startup timing, partial refusal, cancellation,
-   controller restart, and absence of leaked instances/jobs/secrets.
-2. Publish the selected task images and verify regional aliases. Measured image
-   cache size is not yet used in disk sizing; EBS quota and measured regional
-   success history are not yet inputs to ranking.
-3. Verify the untrusted-task host/metadata boundary. Phase IAM currently grants
-   access by region and phase, not per job. Fresh hosts, IMDSv2 hop limit 1 and
-   Harbor's credential allowlist exist, but have not established that stronger
-   adversarial isolation claim. Keep the application disabled pending this work.
-4. Provision the remaining regional estates when runnable, then perform the live
-   scale progression to 500. The 500 fake-provider worker test is not AWS capacity
-   or throughput evidence. The existing platform gateway and source CAS remain
-   upstream dependencies; a complete application-cloud migration is outside this lane.
+| Phase | Host | Batch job | Acquired | Granted | Harbor running | Ended |
+|---|---|---|---|---|---|---|
+| agent | `i-0374d08c1bd6ea6cd` r6a.xlarge us-east-2 | `78eb32ea-d09f-4f1e-9262-6279264ad6b6` | 22:32:40Z | 22:33:28Z | 22:34:10Z | 22:34:48Z (exit 0) |
+| grader | `i-058d3b8f0c6b20471` r6a.xlarge us-east-2 | `3dc75d32-0218-459f-8d0c-c50abb93ecec` | 22:34:52Z | 22:35:38Z | 22:36:21Z | 22:37:05Z (exit 0) |
 
-## Review
+Submitted 22:32:34Z, terminal `succeeded` at 22:37:14Z with one ingested trial
+(`0974250c-16b1-4541-ba40-feafe7992ff1`, agent `nop`, reward 0.1 from the task's
+deterministic grader, `_ge_evidence_authority = batch_attested`, grader window
+22:36:23Z to 22:36:58Z): 4 min 40 s wall clock, of which acquisition-to-grant was
+48 s and 46 s and the three image pulls about 40 s per phase. Both hosts are `terminated`; the two
+earlier hosts from the failed attempts (`i-03224cacb081d234b`, `i-01fbe9f24e99de9d5`)
+are terminated as well; no fleets remain and no orphaned instances carry the
+`ge:managed=awsbatch` tag. Per-job secrets are deleted by the lane reconciler on
+its next sweep.
 
-Self-review found and fixed the Linux enum comparison, uncertain grader allocation
-runtime proof, cross-tick deadline renewal, worker runtime-state calling convention
-and failed-result collection contract. The broader suite exposed three obsolete
-compatibility assumptions: AWS SDK removal now allows only the Batch namespace,
-the storage test fixture includes the runner registry, and publication census
-excludes the new independently owned allocation tables. Legacy MinIO/API storage
-settings remain forbidden. No independent reviewer, merge, or live success is claimed.
+Estimated spend for the acceptance: four r6a.xlarge hosts for about 8.5 minutes
+in total (~$0.03 at $0.2268/h), NAT data for the image pulls (~$0.30), Secrets
+Manager, S3, ECR and CloudWatch below $0.05. The estate's only idle charge is the
+NAT gateway and its EIP, about $1.10/day; unmanaged pools, queues, roles and
+templates are free while empty. ECR storage for the four mirrored images is about
+$0.20/month.
 
+## Not done and known limits
 
-## Resume checkpoint (2026-09-06)
-
-The user reports that AWS requested identity and bank-account verification and
-that all requested material has been submitted. This is user-reported account
-verification progress, not confirmation of approval or usable quota. The user
-chose to wait on account `304104589301`; do not switch to their other AWS account.
-Existing quota requests remain open; do not create additional requests.
-
-This branch checkpoints the implementation, infrastructure source, tests, OKF and
-this ledger. It is not merge-ready or enabled for live workloads. At resume, read
-this ledger and `okf/architectures/aws-batch.md`, confirm the branch state, then
-read the account's applied quota and existing request status before attempting
-compute. Proceed through the remaining acceptance items above when capacity is
-available. Reconcile migrations and current main changes in this worktree before
-opening a merge-ready PR.
-
-The initial checkpoint push gate reported two local-runner test failures during
-concurrent handle reads (`owner-only regular file` / `changed while it was read`).
-Both failed cases passed immediately in isolation. The affected local-runner
-implementation and assertions are unchanged by this branch. The next push gate
-uses one test worker and still runs the complete selected suite; revisit this
-handle-read race if it recurs. Receipts: `checkpoint-push.log` and
-`checkpoint-isolated-failures.log` under the ignored bootstrap directory.
+- Only `us-east-2` is provisioned; the Terraform supports more regions but none
+  will be applied without an explicit ask.
+- The untrusted-task host/metadata boundary is unchanged from the previous
+  ledger: phase IAM is scoped per region and phase, not per job.
+- One acceptance job with the free `nop` agent; no credentialed agent, no
+  cancellation or restart acceptance on this account yet.
+- The application remains disabled until the operator sets `GE_AWSBATCH` from
+  `.ge-data/aws-estates/076463784618/configuration.json` with `enabled: true`.

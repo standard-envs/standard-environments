@@ -3,12 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Identity Lifecycle Preparation"
 description: "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates."
 status: draft
-timestamp: "2026-09-08T20:15:00Z"
+timestamp: "2026-09-08T22:34:41Z"
 tags: [workos, identity, security, migrations]
 verified:
-  by: "claude/ticket-402-api-keys"
-  at: "2026-09-08T20:15:00Z"
-  method: "source-inspection; re-attested for ticket 402, which added the api_keys table and its migration to the identity schema this runbook documents, bumping ALEMBIC_HEAD -- the reconciliation, dry-run mapping and lifecycle behavior described below is unchanged"
+  by: "claude/lane-248-aws"
+  at: "2026-09-08T22:34:41Z"
+  method: "PR 248: ALEMBIC_HEAD advances to a5b4c3d2e105 (five AWS Batch migrations rebased onto 4c7f9ede62a2); identity schema unchanged; then as before: source-inspection; re-attested for ticket 402, which added the api_keys table and its migration to the identity schema this runbook documents, bumping ALEMBIC_HEAD -- the reconciliation, dry-run mapping and lifecycle behavior described below is unchanged"
   status: pass
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"

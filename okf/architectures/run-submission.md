@@ -140,9 +140,11 @@ work retained in private Ticket 174.
 
 The optional [AWS Batch lane](aws-batch.md) freezes CPU, memory, disk and regional
 image aliases at submission. It materializes the stored task before admitting
-resources and refuses unsupported host classes or image mappings. The UI exposes
-AWS only with readiness information; the deployment remains disabled pending
-live acceptance.
+resources and refuses unsupported host classes or image mappings. Execution lanes
+come from one registry (`ge_api.services.run_group_lanes.EXECUTION_LANES`): the
+readiness endpoint lists every lane with its live readiness, the CLI `--sandbox`
+choices and the launcher radios derive from that list, and a sandbox provider
+outside the registry is refused at validation (PR 248).
 
 AWS groups create one physical job per task/target/sample, while task-level
 children retain their existing summary role. Each physical Harbor config has one
@@ -156,7 +158,9 @@ A deliberate limit admits waves; retries and new waves get fresh acquisition
 windows. A single-task AWS submission must describe exactly one execution;
 multiple targets/samples use the group endpoint.
 
-AWS capacity and startup refusals preserve typed manually retryable failures,
-including grader capacity refusal. Automatic retries are exhausted for these
-reasons, so capacity cannot become a hidden queue. An operator retry retains
-logical lineage and frozen resources in a new physical job.
+AWS capacity and startup refusals are typed retryable system failures through
+the shared retry-policy registry (`capacity_unavailable`,
+`grader_capacity_unavailable`, `startup_timeout`), bounded by the group's frozen
+automatic-retry budget like every other provider; a zero budget leaves them to the
+operator. An operator retry retains logical lineage and frozen resources in a new
+physical job.

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T21:43:54.983996+00:00",
+    "extracted_at": "2026-09-08T22:40:24.244679+00:00",
     "root_path": ".",
     "node_count": 286,
     "edge_count": 747,
@@ -297,12 +297,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-08T16:37:28Z",
+      "timestamp": "2026-09-08T22:34:41Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3967566e8d478692d493034a2acf5fea7b9326598c01955964e68d0d7de2bd0f",
+        "sha256": "33a88c4c996eeca8ebd8a5df48273578803c7ddb72e118dc95b10daf0a1d2768",
         "word_count": 687,
         "verified_count": 1
       }
@@ -394,7 +394,7 @@
       "file_type": "okf_concept",
       "domain": "architectures",
       "source_file": "okf/architectures/aws-batch.md",
-      "status": "draft",
+      "status": "stable",
       "tags": [
         "aws",
         "batch",
@@ -404,13 +404,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-06T03:04:51Z",
-      "stale_after": "2026-09-20T00:00:00",
+      "timestamp": "2026-09-08T22:45:00Z",
+      "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5185050ea5ff37a9a9258c4123af4d360f2f9cce790fe34ebc2d828fa6e521c8",
-        "word_count": 941,
+        "sha256": "4ebcd8c9e67a82e33f2c50b34c74aa39a5edd1d13a338a8da036a9a907e22cc9",
+        "word_count": 697,
         "verified_count": 1
       }
     },
@@ -494,7 +494,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3e5e3be4abc49a73c2374152d1e9f309f921c72bce0112312a46a9eb1925579d",
+        "sha256": "3eff9d4315873f8067a2614df8ef46f67864ff11c1b48581463394b03ce0d8d4",
         "word_count": 3688,
         "verified_count": 1,
         "generated": {
@@ -659,12 +659,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-08T19:17:38Z",
+      "timestamp": "2026-09-08T22:34:41Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "438c0114ad5dc69e996c15d502c8b0ee505d1ed5cf5a56787993a94743f38487",
+        "sha256": "18040a3deebf5c828ce07cec9349d20dbeb93023083e3e6b47b89cfc4283b753",
         "word_count": 2206,
         "verified_count": 1
       }
@@ -689,8 +689,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0dc47ee701569e325c193aba08f4d527776d6054870fc9d1e8d1e67ab04d1a97",
-        "word_count": 921,
+        "sha256": "59c7d4e7a238f1be362572d22ba5bf69bf2fe0d48ba138825c4570a662cdfc56",
+        "word_count": 957,
         "verified_count": 1
       }
     },
@@ -913,12 +913,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-08T16:36:02Z",
+      "timestamp": "2026-09-08T22:34:41Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9c0cdf184986dfba867b2c814df497f676036082d2fda3f387d94fe612c68731",
+        "sha256": "a52ea48ea7a1a7f10ea7862277b75b67f297a27ca5b7f788a2c7cda1cf8f1315",
         "word_count": 580,
         "verified_count": 1
       }
@@ -1413,12 +1413,12 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-07T19:00:00Z",
+      "timestamp": "2026-09-08T22:34:41Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dc4215dbb92c7a1adac27adbe41e92449e72f9a017f18cfbcad528a1c5d086a1",
+        "sha256": "af3109ac31134880e1c510dfe6825e5263787bd9926d24bcb31301121af316e3",
         "word_count": 595,
         "verified_count": 1
       }
@@ -1531,8 +1531,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "996b50d28225dc70990eb11a2c55a9171a1e78ce2bf63cc502cb56a0d885c589",
-        "word_count": 996,
+        "sha256": "db18073c780d6018cf01ec52173ed0fcbe4eca4f35e2f1d3d0456b8392422c8d",
+        "word_count": 1013,
         "verified_count": 1
       }
     },
@@ -1552,12 +1552,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-08T22:10:00Z",
+      "timestamp": "2026-09-08T22:34:41Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "44f2d5210beb2d65a26926e4be82fc6b741a13e7b6118774e0d5149888682e3a",
+        "sha256": "1705fc812805a230ab30d6554effe335a56ad50b0c45192fc2d7bade8b6df9f1",
         "word_count": 1974,
         "verified_count": 1
       }
@@ -1578,12 +1578,12 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-08T20:15:00Z",
+      "timestamp": "2026-09-08T22:34:41Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "be641ce2bc6c4460bc0d1eb529ac11c6841ea3c9deba73bac9692557cad36000",
+        "sha256": "fbbb047ccf1ee648ef183a18f94b49ca7bed662b70f78d3ec4a4ad058facfe50",
         "word_count": 773,
         "verified_count": 1
       }
@@ -14382,7 +14382,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 77,
+        "line_number": 78,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -14396,7 +14396,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 167,
+        "line_number": 168,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
