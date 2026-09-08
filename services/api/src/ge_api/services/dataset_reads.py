@@ -40,6 +40,11 @@ from ge_api.db.tables import (
     JobSubmission,
     Task,
 )
+from ge_api.services.dataset_filters import (
+    PublicationFilters,
+    matching_members,
+    publication_conditions,
+)
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, job_visible_to
 from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.visibility import visible_to
@@ -58,6 +63,7 @@ class PublicationRow:
     publication: CanonicalDatasetPublication
     dataset: Dataset
     scored_run_count: int
+    matching_task_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,22 +101,15 @@ def _publication_join() -> sa.Select[tuple[CanonicalDatasetPublication, Dataset]
 
 
 async def list_publications(
-    session: AsyncSession, principal: Principal, *, limit: int, offset: int
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    limit: int,
+    offset: int,
+    filters: PublicationFilters | None = None,
 ) -> PublicationListing:
     """Current named publications ordered by scored runs, upstream date, and name."""
-    # One newest row per name makes name the unique final ordering key.
-    ranked = sa.select(
-        CanonicalDatasetPublication.dataset_id,
-        sa.func.row_number()
-        .over(
-            partition_by=CanonicalDatasetPublication.name,
-            order_by=(
-                CanonicalDatasetPublication.created_at.desc(),
-                CanonicalDatasetPublication.dataset_id.desc(),
-            ),
-        )
-        .label("position"),
-    ).subquery()
+    filters = filters or PublicationFilters()
     scored_run_count = _scored_run_count(principal).label("scored_run_count")
     keys = (
         await session.execute(
@@ -118,8 +117,8 @@ async def list_publications(
                 CanonicalDatasetPublication.dataset_id,
                 scored_run_count,
             )
-            .join(ranked, ranked.c.dataset_id == CanonicalDatasetPublication.dataset_id)
-            .where(ranked.c.position == 1)
+            .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
+            .where(*publication_conditions(principal, filters))
             .order_by(
                 sa.desc("scored_run_count"),
                 CanonicalDatasetPublication.source_published_at.desc().nulls_last(),
@@ -145,11 +144,33 @@ async def list_publications(
             publication.dataset_id: (publication, dataset)
             for publication, dataset in page_rows.all()
         }
+    matching_counts: dict[UUID, int] = {}
+    if page_ids and filters.filters_tasks:
+        members = (
+            matching_members(principal, filters)
+            .join(
+                CanonicalDatasetPublication,
+                CanonicalDatasetPublication.dataset_id
+                == CanonicalDatasetTask.dataset_id,
+            )
+            .join(Dataset, Dataset.dataset_id == CanonicalDatasetPublication.dataset_id)
+            .where(CanonicalDatasetTask.dataset_id.in_(page_ids))
+            .subquery()
+        )
+        counts = await session.execute(
+            sa.select(members.c.dataset_id, sa.func.count()).group_by(
+                members.c.dataset_id
+            )
+        )
+        matching_counts = dict(counts.tuples().all())
     rows = tuple(
         PublicationRow(
             publication=rows_by_id[dataset_id][0],
             dataset=rows_by_id[dataset_id][1],
             scored_run_count=scored_count,
+            matching_task_count=matching_counts.get(dataset_id, 0)
+            if filters.filters_tasks
+            else None,
         )
         for dataset_id, scored_count in page_keys
     )

@@ -406,10 +406,17 @@ export function useTaskList(
 
 /* ── corpus browsing ──────────────────────────────────────────────────── */
 
-export function useDatasets(devUserId: string) {
+export function useDatasetFacets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
   return useQuery({
-    queryKey: queryKeys.datasets(devUserId),
-    queryFn: ({ signal }) => datasetApi.fetchDatasets(devUserId, signal),
+    queryKey: [...queryKeys.datasets(devUserId), "facets", filters],
+    queryFn: ({ signal }) => datasetApi.fetchDatasetFacets(devUserId, filters, signal),
+  });
+}
+
+export function useDatasets(devUserId: string, filters: datasetApi.DatasetFilters = {}) {
+  return useQuery({
+    queryKey: [...queryKeys.datasets(devUserId), filters],
+    queryFn: ({ signal }) => datasetApi.fetchDatasets(devUserId, signal, filters),
   });
 }
 

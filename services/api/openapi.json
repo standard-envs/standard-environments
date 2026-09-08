@@ -2699,6 +2699,17 @@
             "title": "Manifest Format",
             "type": "string"
           },
+          "matching_task_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matching Task Count"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -2793,9 +2804,57 @@
         "title": "DatasetDetail",
         "type": "object"
       },
+      "DatasetFacetValue": {
+        "properties": {
+          "benchmark_count": {
+            "title": "Benchmark Count",
+            "type": "integer"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "benchmark_count"
+        ],
+        "title": "DatasetFacetValue",
+        "type": "object"
+      },
+      "DatasetFacets": {
+        "properties": {
+          "categories": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetFacetValue"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetFacetValue"
+            },
+            "title": "Domains",
+            "type": "array"
+          }
+        },
+        "required": [
+          "domains",
+          "categories"
+        ],
+        "title": "DatasetFacets",
+        "type": "object"
+      },
       "DatasetPage": {
         "description": "A page stamped with the benchmark library's current ordering digest.",
         "properties": {
+          "filtering_supported": {
+            "const": true,
+            "default": true,
+            "title": "Filtering Supported",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/DatasetRead"
@@ -3226,6 +3285,17 @@
           "license_expression": {
             "title": "License Expression",
             "type": "string"
+          },
+          "matching_task_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matching Task Count"
           },
           "name": {
             "title": "Name",
@@ -13705,6 +13775,46 @@
             }
           },
           {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Domain",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Category",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search_tasks",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Search Tasks",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "x-dev-user",
             "required": false,
@@ -13744,6 +13854,95 @@
           }
         },
         "summary": "List canonical dataset publications",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/facets": {
+      "get": {
+        "operationId": "datasetFacets",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Domain",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Category",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search_tasks",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Search Tasks",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-dev-user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dev-User"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetFacets"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dataset Facets",
         "tags": [
           "datasets"
         ]
