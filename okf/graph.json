@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T15:13:19.165306+00:00",
+    "extracted_at": "2026-09-08T16:37:02.253270+00:00",
     "root_path": ".",
-    "node_count": 205,
-    "edge_count": 603,
-    "density": 0.014419,
+    "node_count": 207,
+    "edge_count": 607,
+    "density": 0.014235,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -241,13 +241,13 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-08T14:00:00Z",
+      "timestamp": "2026-09-08T16:37:01Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "26bdeb8235e2260adf7394368aadf3f69c347844dbc85129ab63b7ae6c91f89b",
-        "word_count": 760,
+        "sha256": "4c56315d39669452e971b24166e7ba500e38e099340a0df281211083b6213a49",
+        "word_count": 873,
         "verified_count": 1
       }
     },
@@ -1337,13 +1337,13 @@
       ],
       "description": "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-04T23:27:59Z",
+      "timestamp": "2026-09-06T00:09:28Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "human_reviewed",
       "metadata": {
-        "sha256": "1d6e936a70f2306bdfbf67af7e46081c130ae2edeb543ce50c17792304d82d50",
-        "word_count": 940,
+        "sha256": "3d3253fec9026d80ebba5a1958430c5b7adc4698acb95d31382d5f4ed4c5de7b",
+        "word_count": 1662,
         "verified_count": 1
       }
     },
@@ -4200,6 +4200,44 @@
       "metadata": {}
     },
     {
+      "id": "infra/litellm/gcp/tests/security.tftest.hcl",
+      "label": "Security.Tftest",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/litellm/gcp/tests/security.tftest.hcl",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/litellm/gcp/tests/security.tftest.hcl",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance",
+      "label": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "infra/relay/README.md",
       "label": "Readme",
       "concept_type": "SourceCode",
@@ -6251,6 +6289,21 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/runbooks/platform-gateway-cloud-run.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "okf/runbooks/platform-gateway-cloud-run.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "gateway runbook",
+        "line_number": 109,
+        "raw_target": "../runbooks/platform-gateway-cloud-run.md#7-authbyok-hardening-and-recovery-gates",
+        "anchor": "7-authbyok-hardening-and-recovery-gates"
       }
     },
     {
@@ -11031,6 +11084,30 @@
     },
     {
       "source": "okf/runbooks/platform-gateway-cloud-run.md",
+      "target": "infra/litellm/gcp/tests/security.tftest.hcl",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/litellm/gcp/tests/security.tftest.hcl"
+      }
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
+      "target": "infra/control-plane/modules/cloud-sql/main.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/control-plane/modules/cloud-sql/main.tf"
+      }
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
       "target": "packages/ge-core/src/ge_core/config.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -11087,6 +11164,20 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/runbooks/relay-operations.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
+      "target": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Cloud SQL instance settings",
+        "line_number": 178,
+        "raw_target": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance"
       }
     },
     {
