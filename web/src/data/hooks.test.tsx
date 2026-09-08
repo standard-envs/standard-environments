@@ -1157,7 +1157,7 @@ describe("useTaskList", () => {
       identity: string;
       resolve: (page: Page<TaskSummary>) => void;
     }> = [];
-    const load = vi.spyOn(api, "fetchTaskList").mockImplementation(
+    vi.spyOn(api, "fetchTaskList").mockImplementation(
       (() =>
         new Promise<Page<TaskSummary>>((resolve) => {
           requests.push({ identity, resolve });
