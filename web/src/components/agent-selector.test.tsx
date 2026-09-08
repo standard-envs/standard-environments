@@ -960,6 +960,9 @@ describe("self-hosted models beside a stale native catalog", () => {
     expect(
       screen.getByRole("option", { name: new RegExp(ALIAS) }),
     ).toBeDisabled();
+    expect(screen.getByRole("option", { name: new RegExp(ALIAS) })).toHaveAccessibleName(
+      expect.stringContaining("provider_unavailable"),
+    );
   });
 
   it("keeps the live-search picker enabled when only the embedded snapshot has nothing selectable (CodeRabbit major, PR 236)", () => {

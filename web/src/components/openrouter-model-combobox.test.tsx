@@ -54,6 +54,38 @@ function agent(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
 }
 
 describe("OpenRouterModelCombobox", () => {
+  it("retains a live-only selected name across search pages, refreshes it, and resets on an external selection", async () => {
+    const user = userEvent.setup();
+    const selectedId = "inclusionai/ling-3.0-flash-sante:free";
+    const searchModels = vi.fn(async ({ q }: { q?: string }) => ({
+      items: q === "other" ? [] : [model(selectedId, { displayName: q === "renamed" ? "Updated Ling" : "Ling Sante" })],
+      total: q === "other" ? 0 : 1, limit: 20, offset: 0, providerTotal: 1, freshness: "fresh" as const,
+    }));
+    const source = agent({ modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh", models: [] } });
+    const picker = (value: string) => <OpenRouterModelCombobox id="live" label="live model" agent={source}
+      value={value} onSelect={vi.fn()} searchModels={searchModels} debounceMs={0} />;
+    const view = render(picker(""));
+    await screen.findByRole("option", { name: /Ling Sante/ });
+    view.rerender(picker(selectedId));
+    const selection = screen.getByRole("status", { name: "live model selection" });
+    const input = screen.getByRole("combobox", { name: "live model" });
+    await user.type(input, "other");
+    await screen.findByText("showing 0 of 0");
+    expect(selection).toHaveTextContent("Ling Sante");
+    expect(selection).toHaveTextContent(selectedId);
+    await user.clear(input);
+    await user.type(input, "renamed");
+    await waitFor(() => expect(selection).toHaveTextContent("Updated Ling"));
+    await user.clear(input);
+    await user.type(input, "other");
+    await screen.findByText("showing 0 of 0");
+    view.rerender(picker("external/model"));
+    expect(screen.getByRole("status", { name: "live model selection" })).toHaveTextContent("external/model");
+    expect(screen.getByRole("status", { name: "live model selection" })).not.toHaveTextContent("Ling");
+    view.rerender(picker(""));
+    expect(screen.getByRole("status", { name: "live model selection" })).toHaveTextContent("No model selected");
+  });
+
   it("confirms the selected model while hover, keyboard focus, and filters browse other models", async () => {
     const user = userEvent.setup();
     const lingId = "inclusionai/ling-3.0-flash-sante:free";

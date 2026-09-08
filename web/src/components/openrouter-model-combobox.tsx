@@ -73,6 +73,23 @@ export interface OpenRouterModelComboboxProps {
   readonly debounceMs?: number;
 }
 
+function SelectedModelName({ value, currentName }: {
+  value: string;
+  currentName?: string;
+}) {
+  const [lastKnownName, setLastKnownName] = useState(currentName);
+  if (currentName !== undefined && currentName !== lastKnownName) {
+    setLastKnownName(currentName);
+  }
+  const displayName = currentName ?? lastKnownName ?? value;
+  return (
+    <>
+      <span className="break-words font-semibold text-text">{displayName}</span>
+      {displayName !== value ? <span className="break-all text-muted">{value}</span> : null}
+    </>
+  );
+}
+
 export function OpenRouterModelCombobox({
   id,
   label,
@@ -337,7 +354,7 @@ export function OpenRouterModelCombobox({
       : selfHostedOptions;
 
   const rows = [...openRouterRows, ...selfHostedRows];
-  const selectedOption = pinnedFromSelfHosted ?? pinnedOpenRouter;
+  const selectedOption = pinnedFromSelfHosted ?? pinnedFromMerged;
   const openRouterCount = openRouterRows.length;
   // Derived, not stored: a shrinking result set must not leave `active`
   // pointing past the end without a render-time effect writing state back.
@@ -391,13 +408,12 @@ export function OpenRouterModelCombobox({
         <span className="font-semibold text-accent">
           {value ? "✓ Selected model" : "No model selected"}
         </span>
-        {selectedOption ? (
-          <>
-            <span className="break-words font-semibold text-text">{selectedOption.displayName}</span>
-            {selectedOption.displayName !== value ? (
-              <span className="break-all text-muted">{value}</span>
-            ) : null}
-          </>
+        {value ? (
+          <SelectedModelName
+            key={JSON.stringify([devUserId, agent.name, value])}
+            value={value}
+            currentName={selectedOption?.displayName}
+          />
         ) : null}
       </div>
       <label htmlFor={id} className="sr-only">
@@ -490,7 +506,7 @@ export function OpenRouterModelCombobox({
                 type="button"
                 id={`${id}-option-${index}`}
                 role="option"
-                aria-label={optionAccessibleName(option)}
+                aria-label={optionAccessibleName({ ...option, available: enabled, availabilityReason: reason })}
                 aria-selected={isCurrent}
                 disabled={!enabled}
                 title={reason}

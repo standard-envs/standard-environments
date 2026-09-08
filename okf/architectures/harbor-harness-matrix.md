@@ -10,13 +10,13 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-08T16:49:29+00:00"
+timestamp: "2026-09-08T17:02:23+00:00"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "codex/model-selection-harness-readiness"
-  at: "2026-09-08T16:49:29+00:00"
+  at: "2026-09-08T17:02:23+00:00"
   method: "pinned Harbor source inspection and isolated fresh registry discovery; model selection component tests; retained smoke evidence is historical, with no new live run"
   status: pass
 stale_after: "2027-03-07"
@@ -167,7 +167,11 @@ with its reason.
 ## Model selection feedback
 
 The model picker keeps a separate **Selected model** summary with the full model
-name and ID. The selected result carries a checkmark and selected label; hovering
+name and ID. A live-only selection retains its last known display name while
+other result pages load; current catalog names refresh it. The name cache resets
+when the caller, harness, or selected ID changes and never supplies routing or
+availability facts. Disabled options announce their effective catalog refusal
+reason as well as rendering it visually. The selected result carries a checkmark and selected label; hovering
 or moving keyboard focus uses a neutral highlight and does not change the target
 until click or Enter. Search and Free only filter the results, while the summary
 continues to show the actual target, including a paid target hidden by Free only.

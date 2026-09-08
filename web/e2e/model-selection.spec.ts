@@ -65,12 +65,14 @@ test("model selection stays explicit while browsing other results", async ({ pag
           routing_mechanism: "resolved_model_connection", model_name_separator: "/",
           source_sha256: "fixture-proof", gateway_blocker: null, gateway_smoke_proven: false,
           gateway_smoke_model: null, evidence_error: null },
-        model_catalog: { state: "credential_derived", choices: models.map((model) => model.provider_model_id),
-          freshness: "fresh", models, reason: null, provider_total: 2, truncated: false,
+        model_catalog: { state: "credential_derived", choices: [models[1].provider_model_id],
+          freshness: "fresh", models: [models[1]], reason: null, provider_total: 2, truncated: true,
           observed_at: "2026-09-08T16:00:00Z", fresh_until: "2026-09-15T16:00:00Z", stale_until: "2026-09-16T16:00:00Z" },
       }], total: 1, limit: 50, offset: 0 };
     } else if (url.pathname === "/agents/openrouter/models") {
-      body = { items: models, total: 2, provider_total: 2, limit: 20, offset: 0, freshness: "fresh" };
+      const needle = (url.searchParams.get("q") ?? "").toLowerCase();
+      const matches = models.filter((model) => `${model.display_name} ${model.provider_model_id}`.toLowerCase().includes(needle));
+      body = { items: matches, total: matches.length, provider_total: 2, limit: 20, offset: 0, freshness: "fresh" };
     } else {
       await route.fulfill({ status: 404, headers, body: "{}" });
       return;
@@ -89,6 +91,9 @@ test("model selection stays explicit while browsing other results", async ({ pag
   const selection = page.getByRole("status", { name: "pi model selection" });
   await expect(selection).toContainText(models[0].provider_model_id);
   await expect(ling.getByText("✓ Selected", { exact: true })).toBeVisible();
+  await input.fill("Nemotron");
+  await expect(page.getByText("showing 1 of 1", { exact: true })).toBeVisible();
+  await expect(selection).toContainText("inclusionAI: Ling 3.0 Flash Sante (free)");
   await other.hover();
   await expect(selection).toContainText(models[0].provider_model_id);
   await expect(other).toHaveAttribute("aria-selected", "false");
