@@ -10,6 +10,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -265,6 +266,21 @@ def _group_comparison_fingerprint(
     )
 
 
+def _default_retry_spend_ceiling_usd(
+    jobs: list[JobSubmission], snapshot: ExecutionSnapshot, max_retries: int
+) -> Decimal:
+    """194: the automatic ceiling is extra retry spend beyond the launch's own
+    attempts, so an omitted one is the launch estimate times `max_retries`."""
+    del snapshot  # slots x per-slot cost is the job estimate; no denominator needed
+    total = Decimal(0)
+    for job in jobs:
+        if job.estimated_usd is not None:
+            total += Decimal(str(job.estimated_usd))
+        elif job.model_route is not None:
+            total += job.model_route.total_estimated_usd
+    return Decimal(0) if total == 0 else total * Decimal(max_retries)
+
+
 def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
     if body.run.automatic_retry != RunGroupAutomaticRetryPolicy():
         return None
@@ -511,7 +527,13 @@ async def finalize_run_group(
         total_task_count=prepared.total_task_count,
         target_count=len(snapshot.targets),
         retry_max_retries=body.run.automatic_retry.max_retries,
-        retry_spend_ceiling_usd=body.run.automatic_retry.spend_ceiling_usd,
+        retry_spend_ceiling_usd=(
+            body.run.automatic_retry.spend_ceiling_usd
+            if body.run.automatic_retry.spend_ceiling_usd is not None
+            else _default_retry_spend_ceiling_usd(
+                jobs, snapshot, body.run.automatic_retry.max_retries
+            )
+        ),
         planned_trial_count=(
             len(prepared.tasks) * len(snapshot.targets) * snapshot.n_attempts
         ),
