@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,7 +13,6 @@ import yaml
 
 POLICY = "on_demand"
 _FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I)
-_COPY = re.compile(r"^\s*(?:COPY|ADD)\s+--from=(\S+)", re.I)
 _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))")
 _RESERVED = ("ge-", "ge_", "harbor-prebuilt:", "hb__")
 
@@ -23,7 +23,11 @@ class ImageSourceError(ValueError):
 
 def image_policy(raw: dict[str, Any]) -> str | None:
     metadata = raw.get("metadata") or {}
+    if not isinstance(metadata, dict):
+        raise ImageSourceError("metadata must be a table")
     ge = metadata.get("ge") or {}
+    if not isinstance(ge, dict):
+        raise ImageSourceError("metadata.ge must be a table")
     policy = ge.get("image_policy")
     if policy not in (None, POLICY):
         raise ImageSourceError(f"unknown metadata.ge.image_policy: {policy!r}")
@@ -37,25 +41,69 @@ def contained(root: Path, path: Path) -> Path:
     return resolved
 
 
-def dockerfile_dependencies(text: str, args: dict[str, str]) -> tuple[str, ...]:
+def dockerfile_dependencies(
+    text: str, args: dict[str, str], *, target: str | None = None
+) -> tuple[str, ...]:
     variables = dict(args)
-    stages: set[str] = set()
-    dependencies: list[str] = []
+    stages: list[list[str]] = []
+    names: dict[str, int] = {}
     for line in text.replace("\\\n", " ").splitlines():
-        if line.strip().upper().startswith("ARG "):
-            key, _, value = line.strip()[4:].partition("=")
-            variables.setdefault(key, value)
-        match = _FROM.match(line) or _COPY.match(line)
-        if not match:
+        instruction = line.strip().split(None, 1)
+        if not instruction:
             continue
-        ref = _VAR.sub(lambda m: variables.get(m[1] or m[2], m[0]), match[1])
-        if "$" in ref or not ref:
-            raise ImageSourceError(f"unresolved build image: {ref!r}")
-        if ref.lower() != "scratch" and ref.lower() not in stages and not ref.isdigit():
-            dependencies.append(ref)
-        if len(match.groups()) > 1 and match[2]:
-            stages.add(match[2].lower())
-    return tuple(dict.fromkeys(dependencies))
+        if instruction[0].upper() == "ARG" and not stages:
+            declaration = instruction[1].strip() if len(instruction) > 1 else ""
+            declarations = shlex.split(declaration)
+            if len(declarations) != 1:
+                raise ImageSourceError("declare one ARG per instruction")
+            key, _, value = declarations[0].partition("=")
+            variables.setdefault(key.strip(), value.strip())
+        match = _FROM.match(line)
+        if match:
+            ref = _VAR.sub(lambda m: variables.get(m[1] or m[2], m[0]), match[1])
+            stages.append([ref])
+            if match[2]:
+                names[match[2].lower()] = len(stages) - 1
+        elif instruction[0].upper() in ("COPY", "ADD") and stages:
+            for option in shlex.split(instruction[1]):
+                if not option.startswith("--"):
+                    break
+                if option.startswith("--from="):
+                    stages[-1].append(option.partition("=")[2])
+    if not stages:
+        raise ImageSourceError("Dockerfile has no FROM stage")
+    if target is not None and (not isinstance(target, str) or not target):
+        raise ImageSourceError("Dockerfile target must be a nonempty string")
+    if target is not None and target.lower() not in names:
+        raise ImageSourceError(f"unknown Dockerfile target: {target}")
+    selected = names[target.lower()] if target else len(stages) - 1
+    dependencies: dict[str, None] = {}
+    visited: set[int] = set()
+    visiting: set[int] = set()
+
+    def visit(index: int) -> None:
+        if index in visiting:
+            raise ImageSourceError("Dockerfile stage dependency cycle")
+        if index in visited:
+            return
+        visiting.add(index)
+        for position, ref in enumerate(stages[index]):
+            if "$" in ref or not ref:
+                raise ImageSourceError(f"unresolved build image: {ref!r}")
+            dependency = int(ref) if ref.isdigit() else names.get(ref.lower())
+            if position == 0 and dependency is not None and dependency >= index:
+                dependency = None
+            if dependency is not None:
+                if dependency >= len(stages):
+                    raise ImageSourceError(f"unknown Dockerfile stage: {ref}")
+                visit(dependency)
+            elif ref.lower() != "scratch":
+                dependencies[ref] = None
+        visiting.remove(index)
+        visited.add(index)
+
+    visit(selected)
+    return tuple(dependencies)
 
 
 @dataclass(frozen=True)
@@ -116,7 +164,16 @@ class ImageSources:
 
 
 def inspect_image_sources(root: Path) -> ImageSources | None:
-    raw = tomllib.loads((root / "task.toml").read_text())
+    try:
+        return _inspect_image_sources(root)
+    except ImageSourceError:
+        raise
+    except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError) as exc:
+        raise ImageSourceError(f"invalid image source declaration: {exc}") from exc
+
+
+def _inspect_image_sources(root: Path) -> ImageSources | None:
+    raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
     if image_policy(raw) != POLICY:
         return None
     recipes: list[ImageRecipe] = []
@@ -132,7 +189,11 @@ def inspect_image_sources(root: Path) -> ImageSources | None:
             raise ImageSourceError(
                 "use docker-compose.yaml, the Harbor-supported filename"
             )
-        document = yaml.safe_load(compose.read_text()) if compose.exists() else {}
+        document = (
+            yaml.safe_load(compose.read_text(encoding="utf-8"))
+            if compose.exists()
+            else {}
+        )
         document = document or {}
         if not isinstance(document, dict) or document.get("include"):
             raise ImageSourceError(f"{role}: unsupported Compose include/document")
@@ -146,6 +207,14 @@ def inspect_image_sources(root: Path) -> ImageSources | None:
             alias = settings.get("image") or (
                 config.get("docker_image") if service == "main" else None
             )
+            if alias is not None and (
+                not isinstance(alias, str)
+                or "$" in alias
+                or alias.startswith(_RESERVED)
+            ):
+                raise ImageSourceError(
+                    f"reserved or unresolved source image alias: {alias!r}"
+                )
             build = settings.get("build")
             if (
                 build is None
@@ -178,14 +247,6 @@ def inspect_image_sources(root: Path) -> ImageSources | None:
             if not isinstance(args, dict) or any(v is None for v in args.values()):
                 raise ImageSourceError("build args must have explicit values")
             args = {str(k): str(v) for k, v in args.items()}
-            if alias and (
-                not isinstance(alias, str)
-                or "$" in alias
-                or alias.startswith(_RESERVED)
-            ):
-                raise ImageSourceError(
-                    f"reserved or unresolved source image alias: {alias!r}"
-                )
             recipes.append(
                 ImageRecipe(
                     key=f"{role}/{service}",
@@ -194,7 +255,11 @@ def inspect_image_sources(root: Path) -> ImageSources | None:
                     context=context,
                     dockerfile=dockerfile,
                     alias=alias,
-                    dependencies=dockerfile_dependencies(dockerfile.read_text(), args),
+                    dependencies=dockerfile_dependencies(
+                        dockerfile.read_text(encoding="utf-8"),
+                        args,
+                        target=build.get("target"),
+                    ),
                     args=args,
                     target=build.get("target"),
                     platform=settings.get("platform"),

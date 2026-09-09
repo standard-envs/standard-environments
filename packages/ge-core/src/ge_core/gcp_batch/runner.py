@@ -244,9 +244,13 @@ async def run_phase(
     done = PhaseDone(
         job_id=job_id,
         phase=phase,
-        status=RunStatus.FAILED if cleanup_error else handle.status,
+        status=(
+            RunStatus.FAILED
+            if cleanup_error and handle.status is RunStatus.SUCCEEDED
+            else handle.status
+        ),
         harbor_exit_code=code,
-        error=cleanup_error or handle.error,
+        error="; ".join(filter(None, (handle.error, cleanup_error))) or None,
         output_digest=stored.digest,
         started_at=started_at,
         finished_at=datetime.now(UTC),

@@ -113,32 +113,38 @@ class TaskImageBuilder:
         return output.decode(errors="replace")
 
     async def build(self, timeout: float) -> dict[str, str]:
-        async with asyncio.timeout(timeout):
-            self.created = True
-            self.save()
-            limits = []
-            if self.cpus:
-                limits.extend(
-                    [
-                        "--driver-opt",
-                        f"cpu-period=100000,cpu-quota={self.cpus * 100000}",
-                    ]
+        try:
+            async with asyncio.timeout(timeout):
+                self.created = True
+                self.save()
+                limits = []
+                if self.cpus:
+                    limits.extend(
+                        [
+                            "--driver-opt",
+                            f"cpu-period=100000,cpu-quota={self.cpus * 100000}",
+                        ]
+                    )
+                if self.memory_mb:
+                    limits.extend(["--driver-opt", f"memory={self.memory_mb}m"])
+                await self.command(
+                    "buildx",
+                    "create",
+                    "--name",
+                    self.name,
+                    "--driver",
+                    "docker-container",
+                    "--driver-opt",
+                    f"image={BUILDKIT_IMAGE}",
+                    *limits,
                 )
-            if self.memory_mb:
-                limits.extend(["--driver-opt", f"memory={self.memory_mb}m"])
-            await self.command(
-                "buildx",
-                "create",
-                "--name",
-                self.name,
-                "--driver",
-                "docker-container",
-                "--driver-opt",
-                f"image={BUILDKIT_IMAGE}",
-                *limits,
-            )
-            for recipe in self.sources.ordered(self.role):
-                await self.build_recipe(recipe, timeout)
+                for recipe in self.sources.ordered(self.role):
+                    await self.build_recipe(recipe, timeout)
+        except TimeoutError as exc:
+            raise TaskImageBuildError(
+                f"{self.role}: task image build timed out after {timeout}s; "
+                f"see {self.evidence.name}"
+            ) from exc
         return {
             r.service: self.images[r.key]
             for r in self.sources.recipes
@@ -237,7 +243,9 @@ class TaskImageBuilder:
                 errors.append(str(exc))
         self.record(status="cleanup_failed" if errors else "cleaned", errors=errors)
         if errors:
-            raise TaskImageBuildError("task image cleanup failed: " + "; ".join(errors))
+            raise TaskImageBuildError(
+                f"{self.role}: task image cleanup failed: " + "; ".join(errors)
+            )
         self.created = False
         self.images.clear()
         shutil.rmtree(self.root)

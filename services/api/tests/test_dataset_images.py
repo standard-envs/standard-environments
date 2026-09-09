@@ -656,12 +656,12 @@ async def _readiness(monkeypatch, refs, mapping, registry, build):
     from unittest.mock import AsyncMock
 
     async def _refs(*_a, **_k):
-        return list(refs)
+        return list(refs), []
 
     async def _mapping(*_a, **_k):
         return dict(mapping)
 
-    monkeypatch.setattr(di, "dataset_image_references", _refs)
+    monkeypatch.setattr(di, "_dataset_image_inventory", _refs)
     monkeypatch.setattr(di, "current_mapping", _mapping)
     return await di.dataset_images_ready(
         AsyncMock(),
@@ -869,7 +869,7 @@ async def test_dataset_images_ready_aborts_on_a_build_host_outage(monkeypatch) -
     from unittest.mock import AsyncMock
 
     async def _refs(*_a, **_k):
-        return ["a-env:1", "b-env:1"]
+        return ["a-env:1", "b-env:1"], []
 
     async def _mapping(*_a, **_k):
         return {}
@@ -877,7 +877,7 @@ async def test_dataset_images_ready_aborts_on_a_build_host_outage(monkeypatch) -
     async def _boom(*_a, **_k):
         raise ImagePublishError("build_host_unreachable", "ssh down")
 
-    monkeypatch.setattr(di, "dataset_image_references", _refs)
+    monkeypatch.setattr(di, "_dataset_image_inventory", _refs)
     monkeypatch.setattr(di, "current_mapping", _mapping)
     pub = _ready_publisher(FakeShell(), FakeShell())
     monkeypatch.setattr(pub, "plan", _boom)

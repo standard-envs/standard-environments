@@ -116,7 +116,11 @@ For these tasks, readiness validates packaged recipes and reports `build_on_run`
 in `plan` and `verify`; a successful source check does not prove the Dockerfile will
 build. Publishing excludes source outputs. Image-only services retain registry
 requirements, and external Dockerfile bases are pulled as declared or bound to an
-existing published digest mapping. Build failures remain per-task errors.
+existing published digest mapping. When registry liveness is available, stale
+optional base mappings are dropped so the declared base can be pulled directly.
+The readiness sweep inspects each bundle once and retains discovered source builds
+even when its runtime index has not yet been populated. Build failures remain
+per-task errors.
 
 Package self-contained `environment/` and `tests/` contexts, regenerate admission
 evidence, then import Terminal Bench 2 verified before Terminal Bench 4. Apply the

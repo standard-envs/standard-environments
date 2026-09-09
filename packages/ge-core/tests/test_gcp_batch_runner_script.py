@@ -441,7 +441,18 @@ def test_gateway_runtime_round_trips_as_one_typed_secret(
     assert canary not in repr(payload)
 
 
-async def test_stop_event_cancels_a_running_phase(tmp_path: Path) -> None:
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+async def test_stop_event_cancels_a_running_phase(
+    tmp_path: Path, monkeypatch, cleanup_fails
+) -> None:
+    if cleanup_fails:
+
+        async def broken_cleanup(state):
+            raise RuntimeError("cleanup unavailable")
+
+        monkeypatch.setattr(
+            "ge_core.gcp_batch.runner.cleanup_image_builds", broken_cleanup
+        )
     script = tmp_path / "slow-harbor.py"
     script.write_text("import time\ntime.sleep(60)\n")
     harbor = tmp_path / "harbor"
@@ -471,6 +482,8 @@ async def test_stop_event_cancels_a_running_phase(tmp_path: Path) -> None:
         collect_image_digests=lambda _dir, _refs: {},
     )
     assert done.status is RunStatus.CANCELLED
+    if cleanup_fails:
+        assert "cleanup unavailable" in done.error
 
 
 def test_stage_images_pulls_then_tags_under_the_local_name(tmp_path: Path) -> None:
@@ -488,8 +501,9 @@ def test_stage_images_pulls_then_tags_under_the_local_name(tmp_path: Path) -> No
     ]
 
 
+@pytest.mark.parametrize("exit_code", [0, 3])
 async def test_source_cleanup_failure_retains_evidence_and_fails_phase(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, exit_code
 ):
     named, batch_cas, task_cas, manifest = await _stage(
         tmp_path, phase=BatchPhase.AGENT
@@ -507,11 +521,14 @@ async def test_source_cleanup_failure_retains_evidence_and_fails_phase(
         task_cas_for=lambda _loc: task_cas,
         work=tmp_path / "work",
         secret=None,
-        harbor_bin=str(_fake_harbor(tmp_path)),
+        harbor_bin=str(_fake_harbor(tmp_path, exit_code=exit_code)),
         poll_seconds=0.05,
         collect_image_digests=lambda *_: {},
         stage=lambda _: None,
     )
+    assert done.harbor_exit_code == exit_code
+    if exit_code:
+        assert "3" in done.error
     assert done.status is RunStatus.FAILED
     assert "builder is still live" in done.error
     assert done.output_digest.startswith("sha256:")

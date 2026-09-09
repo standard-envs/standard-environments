@@ -88,3 +88,59 @@ def test_unsupported_build_never_silently_changes_behavior(tmp_path, build):
     )
     with pytest.raises(ImageSourceError):
         inspect_image_sources(tmp_path)
+
+
+def test_copy_dependency_can_follow_other_options():
+    assert dockerfile_dependencies(
+        "FROM scratch\nCOPY --chown=1000:1000 --from=task-base:1 /src /dst", {}
+    ) == ("task-base:1",)
+
+
+def test_target_closure_ignores_unused_stages():
+    dockerfile = (
+        "FROM unused:1 AS debug\nFROM base:1 AS base\n"
+        "FROM base AS selected\nCOPY --from=0 /src /dst\n"
+        "FROM broken:1 AS later\n"
+    )
+    assert dockerfile_dependencies(dockerfile, {}, target="base") == ("base:1",)
+    assert dockerfile_dependencies(dockerfile, {}, target="selected") == (
+        "base:1",
+        "unused:1",
+    )
+    assert dockerfile_dependencies(dockerfile, {}) == ("broken:1",)
+
+
+def test_arg_spacing_and_multiple_declarations():
+    assert dockerfile_dependencies("ARG  BASE=alpine:3.22 \nFROM $BASE", {}) == (
+        "alpine:3.22",
+    )
+    with pytest.raises(ImageSourceError, match="ARG"):
+        dockerfile_dependencies("ARG BASE=alpine OTHER=busybox\nFROM $BASE", {})
+
+
+@pytest.mark.parametrize("alias", ["8080", "ge-forbidden:1", "${IMAGE}"])
+def test_external_compose_aliases_are_validated(tmp_path, alias):
+    source_task(tmp_path)
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        f"services:\n  db:\n    image: {alias}\n"
+    )
+    with pytest.raises(ImageSourceError, match="alias"):
+        inspect_image_sources(tmp_path)
+
+
+def test_selected_compose_target_omits_unused_local_cycle(tmp_path):
+    source_task(tmp_path)
+    with (tmp_path / "task.toml").open("a") as stream:
+        stream.write('[verifier.environment]\ndocker_image="grader:1"\n')
+    (tmp_path / "environment/Dockerfile").write_text(
+        "FROM alpine:3.22 AS selected\nFROM grader:1 AS debug\n"
+    )
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    build: {context: ., target: selected}\n"
+    )
+    sources = inspect_image_sources(tmp_path)
+    assert [r.key for r in sources.ordered("tests")] == [
+        "environment/main",
+        "tests/main",
+    ]
+    assert sources.base_images == ("alpine:3.22",)

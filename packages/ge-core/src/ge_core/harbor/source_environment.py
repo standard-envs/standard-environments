@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 
 from harbor.environments.docker.docker import DockerEnvironment
@@ -72,7 +73,10 @@ class SourceDockerEnvironment(DockerEnvironment):
                 self._env_vars.prebuilt_image_name = images["main"]
             await super().start(force_build=False)
         except BaseException:
-            await asyncio.shield(self.stop(delete=True))
+            try:
+                await asyncio.shield(self.stop(delete=True))
+            except Exception:
+                logging.getLogger(__name__).exception("source image cleanup failed")
             raise
 
     async def stop(self, delete: bool) -> None:

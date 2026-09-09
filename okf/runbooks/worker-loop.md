@@ -178,4 +178,6 @@ environment builds on its execution VM before starting services. A recipe failur
 belongs to that trial and leaves sibling trials runnable. Inspect the trial's
 `image-build-environment.jsonl` or `image-build-tests.jsonl` for scrubbed build output.
 The phase runner retries cleanup from private journals after Harbor exits; cleanup
-failure is reported in the phase result while retaining uploaded evidence.
+failure is reported alongside the original error while retaining uploaded evidence
+and any existing failure/cancellation status. Build timeouts remain non-retryable
+`task_image_build_failed` outcomes.

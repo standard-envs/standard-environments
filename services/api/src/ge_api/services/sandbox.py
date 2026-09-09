@@ -29,7 +29,11 @@ from ge_core.aws_batch.resources import task_resources
 from ge_core.bundle import materialise_bundle
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
-from ge_core.harbor.image_sources import inspect_image_sources
+from ge_core.harbor.image_sources import (
+    ImageSourceError,
+    ImageSources,
+    inspect_image_sources,
+)
 from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
@@ -78,6 +82,15 @@ class StoredRunSubject(Protocol):
 def local_image_references(root: Path) -> list[str]:
     """Every bundle image that a VM cannot pull as written."""
     return list(inspect_image_references(root))
+
+
+def _admission_sources(root: Path, provider: str) -> ImageSources | None:
+    try:
+        return inspect_image_sources(root)
+    except ImageSourceError as exc:
+        raise JobSubmissionRefused(
+            f"{provider} refused at submit: invalid task image source: {exc}"
+        ) from exc
 
 
 async def registry_image_map(
@@ -173,9 +186,10 @@ async def resolve_sandbox(
             reasons.append("task bundle has no task.toml")
         else:
             reasons.extend(task_regrade_reasons(toml_path.read_text()))
-        sources = inspect_image_sources(root) if toml_path.is_file() else None
+        sources = _admission_sources(root, GCPBATCH) if toml_path.is_file() else None
         if sources is not None and session is not None:
             optional, _ = await registry_image_map(session, list(sources.base_images))
+            optional, _ = await _demote_stale(optional, image_liveness)
             if optional:
                 kwargs["images"] = optional
         local_refs = local_image_references(root)
@@ -326,8 +340,8 @@ async def resolve_run_group_sandboxes(
             root = await materialise_bundle(
                 storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
             )
+            sources = _admission_sources(root, GCPBATCH)
             refs = local_image_references(root)
-            sources = inspect_image_sources(root)
             if sources is not None:
                 task_bases[task.archive_digest] = list(sources.base_images)
         task_refs.append(list(refs))
@@ -341,6 +355,7 @@ async def resolve_run_group_sandboxes(
             session,
             list(dict.fromkeys(ref for bases in task_bases.values() for ref in bases)),
         )
+    optional, _ = await _demote_stale(optional, image_liveness)
     resolved: list[tuple[str, dict[str, Any]]] = []
     for task, refs in zip(tasks, task_refs, strict=True):
         unmapped = [ref for ref in refs if ref not in mapping]
@@ -446,6 +461,7 @@ async def resolve_aws_sandbox(
     if not task_toml.is_file():
         raise JobSubmissionRefused("awsbatch task bundle has no task.toml")
     reasons.extend(task_regrade_reasons(task_toml.read_text()))
+    sources = _admission_sources(root, "awsbatch")
     all_refs = inspect_image_references(root, include_pinned=True)
     try:
         image_bytes = await _recorded_image_bytes(session, all_refs)
@@ -473,7 +489,6 @@ async def resolve_aws_sandbox(
             reasons.append(f"image {ref!r} has no published AWS registry digest")
     if reasons:
         raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
-    sources = inspect_image_sources(root)
     base_images = sources.base_images if sources else ()
     return "awsbatch", {
         "resources": resources.model_dump(),

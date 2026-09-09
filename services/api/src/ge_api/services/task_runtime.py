@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import tomllib
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -141,12 +141,7 @@ def inspect_task_runtime(root: Path) -> TaskRuntimeRequirements:
     requirements = inspect_task_runtime_files(
         task_toml, dockerfiles, _compose_texts(root)
     )
-    return TaskRuntimeRequirements(
-        requirements.verifier_environment_mode,
-        requirements.has_explicit_steps,
-        inspect_image_references(root),
-        requirements.image_policy,
-    )
+    return replace(requirements, image_references=inspect_image_references(root))
 
 
 def inspect_task_runtime_files(

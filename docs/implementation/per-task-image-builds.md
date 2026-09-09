@@ -25,6 +25,9 @@ by execution.
 
 Compose supports self-contained `docker-compose.yaml` service builds with local
 `context`, `dockerfile`, explicit `args`, and `target`, plus service `platform`.
+Dependency discovery follows the selected target (or final stage) and its ancestors,
+including `COPY --from` after other options. Global build arguments are supported
+with one declaration per `ARG` instruction.
 Other build options, Compose includes/extends, escaping contexts, duplicate output
 aliases, and dependency cycles are refused instead of silently changing behavior.
 Additional image-only services retain their normal registry mapping requirements.
@@ -55,7 +58,8 @@ Credential-shaped values are scrubbed from this evidence.
 
 Cleanup removes only this builder, its local cache, runtime images, and OCI layouts.
 A private journal outside uploaded job output lets the VM runner retry cleanup after
-Harbor exits or is interrupted. Failed cleanup is surfaced; host termination is the
+Harbor exits or is interrupted. Failed cleanup is surfaced alongside the original failure or cancellation; build
+timeouts retain the non-retryable task-build classification. Host termination is the
 backstop for a VM/runner failure. Never use a global Docker prune for this feature.
 
 ## Deployment and acceptance

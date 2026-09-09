@@ -173,7 +173,12 @@ async def test_harbor_scores_one_task_when_a_sibling_build_fails(tmp_path):
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
     )
-    output, _ = await asyncio.wait_for(process.communicate(), 240)
+    try:
+        output, _ = await asyncio.wait_for(process.communicate(), 240)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
     results = [
         json.loads(p.read_text())
         for p in (tmp_path / "jobs/source-integration").glob("*/result.json")
@@ -200,7 +205,7 @@ async def test_real_interrupted_build_removes_builder_and_cache(tmp_path, interr
     )
     try:
         if interrupt == "timeout":
-            with pytest.raises(TimeoutError):
+            with pytest.raises(TaskImageBuildError, match="environment:.*timed out"):
                 await builder.build(3)
         else:
             task = asyncio.create_task(builder.build(120))
@@ -264,3 +269,84 @@ async def test_one_broken_recovery_record_does_not_prevent_sibling_cleanup(tmp_p
         assert not good.root.exists()
     finally:
         shutil.rmtree(broken.root)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["environment", "tests"])
+async def test_timeout_and_cleanup_errors_keep_phase_classification(
+    tmp_path, monkeypatch, role
+):
+    import asyncio
+
+    from ge_core.harbor.attempt_outcome import (
+        classify_agent_record,
+        classify_verifier_phase,
+    )
+
+    builder = TaskImageBuilder(
+        inspect_image_sources(source_task(tmp_path / "task")),
+        role,
+        tmp_path / "events.jsonl",
+    )
+
+    async def slow(*args, **kwargs):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(builder, "command", slow)
+    with pytest.raises(TaskImageBuildError, match=f"{role}:.*timed out") as error:
+        await builder.build(0.01)
+    record = {
+        "exception_info": {
+            "exception_type": "TaskImageBuildError",
+            "exception_message": str(error.value),
+        }
+    }
+    failure = (
+        classify_agent_record(record)
+        if role == "environment"
+        else classify_verifier_phase(record, None)
+    )
+    assert failure.code == "task_image_build_failed"
+    assert failure.retryable is False
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("cleanup unavailable")
+
+    monkeypatch.setattr(builder, "command", broken)
+    with pytest.raises(TaskImageBuildError, match=f"{role}: task image cleanup failed"):
+        await builder.close()
+    builder.created = False
+    await builder.close()
+
+
+@pytest.mark.asyncio
+async def test_start_preserves_build_error_when_teardown_also_fails(
+    tmp_path, monkeypatch
+):
+    from harbor.models.task.config import EnvironmentConfig
+    from harbor.models.trial.paths import TrialPaths
+
+    from ge_core.harbor.source_environment import SourceDockerEnvironment
+
+    root = source_task(tmp_path / "task")
+    env = SourceDockerEnvironment(
+        environment_dir=root / "environment",
+        environment_name="failure",
+        session_id="test-failure",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(),
+    )
+
+    async def broken_build(*args):
+        raise TaskImageBuildError("environment: Dockerfile failed")
+
+    async def broken_stop(*args, **kwargs):
+        raise RuntimeError("compose teardown failed")
+
+    monkeypatch.setattr(TaskImageBuilder, "build", broken_build)
+    monkeypatch.setattr(env, "stop", broken_stop)
+    try:
+        with pytest.raises(TaskImageBuildError, match="Dockerfile failed"):
+            await env.start(False)
+    finally:
+        await env._source_builder.close()

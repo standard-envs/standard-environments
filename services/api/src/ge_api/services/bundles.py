@@ -72,6 +72,7 @@ from ge_api.services.task_taxonomy import (
     resolve_taxonomy,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.harbor.scaffold import instruction_has_canary
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.task import TaskProvenance
@@ -365,7 +366,10 @@ def parse_bundle(
     }
     taxonomy = extract_taxonomy(raw, dataset, readmes, dataset_id)
 
-    runtime = inspect_task_runtime(root)
+    try:
+        runtime = inspect_task_runtime(root)
+    except ImageSourceError as exc:
+        raise BundleError(f"invalid task image source: {exc}") from exc
     return BundleMetadata(
         org=org,
         name=name,

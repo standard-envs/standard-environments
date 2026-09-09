@@ -433,6 +433,30 @@ async def dataset_image_references(
     bundle_root: Path,
     heartbeat: Heartbeat | None = None,
 ) -> list[str]:
+    references, _builds = await _dataset_image_inventory(
+        session,
+        storage,
+        dataset=dataset,
+        dataset_dir=dataset_dir,
+        catalog_root=catalog_root,
+        build_shell=build_shell,
+        bundle_root=bundle_root,
+        heartbeat=heartbeat,
+    )
+    return references
+
+
+async def _dataset_image_inventory(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    *,
+    dataset: str,
+    dataset_dir: str,
+    catalog_root: PurePosixPath,
+    build_shell: Shell,
+    bundle_root: Path,
+    heartbeat: Heartbeat | None = None,
+) -> tuple[list[str], list[str]]:
     """`portfolio.toml` images plus every image the dataset's stored bundles name."""
     tick = heartbeat or (lambda _: None)
     refs: list[str] = []
@@ -467,12 +491,12 @@ async def dataset_image_references(
             "portfolio_unreadable",
             f"{portfolio_path}: {portfolio.stderr.strip()[:200]}",
         )
-    required, source_aliases, _builds = await _stored_image_inventory(
+    required, source_aliases, builds = await _stored_image_inventory(
         session, storage, dataset=dataset, bundle_root=bundle_root, heartbeat=tick
     )
     return list(
         dict.fromkeys([*(ref for ref in refs if ref not in source_aliases), *required])
-    )
+    ), builds
 
 
 async def _stored_image_inventory(
@@ -515,22 +539,9 @@ async def _stored_image_inventory(
 async def dataset_source_builds(
     session: AsyncSession, storage: ObjectStorage, *, dataset: str, bundle_root: Path
 ) -> list[str]:
-    digests = await session.scalars(
-        sa.select(Task.archive_digest)
-        .where(
-            Task.org == dataset,
-            Task.archive_digest.is_not(None),
-            Task.runtime_image_policy == "on_demand",
-        )
-        .distinct()
+    _refs, _aliases, builds = await _stored_image_inventory(
+        session, storage, dataset=dataset, bundle_root=bundle_root
     )
-    builds: list[str] = []
-    for digest in digests:
-        assert digest is not None
-        root = await materialise_bundle(storage, digest, bundle_root)
-        sources = inspect_image_sources(root)
-        if sources is not None:
-            builds.extend(f"{digest}/{recipe.key}" for recipe in sources.recipes)
     return builds
 
 
@@ -587,7 +598,7 @@ async def dataset_images_ready(
 ) -> DatasetReadiness:
     """Every referenced image is live in the registry (its `plan` is `mapped`);
     the not-ready set names each image and how it would be published (179)."""
-    references = await dataset_image_references(
+    references, builds = await _dataset_image_inventory(
         session,
         storage,
         dataset=dataset,
@@ -616,12 +627,7 @@ async def dataset_images_ready(
             if exc.code in _CONNECTIVITY_ERRORS:
                 raise  # a registry outage aborts the sweep, not 120s per image
             images.append(ImageReadiness(reference, False, None, exc.code))
-    images.extend(
-        ImageReadiness(build, True, "build_on_run")
-        for build in await dataset_source_builds(
-            session, storage, dataset=dataset, bundle_root=bundle_root
-        )
-    )
+    images.extend(ImageReadiness(build, True, "build_on_run") for build in builds)
     return DatasetReadiness(dataset, tuple(images))
 
 
