@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T16:07:24.355076+00:00",
+    "extracted_at": "2026-09-09T16:36:54.583454+00:00",
     "root_path": ".",
-    "node_count": 284,
-    "edge_count": 814,
-    "density": 0.010128,
+    "node_count": 285,
+    "edge_count": 816,
+    "density": 0.010082,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -296,17 +296,17 @@
       ],
       "description": "Maintained provenance and compatibility catalog for benchmark-native agents alongside Harbor's built-in harnesses.",
       "resource": null,
-      "timestamp": "2026-09-09T15:36:55Z",
-      "stale_after": "2026-12-09T15:36:55Z",
+      "timestamp": "2026-09-09T16:36:29Z",
+      "stale_after": "2026-12-09T16:36:29Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "0daa67b732a59b4b55a2b9b075a440e280dbca29cd7afdd9787b493705d89a5b",
-        "word_count": 405,
+        "sha256": "ee7c79e6852645860c1d7e87b5b120062343e2c2423d3adca365d58776b3ce5c",
+        "word_count": 456,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-09T15:36:55Z",
+          "at": "2026-09-09T16:36:29Z",
           "tool": null,
           "metadata": {}
         }
@@ -2696,6 +2696,25 @@
         "codebase"
       ],
       "description": "Referenced target: scripts/agents/README.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md",
+      "label": "2026 09 09 Benchmark Native Gui Onboarding Design",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -8234,6 +8253,18 @@
     },
     {
       "source": "okf/agents/README.md",
+      "target": "docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
       "target": "okf/README.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
@@ -8422,7 +8453,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "The catalog",
-        "line_number": 48,
+        "line_number": 49,
         "raw_target": "catalog.json"
       }
     },
@@ -8436,7 +8467,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source survey",
-        "line_number": 50,
+        "line_number": 51,
         "raw_target": "survey.md"
       }
     },
@@ -8450,7 +8481,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "additional discoveries",
-        "line_number": 50,
+        "line_number": 51,
         "raw_target": "discoveries.md"
       }
     },
@@ -8464,7 +8495,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "integration runbook",
-        "line_number": 50,
+        "line_number": 51,
         "raw_target": "integration.md"
       }
     },
@@ -8478,7 +8509,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Archipelago",
-        "line_number": 52,
+        "line_number": 53,
         "raw_target": "archipelago.md"
       }
     },
@@ -8492,7 +8523,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Handbook",
-        "line_number": 52,
+        "line_number": 53,
         "raw_target": "handbook.md"
       }
     },
@@ -8506,7 +8537,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MCP Atlas",
-        "line_number": 52,
+        "line_number": 53,
         "raw_target": "mcp-atlas.md"
       }
     },
@@ -8520,7 +8551,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "EnterpriseOps",
-        "line_number": 52,
+        "line_number": 53,
         "raw_target": "enterpriseops.md"
       }
     },
@@ -8534,7 +8565,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "FM-Bench",
-        "line_number": 52,
+        "line_number": 53,
         "raw_target": "fm-bench.md"
       }
     },
@@ -8548,7 +8579,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ALE Claw",
-        "line_number": 52,
+        "line_number": 53,
         "raw_target": "agents-last-exam.md"
       }
     },
@@ -8562,7 +8593,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OSWorld",
-        "line_number": 52,
+        "line_number": 53,
         "raw_target": "osworld.md"
       }
     },
@@ -8576,7 +8607,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "KramaBench",
-        "line_number": 52,
+        "line_number": 53,
         "raw_target": "kramabench.md"
       }
     },
@@ -8590,7 +8621,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "implementation checkpoint",
-        "line_number": 71,
+        "line_number": 72,
         "raw_target": "implementation-status.md"
       }
     },
@@ -8604,8 +8635,22 @@
       "weight": 0.6,
       "metadata": {
         "text": "local validation tools",
-        "line_number": 73,
+        "line_number": 74,
         "raw_target": "../../scripts/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "GUI onboarding design",
+        "line_number": 79,
+        "raw_target": "../../docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md"
       }
     },
     {

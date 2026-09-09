@@ -11,10 +11,11 @@ sources:
   - resource: "okf/agents/catalog.json"
   - resource: "scripts/agents/inventory.py"
   - resource: "scripts/agents/README.md"
+  - resource: "docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T15:36:55Z"
-stale_after: "2026-12-09T15:36:55Z"
+  at: "2026-09-09T16:36:29Z"
+stale_after: "2026-12-09T16:36:29Z"
 related:
   - "okf/README.md"
   - "okf/architectures/harbor-harness-matrix.md"
@@ -74,3 +75,10 @@ The [local validation tools](../../scripts/agents/README.md) include a
 checksummed, non-overwriting preparation command and image recipe for the sampled
 APEX prose contract. They preserve the shared dataset and historical trials;
 preparing a task does not promote its agent or claim a passing benchmark score.
+
+The next usability milestone is described in the
+[GUI onboarding design](../../docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md):
+make each of the ten implemented variants launchable on a verified task/model
+pairing, then expand through additional dataset-native candidates. The design
+is awaiting written review; it does not change current admission or claim that
+the GUI launch path is finished.
