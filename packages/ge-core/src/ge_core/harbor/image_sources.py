@@ -223,6 +223,8 @@ def inspect_image_sources(root: Path) -> ImageSources | None:
 
 
 def _inspect_image_sources(root: Path) -> ImageSources | None:
+    from ge_core.gcp_batch.egress import require_workload_image_names
+
     raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
     if image_policy(raw) != POLICY:
         return None
@@ -270,6 +272,8 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
             alias = settings.get("image") or (
                 config.get("docker_image") if service == "main" else None
             )
+            if isinstance(alias, str):
+                require_workload_image_names([alias])
             if alias is not None and (
                 not isinstance(alias, str)
                 or "$" in alias

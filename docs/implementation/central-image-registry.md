@@ -116,3 +116,7 @@ reserved name, including equivalent Docker Hub spellings; both admission and
 direct runner submission enforce this before cloud work. During the transitional
 CLI period, an explicit legacy digest overrides the previously configured central
 image. A mixed central/legacy image pair never advertises an enabled estate.
+
+Source inspection enforces the same reserved-name rule before building, including
+standalone Dockerfile outputs and normalized Docker Hub aliases. This also guards
+source builds reached directly through Harbor, outside API admission.

@@ -509,9 +509,10 @@ async def test_pinned_central_source_base_is_staged_without_a_catalog_row(
     assert values["images"] == {pinned: pinned}
 
 
+@pytest.mark.parametrize("source_built", [False, True])
 @pytest.mark.parametrize("prefix", ["", "docker.io/library/"])
 async def test_task_sidecar_alias_collision_refuses_before_catalog_lookup(
-    tmp_path, prefix
+    tmp_path, prefix, source_built
 ):
     from ge_core.gcp_batch.egress import sidecar_local_name
 
@@ -519,6 +520,12 @@ async def test_task_sidecar_alias_collision_refuses_before_catalog_lookup(
     manifest = tmp_path / "task" / "task.toml"
     alias = prefix + sidecar_local_name()
     manifest.write_text(manifest.read_text().replace("env:test", alias))
+    if source_built:
+        with manifest.open("a") as stream:
+            stream.write('\n[metadata.ge]\nimage_policy="on_demand"\n')
+        for role in ("environment", "tests"):
+            (manifest.parent / role).mkdir()
+            (manifest.parent / role / "Dockerfile").write_text("FROM python:3.12\n")
     task.archive_digest = (await storage.put_dir_layered(manifest.parent)).digest
     with pytest.raises(JobSubmissionRefused, match="reserved platform image"):
         await resolve_aws_sandbox(
