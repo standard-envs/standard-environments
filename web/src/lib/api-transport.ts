@@ -64,8 +64,12 @@ async function forwardIdentifiedRequest(
       if (value) outgoing.set(name, value);
     }
     return new Response(upstream.body, { status: upstream.status, headers: outgoing });
-  } catch {
-    return error(exceeded ? 413 : 502, exceeded ? "Request body is too large" : `GE API is unavailable at ${configuration.upstream}`);
+  } catch (cause) {
+    if (exceeded) return error(413, "Request body is too large");
+    // The upstream origin is an internal detail: log it always, show it on loopback only.
+    console.error(`GE API bridge could not reach ${configuration.upstream}`, cause);
+    const local = (process.env.GE_ENVIRONMENT_NAME ?? "local") === "local";
+    return error(502, local ? `GE API is unavailable at ${configuration.upstream}` : "GE API is unavailable");
   } finally {
     clearTimeout(headerTimer);
   }
