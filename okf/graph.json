@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T00:12:15.375652+00:00",
+    "extracted_at": "2026-09-09T00:25:49.667998+00:00",
     "root_path": ".",
     "node_count": 286,
     "edge_count": 747,
@@ -404,13 +404,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T00:10:00Z",
+      "timestamp": "2026-09-09T00:26:00Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "35887d6566045a8528f809c343b5d3a7b8fec750bdc11d2af8ae98f6bd621e95",
-        "word_count": 780,
+        "sha256": "bc25da04f248c51bec193e710034e901c1387eea8fa88fcb5ce0bd71ba5b617d",
+        "word_count": 828,
         "verified_count": 1
       }
     },
@@ -684,12 +684,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-08T13:37:13Z",
+      "timestamp": "2026-09-09T00:26:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "59c7d4e7a238f1be362572d22ba5bf69bf2fe0d48ba138825c4570a662cdfc56",
+        "sha256": "8ab6ee0bb176f50e9022ed7da7746e319589796f12ee4c974244bb17b0c48be7",
         "word_count": 957,
         "verified_count": 1
       }

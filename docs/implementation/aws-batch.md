@@ -223,12 +223,57 @@ merge. It failed, and the failure found three defects.
   4.5 minutes in total (about $0.02) plus NAT data for the image pulls (about
   $0.15); the failed rerun cost nothing.
 
+## Review round three (PR 248, Codex)
+
+- `global --plan-only` on a fresh account applied the bootstrap plan (bucket,
+  user, policy, service-linked role) through the local-state path. Plan-only now
+  returns after printing that plan (`test_plan_only_never_applies_the_bootstrap_plan`).
+- Cross-region grader placement re-reads the grader secret the worker wrote in
+  the agent region, which the worker policy could not do. Policy v5 adds
+  `secretsmanager:GetSecretValue` on `ge/awsbatch/*/grader-*` only, fenced to the
+  estate's regions (plan `{"update": 1, "no-op": 8}`; simulation: grader secret
+  in `us-east-2` allowed, agent secret and `us-west-2` denied). Granting beats
+  refusing cross-region placement: the worker authored those secrets, so reading
+  them back exposes nothing new, and the fallback region is a designed feature.
+- A worker that dies between `admit` and `submit` leaves an intent the reconciler
+  now releases (round two), but `runtime_state` treated any journal row as
+  proof of life. A released intent is now proof of inactivity, so lease recovery
+  can fail or retry the job (`test_released_allocations_without_a_handle_prove_inactivity`).
+- NULL `parallelism` meant a 480-task group with `n_attempts=8` could create
+  3,840 hosts. The lane row now carries a slot ceiling; for AWS it is
+  `GE_AWSBATCH__MAX_GROUP_SLOTS` (default 128 physical executions per group),
+  refused with a 409 before any job is created
+  (`test_aws_physical_slots_are_capped_by_the_lane_ceiling`). Docker and GCP
+  keep their worker-side concurrency caps and no group ceiling.
+- CAS conditional writes (`put_bytes`, `put_file`, multipart complete) retry S3's
+  `ConditionalRequestConflict` the way `S3NamedObjectStore.create` does, sharing
+  one definition of the retry constants (`test_put_bytes_retries_a_conditional_request_conflict`,
+  `test_put_file_conflict_then_loss_verifies_the_winner`).
+- An explicit `estimated_usd` is a per-task estimate; it is now divided across
+  that task's physical slots instead of copied to each
+  (`test_aws_explicit_estimate_is_prorated_across_physical_slots`).
+- The fan-out migration's downgrade refuses, with a clear message, when any
+  run-group task holds several physical jobs; there is no loss policy that could
+  collapse them (`test_aws_fanout_downgrade_refuses_to_collapse_physical_jobs`).
+- Not changed: shared per-region, per-phase roles. Per-job IAM would need a role
+  or job definition per job (IAM role quota; no quota requests) and ECS task
+  credentials accept no session policy, so a per-job condition cannot be
+  expressed on the secret ARN today. The boundary that holds: a phase role reads
+  only its own phase's secrets and prefixes, tasks are published and reviewed
+  before they can run, and the Docker-socket escape is a platform-wide runner
+  property shared with GCP, not an AWS regression. Two follow-ons are recorded
+  below: inject phase secrets through the Batch execution role so the task role
+  needs no `GetSecretValue`, and reject privileged, host-namespace and host-bind
+  Compose services at admission for every lane.
+
 ## Not done and known limits
 
 - Only `us-east-2` is provisioned; the Terraform supports more regions but none
   will be applied without an explicit ask.
 - The untrusted-task host/metadata boundary is unchanged from the previous
-  ledger: phase IAM is scoped per region and phase, not per job.
+  ledger: phase IAM is scoped per region and phase, not per job. Follow-on:
+  deliver phase secrets through the Batch execution role and reject privileged,
+  host-namespace and host-bind Compose services at admission (round three).
 - One acceptance job with the free `nop` agent; no credentialed agent, no
   cancellation or restart acceptance on this account yet.
 - The application remains disabled until the operator sets `GE_AWSBATCH` from

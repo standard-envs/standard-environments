@@ -4,7 +4,7 @@ title: "AWS Batch Resilience Lane"
 description: "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery."
 resource: "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
 tags: [aws, batch, resiliency, execution, capacity]
-timestamp: "2026-09-09T00:10:00Z"
+timestamp: "2026-09-09T00:26:00Z"
 status: stable
 sources:
   - resource: "docs/implementation/aws-batch.md"
@@ -12,8 +12,8 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "claude/lane-248-aws"
-  at: "2026-09-09T00:10:00Z"
-  method: "PR 248 live rerun under the fenced worker policy: the first rerun (job ee83a4c0) was refused because v3 granted ec2:CreateFleet on fleet/* only while an instant fleet is also authorized against instance/*; policy v4 adds instance/* to AcquireManagedFleets and fences TerminateInstances by region (plan {update:1,no-op:8}, DryRun CreateFleet as ge-awsbatch-worker returns DryRunOperation, simulate-principal-policy allows home region and denies us-west-2 and an unmanaged tag); reconcile settles retired intents as released, describes before terminating and continues past one failing allocation (test_aws_batch_reconcile.py, test_aws_fleet_client.py); a rejected CreateFleet is logged at ERROR and fails the job with the AWS error code (test_a_rejected_fleet_request_is_logged_and_carries_its_aws_code, test_a_denied_fleet_request_fails_the_job_with_the_aws_code); second rerun job d648853a succeeded (agent i-0793d51490cbd7125, grader i-0b1143ec0d888e287, trial batch_attested, hosts terminated); then as before: PR 248 review round one: worker policy denies the state bucket and fences CreateFleet/RunInstances by estate region, launch template and ge:managed request tag (iam simulate-principal-policy: allowed in home region, implicitDeny for foreign region, unmanaged tag, foreign template); runtime_state trusts durable termination once AWS records age out; S3 create retries 409; expired group deadlines are not inherited; worker-profile checks the existing profile's account; phase roles may abort multipart uploads and the bucket expires incomplete parts after one day; then as before: live single-job acceptance in account 076463784618 / us-east-2 (job 3d6369e4, nop on agencybench/code-scenario1, both phases SUCCEEDED, trial batch_attested, hosts terminated) plus focused suites: packages/ge-core/tests/test_aws_*.py, services/api/tests/test_aws_sandbox_preflight.py, test_run_groups_api.py, services/worker/tests/test_aws_*.py; Terraform validate on both modules; quotas read only"
+  at: "2026-09-09T00:26:00Z"
+  method: "PR 248 review round three: released intents prove inactivity in runtime_state (test_released_allocations_without_a_handle_prove_inactivity); CAS conditional writes retry ConditionalRequestConflict (test_aws_s3_storage.py); the lane slot ceiling refuses oversized AWS groups (test_aws_physical_slots_are_capped_by_the_lane_ceiling); plan-only never applies the bootstrap plan; policy v5 grants GetSecretValue on ge/awsbatch/*/grader-* fenced by region (simulate-principal-policy: grader allowed, agent and us-west-2 denied); then as before: PR 248 live rerun under the fenced worker policy: the first rerun (job ee83a4c0) was refused because v3 granted ec2:CreateFleet on fleet/* only while an instant fleet is also authorized against instance/*; policy v4 adds instance/* to AcquireManagedFleets and fences TerminateInstances by region (plan {update:1,no-op:8}, DryRun CreateFleet as ge-awsbatch-worker returns DryRunOperation, simulate-principal-policy allows home region and denies us-west-2 and an unmanaged tag); reconcile settles retired intents as released, describes before terminating and continues past one failing allocation (test_aws_batch_reconcile.py, test_aws_fleet_client.py); a rejected CreateFleet is logged at ERROR and fails the job with the AWS error code (test_a_rejected_fleet_request_is_logged_and_carries_its_aws_code, test_a_denied_fleet_request_fails_the_job_with_the_aws_code); second rerun job d648853a succeeded (agent i-0793d51490cbd7125, grader i-0b1143ec0d888e287, trial batch_attested, hosts terminated); then as before: PR 248 review round one: worker policy denies the state bucket and fences CreateFleet/RunInstances by estate region, launch template and ge:managed request tag (iam simulate-principal-policy: allowed in home region, implicitDeny for foreign region, unmanaged tag, foreign template); runtime_state trusts durable termination once AWS records age out; S3 create retries 409; expired group deadlines are not inherited; worker-profile checks the existing profile's account; phase roles may abort multipart uploads and the bucket expires incomplete parts after one day; then as before: live single-job acceptance in account 076463784618 / us-east-2 (job 3d6369e4, nop on agencybench/code-scenario1, both phases SUCCEEDED, trial batch_attested, hosts terminated) plus focused suites: packages/ge-core/tests/test_aws_*.py, services/api/tests/test_aws_sandbox_preflight.py, test_run_groups_api.py, services/worker/tests/test_aws_*.py; Terraform validate on both modules; quotas read only"
   status: pass
 stale_after: "2027-03-08"
 related:
@@ -70,7 +70,9 @@ creates one physical job for each task/target/sample slot, each with one Harbor
 target and one attempt; the group read model still summarizes children by task
 while logical slot lineage identifies every physical execution.
 
-Absent `run.parallelism`, every requested execution is eligible together. A
+Absent `run.parallelism`, every requested execution is eligible together, and
+the lane's slot ceiling (`GE_AWSBATCH__MAX_GROUP_SLOTS`, 128 by default) refuses a
+group whose physical executions would exceed it before any job exists. A
 positive explicit limit creates deliberate waves. AWS dispatch uses its own
 per-tick cap (500 by default), independent SQL sessions with bounded parallel SDK
 work, and one persisted acquisition deadline for the initial group. The single-task
@@ -114,7 +116,9 @@ ids EC2 has already forgotten; one failing allocation is logged and counted in
 the sweep report without stopping the others. A CreateFleet request AWS rejects
 outright (a `ClientError`, for example `UnauthorizedOperation`) is logged at
 ERROR with the allocation id and fails the job with that AWS error code as its
-`failure_reason`, distinguishable from `startup_timeout`.
+`failure_reason`, distinguishable from `startup_timeout`. A job with no durable handle whose
+allocation intents are all `released` is inactive, so lease recovery can fail
+or retry it instead of heartbeating forever.
 
 ## Provisioning
 
