@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T19:24:52.975837+00:00",
+    "extracted_at": "2026-09-09T21:25:57.319632+00:00",
     "root_path": ".",
     "node_count": 409,
     "edge_count": 1032,
@@ -544,7 +544,7 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "a013daf1c2871ed646f6862a05cf1c9e868575644c0c308e9b5f8b5e394edd9a",
+        "sha256": "36cfddda1524427e1fa1807e9d884287735d5f41d98351ba1a9c339513c5d7e2",
         "word_count": 6248,
         "verified_count": 0,
         "generated": {
@@ -807,12 +807,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T18:15:53Z",
+      "timestamp": "2026-09-09T18:51:16Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "61721326a0d9587e28d5c3214546dfc083504202d962c10cc24d6a4fa2aad32a",
+        "sha256": "a0e1c50bb6285f64938569d49a695ad6ee445809e90c77489a55078b3e93a3c4",
         "word_count": 828,
         "verified_count": 1
       }
@@ -1960,7 +1960,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "74a1d15a1e4fd2f90d49dbf0d1c5819eca66db7a5630dc1d719df5c9844356da",
+        "sha256": "5a5d04602527f20f8d4863ab53644866867f56ddf8a5dd22c34271c274388eb2",
         "word_count": 1123,
         "verified_count": 1
       }
@@ -2007,12 +2007,12 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-08T22:34:41Z",
+      "timestamp": "2026-09-09T17:14:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fbbb047ccf1ee648ef183a18f94b49ca7bed662b70f78d3ec4a4ad058facfe50",
+        "sha256": "b1982177673959a868f316d4b8fd2f5c9f8a524c697ba54e0c0f01f740759dc8",
         "word_count": 773,
         "verified_count": 1
       }

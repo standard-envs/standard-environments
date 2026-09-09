@@ -6,8 +6,10 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from ge_api.db.tables.aws_batch import AwsAllocation, AwsAllocationSlot
 from ge_api.db.tables.jobs import JobSubmission
 from ge_core.aws_batch.models import AllocationIntent, Resources
 from ge_worker.aws_batch_journal import PostgresAllocationJournal
@@ -106,6 +108,85 @@ async def test_only_definite_shortfall_can_move_region_within_original_deadline(
                 }
             )
         )
+
+
+async def test_settle_persists_the_rejection_code_across_a_mirror_crash(
+    isolated_engine,
+):
+    """PR 248 review: without a Postgres `errors` column, a crash between the
+    commit and the S3 mirror write drops the AWS rejection code, so recovery
+    cannot tell an IAM refusal from a retryable capacity loss."""
+    journal, intent = await journal_job(isolated_engine)
+    await journal.create(intent)
+    intent.state, intent.errors = "unknown", ["UnauthorizedOperation"]
+    journal.mirror.settle.side_effect = TimeoutError("S3 unavailable")
+    with pytest.raises(TimeoutError):
+        await journal.settle(intent)
+    restarted = PostgresAllocationJournal(journal.sessions, AsyncMock())
+    recovered = await restarted.lookup(intent.group_id, "agent")
+    assert recovered.state == "unknown"
+    assert recovered.errors == ["UnauthorizedOperation"]
+
+
+async def test_a_fallback_marks_the_superseded_slot_row_inactive(isolated_engine):
+    """The partial unique index only admits one *active* slot row per job and
+    phase; a legitimate region-fallback must demote the row it replaces
+    instead of leaving two active rows behind (PR 248 review)."""
+    journal, intent = await journal_job(isolated_engine)
+    await journal.create(intent)
+    intent.state, intent.settled_at = "partial", datetime.now(UTC)
+    await journal.settle(intent)
+    fallback = intent.model_copy(
+        update={
+            "id": uuid4(),
+            "state": "intended",
+            "settled_at": None,
+            "region": "us-west-2",
+        }
+    )
+    await journal.create(fallback)
+    async with journal.sessions() as session:
+        rows = (
+            await session.scalars(
+                sa.select(AwsAllocationSlot).where(
+                    AwsAllocationSlot.job_id == intent.group_id,
+                    AwsAllocationSlot.phase == "agent",
+                )
+            )
+        ).all()
+    assert {row.allocation_id for row in rows} == {intent.id, fallback.id}
+    assert {row.allocation_id for row in rows if row.active} == {fallback.id}
+
+
+async def test_a_second_active_slot_for_one_job_and_phase_is_refused_by_the_database(
+    isolated_engine,
+):
+    """Defense in depth: even if application code bypassed the advisory lock
+    and the `permits_fallback` gate, the database itself refuses two live
+    acquisition intents for one execution and phase (PR 248 review)."""
+    journal, intent = await journal_job(isolated_engine)
+    await journal.create(intent)
+    async with journal.sessions() as session:
+        session.add(
+            AwsAllocation(
+                allocation_id=uuid4(),
+                standalone_job_id=intent.group_id,
+                phase="agent",
+                region="us-east-2",
+                state="intended",
+                deadline=intent.deadline,
+                vcpus=4,
+                memory_mib=8192,
+                disk_gib=100,
+                slots=[
+                    AwsAllocationSlot(
+                        job_id=intent.group_id, phase="agent", ordinal=0, active=True
+                    )
+                ],
+            )
+        )
+        with pytest.raises(sa.exc.IntegrityError):
+            await session.commit()
 
 
 async def test_grader_intent_is_written_while_the_poll_holds_the_job_row(

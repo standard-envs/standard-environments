@@ -3790,3 +3790,94 @@ def test_aws_fanout_downgrade_refuses_to_collapse_physical_jobs(
                 sa.text("DELETE FROM users WHERE user_id = :user_id"),
                 {"user_id": user_id},
             )
+
+
+def test_migration_resolves_existing_fallback_duplicates_before_the_new_index(
+    migrated_database: str,
+) -> None:
+    """A database that already exercised the AWS region-fallback retry holds
+    two `aws_allocation_slots` rows for one (job_id, phase) pair before this
+    migration ships (PR 248 review). The upgrade must backfill which one is
+    current rather than fail mid-ALTER on the new partial unique index."""
+    config = _alembic_config(migrated_database)
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    job_id, old_allocation, new_allocation = uuid4(), uuid4(), uuid4()
+
+    try:
+        command.downgrade(config, "a5b4c3d2e105")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO job_submissions (job_id, status, harbor_job_config) "
+                    "VALUES (:job_id, 'pending', '{}'::jsonb)"
+                ),
+                {"job_id": job_id},
+            )
+            for allocation_id, offset_secs in (
+                (old_allocation, 0),
+                (new_allocation, 60),
+            ):
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO aws_allocations (allocation_id, "
+                        "standalone_job_id, phase, region, state, deadline, "
+                        "vcpus, memory_mib, disk_gib, created_at) VALUES "
+                        "(:id, :job_id, 'agent', 'us-east-2', 'partial', "
+                        "now(), 4, 8192, 100, now() + make_interval(secs => "
+                        ":offset_secs))"
+                    ),
+                    {"id": allocation_id, "job_id": job_id, "offset_secs": offset_secs},
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO aws_allocation_slots "
+                        "(job_id, phase, allocation_id, ordinal) "
+                        "VALUES (:job_id, 'agent', :id, 0)"
+                    ),
+                    {"job_id": job_id, "id": allocation_id},
+                )
+
+        command.upgrade(config, "head")
+
+        with engine.connect() as connection:
+            active = (
+                connection.execute(
+                    sa.text(
+                        "SELECT allocation_id FROM aws_allocation_slots "
+                        "WHERE job_id = :job_id AND active"
+                    ),
+                    {"job_id": job_id},
+                )
+                .scalars()
+                .all()
+            )
+            all_rows = (
+                connection.execute(
+                    sa.text(
+                        "SELECT allocation_id FROM aws_allocation_slots "
+                        "WHERE job_id = :job_id"
+                    ),
+                    {"job_id": job_id},
+                )
+                .scalars()
+                .all()
+            )
+        assert active == [new_allocation]
+        assert set(all_rows) == {old_allocation, new_allocation}
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM aws_allocation_slots WHERE job_id = :job_id"),
+                {"job_id": job_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM aws_allocations WHERE allocation_id = ANY(:ids)"),
+                {"ids": [old_allocation, new_allocation]},
+            )
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = :job_id"),
+                {"job_id": job_id},
+            )
+        engine.dispose()

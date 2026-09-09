@@ -56,14 +56,14 @@ supersedes: []
 
 This is a local implementation and sampled live-trial checkpoint, not complete
 benchmark validation or a deployment approval. Work is isolated on
-`feat/benchmark-native-harnesses`, synchronized with main `394477e2`.
+`feat/benchmark-native-harnesses`, synchronized with main `920f9f75`.
 
 The sync preserves main's owner checks and AWS execution splitting alongside
 native preflight. Catalog and paginated roster requests use the authenticated
 same-origin bridge. Fresh checks passed 287 focused Python tests and 111 web
 tests, Python/web type checks and lint; one existing Starlette/httpx warning
 remains. No new live trial or browser acceptance was performed. The requested
-draft PR is a review checkpoint, not approval to merge or enable the ten adapters.
+regular PR is a review checkpoint, not approval to merge or enable the ten adapters.
 
 ## Implemented
 
