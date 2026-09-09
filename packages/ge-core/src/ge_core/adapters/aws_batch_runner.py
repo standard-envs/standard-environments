@@ -21,6 +21,7 @@ from ge_core.adapters.s3_storage import S3Storage, copy_bundle
 from ge_core.aws_batch.capacity import AllocationJournal, CapacityAcquirer
 from ge_core.aws_batch.client import AwsClients, AwsFleetClient, regional_capacity
 from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
+from ge_core.aws_batch.image_schema import check_manifest_schema
 from ge_core.aws_batch.journal import S3AllocationJournal
 from ge_core.aws_batch.models import (
     MANUAL_RETRY_REASONS,
@@ -48,7 +49,7 @@ from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.storage import ObjectStorage
 
-_TERMINAL = {"SUCCEEDED", "FAILED"}
+_TERMINAL = {"SUCCEEDED", "FAILED", "STOPPED"}
 
 
 @dataclass
@@ -82,6 +83,7 @@ class AwsBatchRunner:
         self.home = self.regions.get(settings.home_region)
         self._handles: dict[UUID, AwsBatchHandle] = {}
         self._allocation_journal = journal
+        self._schema_checked = False
 
     @property
     def allocation_journal(self) -> AllocationJournal:
@@ -181,6 +183,13 @@ class AwsBatchRunner:
             raise ValueError("; ".join(reasons))
         await self.clients.check_account()
         self._control()
+        if not self._schema_checked and self.home is not None:
+            # 229a #7: refuse a runner image whose baked schema disagrees,
+            # the way the GCP lane does before launch.
+            await check_manifest_schema(
+                self.clients, self.home.region, self.home.runner_image
+            )
+            self._schema_checked = True
 
     async def admit(
         self,
@@ -216,21 +225,24 @@ class AwsBatchRunner:
             resources = Resources.model_validate_json(raw)
 
             async def inspect(region: str):
-                try:
-                    async with asyncio.timeout(
-                        min(5, self.settings.acquisition_seconds)
-                    ):
-                        return await regional_capacity(self.clients, region, resources)
-                except Exception as exc:  # noqa: BLE001 - one region must not sink the rest
-                    logger.error(
-                        "regional inspection of %s failed for group %s: %s: %s",
-                        region,
-                        group_id,
-                        getattr(exc, "response", {}).get("Error", {}).get("Code")
-                        or type(exc).__name__,
-                        exc,
-                    )
-                    return None
+                async with semaphore:
+                    try:
+                        async with asyncio.timeout(
+                            min(5, self.settings.acquisition_seconds)
+                        ):
+                            return await regional_capacity(
+                                self.clients, region, resources
+                            )
+                    except Exception as exc:  # noqa: BLE001 - one region must not sink the rest
+                        logger.error(
+                            "regional inspection of %s failed for group %s: %s: %s",
+                            region,
+                            group_id,
+                            getattr(exc, "response", {}).get("Error", {}).get("Code")
+                            or type(exc).__name__,
+                            exc,
+                        )
+                        return None
 
             candidates = (
                 await asyncio.gather(*(inspect(r) for r in self.regions))
@@ -239,7 +251,10 @@ class AwsBatchRunner:
             )
             journal = self.allocation_journal
             acquirer = CapacityAcquirer(
-                self.fleet, journal, seconds=self.settings.acquisition_seconds
+                self.fleet,
+                journal,
+                seconds=self.settings.acquisition_seconds,
+                home_region=self.settings.home_region,
             )
             result = await acquirer.acquire(
                 group_id,
@@ -398,6 +413,10 @@ class AwsBatchRunner:
         )
         if allocation.get("created_at"):
             record.created_at = datetime.fromisoformat(allocation["created_at"])
+        if record.instance_id and record.allocation_status == "acquired":
+            # 229a #4: the fleet already granted a host; sandbox_stage() must
+            # see BOOTING, not ACQUIRING_CAPACITY, through PENDING/RUNNABLE.
+            record.granted_at = record.created_at
         typed = existing or AwsBatchHandle(
             job_id=spec.job_id, resources=resources, agent=record
         )
@@ -501,6 +520,9 @@ class AwsBatchRunner:
             )
             await self._secret(spec.job_id, phase, region, payload)
         typed.staged = True
+        # 229a #5: a large first-run bundle can spend most of the startup
+        # budget in copy_bundle above; the deadline starts once this is done.
+        typed.agent.staged_at = datetime.now(UTC)
         await self._save(typed)
         return self._handle(typed)
 
@@ -563,15 +585,27 @@ class AwsBatchRunner:
                         jobId=job_id,
                         reason=reason,
                     )
+            retired: bool | None = None
             if record.instance_id:
-                await self._retire_instance(typed, phase, record, record.instance_id)
+                retired = await self._retire_instance(
+                    typed, phase, record, record.instance_id
+                )
             if (
                 record.reserved_instance_id
                 and record.reserved_instance_id != record.instance_id
             ):
-                await self._retire_instance(
+                spare = await self._retire_instance(
                     typed, phase, record, record.reserved_instance_id
                 )
+                retired = spare if retired is None else retired and spare
+            if retired:
+                # 229a #1: persist what retirement proved, or a stop that
+                # outlives AWS's record aging leaves runtime_state UNKNOWN
+                # forever (`terminated` false, `state` never terminal).
+                record.terminated = True
+                if record.state not in _TERMINAL:
+                    record.state = "STOPPED"
+        await self._save(typed)
 
     async def _retire_instance(
         self,
@@ -662,7 +696,11 @@ class AwsBatchRunner:
                 await self._delete_secrets(typed)
             return self._handle(typed)
         record = typed.live()
-        deadline = record.created_at + timedelta(seconds=self.settings.startup_seconds)
+        # 229a #5: staging (copy_bundle) can precede submission by minutes on
+        # a large first run; the startup budget starts once it is done.
+        deadline = (record.staged_at or record.created_at) + timedelta(
+            seconds=self.settings.startup_seconds
+        )
         if record.running_at is None and record.job_name:
             try:
                 started = json.loads(
@@ -942,11 +980,22 @@ class AwsBatchRunner:
             if allocation.get("created_at")
             else datetime.now(UTC),
         )
+        if typed.grader.instance_id and typed.grader.allocation_status == "acquired":
+            # 229a #4: mirrors the agent path -- the fleet already granted a host.
+            typed.grader.granted_at = typed.grader.created_at
         typed.phase = BatchPhase.GRADER
         typed.staged = False
         await self._save(typed)
         if allocation["status"] != "acquired":
             reason = allocation.get("reason", "capacity_unavailable")
+            if allocation["status"] == "unknown" and reason == "capacity_unavailable":
+                # 229a #2: the fleet request may still land; a terminal
+                # failure here would double-spend once it does.
+                typed.error = (
+                    "AWS grader acquisition outcome is unknown; reconciliation required"
+                )
+                await self._save(typed)
+                return
             if reason == "capacity_unavailable":
                 await self._fail(typed, "grader_capacity_unavailable")
             else:
@@ -998,6 +1047,7 @@ class AwsBatchRunner:
         )
         typed.phase = BatchPhase.GRADER
         typed.staged = True
+        typed.grader.staged_at = datetime.now(UTC)
         await self._save(typed)
 
     async def _materialise(self, typed: AwsBatchHandle) -> None:
@@ -1051,7 +1101,7 @@ class AwsBatchRunner:
                     # AWS must age out of UNKNOWN, not stay stuck in it.
                     await self._discover_submissions(typed, BatchPhase(phase), record)
                     if not record.job_name:
-                        deadline = record.created_at + timedelta(
+                        deadline = (record.staged_at or record.created_at) + timedelta(
                             seconds=self.settings.startup_seconds
                         )
                         if datetime.now(UTC) < deadline:
@@ -1213,8 +1263,11 @@ class AwsBatchRunner:
 
     async def _reconcile_job(self, job_id: UUID, report: ReconcileReport) -> None:
         typed = await self._load(job_id)
-        if typed is None:
+        # 229a #3: cleanup already proved settled; skip it every sweep after.
+        if typed is None or typed.reconcile_settled:
             return
         await self._stop(typed, "job is no longer active")
         if await self.runtime_state(typed.job_id) is RuntimeState.INACTIVE:
             report.deleted_secrets.extend(await self._delete_secrets(typed))
+            typed.reconcile_settled = True
+            await self._save(typed)
