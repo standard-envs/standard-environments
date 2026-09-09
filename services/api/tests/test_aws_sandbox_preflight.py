@@ -254,3 +254,59 @@ async def test_embedded_central_digest_is_frozen_without_remapping(tmp_path, ses
         session=session,
     )
     assert values["images"][pinned] == pinned
+
+
+@pytest.mark.parametrize("host_disk", [100, 200])
+@pytest.mark.parametrize("recorded", [False, True])
+async def test_source_bases_contribute_once_to_aws_disk_reservation(
+    tmp_path, session, host_disk, recorded
+):
+    storage, task = await task_bundle(tmp_path)
+    root = tmp_path / "task"
+    with (root / "task.toml").open("a") as stream:
+        stream.write('\n[metadata.ge]\nimage_policy="on_demand"\n')
+    for role in ("environment", "tests"):
+        (root / role).mkdir()
+        (root / role / "Dockerfile").write_text("FROM large-base:1\n")
+    task.archive_digest = (await storage.put_dir_layered(root)).digest
+    settings = configured()
+    settings.awsbatch.regions[0].disk_gib = host_disk
+    session.add(
+        EnvironmentImage(
+            reference="large-base:1",
+            repository=(
+                "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/large-base"
+                if recorded
+                else "large-base"
+            ),
+            tag="1",
+            registry_host="us-east1-docker.pkg.dev" if recorded else None,
+            resolved_digest="sha256:" + "b" * 64 if recorded else None,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST if recorded else None,
+            image_origin=ImageOrigin.PLATFORM,
+            size_bytes=50 * 1024**3,
+        )
+    )
+    await session.flush()
+    call = resolve_aws_sandbox(
+        settings=settings,
+        storage=storage,
+        task=task,
+        bundle_root=tmp_path / "bundles",
+        gateway=None,
+        session=session,
+    )
+    if host_disk == 100:
+        with pytest.raises(JobSubmissionRefused, match="disk host class"):
+            await call
+    else:
+        environment, values = await call
+        assert environment == "awsbatch"
+        assert values["resources"]["disk_gib"] == 120
+        if recorded:
+            assert values["images"]["large-base:1"] == (
+                "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/large-base"
+                "@sha256:" + "b" * 64
+            )
+        else:
+            assert "large-base:1" not in values["images"]

@@ -137,8 +137,15 @@ The four pinned AMD64 images contain 1,933,248,093 unique compressed layer bytes
 This is logical payload, not measured network transfer or billed egress. Sampled
 CloudWatch network totals omitted part of the short hosts' startup intervals;
 final EC2 console counters were unavailable after host termination. Neither
-partial capture is reported as complete pull bytes. The PR and private ticket
-track the subsequent direct capture and delayed billing evidence.
+partial capture is reported as complete pull bytes. A subsequent successful job, `81c2284f-b25c-4500-af01-c7a9bf7b078e`, captured
+host mangle-table counters during execution: agent `i-03825a47881cacf11`
+received 1,946,070,664 bytes and grader `i-011aa92b79d48dc80` received
+1,944,743,593 bytes from bootstrap-resolved Artifact Registry/storage IPv4
+addresses over HTTPS. Both started at zero and stabilized after pulls; the totals
+include TLS/IP overhead and exceed the logical payload. They are scoped network
+measurements, not billed egress. Both hosts terminated and reconcile retired
+per-job secrets. Temporary instrumentation was removed from future launches.
+The private ticket retains raw console samples and the delayed billing item.
 
 Cloud Console Billing baseline, filtered to project and Artifact Registry:
 September 8 internet egress North America to North America (SKU

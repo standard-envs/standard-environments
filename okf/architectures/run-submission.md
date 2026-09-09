@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-09T17:24:14Z"
+timestamp: "2026-09-09T19:20:49Z"
 status: stable
 verified:
-  by: "codex/ticket-232"
-  at: "2026-09-09T20:28:57.648084+00:00"
-  method: "232: AWS preflight, embedded-digest and missing-catalog tests pass; run-group API focused suite passed. Central image references freeze through existing JobSandboxImage records."
+  by: "codex/ge-265"
+  at: "2026-09-09T19:20:49Z"
+  method: "232 runtime and GE-265 integration retained. 232: AWS preflight, embedded-digest and missing-catalog tests pass; run-group API focused suite passed. Central image references freeze through existing JobSandboxImage records. Prior incoming evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 covers:
   - "services/api/openapi.json"
@@ -172,3 +172,13 @@ and freezes their Artifact Registry references in existing job image records.
 It accepts embedded central digests and refuses foreign or unresolved images;
 no regional mirror map participates. Resource sizing still uses recorded image
 bytes. The worker preserves these references through agent and grader phases.
+
+
+## Per-task source builds (GE-265)
+
+Individual and grouped GCP/AWS submissions inspect explicitly opted-in source
+bundles and exclude source output aliases from registry requirements. For these
+tasks, the immutable bundle takes precedence over stale flattened image indexes.
+Image-only Compose services still use normal registry mappings. Existing shared-image
+inventories retain their indexed fast path. Provider enablement, resource admission,
+and credential requirements continue to gate launch.
