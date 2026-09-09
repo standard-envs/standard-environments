@@ -5,10 +5,9 @@ runs in AWS account `076463784618`, home region `us-east-2`, and passed a live
 single-job acceptance on 2026-09-08. The application switch (`GE_AWSBATCH__ENABLED`)
 stays off by default; the estate CLI exports a disabled configuration.
 
-**Before enabling:** apply and verify worker policy v6 (`uv run python
-scripts/aws_batch_estate.py global`, expected plan: one in-place update of
-`aws_iam_policy.worker`, then confirm the `PhaseSecrets` statement carries the
-`aws:RequestedRegion` condition). The deployed estate ran v5 when this was written.
+Worker policy **v6 is deployed** (applied 2026-09-09 by the principal's session:
+plan `{"update": 1, "no-op": 8}`, `aws iam get-policy-version` shows the
+`PhaseSecrets` statement conditioned on `aws:RequestedRegion = us-east-2`).
 
 ## Standing rules for this account
 
@@ -287,12 +286,10 @@ merge. It failed, and the failure found three defects.
 
 ## Review round four (CodeRabbit, 2026-09-09)
 
-Policy **v6 is in code but not yet applied**: `PhaseSecrets` gains the same
-`aws:RequestedRegion` fence as `CopyGraderSecrets`. The principal's `aws login`
-session had expired when the round closed, so the next operator with a session
-applies it with `uv run python scripts/aws_batch_estate.py global` (expected plan:
-one in-place update of `aws_iam_policy.worker`). Until then the deployed estate
-runs v5, which is a superset of v6. Also fixed: the run-group read's
+Policy **v6**: `PhaseSecrets` gains the same `aws:RequestedRegion` fence as
+`CopyGraderSecrets`. The principal's session had expired when the round closed;
+it was applied later the same night once they signed in again (plan: one in-place
+update of `aws_iam_policy.worker`, verified with `get-policy-version`). Also fixed: the run-group read's
 representative-job subquery is filtered to the requested groups; a partial
 `--image-map` keeps the pins of omitted regions; the service-quotas client is
 created on the event-loop thread; the web lane option carries readiness so an
