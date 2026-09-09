@@ -296,3 +296,11 @@ marker rollback on a failed conditional create, a `(job_id, phase)` uniqueness
 constraint on allocation slots, a deployment-wide running-job cap, S3 state
 locking (`use_lockfile`, needs a backend re-init), and importing a pre-existing
 EC2 Fleet service-linked role.
+
+Round six (Codex): `AwsClients` builds its boto3 session lazily, so the API can
+construct the runner without the worker profile; the single-task run setup blocks
+Run while the selected lane is unavailable and shows the reason; a failed regional
+inspection is logged at ERROR with its AWS code instead of vanishing into zero
+capacity. Deferred to ticket 229: persisting `intent.errors` in the PostgreSQL
+allocation row (crash window between commit and the S3 mirror write), and
+classifying inspection failures as unknown rather than no capacity.

@@ -923,6 +923,12 @@ export function EmptyRun({
   const modelChoices = modelDiscoveryOptions(agents);
   const selectedModel = target?.providerModelId ?? pendingModel;
 
+  const selectedLane = lanes.find((lane) => lane.provider === sandboxProvider);
+  const selectedLaneBlocked = selectedLane !== undefined && !selectedLane.ready;
+  const selectedLaneReason = selectedLaneBlocked
+    ? (selectedLane.reason ?? "Selected execution lane is unavailable.")
+    : null;
+
   return (
     <div className="grid flex-1 place-content-center justify-items-center gap-3 p-10 text-center text-faint">
       <div className="text-[26px] opacity-35">◈</div>
@@ -1083,12 +1089,12 @@ export function EmptyRun({
               ))}
             </select>
           </label>
-          {unavailableReason ? (
-            <p className="font-mono text-[10.5px] text-warn">{unavailableReason}</p>
+          {unavailableReason ?? selectedLaneReason ? (
+            <p className="font-mono text-[10.5px] text-warn">{unavailableReason ?? selectedLaneReason}</p>
           ) : null}
         </div>
       )}
-      <Button onClick={onRun} disabled={disabled}>
+      <Button onClick={onRun} disabled={disabled || selectedLaneBlocked}>
         ▸ Run
       </Button>
     </div>

@@ -26,9 +26,16 @@ SDK_CONFIG = Config(
 class AwsClients:
     def __init__(self, settings: AwsBatchSettings, *, session: Any = None) -> None:
         self.settings = settings
-        self.session = session or boto3.Session(profile_name=settings.profile)
+        self._session = session
         self._clients: dict[tuple[str, str], Any] = {}
         self._semaphore = asyncio.Semaphore(settings.api_concurrency)
+
+    @property
+    def session(self) -> Any:
+        # Lazy: the API builds this runner too and holds no worker profile.
+        if self._session is None:
+            self._session = boto3.Session(profile_name=self.settings.profile)
+        return self._session
 
     def get(self, service: str, region: str) -> Any:
         key = (service, region)

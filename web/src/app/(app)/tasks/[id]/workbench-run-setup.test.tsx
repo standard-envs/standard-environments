@@ -241,6 +241,35 @@ describe("Codex judge effort", () => {
 });
 
 describe("execution lane", () => {
+  it("blocks Run while the selected lane is unavailable and says why (PR 248 review)", () => {
+    render(
+      <EmptyRun
+        agents={[]}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="awsbatch"
+        onPickSandbox={vi.fn()}
+        lanes={LANES}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend=""
+        onPickJudgeBackend={vi.fn()}
+        judgeModel=""
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
+    expect(screen.getByText("GE_AWSBATCH__ENABLED is off")).toBeVisible();
+  });
+
   it("offers every registry lane with this worker selected by default", () => {
     const onPickSandbox = vi.fn();
     render(

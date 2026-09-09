@@ -221,7 +221,15 @@ class AwsBatchRunner:
                         min(5, self.settings.acquisition_seconds)
                     ):
                         return await regional_capacity(self.clients, region, resources)
-                except Exception:
+                except Exception as exc:  # noqa: BLE001 - one region must not sink the rest
+                    logger.error(
+                        "regional inspection of %s failed for group %s: %s: %s",
+                        region,
+                        group_id,
+                        getattr(exc, "response", {}).get("Error", {}).get("Code")
+                        or type(exc).__name__,
+                        exc,
+                    )
                     return None
 
             candidates = (
