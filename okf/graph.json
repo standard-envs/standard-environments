@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T21:45:42.277888+00:00",
+    "extracted_at": "2026-09-09T21:46:50.560604+00:00",
     "root_path": ".",
     "node_count": 318,
     "edge_count": 794,
@@ -632,12 +632,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-09T19:20:49Z",
+      "timestamp": "2026-09-09T21:46:50Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c8dec13a79404e30e66cd04b1ffa17e224d3b19d20c3174263499d999c8a3835",
+        "sha256": "e044bfa85b5eb4d4c0ff6bb1aa650754d322d1413bf7db409f19fcaad6a6a797",
         "word_count": 873,
         "verified_count": 1
       }
