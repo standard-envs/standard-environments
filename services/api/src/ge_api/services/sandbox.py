@@ -28,6 +28,7 @@ from ge_core.adapters.gcp_batch_runner import preflight_reasons
 from ge_core.aws_batch.resources import task_resources
 from ge_core.bundle import materialise_bundle
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
+from ge_core.gcp_batch.egress import require_workload_image_names
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.image_sources import (
     ImageSourceError,
@@ -483,6 +484,9 @@ async def resolve_aws_sandbox(
     sources = _admission_sources(root, "awsbatch")
     all_refs = inspect_image_references(root, include_pinned=True)
     try:
+        require_workload_image_names(
+            [*all_refs, *(sources.base_images if sources else ())]
+        )
         size_refs = list(
             dict.fromkeys([*all_refs, *(sources.base_images if sources else ())])
         )
@@ -521,6 +525,9 @@ async def resolve_aws_sandbox(
         )
         images = {**optional, **images}
     assert settings.awsbatch.registry is not None
+    for ref in sources.base_images if sources else ():
+        if ref.startswith(settings.awsbatch.registry.repository.rstrip("/") + "/"):
+            images[ref] = ref
     for ref in set(all_refs) - set(refs):
         images[ref] = ref
     for image in images.values():

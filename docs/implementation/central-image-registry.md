@@ -187,3 +187,14 @@ GE-265 execution path; optional catalog base-image mappings are task-scoped too.
 The live runs above preceded the stricter task-binding admission check. They
 prove the registry pull and isolation path; a fresh accepted version with pinned
 digests is required to repeat end-to-end acceptance on this final policy.
+
+Pinned central Dockerfile bases are staged directly from their manifest reference
+even without a catalog row. Workload aliases cannot use the platform sidecar's
+reserved name, including equivalent Docker Hub spellings; both admission and
+direct runner submission enforce this before cloud work. During the transitional
+CLI period, an explicit legacy digest overrides the previously configured central
+image. A mixed central/legacy image pair never advertises an enabled estate.
+
+The final estate layer removes the legacy digest flags entirely; it requires
+explicit central image references for cutover and never silently ignores a legacy
+flag. Its output enables an estate only when both central images are present.

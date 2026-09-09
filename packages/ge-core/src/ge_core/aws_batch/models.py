@@ -34,7 +34,7 @@ class CapacityPool(BaseModel):
 
 
 class RegistrySettings(BaseModel):
-    authorized_regions: set[str] = Field(default_factory=lambda: {"us-east-2"})
+    authorized_regions: list[str] = Field(default_factory=lambda: ["us-east-2"])
     repository: str = CENTRAL_REPOSITORY
     audience: str = Field(min_length=1)
     puller_service_account: str = Field(min_length=1)

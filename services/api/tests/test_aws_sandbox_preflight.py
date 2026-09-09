@@ -368,7 +368,7 @@ async def test_unfederated_region_refuses_before_bundle_materialisation(tmp_path
     other.enabled = False
     assert settings.awsbatch.missing() == []
     other.enabled = True
-    settings.awsbatch.registry.authorized_regions.add(other.region)
+    settings.awsbatch.registry.authorized_regions.append(other.region)
     assert settings.awsbatch.missing() == []
 
 
@@ -481,4 +481,50 @@ async def test_conflicting_task_image_bindings_refuse_instead_of_choosing_latest
             bundle_root=tmp_path / "bundles",
             gateway=None,
             session=session,
+        )
+
+
+async def test_pinned_central_source_base_is_staged_without_a_catalog_row(
+    tmp_path, session
+):
+    storage, task = await task_bundle(tmp_path)
+    root = tmp_path / "task"
+    pinned = (
+        "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/base@sha256:" + "b" * 64
+    )
+    with (root / "task.toml").open("a") as stream:
+        stream.write('\n[metadata.ge]\nimage_policy="on_demand"\n')
+    for role in ("environment", "tests"):
+        (root / role).mkdir()
+        (root / role / "Dockerfile").write_text(f"FROM {pinned}\n")
+    task.archive_digest = (await storage.put_dir_layered(root)).digest
+    _, values = await resolve_aws_sandbox(
+        settings=configured(),
+        storage=storage,
+        task=task,
+        bundle_root=tmp_path / "bundles",
+        gateway=None,
+        session=session,
+    )
+    assert values["images"] == {pinned: pinned}
+
+
+@pytest.mark.parametrize("prefix", ["", "docker.io/library/"])
+async def test_task_sidecar_alias_collision_refuses_before_catalog_lookup(
+    tmp_path, prefix
+):
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    storage, task = await task_bundle(tmp_path)
+    manifest = tmp_path / "task" / "task.toml"
+    alias = prefix + sidecar_local_name()
+    manifest.write_text(manifest.read_text().replace("env:test", alias))
+    task.archive_digest = (await storage.put_dir_layered(manifest.parent)).digest
+    with pytest.raises(JobSubmissionRefused, match="reserved platform image"):
+        await resolve_aws_sandbox(
+            settings=configured(),
+            storage=storage,
+            task=task,
+            bundle_root=tmp_path / "bundles",
+            gateway=None,
         )

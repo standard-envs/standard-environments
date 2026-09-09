@@ -480,3 +480,56 @@ def test_plan_refuses_implicit_cutover_from_legacy_images(
     with pytest.raises(SystemExit, match=flag):
         estate.main()
     assert "plan" not in calls
+
+
+def test_registry_configuration_exports_as_reloadable_json(tmp_path, monkeypatch):
+    import sys
+
+    estate = _load()
+    account = "076463784618"
+    registry_file = tmp_path / "registry.json"
+    registry_file.write_text(
+        json.dumps({"audience": "test", "puller_service_account": "puller"})
+    )
+    monkeypatch.setattr(estate, "ESTATES", tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", [str(SCRIPT), "outputs", "--registry-config", str(registry_file)]
+    )
+    client = SimpleNamespace(
+        get_caller_identity=lambda: {"Account": account},
+        describe_regions=lambda: {"Regions": [{"RegionName": "us-east-2"}]},
+    )
+    monkeypatch.setattr(
+        estate.boto3,
+        "Session",
+        lambda **kwargs: SimpleNamespace(
+            client=lambda name: client, get_available_regions=lambda name: ["us-east-2"]
+        ),
+    )
+    monkeypatch.setattr(
+        estate,
+        "terraform",
+        lambda *args, **kwargs: json.dumps(
+            {
+                "configuration": {"value": {"region": "us-east-2"}},
+            }
+        ),
+    )
+    estate.main()
+    from ge_core.aws_batch.models import RegistrySettings
+
+    exported = json.loads((tmp_path / account / "configuration.json").read_text())
+    registry = RegistrySettings.model_validate(exported["registry"])
+    assert registry.authorized_regions == ["us-east-2"]
+
+
+@pytest.mark.parametrize("flag", ["--runner-digest", "--egress-sidecar-digest"])
+def test_removed_legacy_digest_flags_refuse_before_cloud_access(monkeypatch, flag):
+    estate = _load()
+    monkeypatch.setattr("sys.argv", ["estate", "plan", flag, "sha256:" + "a" * 64])
+    monkeypatch.setattr(
+        estate.boto3, "Session", lambda **kwargs: pytest.fail("unexpected cloud access")
+    )
+    with pytest.raises(SystemExit) as exc:
+        estate.main()
+    assert exc.value.code == 2
