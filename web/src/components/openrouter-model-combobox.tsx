@@ -108,7 +108,7 @@ export function OpenRouterModelCombobox({
     () =>
       searchModels ??
       (devUserId
-        ? (params, signal) => fetchOpenRouterModelSearch(devUserId, params, signal)
+        ? (params, signal) => fetchOpenRouterModelSearch(params, signal)
         : undefined),
     [searchModels, devUserId],
   );

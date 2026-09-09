@@ -85,7 +85,7 @@ async function renderRunsPage(searchParams: Promise<{ q?: string }>) {
 /** The last query object the table sent, which is the server's own filter. */
 function lastListQuery(): runsApi.RunQuery {
   const calls = vi.mocked(runsApi.fetchRuns).mock.calls;
-  return calls[calls.length - 1]?.[1] as runsApi.RunQuery;
+  return calls[calls.length - 1]?.[0] as runsApi.RunQuery;
 }
 
 beforeEach(() => {
@@ -251,7 +251,6 @@ describe("RunsSurface table", () => {
     );
     expect(cancel).toHaveBeenCalledWith(
       "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-      VIEWER,
     );
   });
 
@@ -277,7 +276,6 @@ describe("RunsSurface table", () => {
 
     expect(retry).toHaveBeenCalledWith(
       "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10",
-      VIEWER,
     );
   });
 

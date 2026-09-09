@@ -36,13 +36,13 @@ it("debounces metadata search and explicitly opts into tasks", async () => {
   mount();
   const input = screen.getByRole("searchbox", { name: "Search benchmarks" });
   await user.type(input, "health");
-  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(String), expect.any(AbortSignal), {
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), {
     q: "health", domain: "", category: "", searchTasks: false,
   }));
   expect(input).toHaveFocus();
   expect(new URLSearchParams(window.location.search).get("q")).toBe("health");
   await user.click(screen.getByRole("checkbox", { name: /Search within tasks/ }));
-  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(String), expect.any(AbortSignal), expect.objectContaining({ searchTasks: true })));
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({ searchTasks: true })));
 });
 
 it("selects searchable facets by keyboard and clears all filters", async () => {
@@ -54,7 +54,7 @@ it("selects searchable facets by keyboard and clears all filters", async () => {
   await user.type(domain, "fin");
   expect(screen.queryByRole("option", { name: /Health/ })).not.toBeInTheDocument();
   await user.keyboard("{Enter}");
-  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(String), expect.any(AbortSignal), expect.objectContaining({ domain: "Finance" })));
+  await waitFor(() => expect(api.fetchDatasets).toHaveBeenLastCalledWith(expect.any(AbortSignal), expect.objectContaining({ domain: "Finance" })));
   expect(screen.getByRole("button", { name: "Remove domain filter" })).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Clear filters" }));
   expect(window.location.search).toBe("");
@@ -79,7 +79,7 @@ it("restores URL filters and back navigation while cancelling pending keyword ed
 
 it("does not show stale results after the filter changes", async () => {
   let resolveOld!: (value: api.DatasetCollection) => void;
-  vi.mocked(api.fetchDatasets).mockImplementation((_user, _signal, filters) => filters?.q === "old"
+  vi.mocked(api.fetchDatasets).mockImplementation((_signal, filters) => filters?.q === "old"
     ? new Promise((resolve) => { resolveOld = resolve; })
     : Promise.resolve({ items: [benchmark], total: 1 }));
   window.history.replaceState(null, "", "/benchmarks?q=old");

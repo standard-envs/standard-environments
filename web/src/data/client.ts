@@ -92,7 +92,6 @@ export type StartRunInput = RunSubject & {
   readonly env?: Record<string, string>;
   /** Execution lane (121): the worker's own lane, or a GCP Batch VM pair. */
   readonly sandbox?: SandboxProvider;
-  readonly devUserId: string;
 };
 
 export type SandboxProvider = "docker" | "gcpbatch";
@@ -442,10 +441,9 @@ export function isApiTrialId(value: string): boolean {
   return z.string().uuid().safeParse(value).success;
 }
 
-async function apiJson(path: string, devUserId: string): Promise<unknown> {
+async function apiJson(path: string): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
@@ -453,18 +451,13 @@ async function apiJson(path: string, devUserId: string): Promise<unknown> {
 }
 
 /** Prove that a fixture-backed route names a task the launch API can read. */
-export async function resolveLaunchTaskId(
-  taskId: string,
-  devUserId: string,
-): Promise<string> {
+export async function resolveLaunchTaskId(taskId: string): Promise<string> {
   if (!isApiTrialId(taskId)) {
     throw new Error(
       `Task ${taskId} is preview-only and has no API task mapping; launch is unavailable.`,
     );
   }
-  const wire = taskIdentityWireSchema.parse(
-    await apiJson(`/tasks/${taskId}`, devUserId),
-  );
+  const wire = taskIdentityWireSchema.parse(await apiJson(`/tasks/${taskId}`));
   return wire.task_id;
 }
 
@@ -542,7 +535,7 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
   const subject =
     "taskId" in input
       ? {
-          task_id: await resolveLaunchTaskId(input.taskId, input.devUserId),
+          task_id: await resolveLaunchTaskId(input.taskId),
         }
       : {
           draft_id: input.draftId,
@@ -550,10 +543,7 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
         };
   return jobRequest("/jobs", {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "X-Dev-User": input.devUserId,
-    },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({
       ...subject,
       ...(hasTargets
@@ -581,20 +571,15 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
 }
 
 /** Read durable state; TanStack Query owns how often this is called. */
-export function fetchJob(
-  jobId: string,
-  devUserId: string,
-): Promise<PlatformJob> {
+export function fetchJob(jobId: string): Promise<PlatformJob> {
   return jobRequest(`/jobs/${jobId}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
   });
 }
 
 /** Resolve the server-owned active job pointer for exactly one user/task scope. */
 export async function fetchActiveJob(
   subject: ActiveRunSubject,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<PlatformJob | null> {
   const query =
@@ -603,7 +588,6 @@ export async function fetchActiveJob(
       : `draft_revision_id=${encodeURIComponent(subject.draftRevisionId)}`;
   const response = await fetch(`${API_BASE_URL}/jobs/active?${query}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   if (response.status === 404) return null;
@@ -612,15 +596,12 @@ export async function fetchActiveJob(
 
 /** Queue the validity-gate ladder (nop -> oracle) for one task. 202 on queue;
     the result lands on GET /tasks/{id} under validity_gate. */
-export async function startGateRun(
-  taskId: string,
-  devUserId: string,
-): Promise<void> {
+export async function startGateRun(taskId: string): Promise<void> {
   const response = await fetch(
     `${API_BASE_URL}/tasks/${encodeURIComponent(taskId)}/gate`,
     {
       method: "POST",
-      headers: { "X-Dev-User": devUserId, "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     },
   );
@@ -630,23 +611,15 @@ export async function startGateRun(
   }
 }
 
-export function cancelRun(
-  jobId: string,
-  devUserId: string,
-): Promise<PlatformJob> {
+export function cancelRun(jobId: string): Promise<PlatformJob> {
   return jobRequest(`/jobs/${jobId}/cancel`, {
     method: "POST",
-    headers: { "X-Dev-User": devUserId },
   });
 }
 
-export function retryAgentRun(
-  jobId: string,
-  devUserId: string,
-): Promise<PlatformJob> {
+export function retryAgentRun(jobId: string): Promise<PlatformJob> {
   return jobRequest(`/jobs/${jobId}/retry-agent`, {
     method: "POST",
-    headers: { "X-Dev-User": devUserId },
   });
 }
 
@@ -674,7 +647,6 @@ export interface TaskListFilters {
 }
 
 export async function fetchTaskList(
-  devUserId: string,
   offset = 0,
   limit = 50,
   signal?: AbortSignal,
@@ -689,7 +661,6 @@ export async function fetchTaskList(
   if (filters?.provenance) params.set("provenance", filters.provenance);
   const response = await fetch(`${API_BASE_URL}/tasks?${params.toString()}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -798,12 +769,10 @@ export interface JudgeSourceCatalog {
     (138.A) — openrouter included, credential-scoped server-side. The client
     holds zero model data and zero provider mappings of its own. */
 export async function fetchJudgeCatalog(
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<readonly JudgeSourceCatalog[]> {
   const response = await fetch(`${API_BASE_URL}/judges/models`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -891,12 +860,10 @@ function modelCatalogFromWire(
 }
 
 export async function fetchAgentRoster(
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<Page<AgentRosterEntry>> {
   const response = await fetch(`${API_BASE_URL}/agents`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -993,7 +960,6 @@ export interface OpenRouterModelSearchParams {
     169) — the server-owned surface a picker searches instead of the first
     page already embedded in the roster response. */
 export async function fetchOpenRouterModelSearch(
-  devUserId: string,
   params: OpenRouterModelSearchParams = {},
   signal?: AbortSignal,
 ): Promise<OpenRouterModelSearchResult> {
@@ -1005,7 +971,7 @@ export async function fetchOpenRouterModelSearch(
   const suffix = query.toString();
   const response = await fetch(
     `${API_BASE_URL}/agents/openrouter/models${suffix ? `?${suffix}` : ""}`,
-    { method: "GET", headers: { "X-Dev-User": devUserId }, signal },
+    { method: "GET", signal },
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
@@ -1030,7 +996,7 @@ async function fetchApiTrial(trialId: string, devUserId?: string) {
       `Trial ${trialId} is an API trial but no viewer identity is available.`,
     );
   }
-  return trialWireSchema.parse(await apiJson(`/trials/${trialId}`, devUserId));
+  return trialWireSchema.parse(await apiJson(`/trials/${trialId}`));
 }
 
 export async function fetchTranscript(
@@ -1258,12 +1224,10 @@ async function credentialResponse(response: Response): Promise<Credential> {
 }
 
 export async function fetchCredentials(
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<readonly Credential[]> {
   const response = await fetch(`${API_BASE_URL}/settings/credentials`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -1278,7 +1242,6 @@ export async function fetchCredentials(
 
 export async function addCredential(
   draft: CredentialDraft,
-  devUserId: string,
 ): Promise<Credential> {
   if (draft.secret.length < MIN_CREDENTIAL_LENGTH) {
     throw new Error(
@@ -1290,41 +1253,28 @@ export async function addCredential(
   return credentialResponse(
     await fetch(`${API_BASE_URL}/settings/credentials`, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "X-Dev-User": devUserId,
-      },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify(draft),
     }),
   );
 }
 
-export async function revokeCredential(
-  credentialId: string,
-  devUserId: string,
-): Promise<void> {
+export async function revokeCredential(credentialId: string): Promise<void> {
   await credentialResponse(
     await fetch(
       `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}`,
-      {
-        method: "DELETE",
-        headers: { "X-Dev-User": devUserId },
-      },
+      { method: "DELETE" },
     ),
   );
 }
 
 export async function setDefaultCredential(
   credentialId: string,
-  devUserId: string,
 ): Promise<Credential> {
   return credentialResponse(
     await fetch(
       `${API_BASE_URL}/settings/credentials/${encodeURIComponent(credentialId)}/default`,
-      {
-        method: "PUT",
-        headers: { "X-Dev-User": devUserId },
-      },
+      { method: "PUT" },
     ),
   );
 }
@@ -1451,17 +1401,12 @@ async function endpointResponse(response: Response): Promise<unknown> {
 }
 
 export async function fetchEndpoints(
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<readonly ModelEndpoint[]> {
   // Revoked rows stay in the list; the module decides whether to show them.
   const response = await fetch(
     `${API_BASE_URL}/settings/endpoints?include_revoked=true`,
-    {
-      method: "GET",
-      headers: { "X-Dev-User": devUserId },
-      signal,
-    },
+    { method: "GET", signal },
   );
   return z
     .array(endpointWireSchema)
@@ -1471,11 +1416,10 @@ export async function fetchEndpoints(
 
 export async function createEndpoint(
   draft: EndpointDraft,
-  devUserId: string,
 ): Promise<EndpointCreated> {
   const response = await fetch(`${API_BASE_URL}/settings/endpoints`, {
     method: "POST",
-    headers: { "content-type": "application/json", "X-Dev-User": devUserId },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({
       access: draft.access,
       ...(draft.label ? { label: draft.label } : {}),
@@ -1511,14 +1455,10 @@ export async function createEndpoint(
 
 export async function revokeEndpoint(
   endpointId: string,
-  devUserId: string,
 ): Promise<ModelEndpoint> {
   const response = await fetch(
     `${API_BASE_URL}/settings/endpoints/${endpointId}`,
-    {
-      method: "DELETE",
-      headers: { "X-Dev-User": devUserId },
-    },
+    { method: "DELETE" },
   );
   return endpointFromWire(
     endpointWireSchema.parse(await endpointResponse(response)),
@@ -1529,11 +1469,10 @@ export async function revokeEndpoint(
     gateway. The response carries `probeReason` when the probe failed. */
 export async function refreshEndpoint(
   endpointId: string,
-  devUserId: string,
 ): Promise<ModelEndpoint> {
   const response = await fetch(
     `${API_BASE_URL}/settings/endpoints/${endpointId}/refresh`,
-    { method: "POST", headers: { "X-Dev-User": devUserId } },
+    { method: "POST" },
   );
   return endpointFromWire(
     endpointWireSchema.parse(await endpointResponse(response)),
@@ -1543,11 +1482,10 @@ export async function refreshEndpoint(
 export async function certifyEndpointJudge(
   endpointId: string,
   gatewayAlias: string,
-  devUserId: string,
 ): Promise<void> {
   const response = await fetch(
     `${API_BASE_URL}/settings/endpoints/${endpointId}/models/${encodeURIComponent(gatewayAlias)}/certify-judge`,
-    { method: "POST", headers: { "X-Dev-User": devUserId } },
+    { method: "POST" },
   );
   endpointModelWireSchema.parse(await endpointResponse(response));
 }

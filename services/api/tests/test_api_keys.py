@@ -262,7 +262,7 @@ async def test_issue_completes_on_a_single_connection_pool(isolated_engine) -> N
     """Codex (PR 276): issue() re-checked the owner via principal_for()'s own
     session while its insert transaction was open; a pool of one starves that."""
     single = create_async_engine(
-        str(isolated_engine.url), pool_size=1, max_overflow=0, pool_timeout=3
+        isolated_engine.url, pool_size=1, max_overflow=0, pool_timeout=3
     )
     try:
         sessions = async_sessionmaker(single, expire_on_commit=False)

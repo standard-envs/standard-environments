@@ -328,7 +328,7 @@ export function useDelistedTargetConfirmation(
       const key = delistedTargetKey(target.harness, target.providerModelId);
       if (checkedRef.current.has(key)) continue;
       checkedRef.current.add(key);
-      fetchOpenRouterModelSearch(devUserId, {
+      fetchOpenRouterModelSearch({
         q: target.providerModelId,
         limit: 1,
       })

@@ -4,16 +4,19 @@ export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
 const requestHeaders = ["accept", "content-type", "range", "if-none-match", "if-modified-since", "last-event-id", "idempotency-key"];
 const responseHeaders = ["content-type", "content-disposition", "content-range", "accept-ranges", "etag", "last-modified", "retry-after"];
 
-export async function forwardAuthenticatedRequest(
+/**
+ * Forwards a browser request with one server-attached identity header (403);
+ * `authHeader` is the only difference between the OIDC and dev-header bridges.
+ */
+async function forwardIdentifiedRequest(
   request: Request, path: string[],
   configuration: { origin: string; upstream: string },
-  accessToken: string,
-  fetcher: typeof fetch = fetch,
+  authHeader: [name: string, value: string],
+  fetcher: typeof fetch,
 ): Promise<Response> {
   const error = (status: number, message: string) => Response.json({ detail: message }, {
     status, headers: { "Cache-Control": "no-store" },
   });
-  if (!accessToken) return error(401, "Sign-in required");
   if (!["GET", "HEAD"].includes(request.method) && request.headers.get("origin") !== configuration.origin) {
     return error(403, "Request origin is not allowed");
   }
@@ -22,7 +25,7 @@ export async function forwardAuthenticatedRequest(
   }
   const url = new URL(`/${path.map(encodeURIComponent).join("/")}`, configuration.upstream);
   url.search = new URL(request.url).search;
-  const headers = new Headers({ Authorization: `Bearer ${accessToken}` });
+  const headers = new Headers([authHeader]);
   for (const name of requestHeaders) {
     const value = request.headers.get(name);
     if (value) headers.set(name, value);
@@ -66,4 +69,35 @@ export async function forwardAuthenticatedRequest(
   } finally {
     clearTimeout(headerTimer);
   }
+}
+
+/** OIDC bridge: the browser holds a WorkOS session, never a bearer token. */
+export async function forwardAuthenticatedRequest(
+  request: Request, path: string[],
+  configuration: { origin: string; upstream: string },
+  accessToken: string,
+  fetcher: typeof fetch = fetch,
+): Promise<Response> {
+  if (!accessToken) {
+    return Response.json({ detail: "Sign-in required" }, { status: 401, headers: { "Cache-Control": "no-store" } });
+  }
+  return forwardIdentifiedRequest(request, path, configuration, ["Authorization", `Bearer ${accessToken}`], fetcher);
+}
+
+/**
+ * Dev bridge (403, local-only): the role switcher's cookie becomes `X-Dev-User`
+ * here, server-side; the browser never sets the header itself.
+ */
+export async function forwardDevHeaderRequest(
+  request: Request, path: string[],
+  configuration: { origin: string; upstream: string },
+  devUserId: string,
+  fetcher: typeof fetch = fetch,
+): Promise<Response> {
+  if (!devUserId) {
+    return Response.json({ detail: "No development identity selected" }, {
+      status: 400, headers: { "Cache-Control": "no-store" },
+    });
+  }
+  return forwardIdentifiedRequest(request, path, configuration, ["X-Dev-User", devUserId], fetcher);
 }

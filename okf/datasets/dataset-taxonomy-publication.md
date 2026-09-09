@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-08T16:36:02Z"
+timestamp: "2026-09-08T20:25:26Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -19,9 +19,9 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
-  by: "claude/controller-239"
-  at: "2026-09-08T16:36:02Z"
-  method: "merge of main (Benchmarks filters, 193/194) into PR 239; body unchanged by the merge; then as before: source inspection and read-only database discovery; publication lifecycle prose remains historical"
+  by: "claude/lane-403-dev-header"
+  at: "2026-09-08T20:25:26Z"
+  method: "ticket 403: services/api/openapi.json regenerated to drop the dev header from the contract; dataset taxonomy, publication lifecycle, and schema unchanged; then as before: merge of main (Benchmarks filters, 193/194) into PR 239; body unchanged by the merge; then as before: source inspection and read-only database discovery; publication lifecycle prose remains historical"
   status: pass
 stale_after: "2027-08-29"
 related:

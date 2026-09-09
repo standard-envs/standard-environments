@@ -10,7 +10,7 @@ tags:
   - nextjs
   - workbench
   - sse-streaming
-timestamp: "2026-08-29T12:00:00Z"
+timestamp: "2026-09-08T22:20:47Z"
 status: stable
 sources:
   - ".notes/planning/131-authoring-ui-spec.md"
@@ -19,8 +19,8 @@ sources:
   - ".notes/acceptance/p1-118-ticket113/README.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  at: "2026-09-08T22:20:47Z"
+  method: "automated-schema-check. ticket 403: web/src/app/(app)/tasks/page.tsx stopped passing a devUserId argument into createNewDraft/createOrResumeForkDraft/fetchTaskList -- identity now travels via the /api/ge bridge cookie; page behavior and layout are unchanged."
   status: pass
 stale_after: "2027-08-29"
 related:
