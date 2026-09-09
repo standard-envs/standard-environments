@@ -406,3 +406,73 @@ Worker policy **v8** (applied 2026-09-09, plan `{"update": 1, "no-op": 8}`): a
 `ecr:GetDownloadUrlForLayer` on the `ge-awsbatch` repository in the estate
 regions, which `ensure_ready()`'s manifest-schema check needs; without it the
 check logs a warning and proceeds. Simulation: both actions allowed for the worker.
+## Follow-on 229c: estate infra hardening
+
+Answers the four round-four/round-six deferrals about the estate CLI itself.
+
+- **S3 state locking is enabled.** `backend_args()` in `scripts/aws_batch_estate.py`
+  always passes `-backend-config=use_lockfile=true` (Terraform's native S3
+  conditional-write lock, no DynamoDB table). Every `global` and per-region
+  `init` call the CLI makes already carries `-reconfigure` unconditionally, on
+  every invocation, not only when the backend changed — so an existing local
+  checkout self-heals the next time it runs; no manual
+  `terraform init -reconfigure` is needed. Locked in by
+  `test_backend_args_enables_s3_state_locking` and
+  `test_global_reconfigures_existing_backend_with_the_lockfile_flag`.
+
+- **Recovery when `AWSServiceRoleForEC2Fleet` already exists.** The first
+  `global` apply on an account that has ever used EC2 Fleet before fails with
+  `InvalidInput: ... has been taken`. The estate CLI now recovers in place:
+  on that specific failure, `bootstrap_global` runs
+  `terraform import aws_iam_service_linked_role.ec2_fleet <arn>` through the
+  same `terraform()` helper, while the local backend override from the first
+  apply is still active (the same `TF_DATA_DIR`, before the caller's
+  `finally` restores `backend.tf`), then re-plans, re-checks `plan_summary`,
+  and applies the fresh plan — no separate manual step. A first version of
+  this printed a standalone `terraform import ...` command for a human to
+  run afterward, but by the time that printed, the `finally` block had
+  already restored `backend.tf` and removed the local override, so running
+  it against the S3 backend either refused ("backend configuration changed")
+  or wrote to the wrong state — a Greptile PR 281 finding. Covered by
+  `test_bootstrap_global_recovers_in_place_when_the_role_already_exists`. If
+  the automatic import itself fails (permissions, wrong account, a transient
+  AWS error), the CLI raises with that error's text and says to rerun
+  `global` once it's resolved, since the retry is automatic — covered by
+  `test_bootstrap_global_reports_the_import_error_when_recovery_fails`.
+
+- **The global apply now streams its output.** The recovery detection above
+  needs the apply's output to check for `AWSServiceRoleForEC2Fleet`, which
+  used `terraform(..., capture=True)` — but `capture_output=True` buffers
+  everything until the process exits, so a multi-minute apply showed nothing
+  until it was already done or failed (a second Greptile PR 281 finding).
+  `terraform_stream()` uses `Popen` with merged stdout/stderr, prints each
+  line as it arrives, and raises `CalledProcessError` with the full
+  accumulated text on a nonzero exit so the same detection logic still
+  works. Both the first and the recovery-retry apply calls use it now.
+  Covered by `test_terraform_stream_prints_each_line_as_it_arrives` and
+  `test_terraform_stream_raises_with_the_full_output_on_failure`.
+
+- **Reconciler re-lists already-deleted secrets every tick (cosmetic).**
+  Root cause is in the runner, not the estate CLI: `AwsBatchRunner._delete_secrets`
+  in `packages/ge-core/src/ge_core/adapters/aws_batch_runner.py` appends
+  `name` to the returned `deleted` list unconditionally, even when
+  `delete_secret` raised `ResourceNotFoundException` (already gone from a
+  prior sweep). The append belongs inside the `try`, right after the
+  `delete_secret` call succeeds, not after the `except` falls through. Left
+  for lane 229a since it is runner-owned, not estate-CLI-owned.
+
+- **Quota/support/foreign-region plan guard has full coverage.** The existing
+  `FORBIDDEN_RESOURCE_PREFIXES` and region checks in `plan_summary` were
+  untested; added `test_plan_summary_refuses_a_quota_request`,
+  `test_plan_summary_refuses_a_support_case`,
+  `test_plan_summary_refuses_a_foreign_region_resource`, and the
+  happy-path `test_plan_summary_allows_an_in_region_resource`.
+
+Verification: `terraform -chdir=infra/awsbatch/global validate`,
+`terraform -chdir=infra/awsbatch/region validate`,
+`terraform fmt -check -recursive infra/awsbatch`,
+`uv run pytest packages/ge-core/tests/test_aws_batch_estate_script.py`,
+`uv run ruff format --check .`, `uv run ruff check .` all pass. The `global
+main.tf` policy heredoc had one pre-existing formatting nit (indentation of a
+closing bracket in the `PhaseSecrets` statement); `terraform fmt` fixed it,
+no resource attributes changed.
