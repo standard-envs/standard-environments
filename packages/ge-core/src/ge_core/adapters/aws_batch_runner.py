@@ -48,7 +48,9 @@ from ge_core.gcp_batch.manifest import (
     manifest_object,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing
+from ge_core.gcp_batch.registry import RegistryImageResolver
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
+from ge_core.models.sandbox_images import require_registry_digest
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.storage import ObjectStorage
@@ -120,10 +122,6 @@ class AwsBatchRunner:
             client=self.clients.get("s3", region),
             prefix=prefix,
         )
-
-    def _region_images(self, region: str) -> dict[str, str]:
-        config = self.regions[region]
-        return {**config.images, sidecar_local_name(): config.egress_sidecar_image}
 
     def _control(self) -> S3NamedObjectStore:
         if self.home is None:
@@ -203,8 +201,14 @@ class AwsBatchRunner:
         if not self._schema_checked and self.home is not None:
             # 229a #7: refuse a runner image whose baked schema disagrees,
             # the way the GCP lane does before launch.
+            assert self.settings.registry is not None
+            source = WorkerTokenSource(self.settings.registry.puller_service_account)
+
+            async def token() -> str:
+                return (await source()).value
+
             await check_manifest_schema(
-                self.clients, self.home.region, self.home.runner_image
+                RegistryImageResolver(token=token), self.home.runner_image
             )
             self._schema_checked = True
 
@@ -486,15 +490,18 @@ class AwsBatchRunner:
             {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
         ]
         frozen_images = dict(spec.environment_kwargs.get("images", {}))
-        regional_images = self._region_images(region)
-        if any(
-            ref not in regional_images
-            or regional_images[ref].rsplit("@", 1)[-1] != image.rsplit("@", 1)[-1]
-            for ref, image in frozen_images.items()
-        ):
+        assert self.settings.registry is not None
+        try:
+            images = {
+                ref: require_registry_digest(image, self.settings.registry.repository)
+                for ref, image in frozen_images.items()
+            }
+            images[sidecar_local_name()] = require_registry_digest(
+                self.regions[region].egress_sidecar_image,
+                self.settings.registry.repository,
+            )
+        except ValueError:
             return await self._fail(typed, "task_images_unavailable")
-        images = {ref: regional_images[ref] for ref in frozen_images}
-        images[sidecar_local_name()] = regional_images[sidecar_local_name()]
         for phase, config, payload in (
             (
                 BatchPhase.AGENT,
@@ -812,6 +819,7 @@ class AwsBatchRunner:
             await self.registry_credentials.ensure(
                 record.region, config.registry_secret_arn
             )
+        assert self.settings.registry is not None
         record.submission_name = f"ge-{typed.job_id}-{typed.phase.value}"
         record.submission_intended = True
         await self._save(typed)
@@ -840,6 +848,12 @@ class AwsBatchRunner:
                     record.bucket,
                     "--runner-image",
                     config.runner_image,
+                    "--registry-repository",
+                    self.settings.registry.repository,
+                    "--registry-audience",
+                    self.settings.registry.audience,
+                    "--registry-puller",
+                    self.settings.registry.puller_service_account,
                     "--start-deadline",
                     deadline.isoformat(),
                 ],
@@ -1035,11 +1049,6 @@ class AwsBatchRunner:
         )
         if region != agent.region:
             destination = self.regions[region]
-            regional_images = self._region_images(region)
-            if set(manifest.images) - set(regional_images):
-                await self._fail(typed, "grader_images_unavailable")
-                return
-            manifest.images = {key: regional_images[key] for key in manifest.images}
             manifest.task_cas = CasLocation(
                 bucket=destination.bucket, project=self.settings.account_id
             )

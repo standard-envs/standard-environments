@@ -9,6 +9,8 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ge_core.models.sandbox_images import CENTRAL_REPOSITORY, require_registry_digest
+
 MANUAL_RETRY_REASONS = frozenset(
     {"capacity_unavailable", "grader_capacity_unavailable", "startup_timeout"}
 )
@@ -32,7 +34,7 @@ class CapacityPool(BaseModel):
 
 
 class RegistrySettings(BaseModel):
-    repository: str = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
+    repository: str = CENTRAL_REPOSITORY
     audience: str = Field(min_length=1)
     puller_service_account: str = Field(min_length=1)
 
@@ -77,6 +79,8 @@ class AwsBatchSettings(BaseModel):
 
     def missing(self) -> list[str]:
         reasons = []
+        if self.registry is None:
+            reasons.append("AWS central registry credential configuration is missing")
         if not self.enabled:
             reasons.append("GE_AWSBATCH__ENABLED is false")
         if not re.fullmatch(r"[0-9]{12}", self.account_id):
@@ -106,29 +110,22 @@ class AwsBatchSettings(BaseModel):
             )
             if not all(required) or not region.subnets:
                 reasons.append(f"AWS estate {region.region} is incomplete")
-            registry = f"{self.account_id}.dkr.ecr.{region.region}.amazonaws.com/"
             for label, image in {
                 "runtime": region.runner_image,
                 "egress sidecar": region.egress_sidecar_image,
-                **{f"task {key}": image for key, image in region.images.items()},
             }.items():
-                if not image.startswith(registry) or not re.fullmatch(
-                    r"[^@]+@sha256:[0-9a-f]{64}", image
-                ):
-                    reasons.append(
-                        f"AWS estate {region.region} has no pinned {label} image"
+                try:
+                    require_registry_digest(
+                        image,
+                        self.registry.repository
+                        if self.registry
+                        else CENTRAL_REPOSITORY,
                     )
-            if region.images != enabled[0].images:
-                left = {
-                    key: value.rsplit("@", 1)[-1]
-                    for key, value in region.images.items()
-                }
-                right = {
-                    key: value.rsplit("@", 1)[-1]
-                    for key, value in enabled[0].images.items()
-                }
-                if left != right:
-                    reasons.append("AWS regional task image mirrors differ")
+                except ValueError:
+                    reasons.append(
+                        f"AWS estate {region.region} has no pinned {label} image "
+                        "in the central registry"
+                    )
         return reasons
 
 

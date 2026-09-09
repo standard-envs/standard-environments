@@ -9,15 +9,15 @@ from ge_api.db.tables import EnvironmentImage
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.sandbox import resolve_aws_sandbox
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.aws_batch.models import AwsBatchSettings, RegionConfig
+from ge_core.aws_batch.models import AwsBatchSettings, RegionConfig, RegistrySettings
 from ge_core.config import Settings
-from ge_core.models.catalog import ImageOrigin
+from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.review import ReviewState
 
 
 def configured():
     image = (
-        "304104589301.dkr.ecr.us-east-2.amazonaws.com/ge-awsbatch@sha256:" + "a" * 64
+        "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/env@sha256:" + "a" * 64
     )
     region = RegionConfig(
         region="us-east-2",
@@ -34,11 +34,17 @@ def configured():
         instance_types=["m6i.xlarge"],
         runner_image=image,
         egress_sidecar_image=image,
-        images={"env:test": image, "verifier:test": image},
+        registry_secret_arn="arn:aws:secretsmanager:us-east-2:304104589301:secret:ge/registry/awsbatch/us-east-2-test",
     )
     return Settings(
         awsbatch=AwsBatchSettings(
-            enabled=True, account_id="304104589301", regions=[region]
+            enabled=True,
+            account_id="304104589301",
+            regions=[region],
+            registry=RegistrySettings(
+                audience="//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/test/providers/aws",
+                puller_service_account="puller@project.iam.gserviceaccount.com",
+            ),
         )
     )
 
@@ -71,7 +77,27 @@ docker_image = "verifier:test"
     )
 
 
-async def test_aws_preflight_freezes_task_resources_without_provider_calls(tmp_path):
+async def seed_images(session, size_bytes=0):
+    for reference in ("env:test", "verifier:test"):
+        session.add(
+            EnvironmentImage(
+                reference=reference,
+                repository=f"us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/{reference.split(':')[0]}",
+                tag="test",
+                registry_host="us-east1-docker.pkg.dev",
+                resolved_digest="sha256:" + "a" * 64,
+                digest_source=ImageDigestSource.REGISTRY_DIGEST,
+                image_origin=ImageOrigin.PLATFORM,
+                size_bytes=size_bytes if reference == "env:test" else 0,
+            )
+        )
+    await session.flush()
+
+
+async def test_aws_preflight_freezes_task_resources_without_provider_calls(
+    tmp_path, session
+):
+    await seed_images(session)
     storage, task = await task_bundle(tmp_path)
     settings = configured()
     environment, values = await resolve_aws_sandbox(
@@ -80,6 +106,7 @@ async def test_aws_preflight_freezes_task_resources_without_provider_calls(tmp_p
         task=task,
         bundle_root=tmp_path / "bundles",
         gateway=None,
+        session=session,
     )
     assert environment == "awsbatch"
     assert values["resources"] == {
@@ -88,7 +115,13 @@ async def test_aws_preflight_freezes_task_resources_without_provider_calls(tmp_p
         "disk_gib": 100,
         "architecture": "x86_64",
     }
-    assert values["images"] == settings.awsbatch.regions[0].images
+    assert values["images"] == {
+        ref: "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/"
+        + ref.split(":")[0]
+        + "@sha256:"
+        + "a" * 64
+        for ref in ("env:test", "verifier:test")
+    }
 
 
 async def test_aws_preflight_refuses_unpublished_sidecar_before_materialising(tmp_path):
@@ -154,16 +187,7 @@ async def test_aws_disk_reservation_covers_recorded_image_bytes(tmp_path, sessio
     storage, task = await task_bundle(tmp_path)
     settings = configured()
     settings.awsbatch.regions[0].disk_gib = 200
-    session.add(
-        EnvironmentImage(
-            reference="env:test",
-            repository="env",
-            tag="test",
-            image_origin=ImageOrigin.PLATFORM,
-            size_bytes=50 * 1024**3,
-        )
-    )
-    await session.flush()
+    await seed_images(session, 50 * 1024**3)
     environment, values = await resolve_aws_sandbox(
         settings=settings,
         storage=storage,
@@ -186,7 +210,7 @@ async def test_aws_refuses_embedded_registry_digest_before_cloud_execution(tmp_p
         )
     )
     task.archive_digest = (await storage.put_dir_layered(root)).digest
-    with pytest.raises(JobSubmissionRefused, match="cannot be regionally remapped"):
+    with pytest.raises(JobSubmissionRefused, match="central registry"):
         await resolve_aws_sandbox(
             settings=configured(),
             storage=storage,
@@ -194,3 +218,39 @@ async def test_aws_refuses_embedded_registry_digest_before_cloud_execution(tmp_p
             bundle_root=tmp_path / "bundles",
             gateway=None,
         )
+
+
+async def test_missing_catalog_image_refuses_without_a_provider_map(tmp_path, session):
+    storage, task = await task_bundle(tmp_path)
+    with pytest.raises(
+        JobSubmissionRefused, match="no recorded central registry digest"
+    ):
+        await resolve_aws_sandbox(
+            settings=configured(),
+            storage=storage,
+            task=task,
+            bundle_root=tmp_path / "bundles",
+            gateway=None,
+            session=session,
+        )
+
+
+async def test_embedded_central_digest_is_frozen_without_remapping(tmp_path, session):
+    await seed_images(session)
+    storage, task = await task_bundle(tmp_path)
+    root = tmp_path / "task"
+    pinned = (
+        "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/env@sha256:" + "b" * 64
+    )
+    manifest = root / "task.toml"
+    manifest.write_text(manifest.read_text().replace("env:test", pinned))
+    task.archive_digest = (await storage.put_dir_layered(root)).digest
+    _, values = await resolve_aws_sandbox(
+        settings=configured(),
+        storage=storage,
+        task=task,
+        bundle_root=tmp_path / "bundles",
+        gateway=None,
+        session=session,
+    )
+    assert values["images"][pinned] == pinned

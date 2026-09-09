@@ -211,19 +211,21 @@ resource "aws_launch_template" "phase" {
   }
 }
 resource "aws_batch_job_definition" "phase" {
-  for_each              = var.runner_digest == null ? toset([]) : local.phases
+  for_each              = var.runner_image == null && var.runner_digest == null ? toset([]) : local.phases
   name                  = "${local.prefix}-${each.key}"
   type                  = "container"
   platform_capabilities = ["EC2"]
   retry_strategy { attempts = 1 }
   timeout { attempt_duration_seconds = 14400 }
   container_properties = jsonencode({
-    image                = "${aws_ecr_repository.images.repository_url}@${var.runner_digest}",
-    jobRoleArn           = aws_iam_role.phase[each.key].arn,
-    resourceRequirements = [{ type = "VCPU", value = "4" }, { type = "MEMORY", value = "6144" }],
-    command              = ["python", "-m", "ge_core.aws_batch.runner"],
-    volumes              = [{ name = "docker", host = { sourcePath = "/var/run/docker.sock" } }, { name = "work", host = { sourcePath = "/ge-work" } }],
-    mountPoints          = [{ sourceVolume = "docker", containerPath = "/var/run/docker.sock", readOnly = false }, { sourceVolume = "work", containerPath = "/ge-work", readOnly = false }],
-    logConfiguration     = { logDriver = "awslogs", options = { "awslogs-group" = aws_cloudwatch_log_group.jobs.name, "awslogs-region" = var.region } }
+    image                 = var.runner_image != null ? var.runner_image : "${aws_ecr_repository.images.repository_url}@${var.runner_digest}",
+    executionRoleArn      = aws_iam_role.execution.arn,
+    repositoryCredentials = var.runner_image == null ? null : { credentialsParameter = aws_secretsmanager_secret.registry.arn },
+    jobRoleArn            = aws_iam_role.phase[each.key].arn,
+    resourceRequirements  = [{ type = "VCPU", value = "4" }, { type = "MEMORY", value = "6144" }],
+    command               = ["python", "-m", "ge_core.aws_batch.runner"],
+    volumes               = [{ name = "docker", host = { sourcePath = "/var/run/docker.sock" } }, { name = "work", host = { sourcePath = "/ge-work" } }],
+    mountPoints           = [{ sourceVolume = "docker", containerPath = "/var/run/docker.sock", readOnly = false }, { sourceVolume = "work", containerPath = "/ge-work", readOnly = false }],
+    logConfiguration      = { logDriver = "awslogs", options = { "awslogs-group" = aws_cloudwatch_log_group.jobs.name, "awslogs-region" = var.region } }
   })
 }

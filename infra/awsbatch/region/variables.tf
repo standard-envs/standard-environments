@@ -40,3 +40,20 @@ variable "disk_gib" {
     error_message = "disk_gib must be an integer of at least 100."
   }
 }
+
+variable "runner_image" {
+  type    = string
+  default = null
+  validation {
+    condition     = var.runner_image == null ? true : can(regex("^us-east1-docker[.]pkg[.]dev/general-envs-poc-20260824/ge/[^@]+@sha256:[0-9a-f]{64}$", var.runner_image))
+    error_message = "runner_image must name a central Artifact Registry digest."
+  }
+}
+variable "egress_sidecar_image" {
+  type    = string
+  default = null
+  validation {
+    condition     = var.egress_sidecar_image == null ? true : can(regex("^us-east1-docker[.]pkg[.]dev/general-envs-poc-20260824/ge/[^@]+@sha256:[0-9a-f]{64}$", var.egress_sidecar_image))
+    error_message = "egress_sidecar_image must name a central Artifact Registry digest."
+  }
+}

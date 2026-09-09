@@ -12,8 +12,8 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "codex/ticket-232"
-  at: "2026-09-09T20:13:54.749843+00:00"
-  method: "Ticket 232 credential plumbing: 26 focused credential/lifecycle tests passed; both AWS modules and modified GCP module validate; full gate pending; no live deployment claimed."
+  at: "2026-09-09T20:28:06.873811+00:00"
+  method: "232 runtime: 201 focused AWS and API tests passed; 13 credential/schema tests passed after additions; mypy and regional Terraform validate passed; live acceptance pending."
   status: pass
 stale_after: "2027-03-08"
 related:
@@ -24,6 +24,8 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "packages/ge-core/src/ge_core/models/sandbox_images.py"
+  - "services/api/src/ge_api/services/run_group_lanes.py"
   - "infra/gcpbatch/aws_registry.tf"
   - "docs/implementation/central-image-registry.md"
   - "packages/ge-core/src/ge_core/aws_batch/*.py"
@@ -96,7 +98,7 @@ which the runtime polls; the phase roles therefore need `s3:ListBucket` over the
 `control/` and `inputs/` prefixes as well as their own, or S3 answers a missing
 object with 403 rather than 404. Agent and grader run on separate fresh hosts;
 S3 carries hash-checked bundles and phase evidence; image aliases resolve to
-immutable regional ECR digests mirrored from Artifact Registry.
+immutable central Artifact Registry digests recorded by ingest.
 
 ## Refusal, cancellation and recovery
 
@@ -146,5 +148,6 @@ The additive credential layer defines phase-role WIF, a repository-reader
 service account, and a dedicated ECS execution role for a short-lived registry
 secret. The worker refreshes under a shared PostgreSQL advisory lock before
 submission and during reconcile. See `docs/implementation/central-image-registry.md`.
-The runner cutover and removal of ECR remain the next layers; this attestation
-does not claim central-registry live acceptance.
+The runtime now stages central task and sidecar references with phase-role WIF,
+checks the runner schema through OCI, and gives ECS its separate execution-role
+registry secret. ECR cleanup remains the next layer; live acceptance is pending.

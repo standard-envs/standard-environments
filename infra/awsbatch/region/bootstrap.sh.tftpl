@@ -8,5 +8,9 @@ ECS_ENABLE_TASK_IAM_ROLE=true
 ECS_ENABLE_TASK_IAM_ROLE_NETWORK_HOST=true
 ECS_RESERVED_MEMORY=1024
 EOF
+# Harbor's user-defined bridges cannot reach either cloud credential endpoint.
+systemctl start docker
+iptables -C DOCKER-USER -i br+ -d 169.254.0.0/16 -j REJECT 2>/dev/null || \
+  iptables -I DOCKER-USER 1 -i br+ -d 169.254.0.0/16 -j REJECT
 # Retirement remains effective when the control-plane worker is unavailable.
 shutdown -h +250

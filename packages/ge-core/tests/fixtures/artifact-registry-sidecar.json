@@ -1,0 +1,216 @@
+{
+  "reference": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar@sha256:2dc5b0be4d4c6540b68ac1d091bf0aeb0109fb998745afa38fa2bd8acf08f473",
+  "manifest": {
+    "schemaVersion": 2,
+    "mediaType": "application/vnd.oci.image.index.v1+json",
+    "manifests": [
+      {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "digest": "sha256:3ffa890ffc4639852259b7308fb734ac0af8fdede39b616f6ceefc94ca7375d8",
+        "size": 2004,
+        "platform": {
+          "architecture": "amd64",
+          "os": "linux"
+        }
+      },
+      {
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "digest": "sha256:9bf43c160626ad9898c2cbe934f2f815dfe8b1ce29c51ecdb43f651e2ee497a7",
+        "size": 837,
+        "annotations": {
+          "vnd.docker.reference.digest": "sha256:3ffa890ffc4639852259b7308fb734ac0af8fdede39b616f6ceefc94ca7375d8",
+          "vnd.docker.reference.type": "attestation-manifest"
+        },
+        "platform": {
+          "architecture": "unknown",
+          "os": "unknown"
+        }
+      }
+    ]
+  },
+  "platform_manifest": {
+    "schemaVersion": 2,
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "config": {
+      "mediaType": "application/vnd.oci.image.config.v1+json",
+      "digest": "sha256:cccda0e47b1466db4df520feea9f126265fa8fafcdf17e2922d2a95120322432",
+      "size": 8030
+    },
+    "layers": [
+      {
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "digest": "sha256:6310eb16bf4251731feab01e8f633bf5e2d75a657ccad97f420b1f83cce457be",
+        "size": 29792658
+      },
+      {
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "digest": "sha256:5bbcb35ea63ee8dd9b96c06b0f78b33c9a32e06e5b14e1bfeb46b498a93edb5d",
+        "size": 4265347
+      },
+      {
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "digest": "sha256:237e12970bdcabcdd95dab0f8dc59cda22b450156ee0bd01c58e0cf3b9c43885",
+        "size": 11908794
+      },
+      {
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "digest": "sha256:9b83eae799b831086df12d4da65c2edb0e6c713caa4312455bc8ee4b1a256c39",
+        "size": 249
+      },
+      {
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "digest": "sha256:d94b6469061aa1041c1a2eecfcf5bd551f6bddae47db5317b283154c9041bc4d",
+        "size": 5738221
+      },
+      {
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "digest": "sha256:3172d96fe74b7b32ce8931e2b3cb9893d9e5f046deed930702f061e76cd86025",
+        "size": 9675944
+      },
+      {
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "digest": "sha256:cc2a244b850dbd314e953e09601b73c735c40bc5b1305b51f1ee196d390c415c",
+        "size": 498
+      },
+      {
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "digest": "sha256:40f3d7ef16cddd2e8d2a36b71edab1b90a9ad8bd3e9842d8ae5181d76d185f49",
+        "size": 741
+      },
+      {
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "digest": "sha256:41e9db8f9973ef7f6ccf3a82e9487f9b61966623566f5d1701a600dd9911a27a",
+        "size": 1268
+      }
+    ]
+  },
+  "config": {
+    "architecture": "amd64",
+    "config": {
+      "Env": [
+        "PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "GPG_KEY=7169605F62C751356D054A26A821E680E5FA6305",
+        "PYTHON_VERSION=3.13.15",
+        "PYTHON_SHA256=1e66a7945a48390ee4c2a4268a0e4185884059a13c4aab6d148aa208deea4a76"
+      ],
+      "Cmd": [
+        "python3"
+      ],
+      "Labels": {
+        "org.opencontainers.image.title": "ge-harbor-egress-sidecar"
+      }
+    },
+    "created": "2026-09-04T16:11:23.795900208-04:00",
+    "history": [
+      {
+        "created": "2026-08-24T00:00:00Z",
+        "created_by": "# debian.sh --arch 'amd64' out/ 'trixie' '@1787529600'",
+        "comment": "debuerreotype 0.17"
+      },
+      {
+        "created": "2026-09-01T00:00:17.861192857Z",
+        "created_by": "ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "comment": "buildkit.dockerfile.v0",
+        "empty_layer": true
+      },
+      {
+        "created": "2026-09-01T00:00:17.861192857Z",
+        "created_by": "RUN /bin/sh -c set -eux; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tca-certificates \t\tnetbase \t\ttzdata \t; \tapt-get dist-clean # buildkit",
+        "comment": "buildkit.dockerfile.v0"
+      },
+      {
+        "created": "2026-09-01T00:00:17.861192857Z",
+        "created_by": "ENV GPG_KEY=7169605F62C751356D054A26A821E680E5FA6305",
+        "comment": "buildkit.dockerfile.v0",
+        "empty_layer": true
+      },
+      {
+        "created": "2026-09-01T00:00:17.861192857Z",
+        "created_by": "ENV PYTHON_VERSION=3.13.15",
+        "comment": "buildkit.dockerfile.v0",
+        "empty_layer": true
+      },
+      {
+        "created": "2026-09-01T00:00:17.861192857Z",
+        "created_by": "ENV PYTHON_SHA256=1e66a7945a48390ee4c2a4268a0e4185884059a13c4aab6d148aa208deea4a76",
+        "comment": "buildkit.dockerfile.v0",
+        "empty_layer": true
+      },
+      {
+        "created": "2026-09-01T00:10:00.81321955Z",
+        "created_by": "RUN /bin/sh -c set -eux; \t\tsavedAptMark=\"$(apt-mark showmanual)\"; \tapt-get update; \tapt-get install -y --no-install-recommends \t\tdpkg-dev \t\tg++ \t\tgcc \t\tgnupg \t\tlibbluetooth-dev \t\tlibbz2-dev \t\tlibc6-dev \t\tlibdb-dev \t\tlibffi-dev \t\tlibgdbm-dev \t\tliblzma-dev \t\tlibncursesw5-dev \t\tlibreadline-dev \t\tlibsqlite3-dev \t\tlibssl-dev \t\tmake \t\ttk-dev \t\tuuid-dev \t\twget \t\txz-utils \t\tzlib1g-dev \t; \t\twget -O python.tar.xz \"https://www.python.org/ftp/python/${PYTHON_VERSION%%[a-z]*}/Python-$PYTHON_VERSION.tar.xz\"; \techo \"$PYTHON_SHA256 *python.tar.xz\" | sha256sum -c -; \twget -O python.tar.xz.asc \"https://www.python.org/ftp/python/${PYTHON_VERSION%%[a-z]*}/Python-$PYTHON_VERSION.tar.xz.asc\"; \tGNUPGHOME=\"$(mktemp -d)\"; export GNUPGHOME; \tgpg --batch --keyserver hkps://keys.openpgp.org --recv-keys \"$GPG_KEY\"; \tgpg --batch --verify python.tar.xz.asc python.tar.xz; \tgpgconf --kill all; \trm -rf \"$GNUPGHOME\" python.tar.xz.asc; \tmkdir -p /usr/src/python; \ttar --extract --directory /usr/src/python --strip-components=1 --file python.tar.xz; \trm python.tar.xz; \t\tcd /usr/src/python; \tgnuArch=\"$(dpkg-architecture --query DEB_BUILD_GNU_TYPE)\"; \t./configure \t\t--build=\"$gnuArch\" \t\t--enable-loadable-sqlite-extensions \t\t--enable-optimizations \t\t--enable-option-checking=fatal \t\t--enable-shared \t\t$(test \"${gnuArch%%-*}\" != 'riscv64' && echo '--with-lto') \t\t--with-ensurepip \t; \tnproc=\"$(nproc)\"; \tEXTRA_CFLAGS=\"$(dpkg-buildflags --get CFLAGS)\"; \tLDFLAGS=\"$(dpkg-buildflags --get LDFLAGS)\"; \tLDFLAGS=\"${LDFLAGS:-} -Wl,--strip-all\"; \tarch=\"$(dpkg --print-architecture)\"; arch=\"${arch##*-}\"; \tcase \"$arch\" in \t\tamd64|arm64) \t\t\tEXTRA_CFLAGS=\"${EXTRA_CFLAGS:-} -fno-omit-frame-pointer -mno-omit-leaf-frame-pointer\"; \t\t\t;; \t\ti386) \t\t\t;; \t\t*) \t\t\tEXTRA_CFLAGS=\"${EXTRA_CFLAGS:-} -fno-omit-frame-pointer\"; \t\t\t;; \tesac; \tmake -j \"$nproc\" \t\t\"EXTRA_CFLAGS=${EXTRA_CFLAGS:-}\" \t\t\"LDFLAGS=${LDFLAGS:-}\" \t; \trm python; \tmake -j \"$nproc\" \t\t\"EXTRA_CFLAGS=${EXTRA_CFLAGS:-}\" \t\t\"LDFLAGS=${LDFLAGS:-} -Wl,-rpath='\\$\\$ORIGIN/../lib'\" \t\tpython \t; \tmake install; \t\tcd /; \trm -rf /usr/src/python; \t\tfind /usr/local -depth \t\t\\( \t\t\t\\( -type d -a \\( -name test -o -name tests -o -name idle_test \\) \\) \t\t\t-o \\( -type f -a \\( -name '*.pyc' -o -name '*.pyo' -o -name 'libpython*.a' \\) \\) \t\t\\) -exec rm -rf '{}' + \t; \t\tldconfig; \t\tapt-mark auto '.*' > /dev/null; \tapt-mark manual $savedAptMark; \tfind /usr/local -type f -executable -not \\( -name '*tkinter*' \\) -exec ldd '{}' ';' \t\t| awk '/=>/ { so = $(NF-1); if (index(so, \"/usr/local/\") == 1) { next }; gsub(\"^/(usr/)?\", \"\", so); printf \"*%s\\n\", so }' \t\t| sort -u \t\t| xargs -rt dpkg-query --search \t\t| awk 'sub(\":$\", \"\", $1) { print $1 }' \t\t| sort -u \t\t| xargs -r apt-mark manual \t; \tapt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false; \tapt-get dist-clean; \t\texport PYTHONDONTWRITEBYTECODE=1; \tpython3 --version; \tpip3 --version # buildkit",
+        "comment": "buildkit.dockerfile.v0"
+      },
+      {
+        "created": "2026-09-01T00:10:00.907487604Z",
+        "created_by": "RUN /bin/sh -c set -eux; \tfor src in idle3 pip3 pydoc3 python3 python3-config; do \t\tdst=\"$(echo \"$src\" | tr -d 3)\"; \t\t[ -s \"/usr/local/bin/$src\" ]; \t\t[ ! -e \"/usr/local/bin/$dst\" ]; \t\tln -svT \"$src\" \"/usr/local/bin/$dst\"; \tdone # buildkit",
+        "comment": "buildkit.dockerfile.v0"
+      },
+      {
+        "created": "2026-09-01T00:10:00.907487604Z",
+        "created_by": "CMD [\"python3\"]",
+        "comment": "buildkit.dockerfile.v0",
+        "empty_layer": true
+      },
+      {
+        "created": "2026-09-04T00:21:22.564567386-04:00",
+        "created_by": "ARG GOST_VERSION=3.2.6",
+        "comment": "buildkit.dockerfile.v0",
+        "empty_layer": true
+      },
+      {
+        "created": "2026-09-04T00:21:22.564567386-04:00",
+        "created_by": "ARG GOST_SHA256=b39037b0380ea001fb3c0c28441c2e10bfc694f90682739a65b53e55dce5238b",
+        "comment": "buildkit.dockerfile.v0",
+        "empty_layer": true
+      },
+      {
+        "created": "2026-09-04T00:21:22.564567386-04:00",
+        "created_by": "RUN |2 GOST_VERSION=3.2.6 GOST_SHA256=b39037b0380ea001fb3c0c28441c2e10bfc694f90682739a65b53e55dce5238b /bin/sh -c apt-get update     && apt-get install --no-install-recommends -y ca-certificates curl nftables     && rm -rf /var/lib/apt/lists/* # buildkit",
+        "comment": "buildkit.dockerfile.v0"
+      },
+      {
+        "created": "2026-09-04T00:21:24.030054882-04:00",
+        "created_by": "RUN |2 GOST_VERSION=3.2.6 GOST_SHA256=b39037b0380ea001fb3c0c28441c2e10bfc694f90682739a65b53e55dce5238b /bin/sh -c set -eux;     curl -fsSL -o /tmp/gost.tgz       \"https://github.com/go-gost/gost/releases/download/v${GOST_VERSION}/gost_${GOST_VERSION}_linux_amd64.tar.gz\";     echo \"${GOST_SHA256}  /tmp/gost.tgz\" | sha256sum -c -;     tar -xzf /tmp/gost.tgz -C /tmp gost;     install -m 0755 /tmp/gost /bin/gost;     rm -f /tmp/gost /tmp/gost.tgz;     /bin/gost -V; nft --version # buildkit",
+        "comment": "buildkit.dockerfile.v0"
+      },
+      {
+        "created": "2026-09-04T16:11:23.632189492-04:00",
+        "created_by": "COPY harbor-sidecar/gost.yaml harbor-sidecar/allowlist.txt /opt/egress-sidecar/ # buildkit",
+        "comment": "buildkit.dockerfile.v0"
+      },
+      {
+        "created": "2026-09-04T16:11:23.711875188-04:00",
+        "created_by": "COPY --chmod=755 harbor-sidecar/entrypoint.sh /opt/egress-sidecar/entrypoint.sh # buildkit",
+        "comment": "buildkit.dockerfile.v0"
+      },
+      {
+        "created": "2026-09-04T16:11:23.795900208-04:00",
+        "created_by": "COPY --chmod=755 harbor-sidecar/bin/network-policy /usr/local/bin/network-policy # buildkit",
+        "comment": "buildkit.dockerfile.v0"
+      },
+      {
+        "created": "2026-09-04T16:11:23.795900208-04:00",
+        "created_by": "LABEL org.opencontainers.image.title=ge-harbor-egress-sidecar",
+        "comment": "buildkit.dockerfile.v0",
+        "empty_layer": true
+      }
+    ],
+    "os": "linux",
+    "rootfs": {
+      "type": "layers",
+      "diff_ids": [
+        "sha256:411a86676185cb54d695a805b238194a64e9b77e0c723f3802fbb87d333ea0b3",
+        "sha256:ac03b9b8028ef885548e0abeafdd0c0c548a6821ba7463e55a8505e985bb81f4",
+        "sha256:6b1273b0d0edb3eeba426ec54c7409396d83b82aaee569e49b1000e392ea292b",
+        "sha256:748b8823d6d330abbbd313c17773ac291f00c257bc2a78467bb8d0a22c010360",
+        "sha256:833698eef81ce851ec3b0ada5d054b78484859692e4c195452ba27ca36bfb7fd",
+        "sha256:98d5d1507b0517f78b5b15b99b3d4bf2f46e8fc26d7d2e21dcfc7ca847962fea",
+        "sha256:d86f57a3223de4fb809df52fe385ceea229323752135d1a9d4bb367e3d769fe3",
+        "sha256:aa4b96c8f5e143397ee10d59a2e9537d3320946189af1fb856083e6f29f5a8f8",
+        "sha256:eabf59d2f45904fda5a6a06d694fe665f3133205166a5034e850b8a32a9c40b2"
+      ]
+    }
+  },
+  "download_host": "us-east1-docker.pkg.dev"
+}

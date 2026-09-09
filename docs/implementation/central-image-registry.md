@@ -37,8 +37,8 @@ command arguments, logs, job manifests, or task-container mounts.
 
 ## Rollout and evidence
 
-The credential-plumbing layer is additive: existing ECR settings continue to
-work until the runner/staging cutover. The final layer removes ECR resources,
+The runtime layer requires the central registry configuration. Existing frozen
+image mappings remain immutable job evidence. The final layer removes ECR resources,
 permissions, image-map configuration, and mirroring tooling after old jobs drain.
 Historical image digests and run evidence remain historical records.
 
@@ -56,3 +56,25 @@ the runner, not an ECS task-definition container. The metadata hop limit alone
 does not prove task credential isolation; acceptance must probe both EC2 and ECS
 metadata endpoints from the task container. No deployment or live-run acceptance
 is claimed by the initial credential-plumbing commit.
+
+## Runtime configuration
+
+Export the GCP `aws_registry` Terraform output as a JSON file, then pass it to
+`aws_batch_estate.py outputs --registry-config <file>`. Register the new platform
+images with `plan --runner-image <AR digest> --egress-sidecar-image <AR digest>`.
+Build the AWS runner with `--provider awsbatch --repository aws-batch-runner`
+and a unique release tag, leaving the GCP runner's release tag untouched.
+
+Readiness validates the same registry configuration that submission uses.
+Submission resolves aliases from registry-digest catalog rows and freezes them
+in `JobSandboxImage`; the runner never consults an operator-maintained image map.
+An embedded central digest is staged directly without attempting to Docker-tag
+a digest as an alias. Grader placement retains the original image references.
+
+The host security group already permits outbound traffic; DNS names in the
+`registry_pull_hosts` Terraform output describe the pull path, not security-group
+DNS enforcement. Harbor's task network policy gains no registry permission.
+Bootstrap blocks link-local credential endpoints from Harbor's user-defined
+Docker bridges while allowing the trusted ECS runner's ordinary bridge path.
+The live isolation probe remains required; no proxy or new sandbox egress grant
+is introduced.

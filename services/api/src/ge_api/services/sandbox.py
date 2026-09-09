@@ -426,23 +426,31 @@ async def resolve_aws_sandbox(
         for r in settings.awsbatch.regions
     ):
         reasons.append("no AWS estate has the requested CPU and disk host class")
+    from ge_core.models.sandbox_images import require_registry_digest
+
     refs = local_image_references(root)
-    for ref in set(all_refs) - set(refs):
-        reasons.append(
-            f"embedded pinned image {ref!r} cannot be regionally remapped; "
-            "publish a task version using a mirrored image alias"
+    images: dict[str, str]
+    if refs and session is None:
+        reasons.append("central registry image resolution requires the catalog")
+        images = {}
+    else:
+        images, missing = (
+            await registry_image_map(session, refs) if session is not None else ({}, [])
         )
-    home = next(
-        r
-        for r in settings.awsbatch.regions
-        if r.region == settings.awsbatch.home_region
-    )
-    for ref in refs:
-        if ref not in home.images:
-            reasons.append(f"image {ref!r} has no published AWS registry digest")
+        reasons.extend(
+            f"image {ref!r} has no recorded central registry digest" for ref in missing
+        )
+    assert settings.awsbatch.registry is not None
+    for ref in set(all_refs) - set(refs):
+        images[ref] = ref
+    for image in images.values():
+        try:
+            require_registry_digest(image, settings.awsbatch.registry.repository)
+        except ValueError as exc:
+            reasons.append(str(exc))
     if reasons:
         raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
     return "awsbatch", {
         "resources": resources.model_dump(),
-        "images": {ref: home.images[ref] for ref in refs},
+        "images": images,
     }
