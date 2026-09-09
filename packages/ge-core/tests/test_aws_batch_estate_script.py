@@ -132,22 +132,35 @@ def test_global_reconfigures_existing_backend_with_the_lockfile_flag(
     )
 
 
-def test_global_apply_reports_the_import_command_when_the_role_already_exists(
+def test_bootstrap_global_recovers_in_place_when_the_role_already_exists(
     tmp_path, monkeypatch
 ):
-    """229c: AWSServiceRoleForEC2Fleet 'has been taken' points at the fix."""
+    """229c: by the time a printed command reached the operator, the finally
+    block had already restored the S3 backend.tf, so it never worked. Recover
+    in place instead: import into the still-active local state, re-plan,
+    re-check plan_summary, and apply the fresh plan."""
     estate = _load()
     module = tmp_path / "global"
     module.mkdir()
     (module / "backend.tf").write_text("terraform {}\n")
     monkeypatch.setattr(estate, "GLOBAL", module)
+    calls: list[str] = []
+    apply_attempts = {"count": 0}
 
     def fake_terraform(_module, _work, *args, **kwargs):
-        if args[0] == "apply":
+        calls.append(args[0])
+        if args[0] == "show":
+            return json.dumps({"resource_changes": []})
+        return ""
+
+    def fake_terraform_stream(_module, _work, *args):
+        calls.append(args[0])
+        apply_attempts["count"] += 1
+        if apply_attempts["count"] == 1:
             raise subprocess.CalledProcessError(
                 1,
                 args,
-                stderr=(
+                output=(
                     "Error: InvalidInput: Service role name "
                     "AWSServiceRoleForEC2Fleet has been taken"
                 ),
@@ -155,7 +168,7 @@ def test_global_apply_reports_the_import_command_when_the_role_already_exists(
         return ""
 
     monkeypatch.setattr(estate, "terraform", fake_terraform)
-    monkeypatch.setattr(estate, "plan_summary", lambda *args, **kwargs: {})
+    monkeypatch.setattr(estate, "terraform_stream", fake_terraform_stream)
 
     class Missing(Exception):
         pass
@@ -166,7 +179,75 @@ def test_global_apply_reports_the_import_command_when_the_role_already_exists(
     )
     work = tmp_path / "work"
     work.mkdir()
-    with pytest.raises(SystemExit, match="import aws_iam_service_linked_role"):
+    estate.bootstrap_global(
+        SimpleNamespace(client=lambda name: s3),
+        "076463784618",
+        "us-east-2",
+        ["us-east-2"],
+        work,
+    )
+    # the failed apply, the import that recovers, and the successful retry --
+    # the function continues afterward to migrate state and re-apply against
+    # S3, which is unrelated pre-existing behavior this slice ignores.
+    assert calls[:8] == [
+        "init",
+        "plan",
+        "show",
+        "apply",
+        "import",
+        "plan",
+        "show",
+        "apply",
+    ]
+    # the backend.tf swap is always undone once recovery finishes
+    assert (module / "backend.tf").exists()
+    assert not (module / "backend_override.tf").exists()
+
+
+def test_bootstrap_global_reports_the_import_error_when_recovery_fails(
+    tmp_path, monkeypatch
+):
+    """229c: if the automatic import itself fails, surface why and point at
+    the one remaining fix (rerun `global`), not a shell command that a
+    restored backend.tf has already made stale."""
+    estate = _load()
+    module = tmp_path / "global"
+    module.mkdir()
+    (module / "backend.tf").write_text("terraform {}\n")
+    monkeypatch.setattr(estate, "GLOBAL", module)
+
+    def fake_terraform(_module, _work, *args, **kwargs):
+        if args[0] == "import":
+            raise subprocess.CalledProcessError(
+                1, args, stderr="Error: role not found for import"
+            )
+        if args[0] == "show":
+            return json.dumps({"resource_changes": []})
+        return ""
+
+    def fake_terraform_stream(_module, _work, *args):
+        raise subprocess.CalledProcessError(
+            1,
+            args,
+            output=(
+                "Error: InvalidInput: Service role name "
+                "AWSServiceRoleForEC2Fleet has been taken"
+            ),
+        )
+
+    monkeypatch.setattr(estate, "terraform", fake_terraform)
+    monkeypatch.setattr(estate, "terraform_stream", fake_terraform_stream)
+
+    class Missing(Exception):
+        pass
+
+    s3 = SimpleNamespace(
+        head_bucket=lambda **kwargs: (_ for _ in ()).throw(Missing()),
+        exceptions=SimpleNamespace(ClientError=Missing),
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    with pytest.raises(SystemExit, match="role not found for import"):
         estate.bootstrap_global(
             SimpleNamespace(client=lambda name: s3),
             "076463784618",
@@ -174,9 +255,62 @@ def test_global_apply_reports_the_import_command_when_the_role_already_exists(
             ["us-east-2"],
             work,
         )
-    # the backend.tf swap is always undone, even on this recovery path
     assert (module / "backend.tf").exists()
     assert not (module / "backend_override.tf").exists()
+
+
+def test_terraform_stream_prints_each_line_as_it_arrives(monkeypatch):
+    """229c: capture=True buffered a multi-minute apply until it exited."""
+    estate = _load()
+    events: list[tuple] = []
+
+    def line_generator():
+        for text in ("Applying...\n", "Still applying... [10s]\n", "Apply complete\n"):
+            events.append(("yielded", text))
+            yield text
+
+    class FakeProcess:
+        stdout = line_generator()
+        returncode = 0
+
+        def wait(self):
+            events.append(("waited", None))
+
+    monkeypatch.setattr(
+        estate.subprocess, "Popen", lambda *args, **kwargs: FakeProcess()
+    )
+    monkeypatch.setattr(
+        "builtins.print", lambda *args, **kwargs: events.append(("printed", args))
+    )
+    output = estate.terraform_stream(Path("mod"), Path("work"), "apply")
+    assert output == "Applying...\nStill applying... [10s]\nApply complete\n"
+    wait_index = next(i for i, e in enumerate(events) if e[0] == "waited")
+    printed = [i for i, e in enumerate(events) if e[0] == "printed"]
+    assert len(printed) == 3
+    assert all(i < wait_index for i in printed), (
+        "every line must print before the process is waited on, not after"
+    )
+
+
+def test_terraform_stream_raises_with_the_full_output_on_failure(monkeypatch):
+    """229c: the buffered detection logic (EC2_FLEET_ROLE_TAKEN) still needs
+    the complete output even though it now streams."""
+    estate = _load()
+
+    class FakeProcess:
+        stdout = iter(["Error: something bad\n", "Error: detail line\n"])
+        returncode = 1
+
+        def wait(self):
+            return None
+
+    monkeypatch.setattr(
+        estate.subprocess, "Popen", lambda *args, **kwargs: FakeProcess()
+    )
+    with pytest.raises(subprocess.CalledProcessError) as excinfo:
+        estate.terraform_stream(Path("mod"), Path("work"), "apply")
+    assert "Error: something bad" in excinfo.value.output
+    assert "Error: detail line" in excinfo.value.output
 
 
 def test_a_partial_image_map_keeps_the_images_of_omitted_regions():

@@ -354,37 +354,35 @@ Answers the four round-four/round-six deferrals about the estate CLI itself.
 
 - **Recovery when `AWSServiceRoleForEC2Fleet` already exists.** The first
   `global` apply on an account that has ever used EC2 Fleet before fails with
-  `InvalidInput: ... has been taken`. Recover by importing the role into the
-  bootstrap's local state before retrying:
+  `InvalidInput: ... has been taken`. The estate CLI now recovers in place:
+  on that specific failure, `bootstrap_global` runs
+  `terraform import aws_iam_service_linked_role.ec2_fleet <arn>` through the
+  same `terraform()` helper, while the local backend override from the first
+  apply is still active (the same `TF_DATA_DIR`, before the caller's
+  `finally` restores `backend.tf`), then re-plans, re-checks `plan_summary`,
+  and applies the fresh plan — no separate manual step. A first version of
+  this printed a standalone `terraform import ...` command for a human to
+  run afterward, but by the time that printed, the `finally` block had
+  already restored `backend.tf` and removed the local override, so running
+  it against the S3 backend either refused ("backend configuration changed")
+  or wrote to the wrong state — a Greptile PR 281 finding. Covered by
+  `test_bootstrap_global_recovers_in_place_when_the_role_already_exists`. If
+  the automatic import itself fails (permissions, wrong account, a transient
+  AWS error), the CLI raises with that error's text and says to rerun
+  `global` once it's resolved, since the retry is automatic — covered by
+  `test_bootstrap_global_reports_the_import_error_when_recovery_fails`.
 
-  ```bash
-  ACCOUNT_ID=<account>
-  WORK=.ge-data/aws-estates/$ACCOUNT_ID/global
-  mkdir -p "$WORK"
-  cd infra/awsbatch/global
-  mv backend.tf backend.tf.disabled
-  cat > backend_override.tf <<EOF
-  terraform {
-    backend "local" {
-      path = "$(pwd)/../../../$WORK/global.tfstate"
-    }
-  }
-  EOF
-  TF_DATA_DIR=../../../$WORK/terraform-data terraform init -input=false -reconfigure
-  TF_DATA_DIR=../../../$WORK/terraform-data terraform import \
-    aws_iam_service_linked_role.ec2_fleet \
-    "arn:aws:iam::${ACCOUNT_ID}:role/aws-service-role/ec2fleet.amazonaws.com/AWSServiceRoleForEC2Fleet"
-  rm backend_override.tf
-  mv backend.tf.disabled backend.tf
-  ```
-
-  Then rerun `python scripts/aws_batch_estate.py global ...` as normal: it
-  finds this same local state file, sees the role already recorded, and
-  applies the rest. The CLI also detects this specific AWS error text itself
-  and raises with the equivalent `terraform import` command filled in
-  (`service_linked_role_import_command`), so a human hitting it live gets the
-  fix printed rather than a raw Terraform traceback. Covered by
-  `test_global_apply_reports_the_import_command_when_the_role_already_exists`.
+- **The global apply now streams its output.** The recovery detection above
+  needs the apply's output to check for `AWSServiceRoleForEC2Fleet`, which
+  used `terraform(..., capture=True)` — but `capture_output=True` buffers
+  everything until the process exits, so a multi-minute apply showed nothing
+  until it was already done or failed (a second Greptile PR 281 finding).
+  `terraform_stream()` uses `Popen` with merged stdout/stderr, prints each
+  line as it arrives, and raises `CalledProcessError` with the full
+  accumulated text on a nonzero exit so the same detection logic still
+  works. Both the first and the recovery-retry apply calls use it now.
+  Covered by `test_terraform_stream_prints_each_line_as_it_arrives` and
+  `test_terraform_stream_raises_with_the_full_output_on_failure`.
 
 - **Reconciler re-lists already-deleted secrets every tick (cosmetic).**
   Root cause is in the runner, not the estate CLI: `AwsBatchRunner._delete_secrets`

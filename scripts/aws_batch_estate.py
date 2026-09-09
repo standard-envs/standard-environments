@@ -25,15 +25,11 @@ FORBIDDEN_RESOURCE_PREFIXES = ("aws_servicequotas_", "aws_support")
 EC2_FLEET_ROLE_TAKEN = "AWSServiceRoleForEC2Fleet"
 
 
-def service_linked_role_import_command(account: str, work: Path) -> str:
-    """Recovery for EC2_FLEET_ROLE_TAKEN; see docs/implementation/aws-batch.md."""
-    arn = (
+def service_linked_role_arn(account: str) -> str:
+    """The EC2 Fleet service-linked role's import id, an account has at most one."""
+    return (
         f"arn:aws:iam::{account}:role/aws-service-role/"
         "ec2fleet.amazonaws.com/AWSServiceRoleForEC2Fleet"
-    )
-    return (
-        f"TF_DATA_DIR={work / 'terraform-data'} terraform -chdir={GLOBAL} "
-        f"import aws_iam_service_linked_role.ec2_fleet {arn}"
     )
 
 
@@ -47,6 +43,31 @@ def terraform(module: Path, work: Path, *args: str, capture: bool = False) -> st
         capture_output=capture,
     )
     return result.stdout if capture else ""
+
+
+def terraform_stream(module: Path, work: Path, *args: str) -> str:
+    """Like terraform(), but prints each line as it arrives (a multi-minute
+    apply must show progress, not go silent until it exits)."""
+    environment = {**os.environ, "TF_DATA_DIR": str(work / "terraform-data")}
+    process = subprocess.Popen(
+        ["terraform", f"-chdir={module}", *args],
+        env=environment,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    lines = []
+    assert process.stdout is not None
+    for line in process.stdout:
+        print(line, end="")
+        lines.append(line)
+    process.wait()
+    output = "".join(lines)
+    if process.returncode:
+        raise subprocess.CalledProcessError(
+            process.returncode, args, output=output, stderr=output
+        )
+    return output
 
 
 def backend_args(bucket: str, key: str, home_region: str) -> list[str]:
@@ -85,6 +106,30 @@ def plan_summary(module: Path, work: Path, plan: Path, region: str) -> dict:
 def region_images(image_map: dict, previous: dict, region: str) -> dict:
     """A partial --image-map keeps the images already exported for omitted regions."""
     return image_map.get(region, previous.get(region, {}).get("images", {}))
+
+
+def recover_existing_service_linked_role(work: Path, account: str) -> None:
+    """Imports a pre-existing EC2_FLEET_ROLE_TAKEN role into the active state.
+
+    Must run before the caller's `finally` restores backend.tf: the local
+    backend override is still in effect here, so this lands in the same
+    state the retried apply will read."""
+    try:
+        terraform(
+            GLOBAL,
+            work,
+            "import",
+            "aws_iam_service_linked_role.ec2_fleet",
+            service_linked_role_arn(account),
+            capture=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr or exc.stdout or str(exc)
+        raise SystemExit(
+            "aws_iam_service_linked_role.ec2_fleet already exists and the "
+            "automatic import failed; resolve the error below and rerun "
+            "`global` (it retries the import automatically):\n" + detail
+        ) from exc
 
 
 def bootstrap_global(
@@ -133,22 +178,22 @@ def bootstrap_global(
             if plan_only:
                 return bucket
             try:
-                print(
-                    terraform(
-                        GLOBAL, work, "apply", "-input=false", str(plan), capture=True
-                    ),
-                    end="",
-                )
+                terraform_stream(GLOBAL, work, "apply", "-input=false", str(plan))
             except subprocess.CalledProcessError as exc:
-                output = (exc.stderr or "") + (exc.stdout or "")
-                if EC2_FLEET_ROLE_TAKEN in output and "has been taken" in output:
-                    raise SystemExit(
-                        "aws_iam_service_linked_role.ec2_fleet already exists in "
-                        "this account; import it, then rerun (see "
-                        "docs/implementation/aws-batch.md):\n"
-                        + service_linked_role_import_command(account, work)
-                    ) from exc
-                raise
+                output = exc.output or exc.stderr or ""
+                if EC2_FLEET_ROLE_TAKEN not in output or "has been taken" not in output:
+                    raise
+                recover_existing_service_linked_role(work, account)
+                terraform(
+                    GLOBAL,
+                    work,
+                    "plan",
+                    "-input=false",
+                    f"-var-file={variables}",
+                    f"-out={plan}",
+                )
+                plan_summary(GLOBAL, work, plan, home_region)
+                terraform_stream(GLOBAL, work, "apply", "-input=false", str(plan))
         finally:
             override.unlink(missing_ok=True)
             remote.with_suffix(".tf.disabled").rename(remote)
