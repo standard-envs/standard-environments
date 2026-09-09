@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import http.client
 import json
 import os
 from pathlib import Path
@@ -98,3 +100,41 @@ def scoped_registry_config(settings: dict, registry_hosts: tuple[str, ...]) -> d
         for host in hosts:
             helpers.setdefault(host, settings["credsStore"])
     return {"auths": auths, "credHelpers": helpers}
+
+
+def _gcp_access_token() -> str:
+    # Fixed metadata transport: no environment proxies or HTTP redirects.
+    connection = http.client.HTTPConnection("metadata", timeout=10)
+    try:
+        connection.request(
+            "GET",
+            "/computeMetadata/v1/instance/service-accounts/default/token",
+            headers={"Metadata-Flavor": "Google"},
+        )
+        response = connection.getresponse()
+        if response.status != 200:
+            raise RuntimeError("metadata token request failed")
+        token = json.loads(response.read(65536))["access_token"]
+        if not isinstance(token, str) or not token:
+            raise RuntimeError("invalid metadata token")
+        return token
+    except Exception:
+        raise RuntimeError("cannot refresh GCP registry authentication") from None
+    finally:
+        connection.close()
+
+
+async def refresh_gcp_registry_auth(root: Path, host: str | None) -> None:
+    if host is None:
+        return
+    token = await asyncio.to_thread(_gcp_access_token)
+    config = root / "docker-client/config.json"
+    settings = json.loads(config.read_text(encoding="utf-8"))
+    settings.setdefault("auths", {})[host] = {
+        "auth": base64.b64encode(f"oauth2accesstoken:{token}".encode()).decode()
+    }
+    settings.get("credHelpers", {}).pop(host, None)
+    pending = config.with_suffix(".tmp")
+    pending.write_text(json.dumps(settings), encoding="utf-8")
+    pending.chmod(0o600)
+    pending.replace(config)

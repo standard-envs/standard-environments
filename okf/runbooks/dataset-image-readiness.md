@@ -23,7 +23,7 @@ sources:
 verified:
   by: "codex/ge-265b"
   at: "2026-09-09T23:28:37Z"
-  method: "GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. PR297 inactive-source regression: 99 focused CLI, readiness and source admission tests passed; inactive source aliases cannot suppress portfolio shared dependencies, and indexed inactive bundles are not materialized. PR297 CLI follow-through: 97 focused CLI, readiness and source admission tests passed; plan and verify share one inventory and exact-digest probes. PR297 compatibility follow-through: 17 focused protocol and phase-transition tests passed; scoped source readiness regression tests passed. PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  method: "PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. PR297 inactive-source regression: 99 focused CLI, readiness and source admission tests passed; inactive source aliases cannot suppress portfolio shared dependencies, and indexed inactive bundles are not materialized. PR297 CLI follow-through: 97 focused CLI, readiness and source admission tests passed; plan and verify share one inventory and exact-digest probes. PR297 compatibility follow-through: 17 focused protocol and phase-transition tests passed; scoped source readiness regression tests passed. PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -164,3 +164,9 @@ Add [metadata.ge.build_network] with mode="allowlist" and exact lowercase allowe
 Registry token fetching is forced into the isolated daemon. The private build client
 retains authentication only for approved dependency hosts matching the trusted
 platform bootstrap registry origin; task kwargs cannot expand that grant.
+
+For long GCP phases, every source recipe/import refreshes the private client token
+for the exact registry authorized by the GCP runner, intersected with approved
+platform dependency hosts. The fixed metadata request bypasses environment proxies
+and rejects redirects; task kwargs cannot grant this capability, and cleanup does
+not depend on metadata. AWS and local authentication behavior remains unchanged.

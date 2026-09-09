@@ -70,7 +70,12 @@ configuration forces `BUILDKIT_NO_CLIENT_TOKEN=true`, so registry token realms a
 fetched by the isolated daemon. It retains credentials only for approved dependency
 hosts that also match the trusted platform bootstrap registry origin. Global
 credential stores become host-specific helpers; unrelated credentials and proxy
-settings are excluded. Authenticated third-party registries outside that platform
+settings are excluded. Before every recipe or image-only import, GCP source builds
+refresh the VM access token for the exact registry already authorized by the runner
+when that host is also an approved platform dependency. Refresh uses the fixed
+metadata endpoint without environment proxies or redirects; cleanup needs no token.
+AWS and local builds retain their existing scoped authentication behavior.
+Authenticated third-party registries outside that platform
 origin have no source-build credential grant. The trusted Docker endpoint and TLS
 transport are preserved, and client credentials are never mounted into the proxy,
 network owner, or task build context.

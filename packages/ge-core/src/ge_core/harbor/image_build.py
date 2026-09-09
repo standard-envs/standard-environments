@@ -20,7 +20,10 @@ from ge_core.harbor.source_approval import (
     approved_source_images,
     build_source_policy,
 )
-from ge_core.harbor.source_client import build_client_environment
+from ge_core.harbor.source_client import (
+    build_client_environment,
+    refresh_gcp_registry_auth,
+)
 from ge_core.harbor.source_network import (
     BuildNetwork,
     BuildNetworkPolicy,
@@ -49,6 +52,7 @@ class TaskImageBuilder:
         cpus: int | None = None,
         memory_mb: int | None = None,
         registry_hosts: tuple[str, ...] = (),
+        gcp_registry_host: str | None = None,
     ) -> None:
         self.sources, self.role = sources, role
         if sources.task_root is None:
@@ -66,6 +70,9 @@ class TaskImageBuilder:
                 set(registry_hosts)
                 & {ref.split("/", 1)[0] for ref in self.registry_images.values()}
             )
+        )
+        self.gcp_registry_host = (
+            gcp_registry_host if gcp_registry_host in self.registry_hosts else None
         )
         self.cpus, self.memory_mb = cpus, memory_mb
         self.name = "ge-task-build-" + uuid4().hex
@@ -113,6 +120,10 @@ class TaskImageBuilder:
                 environment = await build_client_environment(
                     self.root, getattr(self, "registry_hosts", ())
                 )
+                if args[:2] == ("buildx", "build"):
+                    await refresh_gcp_registry_auth(
+                        self.root, getattr(self, "gcp_registry_host", None)
+                    )
             except Exception as exc:
                 raise TaskImageBuildError(
                     f"{self.role}: source build client setup failed"

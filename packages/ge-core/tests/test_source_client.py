@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 from uuid import uuid4
 
@@ -10,7 +11,9 @@ from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.harbor.image_build import TaskImageBuilder, TaskImageBuildError
 from ge_core.harbor.image_sources import inspect_image_sources
 from ge_core.harbor.source_client import (
+    _gcp_access_token,
     build_client_environment,
+    refresh_gcp_registry_auth,
     scoped_registry_config,
 )
 from ge_core.ports.runner import JobSpec
@@ -33,22 +36,129 @@ def test_registry_auth_is_scoped_to_platform_approved_dependency_hosts():
     assert scoped_registry_config(settings, ()) == {"auths": {}, "credHelpers": {}}
 
 
-def test_task_kwargs_cannot_expand_trusted_registry_credentials(tmp_path):
+@pytest.mark.parametrize("grant", [None, "trusted.test"])
+def test_task_kwargs_cannot_expand_trusted_registry_credentials(tmp_path, grant):
     runner = LocalHarborRunner(
         work_dir=tmp_path,
         source_image_builds=True,
         source_build_registry_hosts=["trusted.test"],
+        source_build_gcp_registry_host=grant,
     )
     spec = JobSpec(
         job_id=uuid4(),
         harbor_job_config={
-            "environment": {"kwargs": {"source_build_registry_hosts": ["evil.test"]}}
+            "environment": {
+                "kwargs": {
+                    "source_build_registry_hosts": ["evil.test"],
+                    "source_build_gcp_registry_host": "evil.test",
+                }
+            }
         },
     )
     config = runner._render_config(spec)
     assert config["environment"]["kwargs"]["source_build_registry_hosts"] == [
         "trusted.test"
     ]
+
+    assert config["environment"]["kwargs"]["source_build_gcp_registry_host"] == grant
+
+
+async def test_gcp_auth_refresh_rotates_only_the_granted_private_token(
+    tmp_path, monkeypatch
+):
+    private = tmp_path / "docker-client"
+    private.mkdir()
+    config = private / "config.json"
+    config.write_text(
+        json.dumps(
+            {
+                "auths": {"trusted.test": {"auth": "expired"}},
+                "credHelpers": {"trusted.test": "stale-helper"},
+            }
+        )
+    )
+    tokens = iter(("fresh-first", "fresh-later"))
+    monkeypatch.setattr(
+        "ge_core.harbor.source_client._gcp_access_token", lambda: next(tokens)
+    )
+    await refresh_gcp_registry_auth(tmp_path, None)
+    assert "expired" in config.read_text()
+    for expected in ("fresh-first", "fresh-later"):
+        await refresh_gcp_registry_auth(tmp_path, "trusted.test")
+        actual = json.loads(config.read_text())
+        assert set(actual["auths"]) == {"trusted.test"}
+        assert base64.b64decode(actual["auths"]["trusted.test"]["auth"]).decode() == (
+            "oauth2accesstoken:" + expected
+        )
+        assert actual["credHelpers"] == {}
+    assert config.stat().st_mode & 0o777 == 0o600
+
+
+async def test_every_recipe_refreshes_gcp_auth_before_starting_buildx(
+    tmp_path, monkeypatch
+):
+    root = source_task(tmp_path / "task")
+    sources = inspect_image_sources(root)
+    builder = TaskImageBuilder(
+        sources,
+        "environment",
+        tmp_path / "receipt.jsonl",
+        registry_hosts=("docker.io",),
+        gcp_registry_host="docker.io",
+    )
+    calls = []
+
+    async def environment(*args):
+        return {}
+
+    async def refresh(*args):
+        calls.append(("refresh", args[1]))
+
+    class Process:
+        returncode = 0
+        stdout = None
+
+        async def read(self, size):
+            return b""
+
+        async def wait(self):
+            return 0
+
+    async def spawn(*args, **kwargs):
+        calls.append(("docker", args[1:3]))
+        process = Process()
+        process.stdout = process
+        return process
+
+    monkeypatch.setattr(
+        "ge_core.harbor.image_build.build_client_environment", environment
+    )
+    monkeypatch.setattr("ge_core.harbor.image_build.refresh_gcp_registry_auth", refresh)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    await builder.command("buildx", "create")
+    await builder.command("buildx", "build")
+    await builder.command("buildx", "build")
+    assert calls == [
+        ("docker", ("buildx", "create")),
+        ("refresh", "docker.io"),
+        ("docker", ("buildx", "build")),
+        ("refresh", "docker.io"),
+        ("docker", ("buildx", "build")),
+    ]
+    await builder.close()
+
+
+@pytest.mark.parametrize("grant", [None, "unrelated.test"])
+def test_gcp_refresh_grant_cannot_exceed_scoped_dependency_hosts(tmp_path, grant):
+    builder = TaskImageBuilder(
+        inspect_image_sources(source_task(tmp_path / "task")),
+        "environment",
+        tmp_path / "receipt.jsonl",
+        registry_hosts=("docker.io",),
+        gcp_registry_host=grant,
+        state=tmp_path / "state",
+    )
+    assert builder.gcp_registry_host is None
 
 
 @pytest.mark.docker
@@ -180,3 +290,48 @@ HTTPServer(('0.0.0.0', 80), Handler).serve_forever()
             await docker("rm", "--force", registry)
         if created_network:
             await docker("network", "rm", network)
+
+
+@pytest.mark.parametrize("status", [200, 302])
+def test_metadata_refresh_uses_fixed_transport_and_rejects_redirects(
+    monkeypatch, status
+):
+    calls = []
+
+    class Connection:
+        def __init__(self, host, timeout):
+            calls.append((host, timeout))
+
+        def request(self, method, path, headers):
+            calls.append((method, path, headers))
+
+        def getresponse(self):
+            return self
+
+        def read(self, size):
+            return b'{"access_token":"synthetic"}'
+
+        def close(self):
+            calls.append("closed")
+
+    Connection.status = status
+    monkeypatch.setattr(
+        "ge_core.harbor.source_client.http.client.HTTPConnection", Connection
+    )
+    monkeypatch.setenv("HTTP_PROXY", "http://untrusted.test")
+    if status == 200:
+        assert _gcp_access_token() == "synthetic"
+    else:
+        with pytest.raises(
+            RuntimeError, match="cannot refresh GCP registry authentication"
+        ):
+            _gcp_access_token()
+    assert calls == [
+        ("metadata", 10),
+        (
+            "GET",
+            "/computeMetadata/v1/instance/service-accounts/default/token",
+            {"Metadata-Flavor": "Google"},
+        ),
+        "closed",
+    ]

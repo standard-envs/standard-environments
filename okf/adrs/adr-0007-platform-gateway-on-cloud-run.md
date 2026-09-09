@@ -24,7 +24,7 @@ sources:
 verified:
   by: "codex/ge-265b"
   at: "2026-09-09T19:20:49Z"
-  method: "GE-265A: 143 focused core tests and real Docker network/token-realm probes passed against the existing GE GOST 3.2.6 amd64 bootstrap; cloud acceptance remains pending. Previous evidence: GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  method: "PR298 GCP token refresh: 46 focused tests and the real Docker hostile token-realm regression passed; no live cloud claim. Previous evidence: GE-265A: 143 focused core tests and real Docker network/token-realm probes passed against the existing GE GOST 3.2.6 amd64 bootstrap; cloud acceptance remains pending. Previous evidence: GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -167,3 +167,9 @@ Source builds now require an explicit build-network policy separate from runtime
 Registry token fetching is forced into the isolated daemon. The private build client
 retains authentication only for approved dependency hosts matching the trusted
 platform bootstrap registry origin; task kwargs cannot expand that grant.
+
+For long GCP phases, every source recipe/import refreshes the private client token
+for the exact registry authorized by the GCP runner, intersected with approved
+platform dependency hosts. The fixed metadata request bypasses environment proxies
+and rejects redirects; task kwargs cannot grant this capability, and cleanup does
+not depend on metadata. AWS and local authentication behavior remains unchanged.

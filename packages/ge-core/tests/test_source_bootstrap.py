@@ -117,6 +117,7 @@ async def test_source_images_never_use_host_daemon_staging(
         poll_seconds=0.01,
         stage=staged.append,
         collect_image_digests=collect,
+        source_build_gcp_registry_host="registry.example",
     )
     if mixed:
         with pytest.raises(PhaseSetupError, match="separate phase manifests"):
@@ -135,3 +136,8 @@ async def test_source_images_never_use_host_daemon_staging(
         assert result["config"]["environment"]["kwargs"][
             "source_build_registry_hosts"
         ] == ["registry.example"]
+
+        assert (
+            result["config"]["environment"]["kwargs"]["source_build_gcp_registry_host"]
+            == "registry.example"
+        )

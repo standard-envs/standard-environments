@@ -167,6 +167,7 @@ async def run_phase(
     poll_seconds: float = 5.0,
     stop: asyncio.Event | None = None,
     runner_image: str | None = None,
+    source_build_gcp_registry_host: str | None = None,
     collect_image_digests: Callable[[Path, Iterable[str]], dict[str, str]] = (
         image_digests
     ),
@@ -251,6 +252,7 @@ async def run_phase(
         source_image_builds=True,
         source_build_images=manifest.images,
         source_build_registry_hosts=source_registry_hosts,
+        source_build_gcp_registry_host=source_build_gcp_registry_host,
     )
     if before_submit is not None:
         await before_submit()
@@ -396,6 +398,7 @@ def main(argv: list[str] | None = None) -> int:
             harbor_bin=args.harbor_bin,
             stop=stop,
             runner_image=args.runner_image,
+            source_build_gcp_registry_host=args.registry_host,
         )
 
     done = asyncio.run(_run())
