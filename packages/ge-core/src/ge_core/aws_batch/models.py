@@ -34,6 +34,7 @@ class CapacityPool(BaseModel):
 
 
 class RegistrySettings(BaseModel):
+    authorized_regions: set[str] = Field(default_factory=lambda: {"us-east-2"})
     repository: str = CENTRAL_REPOSITORY
     audience: str = Field(min_length=1)
     puller_service_account: str = Field(min_length=1)
@@ -101,6 +102,11 @@ class AwsBatchSettings(BaseModel):
         if len({r.region for r in self.regions}) != len(self.regions):
             reasons.append("AWS regional estates contain duplicates")
         for region in enabled:
+            if (
+                self.registry is not None
+                and region.region not in self.registry.authorized_regions
+            ):
+                reasons.append(f"AWS estate {region.region} has no registry federation")
             if self.registry is not None and not region.registry_secret_arn:
                 reasons.append(
                     f"AWS estate {region.region} has no registry credential secret"

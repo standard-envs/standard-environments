@@ -163,3 +163,27 @@ idle main worker restarted. New definitions now retain previous revisions. ECR
 and its permissions remain live until canonical consumers deploy this stack;
 the final removal plan must not be applied beforehand. Future GCP plans must
 include the new registry module/configuration to preserve its live identities.
+
+### Admission and task-version identity
+
+AWS admission accepts only regions listed in the registry configuration's
+`authorized_regions`. Terraform derives that list from the phase roles in the
+federation trust; older configurations default to the deployed `us-east-2` estate.
+Adding an estate to AWS configuration does not expand federation trust.
+
+Mutable image aliases resolve only through that accepted task version's
+`TaskEnvironmentImage` bindings. An unrelated newer catalog row cannot replace
+the pinned image, and ambiguous or missing bindings refuse admission. A historical
+local-image binding is not proof of the subsequently published registry image:
+publish and review a new version carrying the explicit central `repository@digest`
+reference before admitting it. Publishing a global alias alone does not repair
+an accepted version. Existing accepted task rows are never silently relinked.
+
+Both single-job and grouped submissions check mapped and embedded digests with
+the registry liveness probe before freezing the manifest. Deleted images refuse
+admission before capacity acquisition. On-demand Dockerfile builds retain the
+GE-265 execution path; optional catalog base-image mappings are task-scoped too.
+
+The live runs above preceded the stricter task-binding admission check. They
+prove the registry pull and isolation path; a fresh accepted version with pinned
+digests is required to repeat end-to-end acceptance on this final policy.
