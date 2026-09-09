@@ -130,7 +130,10 @@ def test_phase_credentials_constructs_with_default_google_sts_endpoint(monkeypat
         ),
     )
     session = SimpleNamespace(region_name="us-east-2", get_credentials=lambda: source)
-    audience = "//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/test/providers/aws"
+    audience = (
+        "//iam.googleapis.com/projects/123/locations/global/"
+        "workloadIdentityPools/test/providers/aws"
+    )
     credentials = phase_credentials(
         session, audience, "puller@example.iam.gserviceaccount.com"
     )
