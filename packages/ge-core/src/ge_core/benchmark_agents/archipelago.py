@@ -16,6 +16,7 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from harbor.models.trajectories.trajectory import Trajectory
 
+from .archipelago_delivery import validate_final_answer_path
 from .archipelago_recovery import recovery_summary, validate_recovery
 
 UPSTREAM_REVISION = "5782671c5bfefb154fd13210b21705feb29e38f0"
@@ -122,6 +123,7 @@ def native_to_atif(
         "extra": {
             "native_status": native.get("status"),
             "runtime_status": native.get("runtime_status"),
+            "answer_delivery": native.get("answer_delivery"),
             "recovery": recovery_summary(native),
             "native_usage": native.get("usage"),
             "native_artifact": "native.json",
@@ -145,6 +147,7 @@ class _ArchipelagoAgent(BaseAgent):
         mcp_gateway_url: str | None = None,
         timeout_sec: int = 10800,
         tool_call_recovery: bool = False,
+        final_answer_path: str | None = None,
         **kwargs: Any,
     ):
         super().__init__(*args, **kwargs)
@@ -157,6 +160,8 @@ class _ArchipelagoAgent(BaseAgent):
         ):
             raise ValueError("timeout_sec must be a positive integer")
         self.timeout_sec = timeout_sec
+        validate_final_answer_path(final_answer_path)
+        self.final_answer_path = final_answer_path
         self.agent_config_values = dict(agent_config_values or {})
         validate_recovery(
             tool_call_recovery, self.VARIANT, self.model_name, self.agent_config_values
@@ -204,6 +209,7 @@ class _ArchipelagoAgent(BaseAgent):
         return {
             "trajectory_id": str(self.context_id or self._run_id),
             "tool_call_recovery": self.tool_call_recovery,
+            "final_answer_path": self.final_answer_path,
             "initial_messages": messages,
             "mcp_gateway_url": gateway,
             "mcp_gateway_auth_token": None,
@@ -288,6 +294,10 @@ class _ArchipelagoAgent(BaseAgent):
             Path(__file__).with_name("archipelago_recovery.py"),
             f"{self._remote_dir}/archipelago_recovery.py",
         )
+        await environment.upload_file(
+            Path(__file__).with_name("archipelago_delivery.py"),
+            f"{self._remote_dir}/archipelago_delivery.py",
+        )
         with tempfile.TemporaryDirectory(prefix="ge-archipelago-") as temporary:
             input_path = Path(temporary) / "input.json"
             input_path.write_text(json.dumps(payload))
@@ -356,6 +366,7 @@ class _ArchipelagoAgent(BaseAgent):
             "runtime_status": native.get("runtime_status"),
             "recovery": recovery,
             "final_answer": native.get("final_answer"),
+            "answer_delivery": native.get("answer_delivery"),
         }
         trajectory = native_to_atif(
             native, self.name(), self.model_name or "", payload["trajectory_id"]
@@ -367,6 +378,8 @@ class _ArchipelagoAgent(BaseAgent):
             raise TimeoutError("Archipelago exceeded the outer runtime timeout")
         if native.get("runtime_status") == "incomplete":
             raise RuntimeError("Archipelago returned an incomplete terminal response")
+        if native.get("runtime_status") == "delivery_error":
+            raise RuntimeError("Archipelago final answer delivery failed")
         if result.return_code or native.get("status") != "completed":
             raise RuntimeError(
                 f"Archipelago native run status={native.get('status')}, "

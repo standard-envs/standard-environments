@@ -11,10 +11,11 @@ sources:
   - resource: "okf/agents/catalog.json"
   - resource: "scripts/agents/inventory.py"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_recovery.py"
+  - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-08T21:17:30Z"
-stale_after: "2026-12-08T21:17:30Z"
+  at: "2026-09-09T00:45:55Z"
+stale_after: "2026-12-09T00:45:55Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/survey.md"
@@ -66,6 +67,16 @@ modes are incompatible because withheld responses bypass native accounting;
 require gateway/outer runtime limits instead. Test default-mode parity,
 mixed-batch non-execution, exhaustion, transport failure and cancellation against
 the actual pinned loops before accepting a policy change.
+
+For a console-answer benchmark converted to a file-based grader, configure
+Archipelago's `final_answer_path` explicitly. It defaults to no file delivery.
+The `native-final-answer-file-v1` policy preserves a nonempty agent-authored file;
+otherwise it publishes the native final response after successful completion,
+with source/path/hash evidence in native JSON, ATIF and Harbor metadata. This is
+adapter output delivery, not a fabricated upstream tool action. Delivery failure
+must retain native usage and fail at the boundary. A prose-only task's verifier
+must also reject missing prose even when unrelated files changed. Do not apply
+that prose-only guard to file-output tasks without checking their contract.
 
 ## Retain evidence and promote availability
 

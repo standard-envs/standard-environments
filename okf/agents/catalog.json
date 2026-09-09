@@ -47,7 +47,7 @@
       ],
       "status": "adapting",
       "blockers": [
-        "A retained Handbook trial reached the real grader with partial credit. Broader task/image/model validation and scoped API admission remain pending; native truncation fixtures also pass."
+        "Handbook reached its real grader with partial credit. An opt-in APEX console-delivery trial reached a grounded 0.0 after correcting the diagnostic task's output contract and prose guard; the earlier false-positive 1.0 remains rejected. Shared task release and scoped API admission are still pending."
       ],
       "runtime_requirements": [
         "Python 3.13 isolated runner",

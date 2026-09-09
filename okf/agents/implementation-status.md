@@ -17,10 +17,17 @@ sources:
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_runner.py"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_recovery.py"
   - resource: "docs/spike/benchmark-native-free-20260908/recovery-followup.json"
+  - resource: "docs/spike/benchmark-native-free-20260908/cheap-followup.json"
+  - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py"
+  - resource: "docs/spike/benchmark-native-free-20260908/delivery-followup.json"
+  - resource: "docs/spike/benchmark-native-free-20260908/console-followup.json"
+  - resource: "docs/spike/benchmark-native-free-20260908/required-prose-answer.patch"
+  - resource: "docs/spike/benchmark-native-free-20260908/console-answer-contract.patch"
+  - resource: "docs/spike/benchmark-native-free-20260908/probe_prose_guard.py"
 generated:
   by: "process:benchmark-native-harness-implementation"
-  at: "2026-09-08T21:20:00Z"
-stale_after: "2026-12-08T21:20:00Z"
+  at: "2026-09-09T00:45:55Z"
+stale_after: "2026-12-09T00:45:55Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -325,9 +332,10 @@ reported reset is **2026-09-09 00:00 UTC (September 8, 8 p.m. EDT)**. No paid
 fallback or alternate subscription was used. All four new trial keys and the
 judge-probe key were revoked; their disposable containers were removed.
 
-The free quota is the current external blocker. After reset, rerun a fresh
+The free quota blocked this checkpoint; the later user-authorized paid-route
+follow-up is documented below. After reset, a fresh free-route
 APEX trial with the retained driver, `apex=True`, `recovery=True`,
-`max_steps=30`, `timeout=900`, and `max_tokens=16384`, using the fresh free
+`max_steps=30`, `timeout=900`, and `max_tokens=16384` can use a fresh free
 catalog selection. The verifier must use `REWARDKIT_JUDGE=litellm_proxy/<alias>`
 and the scoped `LITELLM_PROXY_API_BASE` / `LITELLM_PROXY_API_KEY`, not a generic
 OpenAI model mapping that rejects RewardKit's reasoning parameter locally.
@@ -373,9 +381,153 @@ and reconciled discarded usage. Disable the opt-in flag if those invariants
 fail; keep API admission closed until retained pairing evidence is accepted.
 This branch has not been pushed, deployed or promoted.
 
+## Low-cost paid-route follow-up
+
+The user authorized a cheap paid alternative after the free-tier 429. Fresh
+OpenRouter catalog prices were checked through the existing model-catalog
+feature: Qwen3.5-Flash at $0.065/M input and $0.26/M output; DeepSeek V3.2 at
+$0.269/M input and $0.40/M output. Each task used a separate model-only LiteLLM
+virtual key with a **$0.25 budget**, a 30-step / 900-second outer limit and
+16,384 response-token cap. Provider price ceilings were explicit; there was
+no automatic cross-model fallback. These are price observations, not guarantees
+of future pricing or benchmark capability.
+
+Qwen3.5-Flash reached seven native model responses before emitting invalid JSON
+tool arguments on three successive attempts. The recovery policy withheld all
+three and failed the run; no answer or grader score was produced. The gateway
+snapshot at cleanup reported **$0.01500473** (nine logged requests), not a final
+billing reconciliation. Two small probes from the actual grader base image
+returned HTTP-successful but schema-invalid content, so this route is not
+certified for judging. The native source and rubric were not changed to make
+those responses pass.
+
+DeepSeek V3.2 passed the same strict JSON-schema / `reasoning_effort=medium`
+probe from the grader image. This establishes protocol feasibility only;
+benchmark grading still requires actual evidence delivery and valid scores.
+
+Its standard Loop trial reached twelve native responses with no malformed-call
+recovery, then the next request was rejected at **174,745 input tokens** against
+the model's **163,840-token** context limit. The cleanup-time gateway snapshot
+reported **$0.10530120**. This is a context-limit failure, not an agent answer
+or grader result. The follow-up uses the separately identified native Truncated
+Tools variant rather than modifying Loop or shortening the benchmark rubric.
+
+The Truncated Tools follow-up completed **24 native responses / 23 tool calls**
+in **552.31 seconds**, with no malformed-call regeneration. Later prompts stayed
+around 26–33k tokens instead of overflowing the provider window. The separate
+verifier ran and returned raw reward **1.0**, and the gateway snapshot reported
+**$0.09281084**, including 25 logged requests. **This is not an accepted pass.**
+
+The required audit found `app/answer.md` in the collected archive with **zero
+bytes**. The evidence builder explicitly reported `answer=None`. Although a
+workbook was marked modified, a comparison against the collected pristine copy
+found **zero changed cell values**; its auto-filter range changed from
+`$A$6:$L$6323` to `A1:L6323`. That incidental workbook mutation bypassed the
+no-output short circuit. The judge then cited verbatim text supposedly in
+`answer.md`, including the expected accounts, which the empty file cannot
+contain. Its rationale is unsupported by the evidence. The console final text
+also ended with a promise to write `/app/answer.md`, but no subsequent tool call
+delivered it; it was not included as the rubric's written answer.
+
+Keep the raw Harbor score and judge rationale intact for diagnosis, but reject
+this trial as benchmark-pass/admission evidence. Final-answer delivery and the
+prose task's missing-deliverable grading guard need resolution before promotion;
+do not rescue this historical run by copying its console answer into the archive
+or manually replacing its score. No shared dataset, native source, rubric or
+production admission guard was changed during these tests.
+
+The three task-run snapshots total **$0.21311677 (about 21 cents)**; this excludes
+the three small protocol probes and is not final reconciled billing. Every
+trial/probe key was revoked and its disposable containers removed. The complete
+[low-cost receipts and rejected-score audit](../../docs/spike/benchmark-native-free-20260908/cheap-followup.json)
+retain task/source identity, settings, native/ATIF counts and artifact hashes.
+
+Harness-limit clarification: `max_steps`, cumulative `token_budget`, response
+`max_tokens`, and tool-output limits are distinct from the provider's per-request
+context ceiling. Raising a harness budget cannot enlarge that ceiling. The
+pinned Truncated Tools implementation also exposes optional
+`context_trim_utilization` / `context_trim_floor`; this trial used its default
+per-tool limits (200 lines / 32,768 characters), without enabling history trimming.
+
+## Explicit answer delivery and prose-guard follow-up
+
+Archipelago now supports the opt-in `final_answer_path` output contract,
+disabled by default. After successful native completion it publishes a console
+answer to the configured task-container file when that file is missing or empty.
+An existing nonempty agent-authored answer takes precedence. Native JSON, ATIF
+and Harbor metadata retain policy, destination, source, byte count and SHA-256;
+the trajectory does not invent a tool call for this adapter-owned write. Delivery
+errors preserve native usage/status and fail at the Harbor boundary.
+
+All five native variants were exercised with delivery enabled and disabled in
+the frozen runtime image. The Responses empty-output regression first reproduced
+delivery of its `No text content` logging placeholder; delivery now reads actual
+terminal assistant content and rejects that empty response. File checks cover
+existing answers, UTF-8, whitespace, missing parents, symlinks, hardlinks and
+special files. No source revision or dependency pin changed.
+
+The copied prose-task verifier now requires nonempty prose regardless of
+incidental file changes. Offline execution of the actual verifier demonstrated
+four cases: the historical empty-answer/changed-workbook archive and a blank
+answer both receive deterministic zero without judging; valid prose passes the
+guard and reaches the explicit-judge requirement; invalid UTF-8 produces a
+verifier error with no reward. This is a diagnostic patch for a `message_in_console`
+task, not a generic rule for artifact-output tasks or a shared dataset release.
+The original archive and historical 1.0 remain untouched.
+
+A fresh DeepSeek run with the bridge and guarded verifier reached **30 responses /
+30 tool calls**, then failed at the native step limit without a terminal answer.
+Its final code-execution call returned `PermissionError` for `/app/answer.md`;
+the collected file was empty, mode `0644`, owner/group `0:0`. The bridge therefore
+did not publish, and the verifier did not run. The cleanup-time gateway snapshot
+was **$0.11315581**, with its key revoked. See the
+[delivery trial receipt](../../docs/spike/benchmark-native-free-20260908/delivery-followup.json).
+
+The next isolated task copy explicitly asks for the native console response and
+states that Harbor handles `/app/answer.md`, removing the conflicting direct-file
+instruction. The shared dataset remains unchanged. A post-reset Ling free-route
+probe reached Novita but returned HTTP 400 because structured outputs are not
+supported; it is not usable as this RewardKit judge. A follow-up used Ling as
+agent and a separate, model-only DeepSeek judge key capped at $0.03, with no
+schema relaxation or automatic model fallback.
+
+That follow-up completed in **307.21 seconds**, with **9 native responses / 16
+tool calls**. It delivered **5,572 bytes** to `/app/answer.md`; the collected
+bytes match both the native final answer and delivery receipt SHA-256
+`e97832953e27e7fd51cdf28f63ad157bea0f5210d03516b5b3ec3dd3dfe1f78a`.
+No company files changed. The verifier assembled a 5,693-byte evidence bundle,
+ran its actual judge and finalized reward **0.0** without an exception.
+
+This zero is grounded in the submitted answer: it credits Operating Checking
+instead of the rubric's Accrued Expenses/2050 and proposes two January entries
+instead of no more than one. The judge's cited statements are present in the
+delivered prose. Accept this as sampled **integration evidence**, not a benchmark
+pass or general judge qualification. The earlier empty-answer 1.0 remains rejected.
+
+The free agent's cleanup-time gateway spend was **$0.00**; the separate judge's
+was **$0.00140755**, from one request. Both keys were revoked and the disposable
+trial containers removed. The free-agent key budget was $0.01, with a 45-step /
+900-second outer limit and 16,384 response-token cap. See the
+[console-delivery receipt](../../docs/spike/benchmark-native-free-20260908/console-followup.json)
+and the retained task patches for exact settings, source/image/task hashes and
+the altered output contract. Shared benchmark files and API admission are unchanged.
+The patches use zero-context unified format; apply only to an explicit task copy
+with `git apply --unidiff-zero`, after checking its source identity.
+
+Final focused checks: **112 Python tests passed, 7 optional non-Archipelago
+runtime probes skipped**; the Archipelago runtime probes ran, not skipped.
+All four offline verifier regression cases passed. Python lint/format and typing
+passed (299 source files), and the built wheel contains byte-identical runtime
+helpers and catalog. OKF strict validation and impact/freshness checks also ran.
+
 ## Review notes
 
 The simplification pass consolidated duplicate remote process cancellation.
+The answer-delivery pass centralized its policy identifier; reuse and efficiency
+checks found no further behavior-preserving changes worth making. The pass ran
+locally because the repository's required Sonnet delegation route is unavailable
+in this session. The Responses placeholder defect was fixed with a failing
+native-runtime test before implementation, not by relaxing an assertion.
 Broader transport consolidation, caching, log streaming and API-field removal
 were not applied: they need explicit behavior/performance evidence or would
 change the public contract. Typing and pagination-test defects found by the

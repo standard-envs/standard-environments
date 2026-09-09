@@ -1,0 +1,162 @@
+{
+  "description": "Fresh opt-in native-answer delivery trial on a copied prose task; historical trials and shared dataset are unchanged.",
+  "artifact_root": ".ge-data/benchmark-native-trials-jUtYdS",
+  "billing_note": "Cleanup-time gateway snapshot, not final reconciled billing.",
+  "trial": {
+    "trial": "apex-accounting-answer-deepseek-cheap",
+    "task": "apex-accounting/world-9-task-4",
+    "task_checksum": "b43f70ff2e5e6bce102868719e4d9b1cfbe96c1ce7fba1a870ff4e022370485c",
+    "agent_info": {
+      "name": "archipelago-loop-truncated-tools",
+      "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+      "model_info": {
+        "name": "deepseek/deepseek-v3.2",
+        "provider": "openrouter"
+      }
+    },
+    "started_at": "2026-09-09T00:15:26.990322Z",
+    "finished_at": "2026-09-09T00:30:32.178030Z",
+    "duration_seconds": 905.187708,
+    "rewards": null,
+    "exception_type": "RuntimeError",
+    "native_status": "failed",
+    "runtime_status": null,
+    "native_final_answer_chars": 0,
+    "model_calls": 30,
+    "tool_calls": 30,
+    "tool_call_counts": {
+      "filesystem_server_list_files": 2,
+      "sheets_server_sheets": 13,
+      "code_execution_server_code_exec": 12,
+      "pdf_server_pdf": 1,
+      "filesystem_server_read_text_file": 2
+    },
+    "finish_reasons": [
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls"
+    ],
+    "native_usage": {
+      "prompt_tokens": 1298111,
+      "completion_tokens": 16307,
+      "total_tokens": 1314418,
+      "final_answer_tokens": 1281,
+      "max_prompt_tokens": 67954,
+      "compaction_count": 0,
+      "reasoning_tokens": 0,
+      "cached_tokens": 889152,
+      "cache_creation_tokens": 0,
+      "accounting_mode": "default"
+    },
+    "artifacts": {
+      "trials/apex-accounting-answer-deepseek-cheap/result.json": "844868492852cab9fc1c84620790fcd1343350fd5c8b432ee2148e3d25f9ba0f",
+      "trials/apex-accounting-answer-deepseek-cheap/agent/native.json": "fa471ebedaf6610904ce35ee5912bc332e7dd0f7e384aae926d16694cd10d16e",
+      "trials/apex-accounting-answer-deepseek-cheap/agent/trajectory.json": "dc48e980bf0820b8899d928d4ba0aeb67cc84b4ff5a3c14b44f56c5df21095b4",
+      "trials/apex-accounting-answer-deepseek-cheap/config.json": "807a6dc17bc675d5e4746c8a8fac3727d90c58234fa470eff73141cf5669e278",
+      "trials/apex-accounting-answer-deepseek-cheap/agent/native.log": "0a94a562ed8dfa3ef9544a6bd8f1c92d03f1b7b94df51736b737de8d8c45c335",
+      "trials/apex-accounting-answer-deepseek-cheap/artifacts/tmp/apex_final.tar.gz": "0ffb2ff23e0a7054fb1918595c405941f80cdb127030144c80058aef6dc86126"
+    },
+    "settings": {
+      "timeout_sec": 900,
+      "tool_call_recovery": true,
+      "agent_config_values": {
+        "max_steps": 30,
+        "llm_response_timeout": 90
+      },
+      "orchestrator_extra_args": {
+        "max_tokens": 16384,
+        "extra_body": {
+          "provider": {
+            "max_price": {
+              "prompt": 0.3,
+              "completion": 0.5,
+              "request": 0
+            }
+          }
+        }
+      },
+      "mcp_gateway_url": "http://127.0.0.1:8010/mcp",
+      "final_answer_path": "/app/answer.md",
+      "system_prompt": "Your terminal response is automatically delivered to /app/answer.md if you have not already written an answer there. Provide your complete finished answer in that response, not a promise to write it later. For read-only analysis tasks, do not modify source documents."
+    },
+    "answer_delivery": null,
+    "recovery": {
+      "policy": "regenerate-invalid-tool-calls-v1",
+      "discarded_response_count": 0,
+      "discarded_usage": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "cached_tokens": 0
+      },
+      "artifact": "native.json#recovery"
+    },
+    "gateway_usage_snapshot_at_cleanup": {
+      "requests": 30,
+      "prompt_tokens": 1298111,
+      "completion_tokens": 16307,
+      "spend_usd": 0.11315581,
+      "failed_requests": 0
+    },
+    "virtual_key_max_budget_usd": 0.25,
+    "scoped_key_revoked": true,
+    "env_image_id": "sha256:47b711970afb21cb565e2bf5c38f2813fe50a8d60946ee7a69507b8fbbf32f08",
+    "verifier_image_id": null,
+    "collected_answer_bytes": 0,
+    "collected_answer_sha256": null
+  },
+  "guard_regressions": {
+    "historical_empty_answer_with_workbook_change": "deterministic_zero_no_judge",
+    "blank_answer_with_file_change": "deterministic_zero_no_judge",
+    "valid_answer": "passes_guard_then_requires_explicit_judge",
+    "invalid_utf8_answer": "verifier_error_no_reward",
+    "network": "none",
+    "memory_limit": "2g",
+    "cpus": 1
+  },
+  "runtime_sources_at_launch": {
+    "archipelago.py": "1edb06a82956d9ad8fbaff46f88c503477bf6e8e4deca344a83efe3cce449ccb",
+    "archipelago_runner.py": "41a6b7fe95aa634b86ac4fae36647d32a76b82b88b699f1542816ea5ec29a916",
+    "archipelago_delivery.py": "93185155f88c6577023c522c1cf69f28a06169a758555c2a16d3e14892ccb210",
+    "copied_tests/test.sh": "97be86c36d8fe33fd16612ddfbcfa5ad09fe33c7161a23c2b070574d01e9b4d2"
+  },
+  "accepted_benchmark_pass": false,
+  "admission_promoted": false,
+  "audit": {
+    "verdict": "native_step_limit_no_grade",
+    "reason": "All 30 responses requested tools. Final tool call failed with PermissionError writing /app/answer.md; collected file was empty, root-owned, mode 0644. No terminal answer was emitted, so the opt-in bridge did not publish and the grader did not run.",
+    "answer_file": {
+      "size": 0,
+      "mode": "0644",
+      "uid": 0,
+      "gid": 0
+    },
+    "historical_scores_unchanged": true
+  }
+}

@@ -1,0 +1,10 @@
+diff --git a/instruction.md b/instruction.md
+index 6e4be0ca..fc1ed292 100644
+--- a/instruction.md
++++ b/instruction.md
+@@ -33 +33,4 @@ This task asks for a written answer rather than a file.
+-Write your complete answer to `/app/answer.md`. This is the only place it will be read from, so put everything you want considered there — the full response, not a summary or a pointer to work elsewhere.
++Return your complete answer in your final console response. The Harbor harness
++will copy that response to `/app/answer.md` for grading. Do not try to write that
++file through a tool: file delivery is handled by the harness. Include everything
++you want considered in the response, not a summary or a pointer to work elsewhere.

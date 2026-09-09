@@ -10,14 +10,15 @@ status: draft
 sources:
   - resource: "okf/agents/catalog.json"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_recovery.py"
+  - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py"
   - resource: "okf/agents/implementation-status.md"
   - resource: "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py"
   - resource: "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py"
   - resource: "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-08T21:10:00Z"
-stale_after: "2026-12-08T21:10:00Z"
+  at: "2026-09-09T00:45:55Z"
+stale_after: "2026-12-09T00:45:55Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -51,6 +52,17 @@ Truncated Tools on Handbook. Their results and limitations are maintained in
 the [implementation checkpoint](implementation-status.md); a completed trial
 is not necessarily a benchmark pass or broad API launch approval.
 
+The low-cost DeepSeek V3.2 APEX trial with Truncated Tools completed and reached
+the separate grader, but its raw **1.0** was rejected by artifact audit. The
+graded answer file was empty; the workbook had only a filter-range change and
+no changed cell values, while the judge quoted an answer the evidence did not
+contain. That historical result remains rejected. A later free Ling trial using
+the opt-in delivery policy and corrected diagnostic task copy delivered 5,572
+bytes, reached the separate grader and received a grounded 0.0 for answer errors.
+That establishes a sampled integration path, not a benchmark pass or API admission.
+The standard Loop run hit the provider's context ceiling; Truncated Tools kept
+later prompts around 26–33k tokens without changing the native source or rubric.
+
 Loop and Truncated Tools expose an optional GE compatibility policy,
 `tool_call_recovery=true`, for Chat Completions. It withholds an entire response
 containing malformed tool arguments and asks the model to regenerate, at most
@@ -61,6 +73,14 @@ response usage retained. Native token/cost budgets and non-default accounting
 modes are incompatible with this policy; use gateway and outer runtime limits.
 See the [runtime contract](../../packages/ge-core/src/ge_core/benchmark_agents/README.md)
 for exact behavior and constraints. No catalog identity is promoted by this option.
+
+The separate `final_answer_path` option maps a native console answer to a
+converted task's explicit container file path. It is disabled by default and
+records `native-final-answer-file-v1` provenance, source and content hash. An
+existing nonempty answer is preserved; delivery errors retain native usage and
+fail the Harbor run. It does not change the native loop or invent a tool action.
+The APEX diagnostic verifier copy requires nonempty prose regardless of incidental
+workbook changes; the shared dataset and historical artifacts remain unchanged.
 
 ## Reviewed source entrypoints
 

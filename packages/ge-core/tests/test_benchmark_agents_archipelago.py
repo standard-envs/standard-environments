@@ -78,6 +78,20 @@ def test_single_request_accepts_no_gateway_and_preserves_config(tmp_path):
     assert payload["mcp_gateway_url"] is None
 
 
+def test_answer_delivery_requires_an_explicit_absolute_file_path(tmp_path):
+    default = ArchipelagoResponsesAgent(logs_dir=tmp_path, model_name="openai/model")
+    assert default.build_input("task").get("final_answer_path") is None
+    agent = ArchipelagoResponsesAgent(
+        logs_dir=tmp_path, model_name="openai/model", final_answer_path="/app/answer.md"
+    )
+    assert agent.build_input("task")["final_answer_path"] == "/app/answer.md"
+    for invalid in ("", "answer.md", "/", "/app/../answer.md", True, 12):
+        with pytest.raises(ValueError, match="final_answer_path"):
+            ArchipelagoResponsesAgent(
+                logs_dir=tmp_path, model_name="openai/model", final_answer_path=invalid
+            )
+
+
 def test_runtime_uses_only_explicit_trial_credentials(tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "ambient-host-key")
     agent = ArchipelagoResponsesAgent(
@@ -222,6 +236,34 @@ async def test_incomplete_runtime_is_not_success_and_preserves_native_status(tmp
     trajectory = json.loads((tmp_path / "trajectory.json").read_text())
     assert trajectory["extra"]["native_status"] == "completed"
     assert trajectory["extra"]["runtime_status"] == "incomplete"
+
+
+@pytest.mark.asyncio
+async def test_delivery_error_reaches_harbor_with_native_usage_and_audit(tmp_path):
+    agent = ArchipelagoResponsesAgent(
+        logs_dir=tmp_path, model_name="openai/model", final_answer_path="/app/answer.md"
+    )
+    delivery = {"path": "/app/answer.md", "error_type": "PermissionError"}
+    context = AgentContext()
+    with pytest.raises(RuntimeError, match="delivery failed"):
+        await agent.run(
+            "task",
+            Environment(
+                {
+                    "status": "completed",
+                    "runtime_status": "delivery_error",
+                    "messages": [{"role": "assistant", "content": "answer"}],
+                    "usage": {"prompt_tokens": 23, "completion_tokens": 5},
+                    "answer_delivery": delivery,
+                }
+            ),
+            context,
+        )
+    assert context.n_input_tokens == 23
+    assert context.metadata["native_status"] == "completed"
+    assert context.metadata["answer_delivery"] == delivery
+    trajectory = json.loads((tmp_path / "trajectory.json").read_text())
+    assert trajectory["extra"]["answer_delivery"] == delivery
 
 
 @pytest.mark.asyncio

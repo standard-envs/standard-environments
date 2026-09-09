@@ -62,6 +62,31 @@ total model-request cap. This policy does not add API roster admission.
 
 ### Environment and artifacts
 
+Set the optional Harbor agent kwarg `final_answer_path="/app/answer.md"` only
+when a converted task explicitly maps a native console response to that file.
+The default is `None`: no task file is written. After native completion, the
+bridge writes the final response into a missing or zero-byte destination,
+without adding model calls or inventing a tool call in the trajectory. A
+nonempty agent-authored file takes precedence and is never replaced. Whitespace,
+invalid UTF-8, existing files above 8 MiB, symlinks, hardlinks, special files and
+missing parent directories fail delivery rather than being silently repaired.
+The destination must be an absolute container file path without `..` components.
+For terminal assistant messages, delivery reads their actual content rather than
+a logging fallback such as Responses' `No text content` placeholder.
+
+`native.json#answer_delivery`, ATIF extras and Harbor metadata record policy
+`native-final-answer-file-v1`, destination, source, byte count and SHA-256.
+Delivery errors retain native status/usage but set `runtime_status=delivery_error`
+and raise at the Harbor boundary. Failed, cancelled, timed-out and empty-terminal
+runs do not publish a response. Credential redaction applies to copied native
+text. This is an explicit output-contract adaptation, not an upstream tool action
+or a guarantee of answer correctness. Use a task-appropriate prompt to explain
+the delivery contract; the option itself does not alter the model prompt.
+
+For prose-only tasks, separately require a nonempty prose answer before invoking
+the grader. Incidental source-file changes are not a substitute. Keep historical
+scores immutable and identify changed verifier/task checksums in new receipts.
+
 Loop, Truncated Tools and ReAct require exactly one `streamable-http` MCP server
 in Harbor task configuration, or an explicit multiplexed `mcp_gateway_url` /
 `GE_ARCHIPELAGO_MCP_GATEWAY_URL`. The URL must resolve from inside the task

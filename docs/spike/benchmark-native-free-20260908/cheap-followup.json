@@ -1,0 +1,360 @@
+{
+  "description": "User-authorized low-cost paid-route diagnostics; prior free-model receipts are unchanged. Reported reward is not an accepted benchmark pass.",
+  "artifact_root": ".ge-data/benchmark-native-trials-jUtYdS",
+  "billing_note": "Cleanup-time gateway snapshots, not final reconciled billing; three judge protocol probes are excluded.",
+  "trials": [
+    {
+      "trial": "apex-accounting-recovery-deepseek-cheap",
+      "task": "apex-accounting/world-9-task-4",
+      "task_checksum": "1c60ff3da384ba891526e51466fb30e8a102fecc562cf8e80458ba7fc86ec67a",
+      "agent_info": {
+        "name": "archipelago-loop",
+        "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+        "model_info": {
+          "name": "deepseek/deepseek-v3.2",
+          "provider": "openrouter"
+        }
+      },
+      "started_at": "2026-09-08T22:45:46.984653Z",
+      "finished_at": "2026-09-08T22:50:48.571170Z",
+      "duration_seconds": 301.586517,
+      "rewards": null,
+      "exception_type": "RuntimeError",
+      "native_status": "failed",
+      "runtime_status": null,
+      "native_final_answer_chars": 0,
+      "model_calls": 12,
+      "tool_calls": 12,
+      "tool_call_counts": {
+        "filesystem_server_list_files": 2,
+        "sheets_server_sheets": 10
+      },
+      "finish_reasons": [
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls"
+      ],
+      "native_usage": {
+        "prompt_tokens": 687791,
+        "completion_tokens": 1259,
+        "total_tokens": 689050,
+        "final_answer_tokens": 144,
+        "max_prompt_tokens": 124968,
+        "compaction_count": 0,
+        "reasoning_tokens": 0,
+        "cached_tokens": 389632,
+        "cache_creation_tokens": 0,
+        "accounting_mode": "default"
+      },
+      "artifacts": {
+        "trials/apex-accounting-recovery-deepseek-cheap/result.json": "3852e0c7611ec6cecb8c0816a99a461d2d1ddf85ee0d6a61d4854da43e9115f9",
+        "trials/apex-accounting-recovery-deepseek-cheap/agent/native.json": "ba740eb372ab4b40cdd337a9f0b8d6cb03f449fe6f75e6b75a290a7e3a871faa",
+        "trials/apex-accounting-recovery-deepseek-cheap/agent/trajectory.json": "5fb5cb67767eb306e2c1818c7e304ed934c61a320a414916851c105c5cb730ea",
+        "trials/apex-accounting-recovery-deepseek-cheap/config.json": "8cd82d8c2e7748d0017eb070246b3a7a80d50ce517305deb3174f7e78bab750f",
+        "trials/apex-accounting-recovery-deepseek-cheap/agent/native.log": "32d15abf21f784a50ffa033e2c458025c236bb7844cf04862b0e265c593afe02",
+        "trials/apex-accounting-recovery-deepseek-cheap/artifacts/tmp/apex_final.tar.gz": "fc2e8020ff08db2a1475b77d97f4c4b492706a49a4c38527e0183d41c19dd010"
+      },
+      "settings": {
+        "timeout_sec": 900,
+        "tool_call_recovery": true,
+        "agent_config_values": {
+          "max_steps": 30,
+          "llm_response_timeout": 90
+        },
+        "orchestrator_extra_args": {
+          "max_tokens": 16384,
+          "extra_body": {
+            "provider": {
+              "max_price": {
+                "prompt": 0.3,
+                "completion": 0.5,
+                "request": 0
+              }
+            }
+          }
+        },
+        "mcp_gateway_url": "http://127.0.0.1:8010/mcp"
+      },
+      "recovery": {
+        "policy": "regenerate-invalid-tool-calls-v1",
+        "discarded_response_count": 0,
+        "discarded_usage": {
+          "prompt_tokens": 0,
+          "completion_tokens": 0,
+          "cached_tokens": 0
+        },
+        "artifact": "native.json#recovery"
+      },
+      "virtual_key_max_budget_usd": 0.25,
+      "rejected_call_execution": false,
+      "gateway_usage_snapshot_at_cleanup": {
+        "requests": 12,
+        "prompt_tokens": 687791,
+        "completion_tokens": 1259,
+        "spend_usd": 0.1053012,
+        "failed_requests": 0
+      },
+      "scoped_key_revoked": true
+    },
+    {
+      "trial": "apex-accounting-recovery-qwen-cheap",
+      "task": "apex-accounting/world-9-task-4",
+      "task_checksum": "1c60ff3da384ba891526e51466fb30e8a102fecc562cf8e80458ba7fc86ec67a",
+      "agent_info": {
+        "name": "archipelago-loop",
+        "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+        "model_info": {
+          "name": "qwen/qwen3.5-flash-02-23",
+          "provider": "openrouter"
+        }
+      },
+      "started_at": "2026-09-08T22:42:07.489416Z",
+      "finished_at": "2026-09-08T22:44:12.988853Z",
+      "duration_seconds": 125.499437,
+      "rewards": null,
+      "exception_type": "RuntimeError",
+      "native_status": "failed",
+      "runtime_status": null,
+      "native_final_answer_chars": 0,
+      "model_calls": 7,
+      "tool_calls": 7,
+      "tool_call_counts": {
+        "filesystem_server_get_directory_tree": 1,
+        "sheets_server_sheets": 6
+      },
+      "finish_reasons": [
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls"
+      ],
+      "native_usage": {
+        "prompt_tokens": 164020,
+        "completion_tokens": 861,
+        "total_tokens": 164881,
+        "final_answer_tokens": 99,
+        "max_prompt_tokens": 24871,
+        "compaction_count": 0,
+        "reasoning_tokens": 0,
+        "cached_tokens": 0,
+        "cache_creation_tokens": 0,
+        "accounting_mode": "default"
+      },
+      "artifacts": {
+        "trials/apex-accounting-recovery-qwen-cheap/result.json": "ba247f6f2ce4967ce5a1a3e4407509ca0cc6c9b86f4208f92996ce3279e8673f",
+        "trials/apex-accounting-recovery-qwen-cheap/agent/native.json": "e148b6bfe1a508fd76a75807208d49148f0776bced4fc65909ed8ce33b8f692e",
+        "trials/apex-accounting-recovery-qwen-cheap/agent/trajectory.json": "d2957a2354edfdf3fac906cc4bfce0477f62430011673d6dd23e847c65b15efe",
+        "trials/apex-accounting-recovery-qwen-cheap/config.json": "dbf5b452a1e97c7a5a09f76a6e57174212fc8b5f3998cdab40608f9c219ceb48",
+        "trials/apex-accounting-recovery-qwen-cheap/agent/native.log": "157c943d06b6fd18b77513a72b30fc82d1014928499573357c9894266176c772",
+        "trials/apex-accounting-recovery-qwen-cheap/artifacts/tmp/apex_final.tar.gz": "25a51260a7a9368b943744db05a8419283d80ac59fb1691e56d8254d626d1e56"
+      },
+      "settings": {
+        "timeout_sec": 900,
+        "tool_call_recovery": true,
+        "agent_config_values": {
+          "max_steps": 30,
+          "llm_response_timeout": 90
+        },
+        "orchestrator_extra_args": {
+          "max_tokens": 16384,
+          "extra_body": {
+            "provider": {
+              "max_price": {
+                "prompt": 0.1,
+                "completion": 0.4,
+                "request": 0
+              }
+            }
+          }
+        },
+        "mcp_gateway_url": "http://127.0.0.1:8010/mcp"
+      },
+      "recovery": {
+        "policy": "regenerate-invalid-tool-calls-v1",
+        "discarded_response_count": 3,
+        "discarded_usage": {
+          "prompt_tokens": 93156,
+          "completion_tokens": 525,
+          "cached_tokens": 0
+        },
+        "artifact": "native.json#recovery"
+      },
+      "virtual_key_max_budget_usd": 0.25,
+      "rejected_call_execution": false,
+      "gateway_usage_snapshot_at_cleanup": {
+        "requests": 9,
+        "prompt_tokens": 225798,
+        "completion_tokens": 1261,
+        "spend_usd": 0.01500473,
+        "failed_requests": 0
+      },
+      "scoped_key_revoked": true
+    },
+    {
+      "trial": "apex-accounting-truncated-deepseek-cheap",
+      "task": "apex-accounting/world-9-task-4",
+      "task_checksum": "1c60ff3da384ba891526e51466fb30e8a102fecc562cf8e80458ba7fc86ec67a",
+      "agent_info": {
+        "name": "archipelago-loop-truncated-tools",
+        "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+        "model_info": {
+          "name": "deepseek/deepseek-v3.2",
+          "provider": "openrouter"
+        }
+      },
+      "started_at": "2026-09-08T22:51:38.520137Z",
+      "finished_at": "2026-09-08T23:00:50.834563Z",
+      "duration_seconds": 552.314426,
+      "rewards": {
+        "mean_score": 1,
+        "reward": 1
+      },
+      "exception_type": null,
+      "native_status": "completed",
+      "runtime_status": null,
+      "native_final_answer_chars": 3985,
+      "model_calls": 24,
+      "tool_calls": 23,
+      "tool_call_counts": {
+        "filesystem_server_list_files": 2,
+        "sheets_server_sheets": 19,
+        "pdf_server_pdf": 2
+      },
+      "finish_reasons": [
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "tool_calls",
+        "stop"
+      ],
+      "native_usage": {
+        "prompt_tokens": 678058,
+        "completion_tokens": 4040,
+        "total_tokens": 682098,
+        "final_answer_tokens": 1037,
+        "max_prompt_tokens": 36625,
+        "compaction_count": 0,
+        "reasoning_tokens": 0,
+        "cached_tokens": 660992,
+        "cache_creation_tokens": 0,
+        "accounting_mode": "default"
+      },
+      "artifacts": {
+        "trials/apex-accounting-truncated-deepseek-cheap/result.json": "87f7eabc4c10fe8d65b6addb39ae26929707fe2bfe721e915a62f0078143edcb",
+        "trials/apex-accounting-truncated-deepseek-cheap/agent/native.json": "cdad0c65982182cf987524acf4de31aaeba71ef18360296535e4d6d6f42bcca0",
+        "trials/apex-accounting-truncated-deepseek-cheap/agent/trajectory.json": "bd59428f0849b6bca57ee40f49b28d9af7ee191dc0b3d7b62624a197c514f881",
+        "trials/apex-accounting-truncated-deepseek-cheap/verifier/test-stdout.txt": "ec23d8c7e13e2bb09674a449db07e3a35abf9aef4d1ab6901cff66b665440717",
+        "trials/apex-accounting-truncated-deepseek-cheap/config.json": "ebbb8e745a881d9d6e1a873b4f228a3a0105362d48e91576aa7a719d5cee02d2",
+        "trials/apex-accounting-truncated-deepseek-cheap/agent/native.log": "e3b4ac3336c50e0f2d007d76eb1855cc337f066e28da76367c9844b4de4d449b",
+        "trials/apex-accounting-truncated-deepseek-cheap/agent/final-answer.txt": "91d3e68dd7b68e803199f1bc1045a3bb6e796f392f95c9142253baeee492e3f2",
+        "trials/apex-accounting-truncated-deepseek-cheap/verifier/reward.json": "450f304adb30a6e1e2c124ffb3fdcec5962ffa3a50256b399ecc84453727e069",
+        "trials/apex-accounting-truncated-deepseek-cheap/verifier/reward-details.json": "055602d92231d072aefa893713aa0d46023a8aacc530da683dc8c810c13e2e14",
+        "trials/apex-accounting-truncated-deepseek-cheap/artifacts/tmp/apex_final.tar.gz": "52cb0993d2665aa0c765ba4c60be948c9ee4fa03c35857547f35c2980103ec85"
+      },
+      "settings": {
+        "timeout_sec": 900,
+        "tool_call_recovery": true,
+        "agent_config_values": {
+          "max_steps": 30,
+          "llm_response_timeout": 90
+        },
+        "orchestrator_extra_args": {
+          "max_tokens": 16384,
+          "extra_body": {
+            "provider": {
+              "max_price": {
+                "prompt": 0.3,
+                "completion": 0.5,
+                "request": 0
+              }
+            }
+          }
+        },
+        "mcp_gateway_url": "http://127.0.0.1:8010/mcp"
+      },
+      "recovery": {
+        "policy": "regenerate-invalid-tool-calls-v1",
+        "discarded_response_count": 0,
+        "discarded_usage": {
+          "prompt_tokens": 0,
+          "completion_tokens": 0,
+          "cached_tokens": 0
+        },
+        "artifact": "native.json#recovery"
+      },
+      "virtual_key_max_budget_usd": 0.25,
+      "rejected_call_execution": false,
+      "gateway_usage_snapshot_at_cleanup": {
+        "requests": 25,
+        "prompt_tokens": 678864,
+        "completion_tokens": 5882,
+        "spend_usd": 0.09281084,
+        "failed_requests": 0
+      },
+      "scoped_key_revoked": true
+    }
+  ],
+  "judge_protocol_probes": {
+    "qwen": {
+      "attempts": 2,
+      "schema_valid": false,
+      "responses": [
+        "status/message object instead of required ok field",
+        "-1"
+      ]
+    },
+    "deepseek": {
+      "attempts": 1,
+      "schema_valid": true,
+      "response": {
+        "ok": true
+      }
+    },
+    "all_keys_revoked": true
+  },
+  "audit": {
+    "trial": "apex-accounting-truncated-deepseek-cheap",
+    "verdict": "reject_false_positive_score",
+    "raw_reward": 1,
+    "accepted_benchmark_pass": false,
+    "answer_path_in_archive": "app/answer.md",
+    "answer_bytes": 0,
+    "workbook_changed_cells": 0,
+    "workbook_filter_before": "$A$6:$L$6323",
+    "workbook_filter_after": "A1:L6323",
+    "reason": "Judge claims verbatim quotations from answer.md, but the collected file is empty and the evidence builder explicitly reported no answer. The changed workbook triggered grading despite unchanged cell values. Native final text was not delivered to the graded answer file.",
+    "env_image_id": "sha256:47b711970afb21cb565e2bf5c38f2813fe50a8d60946ee7a69507b8fbbf32f08",
+    "verifier_image_id": "sha256:30971f35485eaf5d0161e83b7f6c08ce20a11aeb58b02738677f3a908cf95575"
+  }
+}

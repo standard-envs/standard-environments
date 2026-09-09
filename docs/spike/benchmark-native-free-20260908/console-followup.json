@@ -1,0 +1,180 @@
+{
+  "description": "Free Ling agent and separately scoped low-cost DeepSeek judge complete an opt-in console-answer Harbor trial on an explicitly adapted task copy.",
+  "artifact_root": ".ge-data/benchmark-native-trials-jUtYdS",
+  "billing_note": "Cleanup-time gateway snapshot, not final reconciled billing.",
+  "trial": {
+    "trial": "apex-accounting-console-ling-free",
+    "task": "apex-accounting/world-9-task-4",
+    "task_checksum": "ddfba8df8d13baecc3a820944f37873f24bf660dd3f507eae7f60b0f9a740a92",
+    "agent_info": {
+      "name": "archipelago-loop-truncated-tools",
+      "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+      "model_info": {
+        "name": "inclusionai/ling-3.0-flash-fin:free",
+        "provider": "openrouter"
+      }
+    },
+    "started_at": "2026-09-09T00:34:52.145135Z",
+    "finished_at": "2026-09-09T00:39:59.355128Z",
+    "duration_seconds": 307.209993,
+    "rewards": {
+      "mean_score": 0,
+      "reward": 0
+    },
+    "exception_type": null,
+    "native_status": "completed",
+    "runtime_status": null,
+    "native_final_answer_chars": 5524,
+    "model_calls": 9,
+    "tool_calls": 16,
+    "tool_call_counts": {
+      "filesystem_server_get_directory_tree": 1,
+      "filesystem_server_list_files": 1,
+      "code_execution_server_code_exec": 14
+    },
+    "finish_reasons": [
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "tool_calls",
+      "stop"
+    ],
+    "native_usage": {
+      "prompt_tokens": 498158,
+      "completion_tokens": 11714,
+      "total_tokens": 509872,
+      "final_answer_tokens": 2036,
+      "max_prompt_tokens": 78057,
+      "compaction_count": 0,
+      "reasoning_tokens": 6088,
+      "cached_tokens": 344896,
+      "cache_creation_tokens": 0,
+      "accounting_mode": "default"
+    },
+    "artifacts": {
+      "trials/apex-accounting-console-ling-free/result.json": "e21b3d1396c0a7cd54a594865bf4006a23a9e083e064abdb30dd632b49827a38",
+      "trials/apex-accounting-console-ling-free/agent/native.json": "c45b77ff8d663d5df2f1f209207a22a5d3c8c55e51e7c75cab9c7f89747691cc",
+      "trials/apex-accounting-console-ling-free/agent/trajectory.json": "2c0caffe9269926a8715cea0cf942debe90b86fb1ebe3bd0c15d722ea5a2d41d",
+      "trials/apex-accounting-console-ling-free/verifier/test-stdout.txt": "ebe39358bcca7049ac892582bb2859080dad7e0b4783aa19b1f256b05ddea7f2",
+      "trials/apex-accounting-console-ling-free/config.json": "7c69faac8ffccfc046a25b125f17a00710cb2cd6f4b88fbcbc77687b96101c99",
+      "trials/apex-accounting-console-ling-free/agent/native.log": "0777bc3ea33bb9d96e2badee23ac425a3a1a62675e1390119f4b5b9a0956ef09",
+      "trials/apex-accounting-console-ling-free/agent/final-answer.txt": "e97832953e27e7fd51cdf28f63ad157bea0f5210d03516b5b3ec3dd3dfe1f78a",
+      "trials/apex-accounting-console-ling-free/verifier/reward.json": "9941807480ef3702a7b8e750bdaf2e8a9e7b0337b68c35b8fcd8e2b1297880d9",
+      "trials/apex-accounting-console-ling-free/verifier/reward-details.json": "5fd71f29ca3c3a9d3c9d34439169df43f1e9e8b8f6cf40aeb78e478bb65c7390",
+      "trials/apex-accounting-console-ling-free/artifacts/tmp/apex_final.tar.gz": "38c6ba2f58131e42c58ca3d63afc20882812827cf952a3b86126c05670330a07"
+    },
+    "settings": {
+      "timeout_sec": 900,
+      "tool_call_recovery": true,
+      "agent_config_values": {
+        "max_steps": 45,
+        "llm_response_timeout": 90
+      },
+      "orchestrator_extra_args": {
+        "max_tokens": 16384,
+        "extra_body": {
+          "provider": {
+            "max_price": {
+              "prompt": 0,
+              "completion": 0,
+              "request": 0
+            }
+          }
+        }
+      },
+      "mcp_gateway_url": "http://127.0.0.1:8010/mcp",
+      "final_answer_path": "/app/answer.md",
+      "system_prompt": "Your terminal response is automatically delivered to /app/answer.md if you have not already written an answer there. Provide your complete finished answer in that response, not a promise to write it later. For read-only analysis tasks, do not modify source documents."
+    },
+    "answer_delivery": {
+      "policy": "native-final-answer-file-v1",
+      "path": "/app/answer.md",
+      "source": "native_final_answer",
+      "bytes": 5572,
+      "sha256": "e97832953e27e7fd51cdf28f63ad157bea0f5210d03516b5b3ec3dd3dfe1f78a"
+    },
+    "recovery": {
+      "policy": "regenerate-invalid-tool-calls-v1",
+      "discarded_response_count": 0,
+      "discarded_usage": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "cached_tokens": 0
+      },
+      "artifact": "native.json#recovery"
+    },
+    "gateway_usage_snapshot_at_cleanup": {
+      "requests": 9,
+      "prompt_tokens": 498158,
+      "completion_tokens": 11714,
+      "spend_usd": 0,
+      "failed_requests": 0
+    },
+    "virtual_key_max_budget_usd": 0.01,
+    "judge_virtual_key_max_budget_usd": 0.03,
+    "judge_gateway_usage_snapshot_at_cleanup": {
+      "requests": 1,
+      "prompt_tokens": 2581,
+      "completion_tokens": 2654,
+      "spend_usd": 0.00140755,
+      "failed_requests": 0
+    },
+    "judge_model": "openrouter/deepseek/deepseek-v3.2",
+    "judge_scoped_key_revoked": true,
+    "scoped_key_revoked": true,
+    "env_image_id": "sha256:47b711970afb21cb565e2bf5c38f2813fe50a8d60946ee7a69507b8fbbf32f08",
+    "verifier_image_id": "sha256:53f48dc6947c0c38a6892fbff4bcf8a9b146c3e4a75d670ca5709ddfdb0bed37",
+    "collected_answer_bytes": 5572,
+    "collected_answer_sha256": "e97832953e27e7fd51cdf28f63ad157bea0f5210d03516b5b3ec3dd3dfe1f78a"
+  },
+  "guard_regressions": {
+    "historical_empty_answer_with_workbook_change": "deterministic_zero_no_judge",
+    "blank_answer_with_file_change": "deterministic_zero_no_judge",
+    "valid_answer": "passes_guard_then_requires_explicit_judge",
+    "invalid_utf8_answer": "verifier_error_no_reward",
+    "network": "none",
+    "memory_limit": "2g",
+    "cpus": 1
+  },
+  "runtime_sources_at_launch": {
+    "archipelago.py": "1edb06a82956d9ad8fbaff46f88c503477bf6e8e4deca344a83efe3cce449ccb",
+    "archipelago_runner.py": "b0c0a867accbcd0cb9a28b0b583834eba353e124b92a4b558928b0e1ed3989f6",
+    "archipelago_delivery.py": "c044deda4a0fb1b76442daf1965300046328593029e86cde38098af2bc6687e6",
+    "copied_tests/test.sh": "97be86c36d8fe33fd16612ddfbcfa5ad09fe33c7161a23c2b070574d01e9b4d2",
+    "copied_instruction.md": "7dbeafb2c4933328c4f462f4fffc3cffeda58fa6f07c3182edce67a7327fac45"
+  },
+  "accepted_benchmark_pass": false,
+  "admission_promoted": false,
+  "audit": {
+    "accepted_integration_trial": true,
+    "accepted_benchmark_pass": false,
+    "raw_reward": 0,
+    "changed_files": 0,
+    "evidence_bundle_bytes": 5693,
+    "answer_matches_native_and_receipt": true,
+    "judge_criteria": [
+      {
+        "id": "ver_6ab475c82b184f7282b9ad3938aa518b",
+        "score": 0,
+        "grounded_reason": "Submitted answer credits Operating Checking rather than the required Accrued Expenses (2050)."
+      },
+      {
+        "id": "ver_eb52d163a3cc4863a9acd057d88d13ad",
+        "score": 0,
+        "grounded_reason": "Submitted answer proposes two January entries, one for the fee return and one for interest."
+      }
+    ],
+    "scope": "One task/image/model/output-contract pairing; no general API admission or judge reliability certification."
+  },
+  "ling_judge_probe": {
+    "qualified": false,
+    "http_status": 400,
+    "provider": "Novita",
+    "reason": "model features structured outputs not support",
+    "key_revoked": true
+  }
+}

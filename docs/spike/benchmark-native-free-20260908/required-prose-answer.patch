@@ -1,0 +1,32 @@
+diff --git a/tests/test.sh b/tests/test.sh
+index 5dee473b..5e14244b 100755
+--- a/tests/test.sh
++++ b/tests/test.sh
+@@ -147,6 +147,16 @@ fi
+-if [ -z "${APEX_GUARD_BYPASS:-}" ] && python3 -c "
+-import json,sys
+-m=json.load(open('/app/evidence/manifest.json'))
+-sys.exit(0 if (not m.get('answer_file') and not m.get('changed_file_count')) else 1)
+-"; then
+-  echo "[verifier] agent produced no answer and changed no files; scoring 0 without judging"
++# This copied task requires prose. Incidental file changes do not deliver it.
++# Exit 3 means absent prose; read/decoding errors invalidate grading instead.
++if [ -z "${APEX_GUARD_BYPASS:-}" ]; then
++  python3 -c "
++import sys
++from pathlib import Path
++p=Path('/app/evidence/answer.md')
++sys.exit(3 if not p.is_file() or not p.read_text(encoding='utf-8').strip() else 0)
++"
++  answer_guard_status=$?
++  if [ "$answer_guard_status" -ne 0 ] && [ "$answer_guard_status" -ne 3 ]; then
++    echo "[verifier] NOT SCORED: could not check required prose answer" >&2
++    exit 1
++  fi
++  if [ "$answer_guard_status" -eq 3 ]; then
++  echo "[verifier] agent produced no required prose answer; scoring 0 without judging"
+@@ -154 +164 @@ sys.exit(0 if (not m.get('answer_file') and not m.get('changed_file_count')) els
+-  printf '{\n  "mean_score": {\n    "score": 0.0,\n    "kind": "deterministic",\n    "criteria": [],\n    "note": "no agent output; judge not invoked"\n  }\n}\n' > /logs/verifier/reward-details.json
++  printf '{\n  "mean_score": {\n    "score": 0.0,\n    "kind": "deterministic",\n    "criteria": [],\n    "note": "required prose answer absent; judge not invoked"\n  }\n}\n' > /logs/verifier/reward-details.json
+@@ -156,0 +167 @@ sys.exit(0 if (not m.get('answer_file') and not m.get('changed_file_count')) els
++  fi

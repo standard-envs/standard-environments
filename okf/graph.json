@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-08T21:21:29.096195+00:00",
+    "extracted_at": "2026-09-09T00:46:32.680446+00:00",
     "root_path": ".",
-    "node_count": 270,
-    "edge_count": 787,
-    "density": 0.010836,
+    "node_count": 277,
+    "edge_count": 799,
+    "density": 0.010451,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -358,17 +358,17 @@
       ],
       "description": "Source evidence, compatibility requirements and integration status for Archipelago agents.",
       "resource": null,
-      "timestamp": "2026-09-08T21:10:00Z",
-      "stale_after": "2026-12-08T21:10:00Z",
+      "timestamp": "2026-09-09T00:45:55Z",
+      "stale_after": "2026-12-09T00:45:55Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "fe18f2d76f97e1e5ae49379c276e4d2b9812187e3f93794ec4a205041fb1a772",
-        "word_count": 391,
+        "sha256": "501b8a2bef629788d1704cd9937ecb3933b4c1e24309847f603948b7c782d562",
+        "word_count": 595,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-08T21:10:00Z",
+          "at": "2026-09-09T00:45:55Z",
           "tool": null,
           "metadata": {}
         }
@@ -513,17 +513,17 @@
       ],
       "description": "Implemented catalog and adapters, reproducible verification, and remaining integration gates.",
       "resource": null,
-      "timestamp": "2026-09-08T21:20:00Z",
-      "stale_after": "2026-12-08T21:20:00Z",
+      "timestamp": "2026-09-09T00:45:55Z",
+      "stale_after": "2026-12-09T00:45:55Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "34cbc209dc69e4a44d5353ecf38ce09a1ade8fc31e2fdce8364990af3928b8b9",
-        "word_count": 2984,
+        "sha256": "1f3967faf870acdde11cdc71832c0535314aaab44f37404ff7258a6c4900aadb",
+        "word_count": 4275,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-implementation",
-          "at": "2026-09-08T21:20:00Z",
+          "at": "2026-09-09T00:45:55Z",
           "tool": null,
           "metadata": {}
         }
@@ -544,17 +544,17 @@
       ],
       "description": "Procedure for preserving upstream agent behavior while adapting and validating it through Harbor.",
       "resource": null,
-      "timestamp": "2026-09-08T21:17:30Z",
-      "stale_after": "2026-12-08T21:17:30Z",
+      "timestamp": "2026-09-09T00:45:55Z",
+      "stale_after": "2026-12-09T00:45:55Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "40292c8c61e97d1d6904dc12e57b09f08702bb0f22fe94561329c82c61f23852",
-        "word_count": 674,
+        "sha256": "5eea401f18a35fa5acd66f85ddbd775b3bea427d2050708b5c3d6ee2a29d676c",
+        "word_count": 770,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-08T21:17:30Z",
+          "at": "2026-09-09T00:45:55Z",
           "tool": null,
           "metadata": {}
         }
@@ -2780,6 +2780,25 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py",
+      "label": "Archipelago Delivery",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py",
       "label": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py",
       "concept_type": "ExternalResource",
@@ -3361,6 +3380,120 @@
         "legacy"
       ],
       "description": "Referenced target: docs/spike/benchmark-native-free-20260908/recovery-followup.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "docs/spike/benchmark-native-free-20260908/cheap-followup.json",
+      "label": "Cheap Followup",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/spike/benchmark-native-free-20260908/cheap-followup.json",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: docs/spike/benchmark-native-free-20260908/cheap-followup.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "docs/spike/benchmark-native-free-20260908/delivery-followup.json",
+      "label": "Delivery Followup",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/spike/benchmark-native-free-20260908/delivery-followup.json",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: docs/spike/benchmark-native-free-20260908/delivery-followup.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "docs/spike/benchmark-native-free-20260908/console-followup.json",
+      "label": "Console Followup",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/spike/benchmark-native-free-20260908/console-followup.json",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: docs/spike/benchmark-native-free-20260908/console-followup.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "docs/spike/benchmark-native-free-20260908/required-prose-answer.patch",
+      "label": "Required Prose Answer",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/spike/benchmark-native-free-20260908/required-prose-answer.patch",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: docs/spike/benchmark-native-free-20260908/required-prose-answer.patch",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "docs/spike/benchmark-native-free-20260908/console-answer-contract.patch",
+      "label": "Console Answer Contract",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/spike/benchmark-native-free-20260908/console-answer-contract.patch",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: docs/spike/benchmark-native-free-20260908/console-answer-contract.patch",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "docs/spike/benchmark-native-free-20260908/probe_prose_guard.py",
+      "label": "Probe Prose Guard",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/spike/benchmark-native-free-20260908/probe_prose_guard.py",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: docs/spike/benchmark-native-free-20260908/probe_prose_guard.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -8458,6 +8591,18 @@
     },
     {
       "source": "okf/agents/archipelago.md",
+      "target": "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
       "target": "okf/agents/implementation-status.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -8538,7 +8683,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "implementation checkpoint",
-        "line_number": 49,
+        "line_number": 50,
         "raw_target": "implementation-status.md"
       }
     },
@@ -8552,7 +8697,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runtime contract",
-        "line_number": 54,
+        "line_number": 66,
         "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/README.md"
       }
     },
@@ -8566,7 +8711,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "loop_agent/main.py",
-        "line_number": 67,
+        "line_number": 87,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py"
       }
     },
@@ -8580,7 +8725,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "loop_truncated_tools_agent/main.py",
-        "line_number": 68,
+        "line_number": 88,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py"
       }
     },
@@ -8594,7 +8739,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/main.py",
-        "line_number": 69,
+        "line_number": 89,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
       }
     },
@@ -8608,7 +8753,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/tools.py",
-        "line_number": 70,
+        "line_number": 90,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py"
       }
     },
@@ -8622,7 +8767,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/resum.py",
-        "line_number": 71,
+        "line_number": 91,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py"
       }
     },
@@ -8636,7 +8781,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "singleshot_agent/main.py",
-        "line_number": 72,
+        "line_number": 92,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py"
       }
     },
@@ -8650,7 +8795,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "responses_agent/main.py",
-        "line_number": 73,
+        "line_number": 93,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py"
       }
     },
@@ -8664,7 +8809,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "responses_agent/conversion.py",
-        "line_number": 74,
+        "line_number": 94,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py"
       }
     },
@@ -9288,6 +9433,90 @@
     },
     {
       "source": "okf/agents/implementation-status.md",
+      "target": "docs/spike/benchmark-native-free-20260908/cheap-followup.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "docs/spike/benchmark-native-free-20260908/cheap-followup.json"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "docs/spike/benchmark-native-free-20260908/delivery-followup.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "docs/spike/benchmark-native-free-20260908/delivery-followup.json"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "docs/spike/benchmark-native-free-20260908/console-followup.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "docs/spike/benchmark-native-free-20260908/console-followup.json"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "docs/spike/benchmark-native-free-20260908/required-prose-answer.patch",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "docs/spike/benchmark-native-free-20260908/required-prose-answer.patch"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "docs/spike/benchmark-native-free-20260908/console-answer-contract.patch",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "docs/spike/benchmark-native-free-20260908/console-answer-contract.patch"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "docs/spike/benchmark-native-free-20260908/probe_prose_guard.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "docs/spike/benchmark-native-free-20260908/probe_prose_guard.py"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
       "target": "okf/agents/README.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
@@ -9332,7 +9561,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runtime README",
-        "line_number": 90,
+        "line_number": 97,
         "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/README.md"
       }
     },
@@ -9346,7 +9575,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Machine-readable results",
-        "line_number": 217,
+        "line_number": 224,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/summary.json"
       }
     },
@@ -9360,7 +9589,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Follow-up evidence",
-        "line_number": 277,
+        "line_number": 284,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/debug-followup.json"
       }
     },
@@ -9374,8 +9603,50 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained recovery evidence",
-        "line_number": 363,
+        "line_number": 371,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/recovery-followup.json"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "docs/spike/benchmark-native-free-20260908/cheap-followup.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "low-cost receipts and rejected-score audit",
+        "line_number": 439,
+        "raw_target": "../../docs/spike/benchmark-native-free-20260908/cheap-followup.json"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "docs/spike/benchmark-native-free-20260908/delivery-followup.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "delivery trial receipt",
+        "line_number": 478,
+        "raw_target": "../../docs/spike/benchmark-native-free-20260908/delivery-followup.json"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "docs/spike/benchmark-native-free-20260908/console-followup.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "console-delivery receipt",
+        "line_number": 507,
+        "raw_target": "../../docs/spike/benchmark-native-free-20260908/console-followup.json"
       }
     },
     {
@@ -9412,6 +9683,18 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "packages/ge-core/src/ge_core/benchmark_agents/archipelago_recovery.py"
+      }
+    },
+    {
+      "source": "okf/agents/integration.md",
+      "target": "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py"
       }
     },
     {
@@ -9460,7 +9743,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "catalog.json",
-        "line_number": 38,
+        "line_number": 39,
         "raw_target": "catalog.json"
       }
     },
@@ -9474,7 +9757,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "survey.json",
-        "line_number": 86,
+        "line_number": 97,
         "raw_target": "survey.json"
       }
     },

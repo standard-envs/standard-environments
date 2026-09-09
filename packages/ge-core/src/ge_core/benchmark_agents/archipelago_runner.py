@@ -17,6 +17,9 @@ cancel = importlib.import_module(
 recovery_module = importlib.import_module(
     f"{__package__}.archipelago_recovery" if __package__ else "archipelago_recovery"
 )
+delivery_module = importlib.import_module(
+    f"{__package__}.archipelago_delivery" if __package__ else "archipelago_delivery"
+)
 
 VARIANTS = (
     "loop_agent",
@@ -75,6 +78,8 @@ async def execute(args: argparse.Namespace) -> int:
         # Direct import preserves each implementation and native configuration
         # defaults. Do not invoke Archipelago's sandbox/orchestration runner.
         implementation = importlib.import_module(f"runner.agents.{args.variant}.main")
+        answer_path = payload.pop("final_answer_path", None)
+        delivery_module.validate_final_answer_path(answer_path)
         enabled = payload.pop("tool_call_recovery", False)
         recovery_module.validate_recovery(
             enabled,
@@ -109,6 +114,30 @@ async def execute(args: argparse.Namespace) -> int:
                 native["runtime_status"] = "incomplete"
         if native.get("final_answer") is None:
             native["final_answer"] = final_answer
+        if (
+            answer_path is not None
+            and native.get("status") == "completed"
+            and not native.get("runtime_status")
+        ):
+            try:
+                answer = native.get("final_answer")
+                terminal = (native.get("messages") or [{}])[-1]
+                if terminal.get("role") == "assistant" and not terminal.get(
+                    "tool_calls"
+                ):
+                    # Logging placeholders are not model-authored prose.
+                    answer = terminal.get("content")
+                native["answer_delivery"] = delivery_module.deliver_answer(
+                    answer_path, redact(answer) if isinstance(answer, str) else answer
+                )
+            except (OSError, ValueError) as error:
+                native["runtime_status"] = "delivery_error"
+                native["answer_delivery"] = {
+                    "policy": delivery_module.POLICY,
+                    "path": answer_path,
+                    "error_type": type(error).__name__,
+                    "error": redact(str(error)),
+                }
         return (
             0
             if native.get("status") == "completed" and not native.get("runtime_status")
