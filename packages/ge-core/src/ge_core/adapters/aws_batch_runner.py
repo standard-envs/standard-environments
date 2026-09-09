@@ -22,10 +22,7 @@ from ge_core.adapters.s3_storage import S3Storage, copy_bundle
 from ge_core.aws_batch.capacity import AllocationJournal, CapacityAcquirer
 from ge_core.aws_batch.client import AwsClients, AwsFleetClient, regional_capacity
 from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
-from ge_core.aws_batch.image_schema import (
-    check_manifest_schema,
-    read_runner_image_labels,
-)
+from ge_core.aws_batch.image_schema import check_manifest_schema
 from ge_core.aws_batch.journal import S3AllocationJournal
 from ge_core.aws_batch.models import (
     MANUAL_RETRY_REASONS,
@@ -236,7 +233,7 @@ class AwsBatchRunner:
                 await self.registry_credentials.ensure(
                     region.region, region.registry_secret_arn
                 )
-        if not self._schema_checked and self.home is not None:
+        if not self._schema_checked:
             # 229a #7: refuse a runner image whose baked schema disagrees,
             # the way the GCP lane does before launch.
             assert self.settings.registry is not None
@@ -245,16 +242,13 @@ class AwsBatchRunner:
             async def token() -> str:
                 return (await source()).value
 
-            await check_manifest_schema(
-                RegistryImageResolver(token=token), self.home.runner_image
-            )
-        if not self._schema_checked:
+            images = RegistryImageResolver(token=token)
             # 229a #7 / 233b: every enabled region's image is checked once per
             # digest; 233a: those labels feed provenance with no second read.
             labels_by_digest: dict[str, dict[str, str] | None] = {}
-            for name, runner_image, digest in _unique_runner_images(self.regions):
+            for _, runner_image, digest in _unique_runner_images(self.regions):
                 labels_by_digest[digest] = await check_manifest_schema(
-                    self.clients, name, runner_image
+                    images, runner_image
                 )
             await self._surface_runner_image_provenance(labels_by_digest)
             self._schema_checked = True
@@ -268,10 +262,6 @@ class AwsBatchRunner:
         for region_name, config in self.regions.items():
             image = config.runner_image
             digest = _digest_of(image)
-            if digest not in by_digest:
-                by_digest[digest] = await read_runner_image_labels(
-                    self.clients, config.region, image
-                )
             labels = by_digest[digest]
             if labels is None:
                 continue
@@ -282,8 +272,8 @@ class AwsBatchRunner:
         self, image: str, labels: dict[str, str]
     ) -> dict[str, str | None]:
         """Log the INFO/WARNING lines at most once per digest (review #3),
-        not per reference -- the same digest replicated to two regions'
-        ECRs must not double-log. Git probes run off the event loop (#5)."""
+        not per reference -- regions sharing a digest must not double-log.
+        Git probes run off the event loop (#5)."""
         digest = _digest_of(image)
         raw_commit = labels.get(SOURCE_COMMIT_LABEL)
         image_commit = build_info.validate_commit(raw_commit)
