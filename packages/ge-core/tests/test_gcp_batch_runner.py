@@ -4758,6 +4758,38 @@ async def test_the_provenance_info_line_is_logged_once_per_digest(
     assert len(info_lines) == 1
 
 
+async def test_a_schema_read_failure_skips_the_redundant_provenance_read(
+    tmp_path: Path,
+) -> None:
+    """233a review #3: a registry outage during the schema check must not
+    trigger a second, separately-failing provenance fetch in the same
+    `_runner_image()` call."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    class OutageImages(FakeImages):
+        def __init__(self, digest: str) -> None:
+            super().__init__(digest)
+            self.schema_calls = 0
+
+        async def manifest_schema_hash_for(self, reference: str) -> str | None:
+            self.schema_calls += 1
+            raise ImageResolveError("registry unreachable")
+
+        async def labels_for(self, reference: str) -> dict[str, str]:
+            raise AssertionError(
+                "provenance read must be skipped after a schema read failure"
+            )
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = OutageImages("sha256:" + "e" * 64)
+
+    digest = await h.runner._runner_image()  # a single call, in isolation
+
+    assert digest == f"{tag.rsplit(':', 1)[0]}@sha256:" + "e" * 64
+    assert h.images.schema_calls == 1  # exactly one attempt for this call
+
+
 async def test_the_non_ancestor_warning_is_logged_once_per_digest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

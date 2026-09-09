@@ -216,35 +216,37 @@ class AwsBatchRunner:
     ) -> None:
         """233a review #4: one entry per enabled region, keyed by digest so
         regions pinning the same digest reuse one fetch (review #1). A
-        `None` home result is not cached -- an unreadable schema fetch does
-        not stop a later, separate provenance fetch from retrying."""
+        `None` home result IS recorded as a failed-read sentinel -- an ECR
+        outage must not pay for a second failing read in this same call."""
         assert self.home is not None
-        by_digest: dict[str, dict[str, str]] = {}
-        if home_labels is not None:
-            by_digest[_digest_of(self.home.runner_image)] = home_labels
+        by_digest: dict[str, dict[str, str] | None] = {
+            _digest_of(self.home.runner_image): home_labels
+        }
         info: dict[str, dict[str, str | None]] = {}
         for region_name, config in self.regions.items():
             image = config.runner_image
             digest = _digest_of(image)
             if digest not in by_digest:
-                fetched = await read_runner_image_labels(
+                by_digest[digest] = await read_runner_image_labels(
                     self.clients, config.region, image
                 )
-                if fetched is None:
-                    continue
-                by_digest[digest] = fetched
-            info[region_name] = await self._provenance_entry(image, by_digest[digest])
+            labels = by_digest[digest]
+            if labels is None:
+                continue
+            info[region_name] = await self._provenance_entry(image, labels)
         self.runner_image_info = info
 
     async def _provenance_entry(
         self, image: str, labels: dict[str, str]
     ) -> dict[str, str | None]:
-        """Log the INFO/WARNING lines at most once per digest (review #3);
-        the git probes run off the event loop (review #5)."""
+        """Log the INFO/WARNING lines at most once per digest (review #3),
+        not per reference -- the same digest replicated to two regions'
+        ECRs must not double-log. Git probes run off the event loop (#5)."""
+        digest = _digest_of(image)
         image_commit = labels.get(SOURCE_COMMIT_LABEL)
         built_at = labels.get(BUILT_AT_LABEL)
-        if image not in self._provenance_logged:
-            self._provenance_logged.add(image)
+        if digest not in self._provenance_logged:
+            self._provenance_logged.add(digest)
             logger.info(
                 "runner image %s built from %s at %s",
                 image,
@@ -255,8 +257,8 @@ class AwsBatchRunner:
         warning = await asyncio.to_thread(
             build_info.provenance_warning, image_commit, worker_commit
         )
-        if warning is not None and image not in self._provenance_warned:
-            self._provenance_warned.add(image)
+        if warning is not None and digest not in self._provenance_warned:
+            self._provenance_warned.add(digest)
             logger.warning("%s: %s", image, warning)
         return {
             "digest": image,

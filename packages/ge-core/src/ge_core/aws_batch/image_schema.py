@@ -66,7 +66,12 @@ async def _image_config_labels(
         if not images:
             return None
         manifest = json.loads(images[0]["imageManifest"])
-        config_digest = manifest.get("config", {}).get("digest")
+        if not isinstance(manifest, dict):
+            return None
+        config_ref = manifest.get("config")
+        config_digest = (
+            config_ref.get("digest") if isinstance(config_ref, dict) else None
+        )
         if not config_digest:
             return None
         download = await clients.call(
@@ -80,7 +85,12 @@ async def _image_config_labels(
         config = json.loads(blob)
     except _UNREADABLE:
         return None
-    labels = config.get("config", {}).get("Labels")
+    # 233a review #2: a malformed/null decoded config must fail open like
+    # any other unreadable image, not raise AttributeError on .get().
+    if not isinstance(config, dict):
+        return None
+    inner = config.get("config")
+    labels = inner.get("Labels") if isinstance(inner, dict) else None
     return labels if isinstance(labels, dict) else {}
 
 

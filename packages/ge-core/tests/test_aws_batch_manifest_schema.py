@@ -128,6 +128,53 @@ async def test_an_unreadable_image_does_not_block_launch():
     await check_manifest_schema(clients, "us-east-2", IMAGE, fetch=AsyncMock())
 
 
+async def test_a_null_config_blob_is_treated_as_unreadable():
+    """233a review round 2 finding 2: a decoded top-level config that is not
+    an object (here: JSON `null`) must fail open, not raise AttributeError."""
+
+    async def fetch(url):
+        return b"null"
+
+    labels = await read_runner_image_labels(_clients(), "us-east-2", IMAGE, fetch=fetch)
+    assert labels is None
+    await check_manifest_schema(_clients(), "us-east-2", IMAGE, fetch=fetch)
+
+
+async def test_a_null_nested_config_is_treated_as_no_labels():
+    """233a review round 2 finding 2: `"config": null` must yield an empty
+    label set, not raise AttributeError calling .get() on None."""
+
+    async def fetch(url):
+        return json.dumps({"config": None}).encode()
+
+    labels = await read_runner_image_labels(_clients(), "us-east-2", IMAGE, fetch=fetch)
+    assert labels == {}
+    await check_manifest_schema(_clients(), "us-east-2", IMAGE, fetch=fetch)
+
+
+async def test_ensure_ready_continues_past_a_null_config_blob(tmp_path, monkeypatch):
+    """233a review round 2 finding 2: the same malformed blob must not raise
+    out of `ensure_ready()`."""
+    runner = _ensure_ready_runner(tmp_path)
+    manifest = json.dumps({"config": {"digest": "sha256:" + "b" * 64}})
+
+    async def call(service, region, method, **kwargs):
+        if method == "batch_get_image":
+            return {"images": [{"imageManifest": manifest}]}
+        if method == "get_download_url_for_layer":
+            return {"downloadUrl": "https://example.invalid/blob"}
+        raise AssertionError(method)
+
+    runner.clients.call = AsyncMock(side_effect=call)
+    monkeypatch.setattr(
+        "ge_core.aws_batch.image_schema._fetch_url", AsyncMock(return_value=b"null")
+    )
+
+    await runner.ensure_ready()  # must not raise
+
+    assert runner.runner_image_info == {}
+
+
 async def test_ensure_ready_refuses_a_mismatched_runner_image(tmp_path, monkeypatch):
     """229a #7: `ensure_ready()` must check the home region's runner image
     once, before any job launches, the way the GCP lane does."""
@@ -170,10 +217,6 @@ async def test_ensure_ready_surfaces_runner_image_provenance(tmp_path, monkeypat
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value=None),
-    )
-    monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.read_runner_image_labels",
         AsyncMock(return_value={SOURCE_COMMIT_LABEL: "abc123", BUILT_AT_LABEL: "t"}),
     )
     monkeypatch.setattr(
@@ -200,10 +243,6 @@ async def test_ensure_ready_warns_but_still_succeeds_on_a_non_ancestor_commit(
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value=None),
-    )
-    monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.read_runner_image_labels",
         AsyncMock(return_value={SOURCE_COMMIT_LABEL: "image456"}),
     )
     monkeypatch.setattr(
@@ -223,16 +262,9 @@ async def test_ensure_ready_warns_but_still_succeeds_on_a_non_ancestor_commit(
 
 
 async def test_ensure_ready_warns_only_once_per_digest(tmp_path, monkeypatch, caplog):
-    """233a review #3: the WARNING is gated per digest, not per call."""
+    """233a review #3: the WARNING is gated per digest, not per call --
+    even across repeated successful reads of the same digest."""
     runner = _ensure_ready_runner(tmp_path)
-    monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value=None),
-    )
-    monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.read_runner_image_labels",
-        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "image456"}),
-    )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
         lambda: "worker123",
@@ -241,11 +273,12 @@ async def test_ensure_ready_warns_only_once_per_digest(tmp_path, monkeypatch, ca
         "ge_core.adapters.aws_batch_runner.build_info.is_ancestor",
         lambda *a, **k: False,
     )
+    labels = {SOURCE_COMMIT_LABEL: "image456"}
 
     with caplog.at_level("WARNING"):
-        await runner._surface_runner_image_provenance(None)
-        await runner._surface_runner_image_provenance(None)
-        await runner._surface_runner_image_provenance(None)
+        await runner._surface_runner_image_provenance(labels)
+        await runner._surface_runner_image_provenance(labels)
+        await runner._surface_runner_image_provenance(labels)
 
     warnings = [
         r.message
@@ -364,6 +397,28 @@ async def test_provenance_read_tolerates_a_botocore_transport_error(tmp_path):
     assert runner.runner_image_info == {}
 
 
+async def test_ensure_ready_reads_the_home_digest_only_once_on_failure(tmp_path):
+    """233a review finding 4: a failed home-region read is recorded as a
+    sentinel so the same digest is not read a second time in this call."""
+    from botocore.exceptions import EndpointConnectionError
+
+    runner = _ensure_ready_runner(tmp_path)
+    attempts = 0
+
+    async def call(service, region, method, **kwargs):
+        nonlocal attempts
+        if method == "batch_get_image":
+            attempts += 1
+        raise EndpointConnectionError(endpoint_url="https://example.invalid")
+
+    runner.clients.call = AsyncMock(side_effect=call)
+
+    await runner.ensure_ready()  # must not raise
+
+    assert attempts == 1  # the schema check's own attempt, never repeated
+    assert runner.runner_image_info == {}
+
+
 async def test_ensure_ready_gives_each_region_its_own_provenance_record(
     tmp_path, monkeypatch
 ):
@@ -429,3 +484,43 @@ async def test_ensure_ready_shares_one_fetch_for_regions_pinning_the_same_digest
     assert calls == []  # us-west-2 shares us-east-2's (home) already-fetched labels
     assert runner.runner_image_info["us-east-2"]["source_commit"] == "abc123"
     assert runner.runner_image_info["us-west-2"]["source_commit"] == "abc123"
+
+
+async def test_the_info_and_warning_lines_log_once_across_regions_sharing_a_digest(
+    tmp_path, monkeypatch, caplog
+):
+    """233a review round 2 finding 1: the same digest mirrored in two
+    regional ECRs (different hosts) must log INFO/WARNING once, not twice --
+    the gates key on the digest, not the full repo@digest reference."""
+    runner = _runner(
+        tmp_path,
+        [_region("us-east-2", IMAGE), _region("us-west-2", IMAGE_SAME_DIGEST_AS_A)],
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
+        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "image456"}),
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
+        lambda: "worker123",
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.build_info.is_ancestor",
+        lambda *a, **k: False,
+    )
+
+    with caplog.at_level("INFO"):
+        await runner.ensure_ready()
+
+    info_lines = [
+        r.message
+        for r in caplog.records
+        if r.levelname == "INFO" and "built from" in r.message
+    ]
+    warning_lines = [
+        r.message
+        for r in caplog.records
+        if r.levelname == "WARNING" and "not an ancestor" in r.message
+    ]
+    assert len(info_lines) == 1
+    assert len(warning_lines) == 1

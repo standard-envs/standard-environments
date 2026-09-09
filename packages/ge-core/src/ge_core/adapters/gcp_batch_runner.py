@@ -331,8 +331,9 @@ class GcpBatchRunner:
             # compare a label against without naming a digest it may not run.
             logger.warning("runner image schema not checked: %s unresolved", reference)
             return digest
-        await self._check_manifest_schema(reference, digest)
-        await self._check_source_commit(reference, digest)
+        schema_readable = await self._check_manifest_schema(reference, digest)
+        if schema_readable:
+            await self._check_source_commit(reference, digest)
         return digest
 
     async def _check_source_commit(self, reference: str, digest: str) -> None:
@@ -376,18 +377,21 @@ class GcpBatchRunner:
             self._provenance_warned.add(digest)
             logger.warning("%s: %s", digest, warning)
 
-    async def _check_manifest_schema(self, reference: str, digest: str) -> None:
+    async def _check_manifest_schema(self, reference: str, digest: str) -> bool:
+        """`False` when the registry read itself failed (an outage, not just
+        an absent/mismatched label) -- 233a review #3: the caller skips a
+        redundant provenance read for this digest rather than repeating it."""
         clients = await self._c()
         if clients.images is None:
-            return
+            return True
         check = getattr(clients.images, "manifest_schema_hash_for", None)
         if check is None:
-            return  # an older ImageResolver implementation: nothing to compare
+            return True  # an older ImageResolver implementation: nothing to compare
         try:
             remote_hash = await check(digest)
         except (ImageResolveError, ValueError) as exc:
             logger.warning("runner image schema not checked: %s", exc)
-            return
+            return False
         if remote_hash is None:
             if not self._schema_warning_logged:
                 self._schema_warning_logged = True
@@ -396,9 +400,9 @@ class GcpBatchRunner:
                     "assuming a pre-187 image and proceeding",
                     reference,
                 )
-            return
+            return True
         if remote_hash == manifest_schema_hash():
-            return
+            return True
         raise GcpBatchRefused(
             f"runner image {digest} was built for a different manifest schema "
             f"(image {remote_hash}, worker {manifest_schema_hash()}); deploy matching "
