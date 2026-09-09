@@ -357,7 +357,7 @@ def main() -> None:
                 variables["instance_types"] = (
                     args.instance_types or current["instance_types"]
                 )
-            if args.runner_image or ".pkg.dev/" in image:
+            if args.runner_image or (not args.runner_digest and ".pkg.dev/" in image):
                 variables["runner_image"] = args.runner_image or image
             elif digest:
                 variables["runner_digest"] = digest
@@ -365,7 +365,9 @@ def main() -> None:
             egress_digest = args.egress_sidecar_digest or (
                 egress.split("@", 1)[1] if "@" in egress else None
             )
-            if args.egress_sidecar_image or ".pkg.dev/" in egress:
+            if args.egress_sidecar_image or (
+                not args.egress_sidecar_digest and ".pkg.dev/" in egress
+            ):
                 variables["egress_sidecar_image"] = args.egress_sidecar_image or egress
             elif egress_digest:
                 variables["egress_sidecar_digest"] = egress_digest

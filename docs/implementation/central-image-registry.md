@@ -109,3 +109,10 @@ Both single-job and grouped submissions check mapped and embedded digests with
 the registry liveness probe before freezing the manifest. Deleted images refuse
 admission before capacity acquisition. On-demand Dockerfile builds retain the
 GE-265 execution path; optional catalog base-image mappings are task-scoped too.
+
+Pinned central Dockerfile bases are staged directly from their manifest reference
+even without a catalog row. Workload aliases cannot use the platform sidecar's
+reserved name, including equivalent Docker Hub spellings; both admission and
+direct runner submission enforce this before cloud work. During the transitional
+CLI period, an explicit legacy digest overrides the previously configured central
+image. A mixed central/legacy image pair never advertises an enabled estate.

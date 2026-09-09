@@ -6,6 +6,7 @@ stages our build under that exact name so the build step finds it present."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 from harbor.environments.docker.docker import DockerEnvironment
@@ -57,3 +58,15 @@ def canonical_image_name(ref: str) -> str:
     if repo.startswith("library/") and repo.count("/") == 1:
         repo = repo[len("library/") :]
     return repo.lower() + suffix
+
+
+def require_workload_image_names(references: Iterable[str]) -> None:
+    reserved = canonical_image_name(sidecar_local_name())
+    collisions = sorted(
+        ref for ref in references if canonical_image_name(ref) == reserved
+    )
+    if collisions:
+        raise ValueError(
+            "task images collide with a reserved platform image: "
+            + ", ".join(collisions)
+        )

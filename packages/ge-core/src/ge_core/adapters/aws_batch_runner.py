@@ -35,7 +35,7 @@ from ge_core.aws_batch.registry_credentials import (
     WorkerTokenSource,
 )
 from ge_core.bundle import digest_from_bundle_path
-from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.gcp_batch.egress import require_workload_image_names, sidecar_local_name
 from ge_core.gcp_batch.manifest import (
     SOURCE_PATH_PLACEHOLDER,
     TASK_PATH_SCHEME,
@@ -418,6 +418,7 @@ class AwsBatchRunner:
         return (await self.admit(job_id, {job_id: resources}, phase=phase))[job_id]
 
     async def submit(self, spec: JobSpec) -> RunHandle:
+        require_workload_image_names(spec.environment_kwargs.get("images", {}))
         await self.ensure_ready()
         existing = await self._load(spec.job_id)
         if existing and (existing.staged or existing.terminal_status):
