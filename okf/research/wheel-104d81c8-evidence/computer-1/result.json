@@ -1,0 +1,135 @@
+{
+    "id": "e146cabb-c3e1-4aaa-a3d4-90b8b8afcca6",
+    "task_name": "computer-1/gateway-smoke",
+    "trial_name": "computer-smoke__LxX9Erf",
+    "trial_uri": "file:///Users/djb/Projects/general-environments/.worktrees/harbor-wheel-acceptance/.ge-data/runs/gateway-smokes/4143ca70-791d-49bc-9f78-736d22d936d2/jobs/4143ca70-791d-49bc-9f78-736d22d936d2/computer-smoke__LxX9Erf",
+    "task_id": {
+        "path": "/Users/djb/Projects/general-environments/.worktrees/harbor-wheel-acceptance/.ge-data/release/computer-smoke"
+    },
+    "source": null,
+    "task_checksum": "6de686029aa324f91679855374c3fe88453f27607cc1f57180d5e4bce3c87726",
+    "config": {
+        "task": {
+            "path": "/Users/djb/Projects/general-environments/.worktrees/harbor-wheel-acceptance/.ge-data/release/computer-smoke",
+            "git_url": null,
+            "git_commit_id": null,
+            "name": null,
+            "ref": null,
+            "overwrite": false,
+            "download_dir": null,
+            "source": null
+        },
+        "trial_name": "computer-smoke__LxX9Erf",
+        "trials_dir": "jobs/4143ca70-791d-49bc-9f78-736d22d936d2",
+        "install_only": false,
+        "timeout_multiplier": 1.0,
+        "agent_timeout_multiplier": null,
+        "verifier_timeout_multiplier": null,
+        "agent_setup_timeout_multiplier": null,
+        "environment_build_timeout_multiplier": null,
+        "agent": {
+            "name": "computer-1",
+            "import_path": null,
+            "model_name": "openai/openrouter/nex-agi/nex-n2.5-pro:free",
+            "n_concurrent": null,
+            "concurrency_group": null,
+            "skills": [],
+            "override_timeout_sec": null,
+            "override_setup_timeout_sec": null,
+            "max_timeout_sec": null,
+            "resume_trajectory": false,
+            "load_trajectory": null,
+            "extra_allowed_hosts": [],
+            "kwargs": {},
+            "env": {
+                "OPENAI_API_KEY": "sk-k****KNg",
+                "OPENAI_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app/v1"
+            },
+            "mcp_servers": []
+        },
+        "user_agent": null,
+        "environment": {
+            "type": "docker",
+            "import_path": null,
+            "force_build": false,
+            "delete": true,
+            "cpu_enforcement_policy": "auto",
+            "memory_enforcement_policy": "auto",
+            "override_cpus": null,
+            "override_memory_mb": null,
+            "override_storage_mb": null,
+            "override_gpus": null,
+            "override_tpu": null,
+            "mounts": null,
+            "extra_docker_compose": [],
+            "kwargs": {},
+            "extra_allowed_hosts": []
+        },
+        "verifier": {
+            "override_timeout_sec": null,
+            "max_timeout_sec": null,
+            "env": {
+                "OPENAI_API_KEY": "sk-k****KNg",
+                "OPENAI_BASE_URL": "https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app/v1"
+            },
+            "disable": false
+        },
+        "artifacts": [],
+        "extra_instruction_paths": [],
+        "extra_instructions": [],
+        "job_id": "f0f213f5-7e89-417f-8b69-8fe77ff35c87",
+        "source_trial": null
+    },
+    "agent_info": {
+        "name": "computer-1",
+        "version": "1.0.0",
+        "model_info": {
+            "name": "openrouter/nex-agi/nex-n2.5-pro:free",
+            "provider": "openai"
+        }
+    },
+    "agent_result": {
+        "n_input_tokens": 13408,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 276,
+        "cost_usd": null,
+        "rollout_details": [],
+        "metadata": {
+            "n_episodes": 4,
+            "api_request_times_msec": [
+                3080.1422595977783,
+                34720.9370136261,
+                37598.90675544739,
+                3884.913921356201
+            ],
+            "early_termination_reason": "task_complete",
+            "compaction_count": 0
+        }
+    },
+    "verifier_result": {
+        "rewards": {
+            "reward": 1.0
+        }
+    },
+    "verifier_environment_mode": "shared",
+    "exception_info": null,
+    "started_at": "2026-09-09T17:24:06.452410Z",
+    "finished_at": "2026-09-09T17:25:46.907103Z",
+    "environment_setup": {
+        "started_at": "2026-09-09T17:24:06.541601Z",
+        "finished_at": "2026-09-09T17:24:15.061463Z"
+    },
+    "agent_setup": {
+        "started_at": "2026-09-09T17:24:15.061547Z",
+        "finished_at": "2026-09-09T17:24:18.376921Z"
+    },
+    "agent_execution": {
+        "started_at": "2026-09-09T17:24:18.377134Z",
+        "finished_at": "2026-09-09T17:25:40.489606Z"
+    },
+    "verifier": {
+        "started_at": "2026-09-09T17:25:40.933250Z",
+        "finished_at": "2026-09-09T17:25:41.419001Z"
+    },
+    "step_results": null
+}

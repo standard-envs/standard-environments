@@ -642,15 +642,16 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.terminus_2.terminus_2",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "6a6c368643a5bb2e3c048c8949abc1fb6b6e16b09e42a0ea0aed971b4c0c1bb6",
+            "78a8427771ec9d5622b2fe1a18837e5060eced94445c10fb98cbd097d6a9c8fc",
             "Scoped model connection reaches the host-side model client.",
             branch=frozenset({"openai"}),
             evidence=(
                 "MODEL_CONNECTION = ModelConnectionSpec()",
                 "connection_kwargs = resolve_litellm_kwargs(",
                 "self._resolve_env,",
-                'configured_base_url = connection_kwargs.pop("api_base", None)',
-                "llm_kwargs.setdefault(name, value)",
+                'configured_base_url = llm_kwargs.pop("api_base", None)',
+                "if llm_kwargs.get(name) is None:",
+                "llm_kwargs[name] = value",
                 "api_base = configured_base_url",
             ),
             key_symbol="Terminus2.__init__",
@@ -662,8 +663,9 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "MODEL_CONNECTION = ModelConnectionSpec()",
                 "connection_kwargs = resolve_litellm_kwargs(",
                 "self._resolve_env,",
-                'configured_base_url = connection_kwargs.pop("api_base", None)',
-                "llm_kwargs.setdefault(name, value)",
+                'configured_base_url = llm_kwargs.pop("api_base", None)',
+                "if llm_kwargs.get(name) is None:",
+                "llm_kwargs[name] = value",
                 "api_base = configured_base_url",
             ),
         ),
@@ -900,7 +902,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.antigravity_sdk",
             GateKind.CONNECTION_DEFAULT_PROVIDER,
             frozenset({"google"}),
-            "147b3d9ebdd7034c655778a9135a4eaef7bc3bdaa84a1b7c6cea555096282337",
+            "8ee1e72227ea4f943333b54bd49847277034451722372a33f9cde22ad04317e6",
             "Native Google API-key connection declared by Harbor.",
             evidence=("MODEL_CONNECTION = ModelConnectionSpec(",),
             key_symbol="run",
@@ -1003,7 +1005,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                     "zai",
                 }
             ),
-            "f6fa1de4e66cb652b4adaaa2bb1f4dc486c3326dd8090ed7a0a630c78613e594",
+            "13efa52ebb88da23083b9637ce5448a8b0ef8247efff7f7a02b353decf471179",
             (
                 "Native providers use their own key; every other prefix routes "
                 "through OpenRouter and run() raises without "
@@ -1099,7 +1101,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                     "openrouter",
                 }
             ),
-            "ae711dc9b3ea877f459a7448a81884d727bdd1185bf33787ac2611ce99a3598f",
+            "28d146ab8afa55834f815cba24670b6e45daaae969776117a6f0462e2a1fcbfd",
             (
                 "run() splits the model-name prefix and _build_config_json() "
                 "raises for any provider absent from _PROVIDER_CONFIG; the "
@@ -1197,7 +1199,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.nemo_agent",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "bc22c87a5b0cb88420eef564c79f9b1f229b79f0cc91d48982a59a2f5dfac4a3",
+            "bdff3eb7d52db049f37b15e921f3a332da66beacd5a3fe95ae8af0a0b6a43cbf",
             (
                 "llm_type=litellm hands LITELLM_API_KEY, LITELLM_BASE_URL, and the "
                 "model after Harbor's leading provider segment to the toolkit."
@@ -1496,15 +1498,16 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.computer_1.computer_1",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "cb75d9d2760c35751545f7b16e09f9097e841da32d92bf01aadee362b7dfccda",
+            "016529374de5d0383bb19bcbf2019ed385a6eb7fa0015a83f5434e2d90e4a72a",
             "Scoped model connection reaches the host-side model client.",
             branch=frozenset({"openai"}),
             evidence=(
                 "MODEL_CONNECTION = ModelConnectionSpec()",
                 "connection_kwargs = resolve_litellm_kwargs(",
                 "self._resolve_env,",
-                'configured_base_url = connection_kwargs.pop("api_base", None)',
-                "llm_kwargs.setdefault(name, value)",
+                'configured_base_url = llm_kwargs.pop("api_base", None)',
+                "if llm_kwargs.get(name) is None:",
+                "llm_kwargs[name] = value",
                 "api_base = configured_base_url",
             ),
             key_symbol="Computer1.__init__",
@@ -1516,8 +1519,9 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                 "MODEL_CONNECTION = ModelConnectionSpec()",
                 "connection_kwargs = resolve_litellm_kwargs(",
                 "self._resolve_env,",
-                'configured_base_url = connection_kwargs.pop("api_base", None)',
-                "llm_kwargs.setdefault(name, value)",
+                'configured_base_url = llm_kwargs.pop("api_base", None)',
+                "if llm_kwargs.get(name) is None:",
+                "llm_kwargs[name] = value",
                 "api_base = configured_base_url",
             ),
         ),

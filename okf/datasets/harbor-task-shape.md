@@ -96,7 +96,7 @@ a subsequent unreviewed pin change.
 
 ## Scaffold review for the reviewed fork wheel (2026-09-09)
 
-The candidate advances from `git+72b1ef55bd6b` to `git+fcb798ea14f5`.
+The candidate advances from `git+72b1ef55bd6b` to `git+104d81c8e098`.
 Harbor task models, CLI templates, utilities, verifier code, and RewardKit have
 no diff between these commits. The changes are agent/LLM credential handling,
 Copilot BYOK, their regression tests, and the changelog. The scaffold therefore

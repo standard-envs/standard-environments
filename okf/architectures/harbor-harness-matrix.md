@@ -226,7 +226,7 @@ build does not constitute a cloud rollout.
 ## Reviewed fork wheel candidate (2026-09-09)
 
 The candidate uses Harbor and RewardKit from private fork commit
-`fcb798ea14f5dfdb97144dbf9b7398d3a968831f`, independently of upstream merge timing.
+`104d81c8e098c5604a10f609503c6536d19f7516`, independently of upstream merge timing.
 Both `ge-core` and `ge-criteria` declare that same revision. The existing image
 builders package its wheels; no new package registry or database migration is
 required. The API/worker environment and runner/verifier images must advance
@@ -243,10 +243,18 @@ Terminus, Computer 1, and DSPy now resolve LiteLLM SDK keyword arguments through
 Harbor's scoped helper. GE's source checks recognize that helper and still reject
 a missing scoped resolver or endpoint handoff. Empty credentials/endpoints that
 LiteLLM would reinterpret as host fallbacks fail before inference; nonempty
-explicit overrides retain precedence.
+explicit overrides retain precedence. Native Computer 1 routes construct only
+their vendor SDK client, so unrelated LiteLLM AWS selectors do not block them.
+The follow-up also keeps scoped Kimi/Hermes aliases ahead of host credentials,
+forwards scoped Vertex credential files, and redacts NeMo configuration and
+cloud credential payloads from logs. Null explicit model kwargs no longer erase
+scoped values or duplicate the endpoint argument.
 
-Release acceptance remains pending until independent review and fresh canaries
-cover this exact commit. Historical `72b1ef55` and intermediate `7a0a1b0d` proofs
-must not be relabeled or reused to enable the candidate's routes. The local
-candidate image has been checked against the declared revision and source hashes;
-a local build does not publish or deploy it.
+The private integration completed independent Claude CE review plus bounded repair
+verification. All 27 gateway routes have fresh successful exact-pin canaries;
+[the route matrix](../research/harbor-gateway-route-matrix.md#reviewed-wheel-acceptance-at-104d81c8-2026-09-09)
+records exact models, trace coverage, failed attempts, and remaining limitations.
+Historical proofs are preserved and never relabeled. Local GCP/AWS runner and
+verifier images contain the pinned wheels and pass runtime/source checks.
+These local builds have not been published or deployed. API/worker dependencies,
+proof seed, runner images, and task verifier images must advance together.

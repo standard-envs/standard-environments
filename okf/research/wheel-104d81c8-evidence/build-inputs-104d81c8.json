@@ -1,0 +1,11 @@
+{
+  "harbor_url": "https://github.com/davidbzyk/harbor-patches",
+  "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+  "harbor_wheel": "harbor-0.22.0-py3-none-any.whl",
+  "rewardkit_wheel": "harbor_rewardkit-0.1.7-py3-none-any.whl",
+  "ge_core_wheel": "ge_core-0.1.0-py3-none-any.whl",
+  "manifest_schema": "0aaf70d6b85b8355",
+  "ge_core_version": "0.1.0",
+  "tag": "ge-reviewed-batch-runner:104d81c8",
+  "provider": "gcpbatch"
+}
