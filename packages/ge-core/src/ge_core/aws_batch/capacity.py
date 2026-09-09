@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -15,6 +16,14 @@ from ge_core.aws_batch.models import (
     RegionalCapacity,
     Resources,
 )
+
+logger = logging.getLogger(__name__)
+
+
+def error_code(exc: BaseException) -> str:
+    """botocore's ClientError carries the AWS code under response.Error.Code."""
+    error = getattr(exc, "response", {}).get("Error", {})
+    return error.get("Code") or type(exc).__name__
 
 
 class AllocationJournal(Protocol):
@@ -86,8 +95,15 @@ class CapacityAcquirer:
     async def _request(self, intent: AllocationIntent) -> FleetResult:
         try:
             result = await self.fleet.acquire(intent)
-        except Exception:
-            intent.state = "unknown"
+        except Exception as exc:
+            intent.state, intent.errors = "unknown", [error_code(exc)]
+            logger.error(
+                "acquisition %s in %s failed: %s: %s",
+                intent.id,
+                intent.region,
+                intent.errors[0],
+                exc,
+            )
             await self.journal.settle(intent)
             raise
         intent.instance_ids = result.instance_ids
@@ -182,8 +198,10 @@ class CapacityAcquirer:
                     continue
                 try:
                     response = task.result()
-                except Exception:
+                except Exception as exc:
                     result.unknown.extend(intent.slot_ids)
+                    for slot in intent.slot_ids:
+                        result.unknown_reasons[slot] = error_code(exc)
                     continue
                 if len(response.instance_ids) >= len(intent.slot_ids):
                     candidate = next(c for c in eligible if c.region == intent.region)

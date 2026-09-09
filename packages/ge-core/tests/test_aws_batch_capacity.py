@@ -170,3 +170,51 @@ async def test_uncertain_intent_write_never_launches_or_refuses_as_known_empty()
     assert result.unknown == [slot]
     assert result.refused == []
     assert fleet.calls == []
+
+
+class RejectingFleet(Fleet):
+    async def acquire(self, intent):
+        from botocore.exceptions import ClientError
+
+        raise ClientError(
+            {
+                "Error": {
+                    "Code": "UnauthorizedOperation",
+                    "Message": (
+                        "You are not authorized to perform this operation. User: "
+                        "arn:aws:iam::076463784618:user/ge-awsbatch-worker is not "
+                        "authorized to perform: ec2:CreateFleet on resource: "
+                        "arn:aws:ec2:us-east-2:076463784618:instance/* because no "
+                        "identity-based policy allows the ec2:CreateFleet action. "
+                        "Encoded authorization failure message: QXAhMIyWMZRb"
+                    ),
+                },
+                "ResponseMetadata": {"HTTPStatusCode": 403},
+            },
+            "CreateFleet",
+        )
+
+
+async def test_a_rejected_fleet_request_is_logged_and_carries_its_aws_code(caplog):
+    """Live rerun ee83a4c0 (PR 248): the CreateFleet denial botocore raised above
+    vanished into "outcome is unknown"; the shape is the recorded ClientError."""
+    import logging
+
+    slot, journal = uuid4(), Journal()
+    fleet = RejectingFleet({"us-east-2": 1}, journal)
+    with caplog.at_level(logging.ERROR, logger="ge_core.aws_batch.capacity"):
+        result = await CapacityAcquirer(fleet, journal).acquire(
+            uuid4(),
+            [slot],
+            Resources(vcpus=4, memory_mib=6144, disk_gib=100),
+            [region("us-east-2", 1)],
+        )
+    assert result.unknown == [slot]
+    assert result.unknown_reasons[slot] == "UnauthorizedOperation"
+    intent = journal.intents[result.allocation_ids[slot]]
+    assert intent.state == "unknown"
+    assert intent.errors == ["UnauthorizedOperation"]
+    message = next(r.getMessage() for r in caplog.records if r.levelno == logging.ERROR)
+    assert str(intent.id) in message
+    assert "UnauthorizedOperation" in message
+    assert "Encoded authorization failure message" in message

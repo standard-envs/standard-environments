@@ -163,3 +163,5 @@ class AdmissionResult(BaseModel):
     allocation_ids: dict[UUID, UUID] = Field(default_factory=dict)
     refused: list[UUID] = Field(default_factory=list)
     unknown: list[UUID] = Field(default_factory=list)
+    #: AWS error code per unknown slot when the request itself was rejected.
+    unknown_reasons: dict[UUID, str] = Field(default_factory=dict)

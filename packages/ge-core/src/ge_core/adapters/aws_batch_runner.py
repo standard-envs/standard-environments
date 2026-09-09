@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import logging
 import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -21,7 +22,12 @@ from ge_core.aws_batch.capacity import AllocationJournal, CapacityAcquirer
 from ge_core.aws_batch.client import AwsClients, AwsFleetClient, regional_capacity
 from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
 from ge_core.aws_batch.journal import S3AllocationJournal
-from ge_core.aws_batch.models import MANUAL_RETRY_REASONS, AwsBatchSettings, Resources
+from ge_core.aws_batch.models import (
+    MANUAL_RETRY_REASONS,
+    AllocationIntent,
+    AwsBatchSettings,
+    Resources,
+)
 from ge_core.aws_batch.objects import S3NamedObjectStore
 from ge_core.bundle import digest_from_bundle_path
 from ge_core.gcp_batch.egress import sidecar_local_name
@@ -50,6 +56,11 @@ class ReconcileReport:
     deleted_jobs: list[str] = field(default_factory=list)
     deleted_secrets: list[str] = field(default_factory=list)
     released_instances: list[str] = field(default_factory=list)
+    #: Allocation and job ids whose sweep raised; the others still ran.
+    failed: list[str] = field(default_factory=list)
+
+
+logger = logging.getLogger(__name__)
 
 
 class AwsBatchRunner:
@@ -245,7 +256,9 @@ class AwsBatchRunner:
                     if assignment
                     else {
                         "status": "unknown" if job_id in result.unknown else "refused",
-                        "reason": "capacity_unavailable",
+                        "reason": result.unknown_reasons.get(
+                            job_id, "capacity_unavailable"
+                        ),
                     }
                 )
                 allocated[job_id]["allocation_id"] = (
@@ -315,6 +328,8 @@ class AwsBatchRunner:
             }
             if acquired:
                 record["instance_id"] = intent.instance_ids[ordinal]
+            elif record["status"] == "unknown":
+                record["reason"] = await self._recorded_reason(job_id, phase)
             return record
         try:
             return json.loads(
@@ -339,6 +354,16 @@ class AwsBatchRunner:
                     ).isoformat(),
                 }
             return None
+
+    async def _recorded_reason(self, job_id: UUID, phase: str) -> str:
+        """The journal row cannot hold the AWS error code; admit's record does."""
+        try:
+            recorded = json.loads(
+                await self._control().read(f"jobs/{job_id}/{phase}/allocation.json")
+            )
+        except NamedObjectMissing:
+            return "capacity_unavailable"
+        return recorded.get("reason", "capacity_unavailable")
 
     async def _allocation(
         self, job_id: UUID, resources: Resources, phase: str = "agent"
@@ -384,13 +409,18 @@ class AwsBatchRunner:
             )
         await self._save(typed)
         if allocation["status"] != "acquired":
-            if allocation["status"] == "unknown":
+            reason = allocation.get("reason", "capacity_unavailable")
+            if allocation["status"] == "unknown" and reason == "capacity_unavailable":
                 typed.error = (
                     "AWS acquisition outcome is unknown; reconciliation required"
                 )
                 await self._save(typed)
                 return self._handle(typed)
-            return await self._fail(typed, "capacity_unavailable")
+            if allocation["status"] == "unknown":
+                return await self._fail(
+                    typed, reason, error=f"AWS rejected the acquisition: {reason}"
+                )
+            return await self._fail(typed, reason)
         agent = copy.deepcopy(spec.harbor_job_config)
         digests = []
         for task in agent.get("tasks", []):
@@ -487,10 +517,12 @@ class AwsBatchRunner:
             )
         return response["ARN"]
 
-    async def _fail(self, typed: AwsBatchHandle, reason: str) -> RunHandle:
+    async def _fail(
+        self, typed: AwsBatchHandle, reason: str, *, error: str | None = None
+    ) -> RunHandle:
         typed.failure_stage, typed.failure_reason = typed.phase.value, reason
         typed.failure_retryable = reason in MANUAL_RETRY_REASONS
-        typed.error = reason
+        typed.error = error or reason
         typed.terminal_status = RunStatus.FAILED
         await self._save(typed)
         await self._stop(typed, reason)
@@ -900,7 +932,15 @@ class AwsBatchRunner:
         typed.staged = False
         await self._save(typed)
         if allocation["status"] != "acquired":
-            await self._fail(typed, "grader_capacity_unavailable")
+            reason = allocation.get("reason", "capacity_unavailable")
+            if reason == "capacity_unavailable":
+                await self._fail(typed, "grader_capacity_unavailable")
+            else:
+                await self._fail(
+                    typed,
+                    reason,
+                    error=f"AWS rejected the grader acquisition: {reason}",
+                )
             return
         assert agent.output_digest
         manifest = PhaseManifest.model_validate_json(
@@ -1085,50 +1125,72 @@ class AwsBatchRunner:
         async for intent in self.allocation_journal.intents():
             if not set(intent.slot_ids) <= known:
                 continue
-            if datetime.now(UTC) < intent.deadline:
+            if intent.state == "released" or datetime.now(UTC) < intent.deadline:
                 continue
-            if intent.state in {"intended", "unknown", "released"}:
-                found = await self.fleet.recover(intent)
-                instances = sorted(set(intent.instance_ids) | set(found.instance_ids))
-                await self.fleet.terminate(intent.region, instances)
-                report.released_instances.extend(instances)
-                intent.instance_ids = instances
-                intent.state = "released"
-                await self.allocation_journal.settle(intent)
-                continue
-            if datetime.now(UTC) < intent.deadline + timedelta(
-                seconds=self.settings.startup_seconds
-            ):
-                continue
-            for index, instance_id in enumerate(intent.instance_ids):
-                job_id = intent.slot_ids[min(index, len(intent.slot_ids) - 1)]
-                typed = await self._load(job_id)
-                if typed is not None and job_id in active and not typed.terminal_status:
-                    phase_record = (
-                        typed.agent if intent.phase == "agent" else typed.grader
-                    )
-                    if phase_record and phase_record.instance_id == instance_id:
-                        continue
-                record = AwsPhaseRecord(
-                    region=intent.region,
-                    bucket=self.regions[intent.region].bucket,
-                    instance_id=instance_id,
-                    allocation_id=intent.id,
-                )
-                owner = typed or AwsBatchHandle(
-                    job_id=job_id,
-                    resources=intent.resources,
-                    agent=record,
-                )
-                if await self._retire_instance(
-                    owner, BatchPhase(intent.phase), record, instance_id
-                ):
-                    report.released_instances.append(instance_id)
+            try:
+                await self._reconcile_intent(intent, active, report)
+            except Exception:  # noqa: BLE001 -- one allocation must not stop the sweep
+                logger.exception("reconcile: allocation %s failed", intent.id)
+                report.failed.append(str(intent.id))
         for job_id in known - active:
-            typed = await self._load(job_id)
-            if typed is None:
-                continue
-            await self._stop(typed, "job is no longer active")
-            if await self.runtime_state(typed.job_id) is RuntimeState.INACTIVE:
-                report.deleted_secrets.extend(await self._delete_secrets(typed))
+            try:
+                await self._reconcile_job(job_id, report)
+            except Exception:  # noqa: BLE001 -- one job must not stop the sweep
+                logger.exception("reconcile: job %s failed", job_id)
+                report.failed.append(str(job_id))
         return report
+
+    async def _reconcile_intent(
+        self, intent: AllocationIntent, active: set[UUID], report: ReconcileReport
+    ) -> None:
+        if intent.state in {"intended", "unknown"}:
+            found = await self.fleet.recover(intent)
+            instances = sorted(set(intent.instance_ids) | set(found.instance_ids))
+            await self.fleet.terminate(intent.region, instances)
+            report.released_instances.extend(instances)
+            intent.instance_ids = instances
+            intent.state = "released"
+            await self.allocation_journal.settle(intent)
+            return
+        if datetime.now(UTC) < intent.deadline + timedelta(
+            seconds=self.settings.startup_seconds
+        ):
+            return
+        retired = True
+        for index, instance_id in enumerate(intent.instance_ids):
+            job_id = intent.slot_ids[min(index, len(intent.slot_ids) - 1)]
+            typed = await self._load(job_id)
+            if typed is not None and job_id in active and not typed.terminal_status:
+                phase_record = typed.agent if intent.phase == "agent" else typed.grader
+                if phase_record and phase_record.instance_id == instance_id:
+                    retired = False
+                    continue
+            record = AwsPhaseRecord(
+                region=intent.region,
+                bucket=self.regions[intent.region].bucket,
+                instance_id=instance_id,
+                allocation_id=intent.id,
+            )
+            owner = typed or AwsBatchHandle(
+                job_id=job_id,
+                resources=intent.resources,
+                agent=record,
+            )
+            if await self._retire_instance(
+                owner, BatchPhase(intent.phase), record, instance_id
+            ):
+                report.released_instances.append(instance_id)
+            else:
+                retired = False
+        # Settled once, so the next sweep never re-terminates aged-out hosts.
+        if retired:
+            intent.state = "released"
+            await self.allocation_journal.settle(intent)
+
+    async def _reconcile_job(self, job_id: UUID, report: ReconcileReport) -> None:
+        typed = await self._load(job_id)
+        if typed is None:
+            return
+        await self._stop(typed, "job is no longer active")
+        if await self.runtime_state(typed.job_id) is RuntimeState.INACTIVE:
+            report.deleted_secrets.extend(await self._delete_secrets(typed))

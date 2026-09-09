@@ -7,6 +7,7 @@ from typing import Any
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 from ge_core.aws_batch.models import (
     AllocationIntent,
@@ -119,13 +120,47 @@ class AwsFleetClient:
         )
 
     async def terminate(self, region: str, instance_ids: list[str]) -> None:
-        for start in range(0, len(instance_ids), 100):
-            await self.clients.call(
-                "ec2",
-                region,
-                "terminate_instances",
-                InstanceIds=instance_ids[start : start + 100],
-            )
+        live = await self._live(region, instance_ids)
+        for start in range(0, len(live), 100):
+            try:
+                await self.clients.call(
+                    "ec2",
+                    region,
+                    "terminate_instances",
+                    InstanceIds=live[start : start + 100],
+                )
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] != "InvalidInstanceID.NotFound":
+                    raise
+
+    async def _live(self, region: str, instance_ids: list[str]) -> list[str]:
+        """EC2 forgets terminated hosts after ~1h and IAM then cannot see their tags."""
+        try:
+            described = [await self._describe(region, instance_ids)]
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "InvalidInstanceID.NotFound":
+                raise
+            described = []
+            for instance_id in instance_ids if len(instance_ids) > 1 else []:
+                try:
+                    described.append(await self._describe(region, [instance_id]))
+                except ClientError as inner:
+                    if inner.response["Error"]["Code"] != "InvalidInstanceID.NotFound":
+                        raise
+        return [
+            instance["InstanceId"]
+            for response in described
+            for reservation in response["Reservations"]
+            for instance in reservation["Instances"]
+            if instance["State"]["Name"] != "terminated"
+        ]
+
+    async def _describe(self, region: str, instance_ids: list[str]) -> dict:
+        if not instance_ids:
+            return {"Reservations": []}
+        return await self.clients.call(
+            "ec2", region, "describe_instances", InstanceIds=instance_ids
+        )
 
     async def recover(self, intent: AllocationIntent) -> FleetResult:
         paginator = self.clients.get("ec2", intent.region).get_paginator(

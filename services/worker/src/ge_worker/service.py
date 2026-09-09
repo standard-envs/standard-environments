@@ -770,12 +770,16 @@ class JobService:
             except Exception:  # noqa: BLE001 -- a sweep must never stop the tick
                 logger.exception("reconcile failed for lane %s", environment)
                 continue
-            if report.deleted_jobs or report.deleted_secrets:
+            released = getattr(report, "released_instances", [])
+            failed = getattr(report, "failed", [])
+            if report.deleted_jobs or report.deleted_secrets or released or failed:
                 logger.info(
-                    "reconciled lane %s: deleted jobs=%s secrets=%s",
+                    "reconciled lane %s: jobs=%s secrets=%s released=%s failed=%s",
                     environment,
                     report.deleted_jobs,
                     report.deleted_secrets,
+                    released,
+                    failed,
                 )
 
     def _record_provider_metadata(self, job: JobSubmission) -> None:

@@ -1,6 +1,7 @@
 """AWS dispatch has its own capacity policy and independent SQL sessions."""
 
 import asyncio
+import json
 from dataclasses import replace
 from uuid import UUID, uuid4
 
@@ -220,3 +221,127 @@ async def test_late_initial_group_jobs_get_a_fresh_acquisition_window(isolated_e
         service.claim_and_launch = AsyncMock()
     await service._launch_aws_jobs([job.job_id for job in jobs], set())
     assert [deadline for _, deadline in admitted] == [None]
+
+
+async def test_a_denied_fleet_request_fails_the_job_with_the_aws_code(
+    isolated_engine, tmp_path, monkeypatch
+):
+    """Live rerun ee83a4c0 (PR 248): an IAM denial must not read like a timeout."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from botocore.exceptions import ClientError
+
+    from ge_core.adapters.aws_batch_runner import AwsBatchRunner
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.aws_batch.models import (
+        AwsBatchSettings,
+        RegionalCapacity,
+        RegionConfig,
+    )
+    from ge_core.gcp_batch.objects import NamedObjectMissing
+
+    values = {}
+
+    async def read(name):
+        if name not in values:
+            raise NamedObjectMissing(name)
+        return values[name]
+
+    async def write(name, data):
+        values[name] = data
+
+    async def create(name, data):
+        values.setdefault(name, data)
+        return values[name] is data
+
+    store = SimpleNamespace(read=read, write=write, create=create, delete=AsyncMock())
+    region = RegionConfig(
+        region="us-east-2",
+        bucket="bucket",
+        agent_queue="aq",
+        grader_queue="gq",
+        agent_template="at",
+        grader_template="gt",
+        agent_definition="ad",
+        grader_definition="gd",
+        subnets={"az": "subnet"},
+        instance_types=["m6i.xlarge"],
+        runner_image="unused",
+    )
+    settings = AwsBatchSettings(regions=[region])
+    clients = SimpleNamespace(call=AsyncMock(), settings=settings)
+    remote = AwsBatchRunner(
+        tmp_path / "runs",
+        settings=settings,
+        storage=LocalFileStorage(tmp_path / "cas"),
+        clients=clients,
+    )
+    remote.ensure_ready = AsyncMock()
+    remote._named = lambda *args, **kwargs: store
+    denied = ClientError(
+        {
+            "Error": {
+                "Code": "UnauthorizedOperation",
+                "Message": (
+                    "You are not authorized to perform this operation. User: "
+                    "arn:aws:iam::076463784618:user/ge-awsbatch-worker is not "
+                    "authorized to perform: ec2:CreateFleet on resource: "
+                    "arn:aws:ec2:us-east-2:076463784618:instance/* ... Encoded "
+                    "authorization failure message: QXAhMIyWMZRb"
+                ),
+            },
+            "ResponseMetadata": {"HTTPStatusCode": 403},
+        },
+        "CreateFleet",
+    )
+    remote.fleet = SimpleNamespace(
+        acquire=AsyncMock(side_effect=denied),
+        terminate=AsyncMock(),
+        recover=AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.regional_capacity",
+        AsyncMock(
+            return_value=RegionalCapacity(
+                region="us-east-2",
+                instance_types=["m6i.xlarge"],
+                subnets={"az": "subnet"},
+                available_instances=1,
+            )
+        ),
+    )
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    job_id = uuid4()
+    async with factory() as session:
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                kind="harbor_run",
+                status=RunStatus.PENDING,
+                environment="awsbatch",
+                sandbox_vcpus=4,
+                sandbox_memory_mib=8192,
+                sandbox_disk_gib=100,
+                harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+                max_attempts=1,
+            )
+        )
+        await session.commit()
+        service = make_service(
+            session,
+            FakeRunner(),
+            WorkerSettings(runtime_index_batch=0, reconcile_interval_seconds=0),
+        )
+        service._sessionmaker = factory
+        service._services = replace(service._services, runners={"awsbatch": remote})
+    await service.tick()
+    await service.tick()
+    async with factory() as session:
+        job = await session.get(JobSubmission, job_id)
+        assert job.status == RunStatus.FAILED
+        assert job.failure_reason == "UnauthorizedOperation"
+        assert job.failure_retryable is False
+        ref = json.loads(job.external_ref)
+        assert "UnauthorizedOperation" in ref["error"]
+        assert ref["agent"]["allocation_status"] == "unknown"
