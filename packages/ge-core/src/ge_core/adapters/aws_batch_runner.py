@@ -34,6 +34,10 @@ from ge_core.aws_batch.models import (
     Resources,
 )
 from ge_core.aws_batch.objects import S3NamedObjectStore
+from ge_core.aws_batch.registry_credentials import (
+    RegistryCredentials,
+    WorkerTokenSource,
+)
 from ge_core.bundle import digest_from_bundle_path
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.manifest import (
@@ -103,6 +107,14 @@ class AwsBatchRunner:
         #: 233a review #3: gate the INFO/WARNING lines per digest, not per call.
         self._provenance_logged: set[str] = set()
         self._provenance_warned: set[str] = set()
+        self.registry_credentials = (
+            RegistryCredentials(
+                self.clients,
+                mint=WorkerTokenSource(settings.registry.puller_service_account),
+            )
+            if settings.registry is not None
+            else None
+        )
 
     @property
     def allocation_journal(self) -> AllocationJournal:
@@ -202,6 +214,11 @@ class AwsBatchRunner:
             raise ValueError("; ".join(reasons))
         await self.clients.check_account()
         self._control()
+        if self.registry_credentials is not None:
+            for region in self.regions.values():
+                await self.registry_credentials.ensure(
+                    region.region, region.registry_secret_arn
+                )
         if not self._schema_checked and self.home is not None:
             # 229a #7: refuse a runner image whose baked schema disagrees,
             # the way the GCP lane does before launch.
@@ -867,6 +884,10 @@ class AwsBatchRunner:
                     reason="duplicate submission",
                 )
             return
+        if self.registry_credentials is not None:
+            await self.registry_credentials.ensure(
+                record.region, config.registry_secret_arn
+            )
         record.submission_name = f"ge-{typed.job_id}-{typed.phase.value}"
         record.submission_intended = True
         await self._save(typed)
@@ -1273,6 +1294,17 @@ class AwsBatchRunner:
         active, known = set(active_job_ids), set(known_job_ids)
         known |= active
         report = ReconcileReport()
+        if self.registry_credentials is not None:
+            for region in self.regions.values():
+                try:
+                    await self.registry_credentials.ensure(
+                        region.region, region.registry_secret_arn
+                    )
+                except Exception:
+                    logger.exception(
+                        "registry credential refresh failed for %s", region.region
+                    )
+                    report.failed.append(f"registry/{region.region}")
         async for intent in self.allocation_journal.intents():
             if not set(intent.slot_ids) <= known:
                 continue
