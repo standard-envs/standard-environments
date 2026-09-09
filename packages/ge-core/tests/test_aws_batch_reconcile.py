@@ -112,6 +112,31 @@ async def test_released_intents_are_left_alone():
     assert journal.settled == []
 
 
+async def test_a_settled_job_is_skipped_on_the_next_reconcile_sweep():
+    """229a #3: reconciliation revisited every historical job on every
+    sweep forever; a settled marker on the handle must let it skip a job
+    whose cleanup already proved inactive."""
+    job_id = uuid4()
+    typed = AwsBatchHandle(
+        job_id=job_id,
+        resources=Resources(vcpus=4, memory_mib=6144, disk_gib=100),
+        agent=AwsPhaseRecord(
+            region="us-east-2",
+            bucket="bucket",
+            instance_id="i-1",
+            allocation_id=uuid4(),
+        ),
+    )
+    journal = Journal()
+    runner = make_runner(journal, load=typed)
+    runner._save = AsyncMock()
+    await runner.reconcile([], [job_id])
+    assert typed.reconcile_settled is True
+    runner._stop.assert_awaited_once()
+    await runner.reconcile([], [job_id])
+    runner._stop.assert_awaited_once()
+
+
 async def test_one_failing_allocation_does_not_stop_the_sweep(caplog):
     first, second = uuid4(), uuid4()
     journal = Journal(
