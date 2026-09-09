@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-09T17:24:14Z"
+timestamp: "2026-09-09T19:20:49Z"
 status: stable
 verified:
-  by: "claude/lane-229d-admission"
-  at: "2026-09-09T17:24:14Z"
-  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: PR 194: RunGroupAutomaticRetryPolicy.max_retries defaults to 1 (was 0); spend_ceiling_usd defaults to None and is derived server-side from the launch's own per-attempt cost x max_retries in finalize_run_group when omitted, so the frozen budget is never a zero ceiling that refuses the retry it just granted; then as before: PR 264: the explicitly selected OAuth credential enumerates its own provider when the adapter accepts OAuth (ModelCatalogService.supports_oauth); PR 262 round six: an explicitly selected API key is the enumeration key for its own provider, and credentialless agents (nop, oracle) are skipped by explicit-model admission; then as before: PR 262 round five: submit-time enumeration uses the roster's credential_scope (an API key, never the launch subscription); PR 262 round four: explicit-model admission is per agent and the static credential-path list applies only when no provider row serves the agent; then as before: source review for PR 262: explicit-model validation now also consults harness-less credential-path provider rows (openai, google) and passes the caller credential for the per-user fallback; submission flow otherwise unchanged; then as before: source-inspection; runtime not re-executed; re-attested for 180/183 after rebasing onto the 244 merge (body unchanged by the rebase). ticket 403: web/src/data/run-groups-client.ts and run-groups-hooks.ts dropped the dead devUserId/userId argument from every function (fetchRunGroups, submitRunGroup, cancelRunGroup, retryRunGroupFailures, etc.) -- identity now travels via the /api/ge bridge cookie, not through these call signatures; submission and retry semantics are unchanged. PR 248 (aws-batch, merged origin/main after PRs 277 and 278): AWS execution lane added beside docker and gcpbatch through the EXECUTION_LANES registry; this document's own evidence otherwise unchanged, re-attested on the merge."
+  by: "codex/ge-265"
+  at: "2026-09-09T19:20:49Z"
+  method: "GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 covers:
   - "services/api/openapi.json"
@@ -164,3 +164,12 @@ the shared retry-policy registry (`capacity_unavailable`,
 automatic-retry budget like every other provider; a zero budget leaves them to the
 operator. An operator retry retains logical lineage and frozen resources in a new
 physical job.
+
+## Per-task source builds (GE-265)
+
+Individual and grouped GCP/AWS submissions inspect explicitly opted-in source
+bundles and exclude source output aliases from registry requirements. For these
+tasks, the immutable bundle takes precedence over stale flattened image indexes.
+Image-only Compose services still use normal registry mappings. Existing shared-image
+inventories retain their indexed fast path. Provider enablement, resource admission,
+and credential requirements continue to gate launch.

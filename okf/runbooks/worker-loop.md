@@ -9,16 +9,16 @@ tags:
   - job-submission
   - trial-execution
   - postgres-lease
-timestamp: "2026-09-09T17:24:14Z"
+timestamp: "2026-09-09T19:20:49Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
   - ".notes/running/note.md"
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
 verified:
-  by: "claude/lane-229d-admission"
-  at: "2026-09-09T17:24:14Z"
-  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: PR 248 live rerun: the reconcile log line reports released hosts and failed allocations, and a sweep survives one failing allocation (packages/ge-core/tests/test_aws_batch_reconcile.py::test_one_failing_allocation_does_not_stop_the_sweep); services/worker/tests/test_aws_*.py 210 passed with test_durability and test_job_submission; then as before: PR 248 review round one: _launch_aws_jobs drops a group acquisition deadline that has already passed so later-claimed initial-group jobs get their own window (test_late_initial_group_jobs_get_a_fresh_acquisition_window); then as before: PR 239 follow-up (CodeRabbit outside-diff): claim_and_launch rechecks owner suspension right before runner.submit and refuses the unstarted job without charging an attempt (test_job_submission.py); then as before: PR 239: a suspended submitter is refused at claim without charging an attempt and fails its pending image-build spec; a suspension during compose cancels the build (test_image_build_jobs.py, test_job_submission.py); then as before: source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
+  by: "codex/ge-265"
+  at: "2026-09-09T19:20:49Z"
+  method: "GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -169,3 +169,13 @@ These procedures were reconciled against worker startup, settings, and store
 source on 2026-09-05. No worker was started for this documentation change.
 [Outcome classification](../architectures/run-outcome-classification.md)
 describes why a terminal job is not sufficient evidence of a valid score.
+
+## Per-task source builds (GE-265)
+
+Opted-in bundles (`[metadata.ge] image_policy = "on_demand"`) use
+`SourceDockerEnvironment` in the shared GCP/AWS Batch phase runner. Each Harbor
+environment builds on its execution VM before starting services. A recipe failure
+belongs to that trial and leaves sibling trials runnable. Inspect the trial's
+`image-build-environment.jsonl` or `image-build-tests.jsonl` for scrubbed build output.
+The phase runner retries cleanup from private journals after Harbor exits; cleanup
+failure is reported in the phase result while retaining uploaded evidence.
