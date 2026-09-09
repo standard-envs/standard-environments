@@ -1,6 +1,11 @@
 """Cross-suite isolation for process-wide and destructive test resources."""
 
 import os
+
+# litellm's DEV-mode import runs load_dotenv(), which from a worktree reaches the
+# parent checkout's .env; only Settings may read .env (see ge_worker.live_cost).
+os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
 import re
 
 import pytest
