@@ -1,0 +1,129 @@
+{
+  "schema_version": "ATIF-v1.7",
+  "session_id": "ses_f78c98ecdffepC4UKwSH2PWHe9",
+  "agent": {
+    "name": "opencode",
+    "version": "1.18.30",
+    "model_name": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free"
+  },
+  "steps": [
+    {
+      "step_id": 1,
+      "source": "user",
+      "message": "Use the task-files MCP server to create summary.csv under /app. Include a header row Region,Revenue and exactly three data rows: North with 1200.50, South with 980.00, and East with 1500.00. Use the write_csv tool; do not create the file with shell commands.\n"
+    },
+    {
+      "step_id": 2,
+      "timestamp": "2026-09-09T17:28:09.979000+00:00",
+      "source": "agent",
+      "model_name": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "message": "I'll create the summary.csv file using the write_csv tool.",
+      "tool_calls": [
+        {
+          "tool_call_id": "call_4b6d2c5d6e4d4c4783f943f1",
+          "function_name": "task-files_write_csv",
+          "arguments": {
+            "filename": "/app/summary.csv",
+            "rows": [
+              [
+                "Region",
+                "Revenue"
+              ],
+              [
+                "North",
+                "1200.50"
+              ],
+              [
+                "South",
+                "980.00"
+              ],
+              [
+                "East",
+                "1500.00"
+              ]
+            ]
+          }
+        }
+      ],
+      "metrics": {
+        "prompt_tokens": 7775,
+        "completion_tokens": 78,
+        "cached_tokens": 1856,
+        "extra": {
+          "reasoning_tokens": 37
+        }
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 3,
+      "timestamp": "2026-09-09T17:28:11.273000+00:00",
+      "source": "agent",
+      "model_name": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "message": "The tool requires a simple filename. Let me write to `/app/summary.csv` using just the filename",
+      "tool_calls": [
+        {
+          "tool_call_id": "call_5c81906370b54b06b8ea8de5",
+          "function_name": "task-files_write_csv",
+          "arguments": {
+            "filename": "summary.csv",
+            "rows": [
+              [
+                "Region",
+                "Revenue"
+              ],
+              [
+                "North",
+                "1200.50"
+              ],
+              [
+                "South",
+                "980.00"
+              ],
+              [
+                "East",
+                "1500.00"
+              ]
+            ]
+          }
+        }
+      ],
+      "observation": {
+        "results": [
+          {
+            "source_call_id": "call_5c81906370b54b06b8ea8de5",
+            "content": "Wrote 4 rows to /app/summary.csv"
+          }
+        ]
+      },
+      "metrics": {
+        "prompt_tokens": 7888,
+        "completion_tokens": 90,
+        "cached_tokens": 7744
+      },
+      "llm_call_count": 1
+    },
+    {
+      "step_id": 4,
+      "timestamp": "2026-09-09T17:28:12.611000+00:00",
+      "source": "agent",
+      "model_name": "openai/openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "message": "Created `/app/summary.csv` with the header row `Region,Revenue` and three data rows: North (1200.50), South (980.00), and East (1500.00).",
+      "metrics": {
+        "prompt_tokens": 8007,
+        "completion_tokens": 54,
+        "cached_tokens": 7872,
+        "extra": {
+          "reasoning_tokens": 2
+        }
+      },
+      "llm_call_count": 1
+    }
+  ],
+  "final_metrics": {
+    "total_prompt_tokens": 23670,
+    "total_completion_tokens": 222,
+    "total_cached_tokens": 17472,
+    "total_steps": 4
+  }
+}

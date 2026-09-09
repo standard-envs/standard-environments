@@ -1,0 +1,8 @@
+{
+  "rewardkit_url": "https://github.com/davidbzyk/harbor-patches",
+  "rewardkit_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+  "rewardkit_wheel": "harbor_rewardkit-0.1.7-py3-none-any.whl",
+  "host_judges": "agy,claude-code,codex",
+  "image_version": "104d81c8",
+  "tag": "ge-reviewed-verifier:104d81c8"
+}

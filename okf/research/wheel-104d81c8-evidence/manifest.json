@@ -1,0 +1,527 @@
+{
+  "harbor_source": {
+    "command": "ge registry refresh-harnesses",
+    "harbor_pin": "https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+    "harbor_version": "0.22.0",
+    "installed_harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+  },
+  "accepted_trials": [
+    {
+      "harness": "aider",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "854b7b26-22ed-4b8b-9f5f-15d3cb2c1bfa",
+      "trial_result_sha256": "sha256:34f4b1c15e854ba8ee2d3c0337be5001d61188953917d9ac08a07330f959e95b",
+      "reward": 1.0,
+      "task": "ge/demo-sheet",
+      "canary_kind": "csv",
+      "mcp_artifact_present": false,
+      "mcp_call_candidate_in_trace": false,
+      "files": {
+        "aider/result.json": "34f4b1c15e854ba8ee2d3c0337be5001d61188953917d9ac08a07330f959e95b",
+        "aider/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "aider/reward-details.json": "0b48cc68dcb45db098213038c413a046b9185d89f98c359fd7a2eff775a3c670",
+        "aider/summary.csv": "75d2b04949ef6bdc8087475bbb16c55364c89fedbfad0dea9399c5af4b33402e"
+      }
+    },
+    {
+      "harness": "claude-code",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "636354ff-fb3b-4ce1-9ad0-7be120e48783",
+      "trial_result_sha256": "sha256:a4c9228c8fe18da7b5e0d48c686efed81e9e9820b4618f70a71a6258dafcd854",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "claude-code/result.json": "a4c9228c8fe18da7b5e0d48c686efed81e9e9820b4618f70a71a6258dafcd854",
+        "claude-code/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "claude-code/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "claude-code/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "claude-code/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "claude-code/trajectory.json": "3d505f190a99ae5cb3416b40b04e090e571d3709cea84b625c01b407eebc8de5"
+      }
+    },
+    {
+      "harness": "cline-cli",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "854a22b0-8147-41b2-9fbb-8090949a12dc",
+      "trial_result_sha256": "sha256:9f0d5301654b802e71cb4902475fad5965ba1f2abf0d1dfb74c34c4d6b660752",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "cline-cli/result.json": "9f0d5301654b802e71cb4902475fad5965ba1f2abf0d1dfb74c34c4d6b660752",
+        "cline-cli/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "cline-cli/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "cline-cli/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "cline-cli/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "cline-cli/trajectory.json": "9e53cb1180ccad5dc6c1ac4383781d44a994acc689151a2a220cf62bb88b201f"
+      }
+    },
+    {
+      "harness": "codex",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "39327285-a3fd-444d-9df5-8b34299a86bf",
+      "trial_result_sha256": "sha256:901e7ed673ef24774af444735813118b480668890dfc81ff5daef486209a250b",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "codex/result.json": "901e7ed673ef24774af444735813118b480668890dfc81ff5daef486209a250b",
+        "codex/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "codex/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "codex/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "codex/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "codex/trajectory.json": "7d7264d6352405564594af95841bfd0ca64f11704cedb8f17e44625adb265259"
+      }
+    },
+    {
+      "harness": "computer-1",
+      "model": "openrouter/nex-agi/nex-n2.5-pro:free",
+      "trial_id": "e146cabb-c3e1-4aaa-a3d4-90b8b8afcca6",
+      "trial_result_sha256": "sha256:6123aa192b0a784901b741ab677328e5dd45222d1da2eb20e47d33c66795d273",
+      "reward": 1.0,
+      "task": "computer-1/gateway-smoke",
+      "canary_kind": "browser/vision",
+      "mcp_artifact_present": false,
+      "mcp_call_candidate_in_trace": false,
+      "files": {
+        "computer-1/result.json": "6123aa192b0a784901b741ab677328e5dd45222d1da2eb20e47d33c66795d273",
+        "computer-1/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "computer-1/trajectory.json": "142c4a0b6877d06001687caecf1f65808f5a61b20a6ba9eaebc01241391a3277",
+        "computer-1/screenshot_ep3.webp": "9ca67644e4d37de4cd34fdb69644c47be8d990ee35a094e40be18726eac0a9b1",
+        "computer-1/screenshot_ep2.webp": "9ca67644e4d37de4cd34fdb69644c47be8d990ee35a094e40be18726eac0a9b1",
+        "computer-1/final_answer.txt": "37bf60b5911c3879efeab57d67347966678045670b06343631c8d8a4961c24c4",
+        "computer-1/screenshot_ep1.webp": "9ca67644e4d37de4cd34fdb69644c47be8d990ee35a094e40be18726eac0a9b1",
+        "computer-1/screenshot_ep0.webp": "5a7648e50d3747250bb631cb6206e56aca76486b8d76b0c14895a89257bf9402",
+        "computer-1/screenshot_init.webp": "05ed78c984009f42afd5311e86c121d6c208ade77f1cafb4a1686441707c2454"
+      }
+    },
+    {
+      "harness": "copilot-cli",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "0d082b97-b95c-47a8-9bd2-7865c7c3994f",
+      "trial_result_sha256": "sha256:a3d06ea556020a6479313a30714e5f7a8ba7b114bccf6a55e336a9c1ed3a22a0",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "copilot-cli/result.json": "a3d06ea556020a6479313a30714e5f7a8ba7b114bccf6a55e336a9c1ed3a22a0",
+        "copilot-cli/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "copilot-cli/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "copilot-cli/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "copilot-cli/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "copilot-cli/trajectory.json": "7b68e7964493657304cbf6b63de5f17f41441bf60908af32d115a8cadf84ccd4"
+      }
+    },
+    {
+      "harness": "deerflow",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "895d4cad-b5b9-49a0-a95a-117d7e5c7f88",
+      "trial_result_sha256": "sha256:517c06be22a18bf80b79a0240703ba67c98cd7ddee144a315300b59303b07b21",
+      "reward": 1.0,
+      "task": "ge/demo-sheet",
+      "canary_kind": "csv",
+      "mcp_artifact_present": false,
+      "mcp_call_candidate_in_trace": false,
+      "files": {
+        "deerflow/result.json": "517c06be22a18bf80b79a0240703ba67c98cd7ddee144a315300b59303b07b21",
+        "deerflow/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "deerflow/reward-details.json": "0b48cc68dcb45db098213038c413a046b9185d89f98c359fd7a2eff775a3c670",
+        "deerflow/summary.csv": "75d2b04949ef6bdc8087475bbb16c55364c89fedbfad0dea9399c5af4b33402e"
+      }
+    },
+    {
+      "harness": "dspy-rlm",
+      "model": "openrouter/nex-agi/nex-n2.5-pro:free",
+      "trial_id": "5af68a8c-f4b3-496d-9d5d-7c77fbaf14f3",
+      "trial_result_sha256": "sha256:6f2b7668aea68d7428069ce6cc58bc47c35b937e75524460f41d95d1e732e37a",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": false,
+      "files": {
+        "dspy-rlm/result.json": "6f2b7668aea68d7428069ce6cc58bc47c35b937e75524460f41d95d1e732e37a",
+        "dspy-rlm/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "dspy-rlm/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "dspy-rlm/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "dspy-rlm/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "dspy-rlm/rlm-trajectory.json": "bbf7718082d90539aebf159b68e622e68a14316f6bc047a0477f5415cb1614d2"
+      }
+    },
+    {
+      "harness": "goose",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "de9edef3-27c9-498c-ade4-ac21ea695d56",
+      "trial_result_sha256": "sha256:abdd6817908ff0313153c8c504a20e914450a0900e766d26c855dc054cd032bf",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "goose/result.json": "abdd6817908ff0313153c8c504a20e914450a0900e766d26c855dc054cd032bf",
+        "goose/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "goose/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "goose/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "goose/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "goose/trajectory.json": "b9d3ec19f64a900cb8f6e0640a2b355d124e7d2e903a7da8402b1619b5d84f51",
+        "goose/tool-events.json": "91c43e0b3ba8feab696213afdcbb50fca12b8ac523d30d93fe54bd048da71063"
+      }
+    },
+    {
+      "harness": "grok-build",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "869f2545-ec60-4e09-8a10-695ba9c6dce0",
+      "trial_result_sha256": "sha256:ffb79eea9bb9b99ae0749ce41185986e219fd66a3dc8c535b8d99eea0cc03f74",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "grok-build/result.json": "ffb79eea9bb9b99ae0749ce41185986e219fd66a3dc8c535b8d99eea0cc03f74",
+        "grok-build/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "grok-build/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "grok-build/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "grok-build/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "grok-build/trajectory.json": "fbdde818e6814ef68bd161d76b435823ca7fcfcfb7b6df676cb6d2d123e21512",
+        "grok-build/tool-events.json": "0640e7e48769a12e35d0a67fd00d2f21d0fefc293e85a1bba1cf673088cca13b"
+      }
+    },
+    {
+      "harness": "hermes",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "205a5d57-8b09-41eb-9cc3-a7bf1590a570",
+      "trial_result_sha256": "sha256:acde0887206c5cc81b7be84ff283a396a4105a86a6e78d116d2372cefa880097",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "hermes/result.json": "acde0887206c5cc81b7be84ff283a396a4105a86a6e78d116d2372cefa880097",
+        "hermes/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "hermes/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "hermes/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "hermes/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "hermes/trajectory.json": "16fc7dee0c6aa1692250a87136d86397eff565b13dac700e5e2753ed33f603d9",
+        "hermes/tool-events.json": "039889c054fa90fb24d669c4856c83516142c81ee98bd1293a4c068c5fc84c67"
+      }
+    },
+    {
+      "harness": "kimi-cli",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "1e761d45-ad85-40ad-a2e4-1980e385e2eb",
+      "trial_result_sha256": "sha256:c60772fa6a5c35a7ceaafdded4b954b4d2dcfb60c85e57102cbff4118e592b32",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "kimi-cli/result.json": "c60772fa6a5c35a7ceaafdded4b954b4d2dcfb60c85e57102cbff4118e592b32",
+        "kimi-cli/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "kimi-cli/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "kimi-cli/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "kimi-cli/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "kimi-cli/trajectory.json": "6080783327db8c29120d8f110093f4b66713ca2bb6d1a2c306f84cb7ad5d105d",
+        "kimi-cli/tool-events.json": "6258ba042cbb396359c2c4f27d9e9b46e4b34e9244ecc3af9d955daa0584ff15"
+      }
+    },
+    {
+      "harness": "kimi-code",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "d82af2d6-7a84-45e9-85bf-e5b738bff226",
+      "trial_result_sha256": "sha256:33ed7abc13519bbdd78b9c875ff7c3120706565b3a3a0e0f278e13b85cb5a474",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "kimi-code/result.json": "33ed7abc13519bbdd78b9c875ff7c3120706565b3a3a0e0f278e13b85cb5a474",
+        "kimi-code/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "kimi-code/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "kimi-code/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "kimi-code/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "kimi-code/tool-events.json": "eefc2cd7706856da6fc3eb62fbf3981eb5e1e98b936c3bc6e0bee9ee37c0c879"
+      }
+    },
+    {
+      "harness": "mcode",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "e1a77379-678c-4804-999c-7831aa6eddf4",
+      "trial_result_sha256": "sha256:383cf9a4a3fd9f0f5b44ad96d02fffb349ce5150798ec07423fb4db29d497d28",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "mcode/result.json": "383cf9a4a3fd9f0f5b44ad96d02fffb349ce5150798ec07423fb4db29d497d28",
+        "mcode/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "mcode/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "mcode/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "mcode/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "mcode/tool-events.json": "0c69d633a076684d4f3f9b84516fe1ad230115c2488e3f45de5d4b240c6aa616"
+      }
+    },
+    {
+      "harness": "mimo",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "6a9d7c00-bf2f-44cf-9500-4e41bb5550e9",
+      "trial_result_sha256": "sha256:dc388290fe30bd638bb34b4257a6603079ba807cd7efc345a17aaaa9e92d00fa",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "mimo/result.json": "dc388290fe30bd638bb34b4257a6603079ba807cd7efc345a17aaaa9e92d00fa",
+        "mimo/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "mimo/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "mimo/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "mimo/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "mimo/trajectory.json": "ee78c3808ad8e5f4dfce4753b28e26286929a531f123471ad68abd201e626ceb"
+      }
+    },
+    {
+      "harness": "mini-swe-agent",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "52e92b2c-d6b1-47a3-882e-de8abae2798b",
+      "trial_result_sha256": "sha256:c9fa950284de646b2b814cae5cb3d1758493bf3b235e89aae962b832904f8dde",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "mini-swe-agent/result.json": "c9fa950284de646b2b814cae5cb3d1758493bf3b235e89aae962b832904f8dde",
+        "mini-swe-agent/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "mini-swe-agent/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "mini-swe-agent/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "mini-swe-agent/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "mini-swe-agent/trajectory.json": "7cb3925f317321d584e3fbe0573da494ff5737ec65dae5b06972e949f44efa5f"
+      }
+    },
+    {
+      "harness": "nemo-agent",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "a729a200-6a0e-40c0-9076-c2284cf87f42",
+      "trial_result_sha256": "sha256:64e2e5c444cedc61fc79f6feecf5b3daf4ebc8673d9b181ccaafc259e536002e",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "nemo-agent/result.json": "64e2e5c444cedc61fc79f6feecf5b3daf4ebc8673d9b181ccaafc259e536002e",
+        "nemo-agent/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "nemo-agent/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "nemo-agent/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "nemo-agent/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "nemo-agent/trajectory.json": "224db9d33e06878d0da15904d2493f41e16f844df07414f3c7adc51ddd14dd8e"
+      }
+    },
+    {
+      "harness": "openclaw",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "16c33b9d-16dd-47a9-9453-fe9afbe38b33",
+      "trial_result_sha256": "sha256:1630e4f783481163f436733f97ef2f63bc73d352962d37e6db80cc35dd1c3719",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": false,
+      "files": {
+        "openclaw/result.json": "1630e4f783481163f436733f97ef2f63bc73d352962d37e6db80cc35dd1c3719",
+        "openclaw/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "openclaw/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "openclaw/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "openclaw/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "openclaw/openclaw.txt": "bc60d6d00fbbae32619d88d4db635868fda3fe774a9df287f4de5dffba03e06e"
+      }
+    },
+    {
+      "harness": "opencode",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "f2bc0668-810b-40a3-b684-357e5d709996",
+      "trial_result_sha256": "sha256:52cb8a4549aff1b1a4f166ce5446e559465c4a3d392c8f892058eec3c960e937",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "opencode/result.json": "52cb8a4549aff1b1a4f166ce5446e559465c4a3d392c8f892058eec3c960e937",
+        "opencode/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "opencode/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "opencode/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "opencode/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "opencode/trajectory.json": "b7856b3694680985b5876f9d3e46b270d03302866af9f32da6ac020a2528ebce"
+      }
+    },
+    {
+      "harness": "openhands",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "e0b8e2a6-acbc-46da-82ac-06948bb9e7df",
+      "trial_result_sha256": "sha256:41ebed0cfc5d30ebac9209c8534d5d1a8551424c700b20fa8ce0de453453bd22",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "openhands/result.json": "41ebed0cfc5d30ebac9209c8534d5d1a8551424c700b20fa8ce0de453453bd22",
+        "openhands/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "openhands/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "openhands/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "openhands/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "openhands/trajectory.json": "aa07d11fedf9ea509fdd4ffe685d40242da172ed496751bce3e8a691160f6a6d"
+      }
+    },
+    {
+      "harness": "openhands-sdk",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "ce46b888-807f-4c98-837e-cd028cd1973b",
+      "trial_result_sha256": "sha256:4c981737db53effc30287cf395e79136924ad9ca650b4374f2f02724ac438499",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "openhands-sdk/result.json": "4c981737db53effc30287cf395e79136924ad9ca650b4374f2f02724ac438499",
+        "openhands-sdk/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "openhands-sdk/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "openhands-sdk/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "openhands-sdk/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "openhands-sdk/trajectory.json": "da3d9127bac582e88baa6fa9a343a1712bb876c65c3c430c7ea1230ea4cc4439"
+      }
+    },
+    {
+      "harness": "pi",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "c92db25d-a7dd-4980-a89c-63d4264dd891",
+      "trial_result_sha256": "sha256:77095686af99f986e9c6b8f34ec1a416f7a114e47d899e71126127ef56fef0b2",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "pi/result.json": "77095686af99f986e9c6b8f34ec1a416f7a114e47d899e71126127ef56fef0b2",
+        "pi/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "pi/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "pi/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "pi/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "pi/tool-events.json": "52b19aa36f21c5a6bbfa302a2a93c37a1b2717cc1d9d38737bfee19585e3ee15"
+      }
+    },
+    {
+      "harness": "qwen-coder",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "b7200b6b-b7f1-46a2-a1d0-3c2d4d10d8e7",
+      "trial_result_sha256": "sha256:0abf5d8456c65aa1cd7764fd596a2049ee614529fa5f16c3fc9b4c8ec2878774",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "qwen-coder/result.json": "0abf5d8456c65aa1cd7764fd596a2049ee614529fa5f16c3fc9b4c8ec2878774",
+        "qwen-coder/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "qwen-coder/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "qwen-coder/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "qwen-coder/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "qwen-coder/trajectory.json": "44b77b993d69ebb925e58e30f47389661552175e7220e49e21f364685a582ce1"
+      }
+    },
+    {
+      "harness": "swe-agent",
+      "model": "openrouter/nex-agi/nex-n2.5-pro:free",
+      "trial_id": "9838462c-2679-4a96-b84d-aece3d7f069e",
+      "trial_result_sha256": "sha256:b29bfa43a28936711c47f2987a54bcbc3ce4854db82210c4c8198619d7d990fa",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "swe-agent/result.json": "b29bfa43a28936711c47f2987a54bcbc3ce4854db82210c4c8198619d7d990fa",
+        "swe-agent/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "swe-agent/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "swe-agent/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "swe-agent/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "swe-agent/trajectory.json": "965c1b7931af7e8c517db853a291d163d33b89935f92feb04e8d22821090a144"
+      }
+    },
+    {
+      "harness": "terminus-2",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "1c12e6bd-02de-4cbc-a26d-8e52764091d5",
+      "trial_result_sha256": "sha256:00f8f329fe30a70142670bf3c4b403b5e6946749aa80a4179c889d8dc99a8b33",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "terminus-2/result.json": "00f8f329fe30a70142670bf3c4b403b5e6946749aa80a4179c889d8dc99a8b33",
+        "terminus-2/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "terminus-2/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "terminus-2/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "terminus-2/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "terminus-2/trajectory.json": "a5ef1210c6bc62e0c8679352291e3a1d6e758f91164ad0b9063ac81595114534"
+      }
+    },
+    {
+      "harness": "trae-agent",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "34269f11-1b2c-4d54-9268-48059eb5acc5",
+      "trial_result_sha256": "sha256:1df76cca2b3302d6aebcb7819f0e0171f1b7af4a1be68a608d346f81f68cadcd",
+      "reward": 1.0,
+      "task": "ge/demo-sheet",
+      "canary_kind": "csv",
+      "mcp_artifact_present": false,
+      "mcp_call_candidate_in_trace": false,
+      "files": {
+        "trae-agent/result.json": "1df76cca2b3302d6aebcb7819f0e0171f1b7af4a1be68a608d346f81f68cadcd",
+        "trae-agent/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "trae-agent/reward-details.json": "0b48cc68dcb45db098213038c413a046b9185d89f98c359fd7a2eff775a3c670",
+        "trae-agent/summary.csv": "75d2b04949ef6bdc8087475bbb16c55364c89fedbfad0dea9399c5af4b33402e",
+        "trae-agent/trajectory.json": "6c38b97b879b81b5a5d305c23398940b5b2c711afda68d5d4f35c700b4733607"
+      }
+    },
+    {
+      "harness": "vibe",
+      "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      "trial_id": "fb147388-5361-4087-91db-99f7b8cdf178",
+      "trial_result_sha256": "sha256:f03ede640ac76b468598273be605999485bb7c57261482ce44dac12d2605e21a",
+      "reward": 1.0,
+      "task": "ge/demo-mcp",
+      "canary_kind": "mcp",
+      "mcp_artifact_present": true,
+      "mcp_call_candidate_in_trace": true,
+      "files": {
+        "vibe/result.json": "f03ede640ac76b468598273be605999485bb7c57261482ce44dac12d2605e21a",
+        "vibe/reward.json": "ca274aa96d4535004e2c8d61633d4dea80c26cb38c9f5c3f143ba21147174dff",
+        "vibe/reward-details.json": "ecaf10c025dbf48723c80aad34b9740cfdb5ab01022e1f7d7c77804e22f33cd5",
+        "vibe/summary.csv": "627d012ed89f838d21d117b69a0273e01ce60c0ecf43dacf5fb0f855f9489876",
+        "vibe/mcp-tool-used.txt": "91431126fd6782359294b6e69b20824ed66899ab9334c63819428b114c1b1483",
+        "vibe/trajectory.json": "f79c41785e4bc637b7ed2b085ea788a7612c0a5dd6feec6c72de15f4a6e77077",
+        "vibe/tool-events.json": "a25af42f36a51fe76631535870a3e8c4e06b2ab5e963fb22c89f3a1abf5ca8db"
+      }
+    }
+  ],
+  "note": "Trace candidates require human or agent inspection; text matching alone does not establish MCP execution."
+}

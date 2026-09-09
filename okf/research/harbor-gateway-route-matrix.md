@@ -111,10 +111,10 @@ A smoke failure remains unavailable; do not manufacture a ledger entry or route 
 caller's credentials through shared host environment variables to bypass it.
 
 
-## Current follow-up: source fixes and acceptance
+## Historical follow-up: 72b1ef55 source fixes and acceptance
 
 Harbor patch PR: https://github.com/davidbzyk/harbor-patches/pull/6.
-The GE dependency is pinned to `72b1ef55bd6bc82e03989b8b033f8cfccb4cb6ca`.
+That campaign used `72b1ef55bd6bc82e03989b8b033f8cfccb4cb6ca`; it is no longer the GE dependency pin.
 The historical table above describes the previous pin only. Current admission
 comes from the installed source and `gateway-smokes.json`, never from the table.
 
@@ -143,7 +143,7 @@ or a 12-image history limit. Nex N2.5 Pro free subsequently completed the browse
 canary, including a real click and matching random confirmation code.
 
 
-## Accepted routes at the final pin
+## Historical accepted routes at 72b1ef55
 
 26 harnesses have fresh successful canaries, including 9 additional
 gateway harnesses compared with the historical baseline. 22 canaries exercised
@@ -153,8 +153,8 @@ These results establish integration, not general benchmark quality or support
 for every catalog model. All runs used local Docker and free OpenRouter models.
 
 The [acceptance manifest](harness-enablement-evidence/manifest.json) lists exact
-models, trial digests, artifact and trace hashes. The [current proof ledger](gateway-smokes.json)
-is the admission input; retained failed experiments do not become current proofs.
+models, trial digests, artifact and trace hashes. The [historical proof ledger](gateway-smokes-72b1ef55-historical.json)
+preserves that campaign; retained failed experiments do not become current proofs.
 
 The MCP marker lives in the agent workspace and can be forged. Its verifier
 checks output artifacts, not tamper-proof tool provenance; accepting MCP support
@@ -202,3 +202,59 @@ before the final ledger change, followed by 154 focused checks on the final pin.
 The Batch runner image was built locally and exercised DSPy's Deno interpreter.
 No database migration or cloud deployment is part of this change. Deployments
 must install the updated lockfile and rebuild/update the Batch runner image.
+
+
+## Reviewed wheel acceptance at 104d81c8 (2026-09-09)
+
+GE pins Harbor and RewardKit to `104d81c8e098c5604a10f609503c6536d19f7516`.
+27 exact-pin local Docker canaries passed with reward 1.0 and no trial exception.
+The [current proof ledger](gateway-smokes.json) is source-bound admission input;
+old proofs above remain historical. These are narrow integration results, not
+general benchmark scores or certification of every model in the catalog.
+
+The [manifest](wheel-104d81c8-evidence/manifest.json) retains result and artifact
+hashes. [Trace inspection](wheel-104d81c8-evidence/trace-review.json) distinguishes
+22 MCP call/response or client-invocation traces, OpenClaw's weaker successful-tool
+runtime summary, three CSV editing canaries, and one browser/vision canary.
+OpenClaw's CLI returned a logical session key instead of a transcript path;
+exporting that raw transcript remains a Harbor follow-up. Its result/CSV and
+successful-tool receipt passed, but this campaign cannot claim a matched raw MCP
+request/response for that route. The workspace marker is not tamper-proof evidence.
+
+Hermes first exceeded its 360-second installer deadline, then passed a fresh retry.
+SWE-agent looped on Ling with empty model responses; that attempt was stopped and
+its key revoked. Its accepted proof uses Nex N2.5 Pro free. Failure records remain
+in the campaign workspace and are excluded from the successful proof ledger.
+All scoped canary keys were restricted to the exact free model and revoked.
+
+| Harness | Canary | Exact model | Retained trial |
+| --- | --- | --- | --- |
+| aider | CSV editing | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [854b7b26-22ed-4b8b-9f5f-15d3cb2c1bfa](wheel-104d81c8-evidence/aider/result.json) |
+| claude-code | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [636354ff-fb3b-4ce1-9ad0-7be120e48783](wheel-104d81c8-evidence/claude-code/result.json) |
+| cline-cli | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [854a22b0-8147-41b2-9fbb-8090949a12dc](wheel-104d81c8-evidence/cline-cli/result.json) |
+| codex | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [39327285-a3fd-444d-9df5-8b34299a86bf](wheel-104d81c8-evidence/codex/result.json) |
+| computer-1 | Browser / vision | `openrouter/nex-agi/nex-n2.5-pro:free` | [e146cabb-c3e1-4aaa-a3d4-90b8b8afcca6](wheel-104d81c8-evidence/computer-1/result.json) |
+| copilot-cli | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [0d082b97-b95c-47a8-9bd2-7865c7c3994f](wheel-104d81c8-evidence/copilot-cli/result.json) |
+| deerflow | CSV editing | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [895d4cad-b5b9-49a0-a95a-117d7e5c7f88](wheel-104d81c8-evidence/deerflow/result.json) |
+| dspy-rlm | MCP | `openrouter/nex-agi/nex-n2.5-pro:free` | [5af68a8c-f4b3-496d-9d5d-7c77fbaf14f3](wheel-104d81c8-evidence/dspy-rlm/result.json) |
+| goose | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [de9edef3-27c9-498c-ade4-ac21ea695d56](wheel-104d81c8-evidence/goose/result.json) |
+| grok-build | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [869f2545-ec60-4e09-8a10-695ba9c6dce0](wheel-104d81c8-evidence/grok-build/result.json) |
+| hermes | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [205a5d57-8b09-41eb-9cc3-a7bf1590a570](wheel-104d81c8-evidence/hermes/result.json) |
+| kimi-cli | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [1e761d45-ad85-40ad-a2e4-1980e385e2eb](wheel-104d81c8-evidence/kimi-cli/result.json) |
+| kimi-code | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [d82af2d6-7a84-45e9-85bf-e5b738bff226](wheel-104d81c8-evidence/kimi-code/result.json) |
+| mcode | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [e1a77379-678c-4804-999c-7831aa6eddf4](wheel-104d81c8-evidence/mcode/result.json) |
+| mimo | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [6a9d7c00-bf2f-44cf-9500-4e41bb5550e9](wheel-104d81c8-evidence/mimo/result.json) |
+| mini-swe-agent | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [52e92b2c-d6b1-47a3-882e-de8abae2798b](wheel-104d81c8-evidence/mini-swe-agent/result.json) |
+| nemo-agent | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [a729a200-6a0e-40c0-9076-c2284cf87f42](wheel-104d81c8-evidence/nemo-agent/result.json) |
+| openclaw | MCP runtime summary | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [16c33b9d-16dd-47a9-9453-fe9afbe38b33](wheel-104d81c8-evidence/openclaw/result.json) |
+| opencode | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [f2bc0668-810b-40a3-b684-357e5d709996](wheel-104d81c8-evidence/opencode/result.json) |
+| openhands | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [e0b8e2a6-acbc-46da-82ac-06948bb9e7df](wheel-104d81c8-evidence/openhands/result.json) |
+| openhands-sdk | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [ce46b888-807f-4c98-837e-cd028cd1973b](wheel-104d81c8-evidence/openhands-sdk/result.json) |
+| pi | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [c92db25d-a7dd-4980-a89c-63d4264dd891](wheel-104d81c8-evidence/pi/result.json) |
+| qwen-coder | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [b7200b6b-b7f1-46a2-a1d0-3c2d4d10d8e7](wheel-104d81c8-evidence/qwen-coder/result.json) |
+| swe-agent | MCP | `openrouter/nex-agi/nex-n2.5-pro:free` | [9838462c-2679-4a96-b84d-aece3d7f069e](wheel-104d81c8-evidence/swe-agent/result.json) |
+| terminus-2 | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [1c12e6bd-02de-4cbc-a26d-8e52764091d5](wheel-104d81c8-evidence/terminus-2/result.json) |
+| trae-agent | CSV editing | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [34269f11-1b2c-4d54-9268-48059eb5acc5](wheel-104d81c8-evidence/trae-agent/result.json) |
+| vibe | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [fb147388-5361-4087-91db-99f7b8cdf178](wheel-104d81c8-evidence/vibe/result.json) |
+
+Local wheels and all three images were built and inspected. Publication, API/worker restart, task verifier refresh, and cloud acceptance remain separate release steps; see the [wheel receipt](wheel-104d81c8-evidence/README.md). No database migration is added.

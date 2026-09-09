@@ -1,0 +1,38 @@
+[
+  {
+    "source": "agent/vibe-home/logs/session/session_20260909_172347_fae70b5b/messages.jsonl",
+    "source_sha256": "ef86b751d101fa2143eb3dc597f67865f8fbe67c6ca4c81a44cb0de6cac56a59",
+    "line": 3,
+    "json_path": "$",
+    "event": {
+      "role": "tool",
+      "content": "ok: True\nserver: stdio:/opt/mcp/bin/python /opt/task-tools/server.py\ntool: write_csv\ntext: None\nstructured: {'result': 'Wrote 4 rows to /app/summary.csv'}",
+      "injected": false,
+      "name": "task-files_write_csv",
+      "tool_call_id": "call_7d3d3bfb967d46f9b0700317",
+      "tool_result": {
+        "output": {
+          "ok": true,
+          "server": "stdio:/opt/mcp/bin/python /opt/task-tools/server.py",
+          "tool": "write_csv",
+          "text": null,
+          "structured": {
+            "result": "Wrote 4 rows to /app/summary.csv"
+          }
+        },
+        "duration": 0.1591819169698283,
+        "cancelled": false,
+        "presentation": {
+          "kind": "tool",
+          "display": {
+            "success": true,
+            "verb": "Ran",
+            "message": "write_csv",
+            "warnings": [],
+            "suffix": ""
+          }
+        }
+      }
+    }
+  }
+]

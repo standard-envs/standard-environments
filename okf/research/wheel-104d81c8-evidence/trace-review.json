@@ -1,0 +1,420 @@
+{
+  "pi": {
+    "kind": "mcp-via-terminal",
+    "call_id": "call_6f4ab3b44c8f411aa6706dc3",
+    "tool": "bash -> mcp.ClientSession.call_tool(write_csv)",
+    "observation": "MCP response reported Wrote 4 rows and isError=False; matching CSV retained. Earlier wrong-interpreter attempt failed before successful retry.",
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "evidence": [
+      {
+        "source": "agent/pi/sessions/2026-09-09T17-18-01-085Z_01a0872d-317c-7503-a4e5-a7296013f990.jsonl",
+        "source_sha256": "48c6a5a9153f91e7bc15f4ef12e36290c47652e02c59d147cd5861c7737c3762",
+        "line": 35,
+        "json_path": "$.message.content[2]"
+      },
+      {
+        "source": "agent/pi/sessions/2026-09-09T17-18-01-085Z_01a0872d-317c-7503-a4e5-a7296013f990.jsonl",
+        "source_sha256": "48c6a5a9153f91e7bc15f4ef12e36290c47652e02c59d147cd5861c7737c3762",
+        "line": 36,
+        "json_path": "$.message"
+      }
+    ]
+  },
+  "copilot-cli": {
+    "kind": "native-mcp",
+    "call_id": "call_bd500c3643ff47bea398ab33",
+    "tool": "task-files-write_csv",
+    "observation": "Matched tool response reports Wrote 4 rows; matching CSV retained.",
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "evidence": [
+      {
+        "file": "copilot-cli/trajectory.json",
+        "call_id": "call_bd500c3643ff47bea398ab33"
+      }
+    ]
+  },
+  "claude-code": {
+    "kind": "native-mcp",
+    "call_id": "call_d2bb4912bfcf47719da14fab",
+    "tool": "mcp__task-files__write_csv",
+    "observation": "Matched tool response reports Wrote 4 rows. First absolute-path attempt was rejected; corrected filename succeeded.",
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "evidence": [
+      {
+        "file": "claude-code/trajectory.json",
+        "call_id": "call_d2bb4912bfcf47719da14fab"
+      }
+    ]
+  },
+  "codex": {
+    "kind": "native-mcp",
+    "call_id": "call_dfd5eb81e4b9456b932f6163",
+    "tool": "write_csv",
+    "observation": "Corrected a rejected absolute filename; matched response reports Wrote 4 rows.",
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "evidence": [
+      {
+        "file": "codex/trajectory.json",
+        "call_id": "call_dfd5eb81e4b9456b932f6163"
+      }
+    ]
+  },
+  "mini-swe-agent": {
+    "kind": "mcp-via-terminal",
+    "call_id": "call_66daa6ae6dfd4f49968648bb",
+    "tool": "bash -> mcp.ClientSession.call_tool(write_csv)",
+    "observation": "Actual MCP client invocation returned Wrote 4 rows, isError=False, process returncode0.",
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "evidence": [
+      {
+        "file": "mini-swe-agent/trajectory.json",
+        "call_id": "call_66daa6ae6dfd4f49968648bb"
+      }
+    ]
+  },
+  "grok-build": {
+    "kind": "native-mcp",
+    "call_id": "call_141bd1bbc63a4bbf95f711eb",
+    "tool": "use_tool(task-files__write_csv)",
+    "observation": "Discovery followed by a concrete MCP tool invocation; matched response reports Wrote 4 rows.",
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "evidence": [
+      {
+        "file": "grok-build/trajectory.json",
+        "call_id": "call_141bd1bbc63a4bbf95f711eb"
+      }
+    ]
+  },
+  "openhands": {
+    "kind": "native-mcp",
+    "call_id": "call_21ee164692df4c6493520a97",
+    "tool": "write_csv",
+    "observation": "Corrected a rejected absolute filename; matched MCP response reports Wrote 4 rows and isError=false.",
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "evidence": [
+      {
+        "file": "openhands/trajectory.json",
+        "call_id": "call_21ee164692df4c6493520a97"
+      }
+    ]
+  },
+  "goose": {
+    "kind": "native-mcp",
+    "call_id": "call_fdec454d4140464f8d885809",
+    "tool": "task-files__write_csv",
+    "observation": "Matched raw toolRequest/toolResponse report success and isError=false with Wrote 4 rows.",
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "evidence": [
+      {
+        "source": "agent/goose/xdg-state/goose/logs/llm_request.1.jsonl",
+        "source_sha256": "81a97026a7b36c8d00bb64dbdbd81fc37cc819f2c3d56c287fd81888a872bc54",
+        "line": 11,
+        "json_path": "$.data.content[0]"
+      },
+      {
+        "source": "agent/goose.txt",
+        "source_sha256": "515e0917f6c2740716aba3281fcd773db8d85ed51c65eff219ad690c9f2e53e0",
+        "line": 17,
+        "json_path": "$.message.content[0]"
+      },
+      {
+        "source": "agent/goose.txt",
+        "source_sha256": "515e0917f6c2740716aba3281fcd773db8d85ed51c65eff219ad690c9f2e53e0",
+        "line": 18,
+        "json_path": "$.message.content[0]"
+      }
+    ]
+  },
+  "kimi-cli": {
+    "kind": "native-mcp",
+    "observation": "Concrete tool invocation and matched successful Wrote 4 rows response inspected; matching CSV retained.",
+    "evidence": [
+      {
+        "file": "kimi-cli/trajectory.json",
+        "call_id": "call_a79370c0cef9436f976405aa"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "call_id": "call_a79370c0cef9436f976405aa",
+    "tool": "write_csv"
+  },
+  "qwen-coder": {
+    "kind": "native-mcp",
+    "observation": "Concrete tool invocation and matched successful Wrote 4 rows response inspected; matching CSV retained.",
+    "evidence": [
+      {
+        "file": "qwen-coder/trajectory.json",
+        "call_id": "call_2ba4787836764566800bc2e0"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "call_id": "call_2ba4787836764566800bc2e0",
+    "tool": "mcp__task-files__write_csv"
+  },
+  "terminus-2": {
+    "kind": "mcp-via-terminal",
+    "observation": "Concrete tool invocation and matched successful Wrote 4 rows response inspected; matching CSV retained.",
+    "evidence": [
+      {
+        "file": "terminus-2/trajectory.json",
+        "call_id": "call_8_1"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "call_id": "call_8_1",
+    "tool": "bash_command"
+  },
+  "vibe": {
+    "kind": "native-mcp",
+    "observation": "Concrete tool invocation and matched successful Wrote 4 rows response inspected; matching CSV retained.",
+    "evidence": [
+      {
+        "file": "vibe/trajectory.json",
+        "call_id": "call_7d3d3bfb967d46f9b0700317"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "call_id": "call_7d3d3bfb967d46f9b0700317",
+    "tool": "task-files_write_csv"
+  },
+  "cline-cli": {
+    "kind": "native-mcp",
+    "observation": "Concrete tool invocation and matched successful Wrote 4 rows response inspected; matching CSV retained.",
+    "evidence": [
+      {
+        "file": "cline-cli/trajectory.json",
+        "call_id": "call_0f4fb00523904baaaf58f649"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "call_id": "call_0f4fb00523904baaaf58f649",
+    "tool": "task-files__write_csv"
+  },
+  "nemo-agent": {
+    "kind": "native-mcp",
+    "observation": "Concrete tool invocation and matched successful Wrote 4 rows response inspected; matching CSV retained.",
+    "evidence": [
+      {
+        "file": "nemo-agent/trajectory.json",
+        "call_id": "call_94908f83-1e23-410a-9c78-749323a91392"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "call_id": "call_94908f83-1e23-410a-9c78-749323a91392",
+    "tool": "mcp_0__write_csv"
+  },
+  "opencode": {
+    "kind": "native-mcp",
+    "observation": "Concrete tool invocation and matched successful Wrote 4 rows response inspected; matching CSV retained.",
+    "evidence": [
+      {
+        "file": "opencode/trajectory.json",
+        "call_id": "call_5c81906370b54b06b8ea8de5"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "call_id": "call_5c81906370b54b06b8ea8de5",
+    "tool": "task-files_write_csv"
+  },
+  "openhands-sdk": {
+    "kind": "native-mcp",
+    "observation": "Concrete tool invocation and matched successful Wrote 4 rows response inspected; matching CSV retained.",
+    "evidence": [
+      {
+        "file": "openhands-sdk/trajectory.json",
+        "call_id": "call_14e8e1aba14847309c494304"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "call_id": "call_14e8e1aba14847309c494304",
+    "tool": "write_csv"
+  },
+  "kimi-code": {
+    "kind": "native-mcp",
+    "observation": "Raw request and matched successful MCP response inspected; matching CSV retained.",
+    "evidence": [
+      {
+        "source": "agent/.kimi-code/sessions/wd_app_f53b52ad6d21/session_2ad691ef-b681-4c61-a41b-a462642d84e8/agents/main/wire.jsonl",
+        "source_sha256": "6ae29103637f6bdaf330bfd93b4611585979da7d8295df5dbc163baa681bc5df",
+        "line": 25,
+        "json_path": "$.event"
+      },
+      {
+        "source": "agent/.kimi-code/sessions/wd_app_f53b52ad6d21/session_2ad691ef-b681-4c61-a41b-a462642d84e8/agents/main/wire.jsonl",
+        "source_sha256": "6ae29103637f6bdaf330bfd93b4611585979da7d8295df5dbc163baa681bc5df",
+        "line": 26,
+        "json_path": "$.event"
+      },
+      {
+        "source": "agent/kimi-code.txt",
+        "source_sha256": "21cea254567051896bc7ae7bd67ca3d6f9c8adebc018b1a02e80301b94871163",
+        "line": 5,
+        "json_path": "$"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "call_id": "call_2222ec77e6334cc6bac02f78"
+  },
+  "mcode": {
+    "kind": "native-mcp",
+    "observation": "Raw request and matched successful MCP response inspected; matching CSV retained.",
+    "evidence": [
+      {
+        "source": "agent/mcode.jsonl",
+        "source_sha256": "b507a00ea7a29bf80780dbb2338dd6be638b0c8f9306d33126c77ab6167a7331",
+        "line": 33,
+        "json_path": "$.item"
+      },
+      {
+        "source": "agent/mcode.jsonl",
+        "source_sha256": "b507a00ea7a29bf80780dbb2338dd6be638b0c8f9306d33126c77ab6167a7331",
+        "line": 34,
+        "json_path": "$.item"
+      },
+      {
+        "source": "agent/mcode.jsonl",
+        "source_sha256": "b507a00ea7a29bf80780dbb2338dd6be638b0c8f9306d33126c77ab6167a7331",
+        "line": 37,
+        "json_path": "$.item"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "call_id": "call_8e6c0ac8e7e548eba547b5e4"
+  },
+  "aider": {
+    "kind": "csv-editing",
+    "observation": "Exact header and three required CSV rows verified against retained artifact; does not establish MCP support.",
+    "evidence": [
+      {
+        "file": "aider/summary.csv"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+  },
+  "deerflow": {
+    "kind": "csv-editing",
+    "observation": "Exact header and three required CSV rows verified against retained artifact; does not establish MCP support.",
+    "evidence": [
+      {
+        "file": "deerflow/summary.csv"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+  },
+  "trae-agent": {
+    "kind": "csv-editing",
+    "observation": "Exact header and three required CSV rows verified against retained artifact; does not establish MCP support.",
+    "evidence": [
+      {
+        "file": "trae-agent/summary.csv"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+  },
+  "dspy-rlm": {
+    "kind": "mcp-via-terminal",
+    "observation": "RLM step index 4 executes a real MCP stdio client through exec_command; JSON-RPC tools/call request id 3 matched Wrote 4 rows and isError False. Earlier interpreter and REPL process attempts failed before successful retry.",
+    "evidence": [
+      {
+        "file": "dspy-rlm/rlm-trajectory.json",
+        "json_path": "$[4]"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+  },
+  "openclaw": {
+    "kind": "mcp-runtime-summary",
+    "observation": "Runtime terminalReceipt reports task-files__write_csv in successfulToolNames, requested/effective model match and rerouted false; toolSummary reports two calls and one failure. Output CSV and MCP marker pass. Raw call/response transcript is unavailable because sessionFile is a logical agent key, so this is weaker provenance than the other MCP traces.",
+    "evidence": [
+      {
+        "file": "openclaw/openclaw.txt",
+        "json_path": "$.meta.agentMeta.terminalReceipt"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "limitation": "No retained raw tool request/response transcript; follow up Harbor OpenClaw session export."
+  },
+  "computer-1": {
+    "kind": "browser/vision",
+    "observation": "Inspected navigation, click at (219,417), screenshot showing PASS code F24V, and matching final answer. Reward 1.0. This canary does not establish MCP support.",
+    "evidence": [
+      {
+        "file": "computer-1/trajectory.json",
+        "call_id": "call_1_1"
+      },
+      {
+        "file": "computer-1/screenshot_ep1.webp"
+      },
+      {
+        "file": "computer-1/final_answer.txt"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516"
+  },
+  "hermes": {
+    "kind": "native-mcp",
+    "observation": "Concrete tool invocation and matched successful Wrote 4 rows response inspected; matching CSV retained.",
+    "evidence": [
+      {
+        "file": "hermes/trajectory.json",
+        "call_id": "call_e21bc603418f4229b3d7d386"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "call_id": "call_e21bc603418f4229b3d7d386",
+    "tool": "tool_call"
+  },
+  "mimo": {
+    "kind": "native-mcp",
+    "observation": "Concrete tool invocation and matched successful Wrote 4 rows response inspected; matching CSV retained.",
+    "evidence": [
+      {
+        "file": "mimo/trajectory.json",
+        "call_id": "call_7fb80560cc3544289f3575e1"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "call_id": "call_7fb80560cc3544289f3575e1",
+    "tool": "task-files_write_csv"
+  },
+  "swe-agent": {
+    "kind": "mcp-via-terminal",
+    "observation": "Concrete tool invocation and matched successful Wrote 4 rows response inspected; matching CSV retained.",
+    "evidence": [
+      {
+        "file": "swe-agent/trajectory.json",
+        "call_id": "call_13_1"
+      }
+    ],
+    "reviewer": "Codex manual trace inspection",
+    "harbor_commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+    "call_id": "call_13_1",
+    "tool": "swe_agent_action"
+  }
+}

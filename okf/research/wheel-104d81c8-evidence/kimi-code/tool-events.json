@@ -1,0 +1,125 @@
+[
+  {
+    "source": "agent/.kimi-code/sessions/wd_app_f53b52ad6d21/session_2ad691ef-b681-4c61-a41b-a462642d84e8/agents/main/wire.jsonl",
+    "source_sha256": "6ae29103637f6bdaf330bfd93b4611585979da7d8295df5dbc163baa681bc5df",
+    "line": 17,
+    "json_path": "$.event",
+    "event": {
+      "type": "tool.call",
+      "uuid": "39f83313-7060-44bf-a4ab-6270a5753558",
+      "turnId": "0",
+      "step": 1,
+      "stepUuid": "55172c48-b305-4851-ae4c-30fbd90950a2",
+      "toolCallId": "call_a3c4149d0c61422e82b44ad6",
+      "name": "mcp__task-files__write_csv",
+      "args": {
+        "filename": "/app/summary.csv",
+        "rows": [
+          [
+            "Region",
+            "Revenue"
+          ],
+          [
+            "North",
+            "1200.50"
+          ],
+          [
+            "South",
+            "980.00"
+          ],
+          [
+            "East",
+            "1500.00"
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "source": "agent/.kimi-code/sessions/wd_app_f53b52ad6d21/session_2ad691ef-b681-4c61-a41b-a462642d84e8/agents/main/wire.jsonl",
+    "source_sha256": "6ae29103637f6bdaf330bfd93b4611585979da7d8295df5dbc163baa681bc5df",
+    "line": 18,
+    "json_path": "$.event",
+    "event": {
+      "type": "tool.result",
+      "parentUuid": "39f83313-7060-44bf-a4ab-6270a5753558",
+      "toolCallId": "call_a3c4149d0c61422e82b44ad6",
+      "result": {
+        "output": "Error executing tool write_csv: Use a filename without directories",
+        "isError": true
+      }
+    }
+  },
+  {
+    "source": "agent/.kimi-code/sessions/wd_app_f53b52ad6d21/session_2ad691ef-b681-4c61-a41b-a462642d84e8/agents/main/wire.jsonl",
+    "source_sha256": "6ae29103637f6bdaf330bfd93b4611585979da7d8295df5dbc163baa681bc5df",
+    "line": 25,
+    "json_path": "$.event",
+    "event": {
+      "type": "tool.call",
+      "uuid": "86d460fa-fdc7-4d3a-9bed-b47fa8dd02b9",
+      "turnId": "0",
+      "step": 2,
+      "stepUuid": "77f663b1-591c-4ef8-b033-76f9df77953c",
+      "toolCallId": "call_2222ec77e6334cc6bac02f78",
+      "name": "mcp__task-files__write_csv",
+      "args": {
+        "filename": "summary.csv",
+        "rows": [
+          [
+            "Region",
+            "Revenue"
+          ],
+          [
+            "North",
+            "1200.50"
+          ],
+          [
+            "South",
+            "980.00"
+          ],
+          [
+            "East",
+            "1500.00"
+          ]
+        ]
+      }
+    }
+  },
+  {
+    "source": "agent/.kimi-code/sessions/wd_app_f53b52ad6d21/session_2ad691ef-b681-4c61-a41b-a462642d84e8/agents/main/wire.jsonl",
+    "source_sha256": "6ae29103637f6bdaf330bfd93b4611585979da7d8295df5dbc163baa681bc5df",
+    "line": 26,
+    "json_path": "$.event",
+    "event": {
+      "type": "tool.result",
+      "parentUuid": "86d460fa-fdc7-4d3a-9bed-b47fa8dd02b9",
+      "toolCallId": "call_2222ec77e6334cc6bac02f78",
+      "result": {
+        "output": "Wrote 4 rows to /app/summary.csv\n<mcp-result-extras>\n{\"structuredContent\":{\"result\":\"Wrote 4 rows to /app/summary.csv\"}}\n</mcp-result-extras>"
+      }
+    }
+  },
+  {
+    "source": "agent/kimi-code.txt",
+    "source_sha256": "21cea254567051896bc7ae7bd67ca3d6f9c8adebc018b1a02e80301b94871163",
+    "line": 3,
+    "json_path": "$",
+    "event": {
+      "role": "tool",
+      "tool_call_id": "call_a3c4149d0c61422e82b44ad6",
+      "content": "Error executing tool write_csv: Use a filename without directories"
+    }
+  },
+  {
+    "source": "agent/kimi-code.txt",
+    "source_sha256": "21cea254567051896bc7ae7bd67ca3d6f9c8adebc018b1a02e80301b94871163",
+    "line": 5,
+    "json_path": "$",
+    "event": {
+      "role": "tool",
+      "tool_call_id": "call_2222ec77e6334cc6bac02f78",
+      "content": "Wrote 4 rows to /app/summary.csv\n<mcp-result-extras>\n{\"structuredContent\":{\"result\":\"Wrote 4 rows to /app/summary.csv\"}}\n</mcp-result-extras>"
+    }
+  }
+]

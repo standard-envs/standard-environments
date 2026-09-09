@@ -1,0 +1,33 @@
+[
+  {
+    "source": "agent/kimi/share/sessions/8c069df52082beee3c95ca17836fb8e2/926ab415-556a-44fc-8374-ea3f31e51fa2/context.jsonl",
+    "source_sha256": "f216efb90810c4752a593a59bb046f69ce3b15aa20bc34e6af09cb2fa032d39f",
+    "line": 9,
+    "json_path": "$",
+    "event": {
+      "role": "tool",
+      "content": [
+        {
+          "type": "text",
+          "text": "<system>ERROR: Tool returned an error. The output may be error message or incomplete output</system>"
+        },
+        {
+          "type": "text",
+          "text": "Error executing tool write_csv: Use a filename without directories"
+        }
+      ],
+      "tool_call_id": "call_3a6abe64e70444699560da2c"
+    }
+  },
+  {
+    "source": "agent/kimi/share/sessions/8c069df52082beee3c95ca17836fb8e2/926ab415-556a-44fc-8374-ea3f31e51fa2/context.jsonl",
+    "source_sha256": "f216efb90810c4752a593a59bb046f69ce3b15aa20bc34e6af09cb2fa032d39f",
+    "line": 14,
+    "json_path": "$",
+    "event": {
+      "role": "tool",
+      "content": "Wrote 4 rows to /app/summary.csv",
+      "tool_call_id": "call_a79370c0cef9436f976405aa"
+    }
+  }
+]
