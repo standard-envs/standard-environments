@@ -9,16 +9,16 @@ tags:
   - execution-topology
   - sandbox
   - security-isolation
-timestamp: "2026-09-07T17:05:19Z"
+timestamp: "2026-09-09T22:54:37Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
   - ".notes/tickets/PROGRESS.md"
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
 verified:
-  by: "claude/ticket-187-runner-preflight"
-  at: "2026-09-07T17:04:45Z"
-  method: "source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
+  by: "claude/lane-233a-provenance"
+  at: "2026-09-09T22:54:37Z"
+  method: "233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
   status: pass
 stale_after: "2027-08-29"
 related:

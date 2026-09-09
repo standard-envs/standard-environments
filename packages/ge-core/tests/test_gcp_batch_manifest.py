@@ -84,3 +84,22 @@ def test_the_hash_covers_the_model_route_the_vm_validates_separately() -> None:
         manifest_module, "_model_route_schema", return_value={"changed": True}
     ):
         assert manifest_schema_hash() != baseline
+
+
+def test_the_hash_covers_the_gateway_channel_the_vm_validates_separately() -> None:
+    """`PhaseManifest.gateway_channel` (233b) is an untyped dict too; its
+    `TypeAdapter(GatewayChannel)` schema must move the fingerprint."""
+    import ge_core.gcp_batch.manifest as manifest_module
+
+    baseline = manifest_schema_hash()
+    with patch.object(
+        manifest_module, "_gateway_channel_schema", return_value={"changed": True}
+    ):
+        assert manifest_schema_hash() != baseline
+
+
+def test_the_hash_moved_when_233b_froze_the_gateway_channel() -> None:
+    """233b review (Codex, PR 291): a runner image built before the frozen
+    channel existed must be refused, so the pre-change hash cannot recur."""
+    assert manifest_schema_hash() != "0aaf70d6b85b8355"
+    # The exact value keeps moving with main; the pre-233b value is the fixed point.

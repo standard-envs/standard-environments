@@ -24,6 +24,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
+from ge_core import build_info
 from ge_core.bundle import digest_from_bundle_path
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.client import (
@@ -56,7 +57,10 @@ from ge_core.gcp_batch.handle import (
     secret_id_for,
 )
 from ge_core.gcp_batch.manifest import (
+    BUILT_AT_LABEL,
     SECRET_ENV_NAME,
+    SOURCE_BRANCH_LABEL,
+    SOURCE_COMMIT_LABEL,
     SOURCE_PATH_PLACEHOLDER,
     TASK_PATH_SCHEME,
     BatchPhase,
@@ -282,6 +286,17 @@ class GcpBatchRunner:
         self._waiting_logged: set[tuple[UUID, str, int]] = set()
         #: 187: the absent-label fail-open warning is logged once, not per submit.
         self._schema_warning_logged = False
+        #: 233a: digests whose provenance INFO line has already been logged.
+        self._provenance_logged: set[str] = set()
+        #: 233a review #3: digests whose non-ancestor WARNING has already
+        #: been logged -- `_runner_image()` runs on every phase, not once.
+        self._provenance_warned: set[str] = set()
+        #: 233a review round 3 #2: digests whose malformed-label WARNING
+        #: has already been logged.
+        self._provenance_invalid_logged: set[str] = set()
+        #: 233a: {digest, source_commit, source_branch, built_at} of the last
+        #: runner image resolved -- read-only introspection, not a gate.
+        self.runner_image_info: dict[str, str | None] | None = None
 
     # -- plumbing --------------------------------------------------------
 
@@ -319,21 +334,91 @@ class GcpBatchRunner:
             # compare a label against without naming a digest it may not run.
             logger.warning("runner image schema not checked: %s unresolved", reference)
             return digest
-        await self._check_manifest_schema(reference, digest)
+        if self.runner_image_info is None or self.runner_image_info["digest"] != digest:
+            # 233a review round 3 #1: never let a stale record from a
+            # previous digest survive a resolve to a new one -- even if
+            # every check below fails or is skipped.
+            self.runner_image_info = {
+                "digest": digest,
+                "source_commit": None,
+                "source_branch": None,
+                "built_at": None,
+            }
+        schema_readable = await self._check_manifest_schema(reference, digest)
+        if schema_readable:
+            await self._check_source_commit(reference, digest)
         return digest
 
-    async def _check_manifest_schema(self, reference: str, digest: str) -> None:
+    async def _check_source_commit(self, reference: str, digest: str) -> None:
+        """233a: surface `ge.source_commit`/`ge.built_at` as `runner_image_info`
+        and WARN (never refuse) when the image is proven not on worker history."""
         clients = await self._c()
         if clients.images is None:
             return
+        labels_for = getattr(clients.images, "labels_for", None)
+        if labels_for is None:
+            return  # an older ImageResolver implementation: nothing to read
+        try:
+            labels = await labels_for(digest)
+        except (ImageResolveError, ValueError) as exc:
+            logger.warning("runner image provenance not read: %s", exc)
+            return
+        raw_commit = labels.get(SOURCE_COMMIT_LABEL)
+        image_commit = build_info.validate_commit(raw_commit)
+        # 233a review round 3 #2: a malformed label is unreadable provenance,
+        # never a value that reaches a git call.
+        if (
+            raw_commit is not None
+            and image_commit is None
+            and digest not in self._provenance_invalid_logged
+        ):
+            self._provenance_invalid_logged.add(digest)
+            logger.warning(
+                "runner image %s has a malformed ge.source_commit label: %r",
+                digest,
+                raw_commit,
+            )
+        self.runner_image_info = {
+            "digest": digest,
+            "source_commit": image_commit,
+            "source_branch": labels.get(SOURCE_BRANCH_LABEL),
+            "built_at": labels.get(BUILT_AT_LABEL),
+        }
+        if digest not in self._provenance_logged:
+            self._provenance_logged.add(digest)
+            logger.info(
+                "runner image %s built from %s at %s",
+                digest,
+                image_commit or "unknown",
+                labels.get(BUILT_AT_LABEL) or "unknown",
+            )
+        # 233a review #5: git probes are blocking subprocesses; keep them
+        # off the event loop that every phase's own resolution runs on.
+        worker_commit = await asyncio.to_thread(build_info.worker_source_commit)
+        warning = await asyncio.to_thread(
+            build_info.provenance_warning, image_commit, worker_commit
+        )
+        # 233a review #3: WARN at most once per digest -- `_runner_image()`
+        # is called for every phase, not once per job.
+        if warning is not None and digest not in self._provenance_warned:
+            self._provenance_warned.add(digest)
+            logger.warning("%s: %s", digest, warning)
+
+    async def _check_manifest_schema(self, reference: str, digest: str) -> bool:
+        """`False` when the registry read itself failed (an outage, not just
+        an absent/mismatched label) -- 233a review #3: the caller skips a
+        redundant provenance read for this digest rather than repeating it."""
+        clients = await self._c()
+        if clients.images is None:
+            return True
         check = getattr(clients.images, "manifest_schema_hash_for", None)
         if check is None:
-            return  # an older ImageResolver implementation: nothing to compare
+            return True  # an older ImageResolver implementation: nothing to compare
         try:
             remote_hash = await check(digest)
         except (ImageResolveError, ValueError) as exc:
             logger.warning("runner image schema not checked: %s", exc)
-            return
+            return False
         if remote_hash is None:
             if not self._schema_warning_logged:
                 self._schema_warning_logged = True
@@ -342,9 +427,9 @@ class GcpBatchRunner:
                     "assuming a pre-187 image and proceeding",
                     reference,
                 )
-            return
+            return True
         if remote_hash == manifest_schema_hash():
-            return
+            return True
         raise GcpBatchRefused(
             f"runner image {digest} was built for a different manifest schema "
             f"(image {remote_hash}, worker {manifest_schema_hash()}); deploy matching "
@@ -1613,6 +1698,7 @@ class GcpBatchRunner:
                 # The regrade runs Harbor's NopAgent; the admitted route is the
                 # agent phase's to enforce and would refuse a config without it.
                 model_route=route if phase is BatchPhase.AGENT else None,
+                gateway_channel=config.get("gateway_channel"),
                 submitted_by=spec.submitted_by,
                 n_concurrent_trials=self._n_concurrent_trials,
             )
@@ -1721,6 +1807,7 @@ class GcpBatchRunner:
             extra_env=dict(spec.extra_env),
             images=images,
             model_route=None,
+            gateway_channel=config.get("gateway_channel"),
             submitted_by=spec.submitted_by,
             n_concurrent_trials=self._n_concurrent_trials,
         )

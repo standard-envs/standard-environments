@@ -184,12 +184,17 @@ way these decide.
     regression the PR introduced (principal, 2026-09-09, PR 248: eight thousand
     lines, nine review rounds, fifty-nine threads).
 
-## THIS ONLY APPLIES TO CLAUDE NOT CODEX - CODEX CAN YOU USE WHATEVER CODEX AGENTS IT WANTS
+## Scope of the two agent rules below (Dave, 2026-09-09)
+
+The Sonnet pin and the no-subagent rule bind Claude Code sessions and the lanes
+they spawn. Codex sessions are not bound by them and may use whatever Codex
+agents they choose; the rules exist because Claude sessions inherit an expensive
+model rung by default, which Codex does not.
+
 ## Delegated agents run on Sonnet — repository rule (Dave, 2026-09-02)
 
 Every `Agent` spawn from a session in this repo MUST pass an explicit `model: "sonnet"`. Never omit the model field: an omitted field inherits the main session's pinned rung (Fable/Opus), which has twice now maxed out usage within minutes. This applies to every lane type — conversion, scout, docs, receipts, trials, acquisition. Escalating one specific task to Opus/Fable requires Dave's explicit OK in the conversation first; spawn on Sonnet with a "report the design before building" checkpoint instead. If you catch a lane running above Sonnet, stop it and respawn on Sonnet with the same brief (briefs must be idempotent: check existing state before acting).
 
-## THIS ONLY APPLIES TO CLAUDE NOT CODEX - CODEX CAN YOU USE WHATEVER CODEX AGENTS IT WANTS
 ## Delegated agents may not spawn agents — repository rule (Dave, 2026-09-02)
 
 A lane/agent spawned from this repo MUST NOT spawn subagents, teams, workflows, or any further agents. Parallelism is sized only by the orchestrating session (the main loop), which spawns every lane directly on Sonnet. Every Agent brief must state "Do NOT spawn subagents or teams." A lane that believes it needs parallel help reports back to the orchestrator instead.

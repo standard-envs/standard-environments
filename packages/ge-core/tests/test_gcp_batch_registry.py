@@ -235,6 +235,37 @@ async def test_manifest_schema_hash_for_is_cached_per_digest() -> None:
     assert len(manifest_gets) == 2  # one manifest GET + one blob GET, once only
 
 
+async def test_labels_for_returns_every_config_label() -> None:
+    """233a: `labels_for` reads the full dict, not just the schema hash."""
+    from ge_core.gcp_batch.manifest import BUILT_AT_LABEL, SOURCE_COMMIT_LABEL
+
+    handler = _label_handler(
+        {
+            MANIFEST_SCHEMA_LABEL: "abc123",
+            SOURCE_COMMIT_LABEL: "deadbeef",
+            BUILT_AT_LABEL: "2026-09-09T00:00:00Z",
+        }
+    )
+    labels = await _resolver(handler).labels_for(REF)
+    assert labels == {
+        MANIFEST_SCHEMA_LABEL: "abc123",
+        SOURCE_COMMIT_LABEL: "deadbeef",
+        BUILT_AT_LABEL: "2026-09-09T00:00:00Z",
+    }
+
+
+async def test_labels_for_and_manifest_schema_hash_for_share_one_fetch() -> None:
+    """233a: both accessors read the same cached label dict per digest --
+    233a must not double the registry round trips 187 already pays."""
+    calls: list[httpx.Request] = []
+    handler = _label_handler({MANIFEST_SCHEMA_LABEL: "abc123"}, calls=calls)
+    resolver = _resolver(handler)
+    await resolver.manifest_schema_hash_for(REF)
+    await resolver.labels_for(REF)
+    manifest_gets = [c for c in calls if c.method == "GET"]
+    assert len(manifest_gets) == 2  # one manifest GET + one blob GET, once only
+
+
 async def test_an_oversized_image_config_is_unreadable_not_buffered() -> None:
     """A mutable tag can be repointed at a huge config; cap what we buffer."""
     from ge_core.gcp_batch.registry import MAX_METADATA_BYTES
