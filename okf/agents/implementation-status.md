@@ -13,6 +13,7 @@ sources:
   - resource: "packages/ge-core/tests/test_native_admission.py"
   - resource: "packages/ge-core/tests/test_native_task.py"
   - resource: "services/worker/tests/test_native_worker_launch.py"
+  - resource: "services/api/tests/test_native_task_admission.py"
   - resource: "packages/ge-core/src/ge_core/harbor/harness_registry.py"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/README.md"
   - resource: "packages/ge-core/tests/test_agent_catalog.py"
@@ -40,8 +41,8 @@ sources:
   - resource: "docs/spike/benchmark-native-free-20260908/prebuilt-followup.json"
 generated:
   by: "process:benchmark-native-harness-implementation"
-  at: "2026-09-09T18:38:07Z"
-stale_after: "2026-12-09T18:38:07Z"
+  at: "2026-09-09T19:02:45Z"
+stale_after: "2026-12-09T19:02:45Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -76,8 +77,38 @@ benchmark validation or a deployment approval. Work is isolated on
 - Source catalog data and all runtime helpers/recipes are included in the
   built ge-core wheel; deployed code does not consult the research HDD.
 
-All ten custom bindings remain unavailable through API submission. Editing
-catalog status cannot bypass their retained-proof admission guard.
+All ten custom bindings remain unavailable in the global roster. The API can now
+admit exact operator-qualified task/model profiles, but no qualifying registry
+has been installed. Editing catalog status cannot bypass retained-proof admission.
+
+## API admission checkpoint, 2026-09-09
+
+Task/draft submission and canonical run-group preflight now use stored task files,
+operator profiles and fresh model catalogs before credential probes or child
+allocation. Layered task inspection verifies only bounded control blobs, without
+materializing worlds. The service freezes admitted profiles into persisted config;
+single-job agent retries revalidate the original receipt before credentials.
+
+Observed evidence: **276 focused tests passed**, including 24 native API/storage
+tests, the prior core/worker suites and three existing API-to-worker/cancellation
+tests. Tests use real isolated PostgreSQL and local CAS, with fixture gateway and
+model catalog boundaries. Positive HTTP submission saves the approved native
+import, receipt and unactivated route; all/subset groups with one unqualified
+task leave no child jobs; private tasks remain hidden; removed retry proof refuses.
+Mypy passed for seven changed source files. No benchmark or model trial ran.
+
+The wider job/run-group sweep first reported 226 passed, three import-path
+failures and nine fresh-database migration errors. All three import failures
+passed with this worktree's worker source explicitly included in `PYTHONPATH`.
+The nine isolated concurrency fixtures still hit the unchanged enum migration
+transaction boundary at revision 017; the base test database was bootstrapped by
+committing revision 012 before continuing to head. This is not an all-suite pass.
+
+API integration also caught and fixed an earlier worker-fixture mismatch:
+durable routes store `openai_compatible`, not the source-proof label `openai`.
+GUI compatibility/selection, native group replacements and grader-only retries,
+execution-time image availability, fresh live pairings and additional harness
+onboarding remain open. Reconcile newer main before new live qualification.
 
 ## Approved GUI milestone: launch-contract foundation, 2026-09-09
 

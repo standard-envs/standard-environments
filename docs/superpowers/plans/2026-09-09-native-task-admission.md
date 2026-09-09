@@ -88,15 +88,15 @@ environment, gateway_registry, now)` verifies the same receipt and exact entries
 `ge_api/routers/jobs.py`, `ge_api/routers/run_groups.py`,
 `services/worker/src/ge_worker/service.py`, plus isolated API/worker tests.
 
-- [ ] Load `data_dir/registry/native-launches.json` as trusted deployment data
+- [x] Load `data_dir/registry/native-launches.json` as trusted deployment data
   through an API dependency and worker-side loader. Missing registry leaves custom
   launches unavailable; no checked-in fixture is a deployment seed.
-- [ ] Resolve task/draft visibility first. For custom selections, derive actual
+- [x] Resolve task/draft visibility first. For custom selections, derive actual
   stored task image facts and call shared admission before credential probes or
   job/spend allocation. Built-in-only requests retain their existing path.
-- [ ] Preflight every run-group task before the first child allocates anything.
+- [x] Preflight every run-group task before the first child allocates anything.
   Reuse `prepare_run_group`/`select_tasks`, including canonical all/subset selection.
-- [ ] Pass profiles into submission, freeze exact native entries and receipt,
+- [x] Pass profiles into submission, freeze exact native entries and receipt,
   and keep current rejection for a caller without qualified profiles or LiteLLM.
 - [ ] Revalidate original receipt on retry before credentials; never rebind to a
   newly edited profile. Worker validates the materialized bundle and frozen profile
@@ -128,8 +128,9 @@ subsequent shared-selector web work remains its own verified implementation unit
 
 ## Core checkpoint and next actions
 
-Task 1, Task 2 and the worker enforcement consumer are implemented. API admission,
-retries and GUI consumers remain open. No public native launch was enabled.
+Task 1, Task 2, worker enforcement, API submission and single-job agent retry
+admission are implemented. Group replacement/grader-only retry paths and GUI
+consumers remain open. No live qualifying operator registry has been installed.
 Observed red/green: missing loader/task inspector; four malformed declaration
 cases; missing admission module. After implementation, 216 focused tests passed
 with one existing Starlette/httpx warning; mypy passed for three changed modules.
@@ -143,13 +144,56 @@ materialized task still corresponds to the frozen bundle; cached directory names
 alone are insufficient. Existing `materialise_bundle` returns a nonempty cached
 directory without re-hashing it, so that is not proof of current contents.
 
-The API currently probes credentials and resolves sandboxes before `submit_task_job`.
-Custom preflight must move ahead of those probes, and run groups must preflight
-all children before the first submit. Submission still needs existing gateway
-intent/model-catalog checks; a pure profile match does not allocate or authorize
-an ambient credential. Freeze `ge_native_launch` only in server-created config.
+The API now performs custom preflight ahead of credential probes and sandbox
+resolution; groups preflight all children before the first submit. Submission
+repeats admission, uses existing gateway intent and freezes `ge_native_launch`
+only in server-created config. Native models additionally require fresh platform
+OpenRouter catalog availability. Single-job agent retries keep the original
+receipt and revalidate it before credential selection.
+
+## API checkpoint and next actions
+
+The current focused gate passed 276 tests, including 24 native API/storage cases,
+the prior native core/worker suites and three existing API-to-worker/cancellation
+regressions. Mypy passed for seven changed source modules. The API tests use real
+PostgreSQL and local CAS with fixture gateway/catalog boundaries; no live model
+or benchmark trial occurred. Observed red/green includes absent stored-file/API
+interfaces, the blanket native API block, all/subset group refusal, original
+retry preservation and missing current-catalog permission.
+
+The broader jobs/run-groups sweep reported 226 passed, three import failures and
+nine migration setup errors. The three failures accidentally imported worker code
+from newly updated main; explicit `PYTHONPATH=packages/ge-core/src:services/api/src:services/worker/src`
+made all three pass in the focused gate. The nine fresh isolated-database fixtures
+hit the unchanged enum transaction boundary before revision 017; do not report the
+entire sweep green. Native tests' base DB was migrated in two committed upgrades,
+through `012a1b2c3d4e` and then `head`, without changing or skipping migrations.
+
+Test database: owned Docker container `ge-native-api-db-20260909-1849`, cached
+PostgreSQL 16 image `cf78e76683b9`, 512 MiB RAM/1 CPU, tmpfs data, bound only to
+`127.0.0.1:55439`. The database is `ge_test_native_api_20260909_1849` with test-only
+`ge/ge` credentials. It contains no user task or credential records.
+Stopped after verification. Its tmpfs test data is disposable; restart/recreate
+and repeat the staged migration before reusing it. No shared database was changed.
+
+Before GUI work or live profiles, reconcile this branch with fetched main
+`344b89ba`; the canonical main checkout was fast-forwarded, not this feature
+branch. New main changes authentication, workers and schema, so qualify the code
+intended to ship. Then finish native group replacement/grader-only retry handling,
+positive group/draft admission coverage, execution-side image availability,
+the authenticated compatibility endpoint and both selectors. Retain all ten
+variant live trials and additional candidate onboarding in the active goal.
 
 ## Review
+
+API inline review: admission reads deployment profiles only, does no credential
+allocation, and uses the same image parser for filesystem and bounded CAS controls.
+The layer manifest and each fetched control are digest/size checked; unused world
+files are not materialized. Source/model proof is rechecked at submission and the
+worker, and removed retry evidence cannot choose a replacement profile. Tests
+exercise real persisted gateway rows, which exposed the earlier worker fixture's
+incorrect `openai` label; production now checks the real `openai_compatible` enum.
+No exception list or synthetic deployment proof was added to make tests pass.
 
 Worker checkpoint: profiles now require a canonical `task_tree_digest` because
 the existing bundle cache returns nonempty directories without rehashing. Worker

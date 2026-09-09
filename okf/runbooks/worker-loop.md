@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - postgres-lease
-timestamp: "2026-09-09T18:38:07Z"
+timestamp: "2026-09-09T19:02:45Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -77,7 +77,10 @@ the frozen operator profile and actual task tree before reading job credentials
 or activating its gateway route. Missing or changed evidence refuses with
 non-retryable `native_launch_invalid`; it is not an agent score. The saved receipt
 stays in the queue config but is removed from the Harbor execution copy.
-Built-in jobs do not load this registry. Native API and GUI admission remain open;
+Built-in jobs do not load this registry. Native API submission and single-job agent
+retry admission are now connected; task-aware GUI selection remains open.
+The worker validates the durable protocol value `openai_compatible`, distinct
+from the shorter source-proof label `openai`;
 see [native integration](../agents/integration.md#source-bound-gateway-routing).
 This addition was checked with fixture tests, not a new running worker service.
 

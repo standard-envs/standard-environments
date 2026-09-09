@@ -34,6 +34,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
+from ge_api.services.native_launches import NativeTaskAdmission
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import Services, build_services
@@ -260,6 +261,22 @@ ImageLivenessDep = Annotated[ImageLiveness | None, Depends(get_image_liveness)]
 ApiConfig = Annotated[ApiSettings, Depends(get_api_settings)]
 ModelCatalogs = Annotated[ModelCatalogService, Depends(get_model_catalogs)]
 HarnessRegistry = Annotated[HarnessRegistryView, Depends(get_harness_registry)]
+
+
+def get_native_admission(
+    request: Request, registry: HarnessRegistry
+) -> NativeTaskAdmission:
+    services = get_services(request)
+    return NativeTaskAdmission(
+        storage=services.storage,
+        bundle_root=services.settings.bundle_root,
+        registry_path=services.settings.data_dir / "registry" / "native-launches.json",
+        gateway_registry=registry,
+        catalogs=get_model_catalogs(request),
+    )
+
+
+NativeAdmission = Annotated[NativeTaskAdmission, Depends(get_native_admission)]
 
 
 def require_roles(*roles: Role) -> Callable[[Principal], Principal]:

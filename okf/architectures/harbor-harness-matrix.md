@@ -10,7 +10,7 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-09T18:38:07+00:00"
+timestamp: "2026-09-09T19:02:45+00:00"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -60,7 +60,9 @@ covers:
 Native worker enforcement now checks the deployment-owned profile, materialized
 task tree and exact model before gateway activation; see the
 [integration contract](../agents/integration.md#source-bound-gateway-routing).
-This does not qualify any new task/model pairing or enable API selection.
+API preflight now admits exact server-owned profiles against stored tasks and the
+fresh platform model catalog, and persists their identity for the worker.
+This does not qualify any new live pairing or enable the task-aware GUI selector.
 
 The [agent catalog](../agents/README.md) records upstream benchmark implementations
 separately from native Harbor factory entries. `GET /agents/catalog` combines
@@ -71,7 +73,8 @@ not execution authority. The canonical JSON is packaged into the ge-core wheel.
 The Harbor process resolves these only after GE's immutable model-route checks,
 retaining the public name in configuration and run identity. All ten
 bindings (five Archipelago variants, Handbook OpenHands, Atlas and three EnterpriseOps strategies) remain unavailable
-in the roster and are refused by credential admission pending retained trials.
+in the global roster; the new task-aware API path requires retained operator
+profiles and gateway proof, neither of which is seeded by catalog records.
 Changing catalog status cannot enable a run. Runtime recipes, required task
 shapes, and outstanding evidence are described in the integration runbook.
 

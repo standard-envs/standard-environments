@@ -17,8 +17,8 @@ sources:
   - resource: "docs/superpowers/plans/2026-09-09-native-task-admission.md"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T18:38:07Z"
-stale_after: "2026-12-09T18:38:07Z"
+  at: "2026-09-09T19:02:45Z"
+stale_after: "2026-12-09T19:02:45Z"
 related:
   - "okf/README.md"
   - "okf/architectures/harbor-harness-matrix.md"
@@ -91,6 +91,7 @@ The following [gateway integration](../../docs/superpowers/plans/2026-09-09-nati
 projects source-bound native routing through the existing registry while keeping
 all custom API launch blocks in place.
 The [task-admission work](../../docs/superpowers/plans/2026-09-09-native-task-admission.md)
-adds shared task-image inspection and frozen-profile checks. The worker now
-revalidates actual task bytes and the frozen route before credentials; API
-admission, retries and GUI compatibility remain in progress.
+adds shared task-image inspection and frozen-profile checks. Worker enforcement,
+API submission and single-job agent retry admission are connected. Task-aware GUI
+selection, group replacements, grader-only retries and live qualification remain
+in progress; no qualifying deployment profile has been installed.

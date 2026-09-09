@@ -17,6 +17,7 @@ from ge_core.harbor.native_admission import (
 from ge_core.harbor.native_launch import NativeLaunchRefused, NativeLaunchRegistry
 from ge_core.harbor.native_task import native_task_images
 from ge_core.layer_manifest import LayerManifestError
+from ge_core.ports.gateway_route import GatewayProtocol
 
 
 def needs_native_validation(config: dict[str, Any]) -> bool:
@@ -48,7 +49,11 @@ def prepare_native_launch(
     profile before inspecting images or accepting the frozen agent entries.
     Remote lanes need their own execution-side integrity check and stay refused.
     """
-    if environment != "docker" or gateway_protocol != "openai" or not gateway_model:
+    if (
+        environment != "docker"
+        or gateway_protocol != GatewayProtocol.OPENAI_COMPATIBLE.value
+        or not gateway_model
+    ):
         raise NativeLaunchRefused(
             "native worker requires the qualified Docker/LiteLLM route"
         )

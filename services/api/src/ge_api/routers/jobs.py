@@ -45,6 +45,7 @@ from ge_api.deps import (
     ImageLivenessDep,
     ImagePublisher,
     ModelCatalogs,
+    NativeAdmission,
 )
 from ge_api.schemas import (
     AgentRetryRequest,
@@ -71,6 +72,7 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.visibility import visible_to
+from ge_core.harbor.native_launch import NativeLaunchRefused
 from ge_core.live_trajectory import list_live_streams
 from ge_core.models.job_env import (
     refused_job_env_selector_names,
@@ -156,6 +158,7 @@ async def create_job(
     settings: ApiConfig,
     catalogs: ModelCatalogs,
     harness_registry: HarnessRegistry,
+    native_admission: NativeAdmission,
     body: JobSubmitRequest,
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
@@ -229,6 +232,22 @@ async def create_job(
     try:
         if body.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
+        await native_admission.admit(
+            task_digest=subject.archive_digest,
+            agents=body.agents,
+            models=body.models,
+            targets=[
+                ModelTarget(target.harness, target.provider_model_id)
+                for target in body.targets or ()
+            ],
+            environment=body.sandbox.provider
+            if body.sandbox is not None
+            else services.settings.runner.environment.value,
+            platform_gateway=services.gateway_route_lifecycle
+            if body.gateway == "litellm"
+            else None,
+            credential_id=body.credential_id,
+        )
         credential_preflight = CredentialPreflight(
             session,
             services.secrets,
@@ -266,6 +285,7 @@ async def create_job(
                 services.gateway_route_lifecycle if body.gateway == "litellm" else None
             ),
             harness_registry=harness_registry,
+            native_admission=native_admission,
             catalogs=catalogs,
             credential_id=body.credential_id,
             judge_credential_id=body.judge_credential_id,
@@ -287,7 +307,7 @@ async def create_job(
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=str(exc)
         ) from exc
-    except JobSubmissionRefused as exc:
+    except (JobSubmissionRefused, NativeLaunchRefused) as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
@@ -418,6 +438,7 @@ async def retry_agent(
     services: CoreServices,
     settings: ApiConfig,
     catalogs: ModelCatalogs,
+    native_admission: NativeAdmission,
     image_liveness: ImageLivenessDep,
     job_id: UUID,
     body: AgentRetryRequest | None = None,
@@ -436,6 +457,7 @@ async def retry_agent(
             credential_id=request.credential_id,
             judge_credential_id=request.judge_credential_id,
             gateway_route_lifecycle=services.gateway_route_lifecycle,
+            native_admission=native_admission,
             image_liveness=image_liveness,
         )
     except SpendRefused as exc:

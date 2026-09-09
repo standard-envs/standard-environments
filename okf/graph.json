@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T18:42:03.929014+00:00",
+    "extracted_at": "2026-09-09T19:06:29.084178+00:00",
     "root_path": ".",
-    "node_count": 297,
-    "edge_count": 843,
-    "density": 0.009589,
+    "node_count": 299,
+    "edge_count": 845,
+    "density": 0.009484,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -296,17 +296,17 @@
       ],
       "description": "Maintained provenance and compatibility catalog for benchmark-native agents alongside Harbor's built-in harnesses.",
       "resource": null,
-      "timestamp": "2026-09-09T18:38:07Z",
-      "stale_after": "2026-12-09T18:38:07Z",
+      "timestamp": "2026-09-09T19:02:45Z",
+      "stale_after": "2026-12-09T19:02:45Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "17b51593fa42811a70f1c14ab1d813cb1299b12c08cace34ec48606807beef33",
-        "word_count": 518,
+        "sha256": "7d2ee2852d0ca51ec441d3981906c321116db12423737b21994172d491602e37",
+        "word_count": 527,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-09T18:38:07Z",
+          "at": "2026-09-09T19:02:45Z",
           "tool": null,
           "metadata": {}
         }
@@ -358,17 +358,17 @@
       ],
       "description": "Source evidence, compatibility requirements and integration status for Archipelago agents.",
       "resource": null,
-      "timestamp": "2026-09-09T18:38:07Z",
-      "stale_after": "2026-12-09T18:38:07Z",
+      "timestamp": "2026-09-09T19:02:45Z",
+      "stale_after": "2026-12-09T19:02:45Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "056cc84ecdea16ae3124f8c65fde0b3d992549351713acdac793dc5e9e13bec3",
-        "word_count": 867,
+        "sha256": "897cdade6f90e33014c221679326474f5411476cb59aa48636fc61ce4e0a2e1f",
+        "word_count": 882,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-09T18:38:07Z",
+          "at": "2026-09-09T19:02:45Z",
           "tool": null,
           "metadata": {}
         }
@@ -513,17 +513,17 @@
       ],
       "description": "Implemented catalog and adapters, reproducible verification, and remaining integration gates.",
       "resource": null,
-      "timestamp": "2026-09-09T18:38:07Z",
-      "stale_after": "2026-12-09T18:38:07Z",
+      "timestamp": "2026-09-09T19:02:45Z",
+      "stale_after": "2026-12-09T19:02:45Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "341705727a6388c62883bd9679aae2fb5a10dcea2cb4e377baffcf29afae07b9",
-        "word_count": 5917,
+        "sha256": "fb95eb8a1670296d994a1da9cf9536d215240e3f9ecd4b3f6047d76c66dfc2ba",
+        "word_count": 6178,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-implementation",
-          "at": "2026-09-09T18:38:07Z",
+          "at": "2026-09-09T19:02:45Z",
           "tool": null,
           "metadata": {}
         }
@@ -544,17 +544,17 @@
       ],
       "description": "Procedure for preserving upstream agent behavior while adapting and validating it through Harbor.",
       "resource": null,
-      "timestamp": "2026-09-09T18:38:07Z",
-      "stale_after": "2026-12-09T18:38:07Z",
+      "timestamp": "2026-09-09T19:02:45Z",
+      "stale_after": "2026-12-09T19:02:45Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "674d36ab7a9a853910408511621c8dd2dee803bad2d2d809eb67e9fb0dbff671",
-        "word_count": 1496,
+        "sha256": "5836b457714ab145020dd14c8dfb6aaa2b3468952d26832d9d74a06d72938e7a",
+        "word_count": 1681,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-09T18:38:07Z",
+          "at": "2026-09-09T19:02:45Z",
           "tool": null,
           "metadata": {}
         }
@@ -820,13 +820,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-09T18:38:07Z",
+      "timestamp": "2026-09-09T19:02:45Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7fcbcad3001fa0e18679558138d45fb8ddeecda3df0ad1086786cca90ad35098",
-        "word_count": 1418,
+        "sha256": "6975e7d1716f38190d4bf8df356b986ed3b148c747e4c2aa959898622c372ca6",
+        "word_count": 1455,
         "verified_count": 1
       }
     },
@@ -954,13 +954,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-08T13:37:13Z",
+      "timestamp": "2026-09-09T19:02:45Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "23f5c924f3a45907938461b2b30a1131ff2fd9fb457ef0fbcf6f7f48cb78db46",
-        "word_count": 775,
+        "sha256": "20dc5301e67eb9c7bbb151fdaf7209be604abe68a30335bcffd6c82c9d1d42fa",
+        "word_count": 876,
         "verified_count": 1
       }
     },
@@ -1796,13 +1796,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-09T18:38:07Z",
+      "timestamp": "2026-09-09T19:02:45Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5ab3e0ac59cc6737b1b8349caccd91131e006a3f08c3d5eb19e7f36bfb96a216",
-        "word_count": 1067,
+        "sha256": "501c1c2a12a1ffbf3a5ef33391150812a2f7daea18584af697235a93490ce156",
+        "word_count": 1091,
         "verified_count": 1
       }
     },
@@ -3464,6 +3464,25 @@
       "metadata": {}
     },
     {
+      "id": "services/api/tests/test_native_task_admission.py",
+      "label": "Test Native Task Admission",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/tests/test_native_task_admission.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/tests/test_native_task_admission.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
       "label": "Harness Registry",
       "concept_type": "SourceCode",
@@ -3893,6 +3912,25 @@
         "codebase"
       ],
       "description": "Referenced target: services/worker/src/ge_worker/native_launch.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/native_launches.py",
+      "label": "Native Launches",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/native_launches.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/native_launches.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -9265,7 +9303,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "loop_agent/main.py",
-        "line_number": 117,
+        "line_number": 118,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py"
       }
     },
@@ -9279,7 +9317,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "loop_truncated_tools_agent/main.py",
-        "line_number": 118,
+        "line_number": 119,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py"
       }
     },
@@ -9293,7 +9331,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/main.py",
-        "line_number": 119,
+        "line_number": 120,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
       }
     },
@@ -9307,7 +9345,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/tools.py",
-        "line_number": 120,
+        "line_number": 121,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py"
       }
     },
@@ -9321,7 +9359,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/resum.py",
-        "line_number": 121,
+        "line_number": 122,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py"
       }
     },
@@ -9335,7 +9373,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "singleshot_agent/main.py",
-        "line_number": 122,
+        "line_number": 123,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py"
       }
     },
@@ -9349,7 +9387,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "responses_agent/main.py",
-        "line_number": 123,
+        "line_number": 124,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py"
       }
     },
@@ -9363,7 +9401,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "responses_agent/conversion.py",
-        "line_number": 124,
+        "line_number": 125,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py"
       }
     },
@@ -9939,6 +9977,18 @@
     },
     {
       "source": "okf/agents/implementation-status.md",
+      "target": "services/api/tests/test_native_task_admission.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/tests/test_native_task_admission.py"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
       "target": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -10283,7 +10333,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "GUI design",
-        "line_number": 84,
+        "line_number": 115,
         "raw_target": "../../docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md"
       }
     },
@@ -10297,7 +10347,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "implementation plan",
-        "line_number": 84,
+        "line_number": 115,
         "raw_target": "../../docs/superpowers/plans/2026-09-09-native-launch-contracts.md"
       }
     },
@@ -10311,7 +10361,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "integration contract",
-        "line_number": 84,
+        "line_number": 115,
         "raw_target": "integration.md#trusted-launch-profiles",
         "anchor": "trusted-launch-profiles"
       }
@@ -10326,7 +10376,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway integration plan",
-        "line_number": 106,
+        "line_number": 137,
         "raw_target": "../../docs/superpowers/plans/2026-09-09-native-gateway-integration.md"
       }
     },
@@ -10340,7 +10390,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "task-admission plan",
-        "line_number": 129,
+        "line_number": 160,
         "raw_target": "../../docs/superpowers/plans/2026-09-09-native-task-admission.md"
       }
     },
@@ -10354,7 +10404,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "local validation tooling",
-        "line_number": 171,
+        "line_number": 202,
         "raw_target": "../../scripts/agents/README.md"
       }
     },
@@ -10368,7 +10418,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "portable receipt",
-        "line_number": 198,
+        "line_number": 229,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/preparation-followup.json"
       }
     },
@@ -10382,7 +10432,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "portable follow-up receipt",
-        "line_number": 256,
+        "line_number": 287,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/prebuilt-followup.json"
       }
     },
@@ -10396,7 +10446,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runtime README",
-        "line_number": 326,
+        "line_number": 357,
         "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/README.md"
       }
     },
@@ -10410,7 +10460,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Machine-readable results",
-        "line_number": 453,
+        "line_number": 484,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/summary.json"
       }
     },
@@ -10424,7 +10474,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Follow-up evidence",
-        "line_number": 513,
+        "line_number": 544,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/debug-followup.json"
       }
     },
@@ -10438,7 +10488,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained recovery evidence",
-        "line_number": 600,
+        "line_number": 631,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/recovery-followup.json"
       }
     },
@@ -10452,7 +10502,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "low-cost receipts and rejected-score audit",
-        "line_number": 668,
+        "line_number": 699,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/cheap-followup.json"
       }
     },
@@ -10466,7 +10516,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "delivery trial receipt",
-        "line_number": 707,
+        "line_number": 738,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/delivery-followup.json"
       }
     },
@@ -10480,7 +10530,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "console-delivery receipt",
-        "line_number": 736,
+        "line_number": 767,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/console-followup.json"
       }
     },
@@ -10594,6 +10644,18 @@
     },
     {
       "source": "okf/agents/integration.md",
+      "target": "services/api/src/ge_api/services/native_launches.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/native_launches.py"
+      }
+    },
+    {
+      "source": "okf/agents/integration.md",
       "target": "okf/agents/README.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
@@ -10638,7 +10700,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "catalog.json",
-        "line_number": 52,
+        "line_number": 54,
         "raw_target": "catalog.json"
       }
     },
@@ -10652,7 +10714,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "preparation tool",
-        "line_number": 184,
+        "line_number": 206,
         "raw_target": "../../scripts/agents/README.md"
       }
     },
@@ -10666,7 +10728,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "survey.json",
-        "line_number": 198,
+        "line_number": 220,
         "raw_target": "survey.json"
       }
     },
@@ -12189,7 +12251,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "agent catalog",
-        "line_number": 65,
+        "line_number": 67,
         "raw_target": "../agents/README.md"
       }
     },
@@ -12203,7 +12265,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 140,
+        "line_number": 143,
         "raw_target": "../research/harbor-gateway-route-matrix.md"
       }
     },
@@ -12217,7 +12279,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 140,
+        "line_number": 143,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -12827,7 +12889,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "agents integration runbook",
-        "line_number": 40,
+        "line_number": 41,
         "raw_target": "../agents/integration.md"
       }
     },
@@ -12841,7 +12903,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 133,
+        "line_number": 145,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12855,7 +12917,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 134,
+        "line_number": 146,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
@@ -12869,7 +12931,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 135,
+        "line_number": 147,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -12883,7 +12945,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 135,
+        "line_number": 147,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -16290,7 +16352,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 84,
+        "line_number": 87,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -16304,7 +16366,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 174,
+        "line_number": 177,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },

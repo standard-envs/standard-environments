@@ -85,6 +85,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.model_catalogs import credential_ref, enumeration_credential
+from ge_api.services.native_launches import NativeTaskAdmission
 from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
@@ -97,6 +98,8 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.custom_agents import assert_api_agents_admitted
 from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.native_admission import freeze_native_agents
+from ge_core.harbor.native_launch import NativeLaunchProfile
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -454,6 +457,7 @@ async def retry_agent_job(
     judge_credential_id: UUID | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     image_liveness: ImageLiveness | None = None,
+    native_admission: NativeTaskAdmission | None = None,
 ) -> JobSubmission:
     """Create or replay one immutable replacement for a failed agent attempt."""
     source = await session.scalar(
@@ -497,6 +501,7 @@ async def retry_agent_job(
         )
         if task is None:
             raise JobSubmissionRefused(f"no task {source.task_id}")
+        native_task_digest = task.archive_digest
     elif draft_run is not None:
         revision = await session.get(DraftRevision, draft_run.revision_id)
         draft = (
@@ -510,12 +515,35 @@ async def retry_agent_job(
             or draft.current_revision_id != draft_run.revision_id
         ):
             raise JobSubmissionRefused(f"no job {source_job_id}")
+        assert revision is not None
+        native_task_digest = revision.manifest_digest
     else:
         raise JobSubmissionRefused("the original attempt has no run scope")
 
     agents, models = config_agents(source.harbor_job_config)
     try:
-        assert_api_agents_admitted(agents)
+        if native_admission is None:
+            assert_api_agents_admitted(agents)
+        else:
+            native_route = source.gateway_route
+            await native_admission.revalidate(
+                source.harbor_job_config,
+                task_digest=native_task_digest,
+                environment=source.environment,
+                platform_gateway=gateway_route_lifecycle,
+                gateway_model=native_route.model if native_route else None,
+                gateway_protocol=native_route.protocol if native_route else None,
+                credential_id=credential_id
+                or next(
+                    (
+                        binding.credential_id
+                        for binding in source.credentials
+                        if binding.role == CredentialRole.AGENT
+                    ),
+                    None,
+                ),
+                litellm_key=source.litellm_key,
+            )
     except ValueError as exc:
         raise JobSubmissionRefused(str(exc)) from exc
     if not agents:
@@ -1453,6 +1481,7 @@ async def submit_task_job(
     litellm_key: str | None = None,
     platform_gateway: GatewayRouteLifecycle | None = None,
     harness_registry: HarnessRegistryView | None = None,
+    native_admission: NativeTaskAdmission | None = None,
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
     credential_preflight: CredentialPreflight | None = None,
@@ -1460,10 +1489,23 @@ async def submit_task_job(
     run_group_id: UUID | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version."""
+    native_profiles: tuple[NativeLaunchProfile, ...] = ()
     try:
-        assert_api_agents_admitted(
-            [*agents, *(target.harness for target in targets or ())]
-        )
+        if native_admission is None:
+            assert_api_agents_admitted(
+                [*agents, *(target.harness for target in targets or ())]
+            )
+        else:
+            native_profiles = await native_admission.admit(
+                task_digest=task.archive_digest,
+                agents=agents,
+                models=models,
+                targets=targets or (),
+                environment=environment,
+                platform_gateway=platform_gateway,
+                credential_id=credential_id,
+                litellm_key=litellm_key,
+            )
     except ValueError as exc:
         raise JobSubmissionRefused(str(exc)) from exc
     normalized_targets = tuple(targets or ())
@@ -1678,6 +1720,8 @@ async def submit_task_job(
         targets=None if gateway_model is not None else normalized_targets,
         n_attempts=n_attempts,
     )
+    if native_profiles:
+        config = freeze_native_agents(config, native_profiles)
     if prepared_route is not None and datetime.now(UTC) >= prepared_route.fresh_until:
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise JobSubmissionRefused("OpenRouter price snapshot expired before enqueue")

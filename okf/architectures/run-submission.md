@@ -4,7 +4,7 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-08T13:37:13Z"
+timestamp: "2026-09-09T19:02:45Z"
 status: stable
 verified:
   by: "claude/lane-194"
@@ -16,6 +16,7 @@ covers:
   - "services/api/src/ge_api/db/tables/gateway_routes.py"
   - "services/api/src/ge_api/services/run_group*.py"
   - "services/api/src/ge_api/services/jobs.py"
+  - "services/api/src/ge_api/services/native_launches.py"
   - "services/api/src/ge_api/services/job_env.py"
   - "services/api/src/ge_api/services/submission_eligibility.py"
   - "services/api/src/ge_api/services/sandbox*.py"
@@ -42,6 +43,17 @@ before credential or spend preparation until retained compatibility evidence is
 available. API agent selections also reject Python import paths: approved custom
 names resolve server-side at the Harbor process boundary. See the
 [agents integration runbook](../agents/integration.md) for runtime prerequisites.
+
+The 2026-09-09 native admission path now checks exact operator profiles against
+stored task control files, current adapter/gateway evidence and a fresh platform
+OpenRouter model catalog. Visibility/draft ownership comes first; credential
+probes and sandbox resolution come after admission. Every selected run-group task
+is checked before child creation. Server-created config freezes profile IDs and
+approved native entries; single-job agent retries revalidate the original receipt.
+The worker strips the receipt only from its validated execution copy.
+Native group-replacement/grader-only retry integration and GUI selection remain
+open. No qualifying live profile is installed. Verification used isolated
+PostgreSQL/CAS and fixture catalog/gateway boundaries, not a live benchmark launch.
 
 ## Implemented boundary (source checked 2026-09-05)
 

@@ -17,10 +17,11 @@ sources:
   - resource: "packages/ge-core/src/ge_core/harbor/native_task.py"
   - resource: "packages/ge-core/src/ge_core/harbor/harness_registry.py"
   - resource: "services/worker/src/ge_worker/native_launch.py"
+  - resource: "services/api/src/ge_api/services/native_launches.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T18:38:07Z"
-stale_after: "2026-12-09T18:38:07Z"
+  at: "2026-09-09T19:02:45Z"
+stale_after: "2026-12-09T19:02:45Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/survey.md"
@@ -40,6 +41,7 @@ covers:
   - "packages/ge-core/tests/test_native_task.py"
   - "packages/ge-core/src/ge_core/harbor_process.py"
   - "services/worker/src/ge_worker/native_launch.py"
+  - "services/api/src/ge_api/services/native_launches.py"
 ---
 
 # Benchmark-native harness integration
@@ -115,9 +117,10 @@ successful integration, detect secrets hidden in arbitrary prompt prose, check
 live image availability or qualify a gateway. Operators must audit retained
 artifacts; later consumers must independently derive actual task/source/image
 identities, resolve caller visibility and validate live routing and credentials.
-The worker now consumes these profiles; API admission and GUI selection are not
-yet connected. All ten native bindings remain unavailable through the API.
-Fixture records in tests grant no launch permission.
+The worker and API submission now consume these profiles; GUI task-aware
+selection is not connected. No qualifying operator registry is installed and
+all ten bindings remain unavailable in the global roster. Test fixtures grant
+no permission outside their isolated test application.
 
 ### Source-bound gateway routing
 
@@ -134,7 +137,26 @@ It checks one owned task path, images, source, frozen entries and exact route mo
 then strips the GE receipt only from the copy passed to Harbor. The saved config
 retains it. Native cloud lanes, environment overrides and alternate agent keys
 remain refused. Invalid profiles produce non-retryable `native_launch_invalid`.
-API submission, retry admission and native grader-only retry handling remain open.
+The worker checks the durable `GatewayProtocol.OPENAI_COMPATIBLE` value
+(`openai_compatible`), not the shorter source-audit protocol label `openai`.
+Run-group replacement admission and native grader-only retry handling remain open.
+
+The API dependency constructs `NativeTaskAdmission` from server settings, storage,
+the current harness registry and the platform catalog service. After resolving
+task visibility or draft ownership/revision, native preflight runs before
+credential probes and sandbox resolution. Run groups check every canonical
+selected task before the first child submission. The submission service repeats
+admission and freezes the resulting profiles into the stored Harbor config.
+Single-job agent retries revalidate the original receipt before credential
+selection; removed proof cannot silently become a different profile.
+
+Layered tasks use at most an 8 MiB manifest and 1 MiB per control file, with
+manifest and file digest/size checks. Non-control world files are not downloaded
+for admission. Legacy archives retain materialization-based inspection; the worker
+still checks the actual whole tree before launch. Both forms reuse one strict
+image parser. A native model must also remain available in the platform's fresh
+OpenRouter catalog; old profile evidence cannot replace a current model listing.
+These checks neither execute task code nor activate gateway keys.
 
 `native_task_images(root)` independently reads the task-owned prebuilt main and
 separate-verifier images, plus explicit Compose service overrides. It recognizes

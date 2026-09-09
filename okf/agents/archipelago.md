@@ -17,8 +17,8 @@ sources:
   - resource: "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T18:38:07Z"
-stale_after: "2026-12-09T18:38:07Z"
+  at: "2026-09-09T19:02:45Z"
+stale_after: "2026-12-09T19:02:45Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -102,15 +102,16 @@ judge qualification. All admission blocks remain in place.
 The approved GUI milestone now has a tested
 [launch-profile contract](integration.md#trusted-launch-profiles). It binds each
 Archipelago variant to its own task, images, model operation and explicit kwargs;
-fixture evidence is not a live launch approval. Worker enforcement is now
-connected; API admission and GUI integration remain open in the
+fixture evidence is not a live launch approval. Worker enforcement and task-aware
+API admission are connected; GUI integration remains open in the
 [implementation checkpoint](implementation-status.md).
 The wrapper now also captures its source fingerprint and declared API operation
 before execution. New gateway proof requires those recorded facts; historical
 trial artifacts remain unchanged and do not automatically acquire new proof.
 The shared task-image inspector now reads both exact images from the prepared
 APEX v2 task, without executing code or changing its files. Frozen-profile helpers
-are tested, but have not yet enabled that pairing through API submission or GUI.
+are tested through an isolated API submission, but the real APEX pairing has not
+been qualified or enabled in the GUI. No test profile is a deployed admission seed.
 
 ## Reviewed source entrypoints
 

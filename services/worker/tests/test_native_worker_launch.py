@@ -24,6 +24,7 @@ from ge_core.harbor.native_launch import (
     NativeLaunchRefused,
     NativeLaunchRegistry,
 )
+from ge_core.ports.gateway_route import GatewayProtocol
 from ge_worker.native_launch import needs_native_validation, prepare_native_launch
 
 MODEL = "openrouter/test-model"
@@ -92,7 +93,7 @@ def launch(tmp_path, gateway):
             registry=registry,
             gateway_registry=gateway,
             gateway_model=MODEL,
-            gateway_protocol="openai",
+            gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
             now=NOW,
         ),
     )
@@ -213,7 +214,9 @@ async def test_worker_loads_operator_registry_and_strips_only_execution_receipt(
         environment_kwargs={},
         litellm_key=None,
         credentials=[],
-        gateway_route=SimpleNamespace(model=MODEL, protocol="openai"),
+        gateway_route=SimpleNamespace(
+            model=MODEL, protocol=GatewayProtocol.OPENAI_COMPATIBLE.value
+        ),
     )
     output = await worker._native_execution_config(job)
     assert output["agents"] == config["agents"]

@@ -20,6 +20,7 @@ from ge_api.deps import (
     ImageLivenessDep,
     ImagePublisher,
     ModelCatalogs,
+    NativeAdmission,
 )
 from ge_api.schemas import (
     Page,
@@ -63,6 +64,7 @@ from ge_api.services.sandbox import resolve_run_group_sandboxes
 from ge_core.adapters.gcp_batch_runner import preflight_reasons
 from ge_core.config import StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
+from ge_core.harbor.native_launch import NativeLaunchRefused
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.retry_policy import SystemErrorKind
@@ -174,6 +176,7 @@ async def create_run_group(
     settings: ApiConfig,
     catalogs: ModelCatalogs,
     harness_registry: HarnessRegistry,
+    native_admission: NativeAdmission,
     body: RunGroupSubmitRequest,
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
@@ -185,6 +188,21 @@ async def create_run_group(
             return await read_run_group(session, prepared.group_id, principal)
         if body.run.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
+        for selected in prepared.tasks:
+            await native_admission.admit(
+                task_digest=selected.task.archive_digest,
+                agents=body.run.agents,
+                models=body.run.models,
+                targets=[
+                    ModelTarget(target.harness, target.provider_model_id)
+                    for target in body.run.targets or ()
+                ],
+                environment=body.run.sandbox.provider,
+                platform_gateway=services.gateway_route_lifecycle
+                if body.run.gateway == "litellm"
+                else None,
+                credential_id=body.run.credential_id,
+            )
         if body.run.sandbox.provider == "docker":
             await _require_local_docker_lane(services)
         credential_preflight = CredentialPreflight(
@@ -248,6 +266,7 @@ async def create_run_group(
                     else None
                 ),
                 harness_registry=harness_registry,
+                native_admission=native_admission,
                 catalogs=catalogs,
                 credential_id=body.run.credential_id,
                 judge_credential_id=body.run.judge_credential_id,
@@ -285,6 +304,7 @@ async def create_run_group(
     except (
         RunGroupRefused,
         JobSubmissionRefused,
+        NativeLaunchRefused,
         CredentialSelectionAmbiguous,
         CredentialUnusable,
     ) as exc:

@@ -2,6 +2,7 @@
 
 import stat
 import tomllib
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -47,18 +48,19 @@ def _table(value: Any) -> dict[str, Any]:
 
 
 def _phase_images(
-    root: Path, directory: str, config: dict[str, Any], *, label: str
+    read: Callable[[str], str | None],
+    directory: str,
+    config: dict[str, Any],
+    *,
+    label: str,
 ) -> dict[str, str]:
     if config.get("extra_docker_compose_paths"):
         raise NativeLaunchRefused("native task extra compose files are unsupported")
-    if (
-        _read_control(root, f"{directory}/docker-compose.yml", optional=True)
-        is not None
-    ):
+    if read(f"{directory}/docker-compose.yml") is not None:
         raise NativeLaunchRefused("native task uses unsupported compose filename")
     prebuilt = config.get("docker_image")
     images = {label: prebuilt} if isinstance(prebuilt, str) and prebuilt else {}
-    text = _read_control(root, f"{directory}/docker-compose.yaml", optional=True)
+    text = read(f"{directory}/docker-compose.yaml")
     if text is not None:
         document = yaml.load(text, Loader=_UniqueLoader)
         if not isinstance(document, dict) or "include" in document:
@@ -89,12 +91,37 @@ def _phase_images(
 
 def native_task_images(root: Path) -> tuple[tuple[str, str], ...]:
     """Account for prebuilt main, separate verifier and task Compose overrides."""
+    return _native_task_images(
+        lambda relative: _read_control(root, relative, optional=True)
+    )
+
+
+def native_task_images_from_files(
+    files: Mapping[str, bytes],
+) -> tuple[tuple[str, str], ...]:
+    """Inspect bounded task controls supplied by a verified CAS manifest."""
+
+    def read(relative: str) -> str | None:
+        payload = files.get(relative)
+        if payload is None:
+            return None
+        if len(payload) > 1024 * 1024:
+            raise NativeLaunchRefused("native task control file exceeds size limit")
+        return payload.decode("utf-8")
+
+    return _native_task_images(read)
+
+
+def _native_task_images(
+    read: Callable[[str], str | None],
+) -> tuple[tuple[str, str], ...]:
     try:
-        text = _read_control(root, "task.toml")
-        assert text is not None
+        text = read("task.toml")
+        if text is None:
+            raise NativeLaunchRefused("native task is missing task.toml")
         raw = tomllib.loads(text)
         images = _phase_images(
-            root, "environment", _table(raw.get("environment")), label="main"
+            read, "environment", _table(raw.get("environment")), label="main"
         )
         verifier = _table(raw.get("verifier"))
         if verifier.get("environment_mode") not in {None, "shared", "separate"}:
@@ -105,7 +132,7 @@ def native_task_images(root: Path) -> tuple[tuple[str, str], ...]:
         ):
             images.update(
                 _phase_images(
-                    root, "tests", _table(verifier.get("environment")), label="verifier"
+                    read, "tests", _table(verifier.get("environment")), label="verifier"
                 )
             )
         return validate_native_images(tuple(images.items()))

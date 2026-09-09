@@ -4,11 +4,35 @@ from ge_core.harbor.native_launch import (
     NativeLaunchRefused,
     load_native_launch_registry,
 )
-from ge_core.harbor.native_task import native_task_images
+from ge_core.harbor.native_task import native_task_images, native_task_images_from_files
 
 MAIN = "sha256:" + "a" * 64
 JUDGE = "sha256:" + "b" * 64
 SERVICE = "registry.example/service@sha256:" + "c" * 64
+
+
+def test_stored_control_files_use_the_same_image_contract_without_materializing():
+    files = {
+        "task.toml": f'[environment]\ndocker_image = "{MAIN}"\n'.encode(),
+        "environment/docker-compose.yaml": (
+            f'services:\n  main:\n    image: "{SERVICE}"\n'
+        ).encode(),
+    }
+    assert native_task_images_from_files(files) == (("main", SERVICE),)
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {},
+        {"task.toml": b"\xff"},
+        {"task.toml": b"x" * (1024 * 1024 + 1)},
+        {"task.toml": b'[environment]\ndocker_image = "mutable:latest"\n'},
+    ],
+)
+def test_stored_control_files_cannot_bypass_missing_invalid_or_bounded_input(files):
+    with pytest.raises(NativeLaunchRefused):
+        native_task_images_from_files(files)
 
 
 def task(tmp_path, *, separate=False):
