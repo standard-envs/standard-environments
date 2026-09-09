@@ -3375,7 +3375,7 @@ def test_gateway_run_refuses_an_agent_credential(tmp_path: Path) -> None:
             "one delivery channel and model",
         ),
         (
-            [{"name": "copilot-cli", "model_name": f"openai/{_LING}"}],
+            [{"name": "cursor-cli", "model_name": f"openai/{_LING}"}],
             "no base-URL seam",
         ),
         ([{"name": "kimi-code", "model_name": f"openai/{_LING}"}], "does not fit"),
