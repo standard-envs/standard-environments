@@ -17,8 +17,8 @@ sources:
   - resource: "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T16:04:46Z"
-stale_after: "2026-12-09T16:04:46Z"
+  at: "2026-09-09T17:48:38Z"
+stale_after: "2026-12-09T17:48:38Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -98,6 +98,12 @@ interpretation, not a claim that two new entries were proposed. The
 [retained receipt](../../docs/spike/benchmark-native-free-20260908/prebuilt-followup.json)
 distinguishes this integration result from benchmark capability and general
 judge qualification. All admission blocks remain in place.
+
+The approved GUI milestone now has a tested
+[launch-profile contract](integration.md#trusted-launch-profiles). It binds each
+Archipelago variant to its own task, images, model operation and explicit kwargs;
+fixture evidence is not a live launch approval. API/worker and GUI integration
+remain open in the [implementation checkpoint](implementation-status.md).
 
 ## Reviewed source entrypoints
 

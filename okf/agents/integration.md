@@ -12,10 +12,11 @@ sources:
   - resource: "scripts/agents/inventory.py"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_recovery.py"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py"
+  - resource: "packages/ge-core/src/ge_core/harbor/native_launch.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T00:45:55Z"
-stale_after: "2026-12-09T00:45:55Z"
+  at: "2026-09-09T17:48:38Z"
+stale_after: "2026-12-09T17:48:38Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/survey.md"
@@ -26,6 +27,8 @@ supersedes: []
 covers:
   - "packages/ge-core/src/ge_core/benchmark_agents/**"
   - "packages/ge-core/src/ge_core/harbor/custom_agents.py"
+  - "packages/ge-core/src/ge_core/harbor/native_launch.py"
+  - "packages/ge-core/tests/test_native_launch.py"
   - "packages/ge-core/src/ge_core/harbor_process.py"
 ---
 
@@ -79,6 +82,33 @@ must also reject missing prose even when unrelated files changed. Do not apply
 that prose-only guard to file-output tasks without checking their contract.
 
 ## Retain evidence and promote availability
+
+### Trusted launch profiles
+
+`ge_core.harbor.native_launch` defines frozen profile, evidence, record, registry
+and request types. `resolve_native_launch(registry, request, now=...)` resolves
+an exact harness/task archive/model/API-operation/lane/adapter/image pairing.
+It returns a profile whose `agent_entry()` constructs fresh Harbor kwargs and
+the approved import. This pure function performs no credential or job allocation.
+
+Profile identity hashes canonical JSON, including upstream revision and allowed
+non-secret kwargs. Evidence separately binds that identity to a retained trial
+and result digest with recording/expiry timestamps. The loader rejects duplicate
+records, mismatched evidence, mutable image tags and ambiguous JSON or known
+route/credential override fields. Cloud profiles require registry image refs.
+Expired/future evidence, source drift and ambiguous matches refuse resolution;
+retries can require the original `profile_id` explicitly.
+
+These contracts are server-owned data, not proof a browser or task author may
+supply. Structural validation cannot establish that an artifact contains a real
+successful integration, detect secrets hidden in arbitrary prompt prose, check
+live image availability or qualify a gateway. Operators must audit retained
+artifacts; later consumers must independently derive actual task/source/image
+identities, resolve caller visibility and validate live routing and credentials.
+The current API and worker do not yet consume these profiles, and all ten native
+bindings remain unavailable. Fixture records in tests grant no launch permission.
+
+### Qualifying runtime evidence
 
 Collect native traces, normalized Harbor trajectory, provider usage, final answer and failure information. For planner or delegated agents, include component traces and total usage. Keep timeout, cancellation, model failure and task failure distinguishable. Artifacts must identify adapter revision, upstream revision, environment image/task revision and model route.
 

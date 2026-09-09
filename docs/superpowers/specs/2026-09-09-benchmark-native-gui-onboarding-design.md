@@ -1,6 +1,6 @@
 # Benchmark-native harness GUI onboarding
 
-Status: proposed design; awaiting written-design review.
+Status: approved by Dave in this thread on 2026-09-09; implementation in progress.
 
 ## Goal and release boundary
 

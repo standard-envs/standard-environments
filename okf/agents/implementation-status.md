@@ -7,6 +7,8 @@ tags: [agents, harbor, validation]
 sources:
   - resource: "okf/agents/catalog.json"
   - resource: "packages/ge-core/src/ge_core/harbor/custom_agents.py"
+  - resource: "packages/ge-core/src/ge_core/harbor/native_launch.py"
+  - resource: "packages/ge-core/tests/test_native_launch.py"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/README.md"
   - resource: "packages/ge-core/tests/test_agent_catalog.py"
   - resource: "services/api/tests/test_agent_catalog_api.py"
@@ -33,8 +35,8 @@ sources:
   - resource: "docs/spike/benchmark-native-free-20260908/prebuilt-followup.json"
 generated:
   by: "process:benchmark-native-harness-implementation"
-  at: "2026-09-09T16:04:46Z"
-stale_after: "2026-12-09T16:04:46Z"
+  at: "2026-09-09T17:48:38Z"
+stale_after: "2026-12-09T17:48:38Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -71,6 +73,28 @@ benchmark validation or a deployment approval. Work is isolated on
 
 All ten custom bindings remain unavailable through API submission. Editing
 catalog status cannot bypass their retained-proof admission guard.
+
+## Approved GUI milestone: launch-contract foundation, 2026-09-09
+
+Dave approved the [GUI design](../../docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md).
+The first [implementation plan](../../docs/superpowers/plans/2026-09-09-native-launch-contracts.md)
+adds a typed exact-pairing resolver and immutable profile/evidence identities.
+Bindings now declare the native model API operation and allowed profile kwargs;
+Responses cannot inherit Chat Completions evidence. See the
+[integration contract](integration.md#trusted-launch-profiles) for trust boundaries.
+
+Test-first evidence: the initial contract was absent, then 18 new rejection cases
+failed against the minimal implementation. After validation was implemented,
+the focused launch-contract, core catalog and API catalog suites passed **70
+tests** (one existing Starlette/httpx deprecation warning). Ruff passed for the
+three changed Python files, and mypy passed for both core source files.
+
+This checkpoint includes no new model calls, runtime builds or GUI launches.
+Profiles are not yet wired into routing, submission, workers or selectors, so
+all ten admission blocks remain. The next work is gateway/credential projection,
+task-aware API and worker enforcement, then GUI consumption and real retained
+pairings for every variant. Additional feasible dataset-native candidates remain
+part of the broader goal.
 
 ## Reproducible local task preparation, 2026-09-09
 

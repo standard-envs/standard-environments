@@ -5,7 +5,9 @@ Resolve execution imports without changing persisted names or model-route checks
 from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
+
+ModelAPIOperation = Literal["chat_completions", "responses"]
 
 
 @dataclass(frozen=True)
@@ -14,6 +16,8 @@ class CustomAgentBinding:
     import_path: str
     upstream_revision: str
     admission_blocker: str
+    model_api_operation: ModelAPIOperation
+    profile_kwargs: frozenset[str]
 
 
 _ARCHIPELAGO_REVISION = "5782671c5bfefb154fd13210b21705feb29e38f0"
@@ -28,6 +32,20 @@ CUSTOM_AGENT_BINDINGS = (
             import_path=f"ge_core.benchmark_agents.archipelago:{class_name}",
             upstream_revision=_ARCHIPELAGO_REVISION,
             admission_blocker=_PENDING_PROOF,
+            model_api_operation="responses"
+            if name == "responses"
+            else "chat_completions",
+            profile_kwargs=frozenset(
+                {
+                    "agent_config_values",
+                    "orchestrator_extra_args",
+                    "system_prompt",
+                    "mcp_gateway_url",
+                    "timeout_sec",
+                    "tool_call_recovery",
+                    "final_answer_path",
+                }
+            ),
         )
         for name, class_name in (
             ("loop", "ArchipelagoLoopAgent"),
@@ -43,12 +61,27 @@ CUSTOM_AGENT_BINDINGS = (
             import_path="ge_core.benchmark_agents.handbook:HandbookOpenHandsAgent",
             upstream_revision="86505865fefe4c0565298ec7380498beb87a9049",
             admission_blocker=_PENDING_PROOF,
+            model_api_operation="chat_completions",
+            profile_kwargs=frozenset(
+                {"reasoning_effort", "reasoning_summary", "log_completions"}
+            ),
         ),
         CustomAgentBinding(
             name="mcp-atlas-reference",
             import_path="ge_core.benchmark_agents.atlas:MCPAtlasAgent",
             upstream_revision="f24ba3fb0bfa484c86acb28431fad6d7282455f9",
             admission_blocker=_PENDING_PROOF,
+            model_api_operation="chat_completions",
+            profile_kwargs=frozenset(
+                {
+                    "image",
+                    "sandbox_url",
+                    "enabled_tools",
+                    "system_prompt",
+                    "agent_options",
+                    "timeout_sec",
+                }
+            ),
         ),
     )
     + tuple(
@@ -57,6 +90,18 @@ CUSTOM_AGENT_BINDINGS = (
             import_path=f"ge_core.benchmark_agents.enterpriseops:{class_name}",
             upstream_revision="271f2c357f763376997dfd16807fcde2474ae41b",
             admission_blocker=_PENDING_PROOF,
+            model_api_operation="chat_completions",
+            profile_kwargs=frozenset(
+                {
+                    "gym_servers_config",
+                    "system_prompt",
+                    "provider",
+                    "llm_options",
+                    "orchestrator_options",
+                    "restricted_tools",
+                    "timeout_sec",
+                }
+            ),
         )
         for name, class_name in (
             ("react", "EnterpriseOpsReactAgent"),

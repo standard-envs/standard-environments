@@ -12,10 +12,11 @@ sources:
   - resource: "scripts/agents/inventory.py"
   - resource: "scripts/agents/README.md"
   - resource: "docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md"
+  - resource: "docs/superpowers/plans/2026-09-09-native-launch-contracts.md"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T16:36:29Z"
-stale_after: "2026-12-09T16:36:29Z"
+  at: "2026-09-09T17:48:38Z"
+stale_after: "2026-12-09T17:48:38Z"
 related:
   - "okf/README.md"
   - "okf/architectures/harbor-harness-matrix.md"
@@ -80,5 +81,7 @@ The next usability milestone is described in the
 [GUI onboarding design](../../docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md):
 make each of the ten implemented variants launchable on a verified task/model
 pairing, then expand through additional dataset-native candidates. The design
-is awaiting written review; it does not change current admission or claim that
-the GUI launch path is finished.
+was approved on 2026-09-09. The first
+[implementation plan](../../docs/superpowers/plans/2026-09-09-native-launch-contracts.md)
+establishes the exact-pairing launch contract; it does not change current
+admission or claim that the GUI launch path is finished.
