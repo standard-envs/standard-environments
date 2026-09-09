@@ -393,12 +393,16 @@ async def test_harbor_alias_consumers_run_fresh_image(tmp_path, role):
 
 @pytest.mark.docker
 @pytest.mark.asyncio
-async def test_heredoc_build_keeps_task_local_base_context(tmp_path):
+@pytest.mark.parametrize(
+    "instruction",
+    [
+        "RUN <<'END-DOC'\ncat > /generated <<INNER\nFROM fake:1\nINNER\nEND-DOC\n",
+        "RUN [ -n yes ] && cat <<'END-DOC' > /generated\nFROM fake:1\nEND-DOC\n",
+    ],
+)
+async def test_heredoc_build_keeps_task_local_base_context(tmp_path, instruction):
     root = source_task(tmp_path / "task")
-    (root / "tests/Dockerfile").write_text(
-        "FROM task-base:1\nRUN <<'END-DOC'\ncat > /generated <<INNER\n"
-        "FROM fake:1\nINNER\nEND-DOC\n"
-    )
+    (root / "tests/Dockerfile").write_text("FROM task-base:1\n" + instruction)
     builder = TaskImageBuilder(
         inspect_image_sources(root), "tests", tmp_path / "events.jsonl"
     )

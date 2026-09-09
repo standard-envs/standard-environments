@@ -464,3 +464,67 @@ def test_parser_directives_stop_at_first_non_directive(prefix):
 def test_duplicate_directive_is_invalid_source():
     with pytest.raises(ImageSourceError, match="duplicate Dockerfile escape directive"):
         dockerfile_dependencies("# escape=`\n# escape=\\\nFROM scratch\n", {})
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        '[ -n "$x" ] && cat',
+        "[x] cat",
+        '--mount=type=cache,target=/tmp [ -n "$x" ] && cat',
+    ],
+)
+def test_shell_brackets_do_not_hide_heredoc(prefix):
+    text = f"FROM actual-base:1\nRUN {prefix} <<EOF\nFROM fake:1\nEOF\n"
+    assert dockerfile_dependencies(text, {}) == ("actual-base:1",)
+
+
+@pytest.mark.parametrize(
+    "instruction",
+    ['RUN ["echo", "<<EOF"]', 'COPY ["<<EOF", "/file"]', 'ADD ["<<EOF", "/file"]'],
+)
+def test_actual_json_array_preserves_literal_heredoc_word(instruction):
+    text = f"FROM actual-base:1\n{instruction}\nFROM final-base:1\n"
+    assert dockerfile_dependencies(text, {}) == ("final-base:1",)
+
+
+def test_non_string_json_array_is_invalid_source():
+    with pytest.raises(ImageSourceError, match="only strings"):
+        dockerfile_dependencies("FROM scratch\nRUN [1, null]\n", {})
+
+
+@pytest.mark.parametrize("role", ["environment", "tests"])
+def test_conflicting_source_alias_consumer_platform_is_refused(tmp_path, role):
+    source_task(tmp_path)
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    platform: linux/amd64\n"
+    )
+    with (tmp_path / role / "docker-compose.yaml").open("a") as stream:
+        if role == "tests":
+            stream.write("services:\n")
+        stream.write("  consumer:\n    image: task-base:1\n    platform: linux/arm64\n")
+    with pytest.raises(ImageSourceError, match="platform.*conflicts with source alias"):
+        inspect_image_sources(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "producer,consumer",
+    [
+        ("linux/amd64", "linux/amd64"),
+        ("linux/arm64", "linux/arm64/v8"),
+        ("linux/amd64", "linux/x86_64"),
+    ],
+)
+def test_compatible_source_alias_platforms_are_preserved(tmp_path, producer, consumer):
+    source_task(tmp_path)
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        f"services:\n  main:\n    platform: {producer}\n"
+        f"  side:\n    image: task-base:1\n    platform: {consumer}\n"
+        "  db:\n    image: shared-db:1\n    platform: linux/arm64\n"
+    )
+    sources = inspect_image_sources(tmp_path)
+    assert sources.image_service_platforms == {
+        "environment/side": consumer,
+        "environment/db": "linux/arm64",
+    }
+    assert sources.external_images == ("shared-db:1",)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import math
 import re
 import shlex
@@ -44,6 +45,29 @@ def _raw_words(text: str) -> Iterator[str]:
             start = index + 1
     if start < len(text):
         yield text[start:]
+
+
+def _json_form(operands: list[str]) -> bool:
+    if not operands or not operands[0].startswith("["):
+        return False
+    try:
+        value = json.loads(" ".join(operands))
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(value, list):
+        return False
+    if not all(isinstance(item, str) for item in value):
+        raise ImageSourceError("Dockerfile JSON arrays must contain only strings")
+    return True
+
+
+def _platform_key(platform: str) -> tuple[str, ...]:
+    parts = platform.lower().split("/")
+    if len(parts) >= 2:
+        parts[1] = {"x86_64": "amd64", "aarch64": "arm64"}.get(parts[1], parts[1])
+        if parts[1] == "arm64" and (len(parts) == 2 or parts[2] == "v8"):
+            return tuple(parts[:2])
+    return tuple(parts)
 
 
 def _dockerfile_instructions(text: str) -> Iterator[str]:
@@ -89,9 +113,7 @@ def _dockerfile_instructions(text: str) -> Iterator[str]:
         operands = list(words)
         while operands and operands[0].startswith("--"):
             operands.pop(0)
-        if command in ("RUN", "COPY", "ADD") and not (
-            operands and operands[0].startswith("[")
-        ):
+        if command in ("RUN", "COPY", "ADD") and not _json_form(operands):
             for word in words:
                 match = _HEREDOC_WORD.fullmatch(word)
                 if not match:
@@ -257,6 +279,7 @@ class ImageSources:
     recipes: tuple[ImageRecipe, ...]
     external_images: tuple[str, ...]
     image_services: dict[str, str] = field(default_factory=dict)
+    image_service_platforms: dict[str, str] = field(default_factory=dict)
 
     @property
     def base_images(self) -> tuple[str, ...]:
@@ -318,6 +341,7 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
         return None
     recipes: list[ImageRecipe] = []
     image_services: dict[str, str] = {}
+    image_service_platforms: dict[str, str] = {}
     verifier = raw.get("verifier") or {}
     for role, config in (
         ("environment", raw.get("environment") or {}),
@@ -384,6 +408,8 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
             if build is None:
                 if alias:
                     image_services[f"{role}/{service}"] = alias
+                    if platform is not None:
+                        image_service_platforms[f"{role}/{service}"] = platform
                 continue
             if isinstance(build, str):
                 build = {"context": build}
@@ -450,7 +476,21 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
             )
         ),
         image_services,
+        image_service_platforms,
     )
+    for key, alias in image_services.items():
+        producer = result.aliases.get(alias)
+        platform = image_service_platforms.get(key)
+        if (
+            producer
+            and producer.platform
+            and platform
+            and (_platform_key(producer.platform) != _platform_key(platform))
+        ):
+            raise ImageSourceError(
+                f"{key}: platform {platform} conflicts with source alias {alias} "
+                f"built for {producer.platform}"
+            )
     result.ordered("environment")
     result.ordered("tests")
     return result
