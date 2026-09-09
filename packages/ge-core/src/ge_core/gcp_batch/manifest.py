@@ -33,7 +33,13 @@ SECRET_ENV_NAME = "GE_BATCH_SECRET_PAYLOAD"
 #: of the `ge_core` it ships.
 MANIFEST_SCHEMA_LABEL = "ge.manifest_schema"
 #: OCI label baked alongside it: the `ge_core` version, informational only.
-CORE_VERSION_LABEL = "ge.core_version"
+CORE_VERSION_LABEL = "ge.ge_core_version"
+#: OCI label baked at build (233a): the built checkout's HEAD. Workers
+#: surface it (and warn on non-ancestry) but never refuse launch over it.
+SOURCE_COMMIT_LABEL = "ge.source_commit"
+#: OCI labels baked alongside it (233a): informational only, not read back.
+SOURCE_BRANCH_LABEL = "ge.source_branch"
+BUILT_AT_LABEL = "ge.built_at"
 
 
 class BatchPhase(StrEnum):

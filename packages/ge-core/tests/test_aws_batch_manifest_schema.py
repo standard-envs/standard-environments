@@ -4,10 +4,64 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from ge_core.aws_batch.image_schema import check_manifest_schema
-from ge_core.gcp_batch.manifest import MANIFEST_SCHEMA_LABEL, manifest_schema_hash
+from ge_core.aws_batch.image_schema import (
+    check_manifest_schema,
+    read_runner_image_labels,
+)
+from ge_core.gcp_batch.manifest import (
+    BUILT_AT_LABEL,
+    MANIFEST_SCHEMA_LABEL,
+    SOURCE_COMMIT_LABEL,
+    manifest_schema_hash,
+)
 
 IMAGE = "111111111111.dkr.ecr.us-east-2.amazonaws.com/ge-runner@sha256:" + "a" * 64
+
+
+def _ensure_ready_runner(tmp_path):
+    """An `AwsBatchRunner` wired for `ensure_ready()`, schema check unmocked."""
+    from ge_core.adapters.aws_batch_runner import AwsBatchRunner
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.aws_batch.models import AwsBatchSettings, RegionConfig
+
+    region = RegionConfig(
+        region="us-east-2",
+        bucket="bucket",
+        agent_queue="aq",
+        grader_queue="gq",
+        agent_template="at",
+        grader_template="gt",
+        agent_cluster="ac",
+        grader_cluster="gc",
+        agent_definition="ad",
+        grader_definition="gd",
+        subnets={"az": "subnet"},
+        instance_types=["m6i.xlarge"],
+        runner_image=IMAGE,
+        egress_sidecar_image=(
+            "111111111111.dkr.ecr.us-east-2.amazonaws.com/ge-sidecar@sha256:" + "c" * 64
+        ),
+        enabled=True,
+    )
+    settings = AwsBatchSettings(
+        account_id="111111111111",
+        home_region="us-east-2",
+        regions=[region],
+        enabled=True,
+    )
+    clients = SimpleNamespace(
+        call=AsyncMock(return_value={"Account": "111111111111"}),
+        settings=settings,
+        check_account=AsyncMock(),
+    )
+    runner = AwsBatchRunner(
+        tmp_path / "runs",
+        settings=settings,
+        storage=LocalFileStorage(tmp_path / "cas"),
+        clients=clients,
+    )
+    runner._control = lambda: SimpleNamespace()
+    return runner
 
 
 def _clients(config_digest="sha256:" + "b" * 64):
@@ -62,48 +116,7 @@ async def test_an_unreadable_image_does_not_block_launch():
 async def test_ensure_ready_refuses_a_mismatched_runner_image(tmp_path, monkeypatch):
     """229a #7: `ensure_ready()` must check the home region's runner image
     once, before any job launches, the way the GCP lane does."""
-    from ge_core.adapters.aws_batch_runner import AwsBatchRunner
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.aws_batch.models import AwsBatchSettings, RegionConfig
-
-    region = RegionConfig(
-        region="us-east-2",
-        bucket="bucket",
-        agent_queue="aq",
-        grader_queue="gq",
-        agent_template="at",
-        grader_template="gt",
-        agent_cluster="ac",
-        grader_cluster="gc",
-        agent_definition="ad",
-        grader_definition="gd",
-        subnets={"az": "subnet"},
-        instance_types=["m6i.xlarge"],
-        runner_image=IMAGE,
-        egress_sidecar_image=(
-            "111111111111.dkr.ecr.us-east-2.amazonaws.com/ge-sidecar@sha256:" + "c" * 64
-        ),
-        enabled=True,
-    )
-    settings = AwsBatchSettings(
-        account_id="111111111111",
-        home_region="us-east-2",
-        regions=[region],
-        enabled=True,
-    )
-    clients = SimpleNamespace(
-        call=AsyncMock(return_value={"Account": "111111111111"}),
-        settings=settings,
-        check_account=AsyncMock(),
-    )
-    runner = AwsBatchRunner(
-        tmp_path / "runs",
-        settings=settings,
-        storage=LocalFileStorage(tmp_path / "cas"),
-        clients=clients,
-    )
-    runner._control = lambda: SimpleNamespace()
-
+    runner = _ensure_ready_runner(tmp_path)
     checked = []
 
     async def fake_check(check_clients, check_region, image):
@@ -116,3 +129,99 @@ async def test_ensure_ready_refuses_a_mismatched_runner_image(tmp_path, monkeypa
     with pytest.raises(ValueError, match="different manifest schema"):
         await runner.ensure_ready()
     assert checked == [("us-east-2", IMAGE)]
+
+
+async def test_read_runner_image_labels_returns_the_raw_label_dict():
+    async def fetch(url):
+        return json.dumps(
+            {"config": {"Labels": {SOURCE_COMMIT_LABEL: "abc123", BUILT_AT_LABEL: "t"}}}
+        ).encode()
+
+    labels = await read_runner_image_labels(_clients(), "us-east-2", IMAGE, fetch=fetch)
+    assert labels == {SOURCE_COMMIT_LABEL: "abc123", BUILT_AT_LABEL: "t"}
+
+
+async def test_read_runner_image_labels_is_none_when_unreadable():
+    clients = SimpleNamespace(call=AsyncMock(return_value={"images": []}))
+    result = await read_runner_image_labels(
+        clients, "us-east-2", IMAGE, fetch=AsyncMock()
+    )
+    assert result is None
+
+
+async def test_ensure_ready_surfaces_runner_image_provenance(tmp_path, monkeypatch):
+    """233a: labels are read into `runner_image_info` after a clean schema
+    check, never a refusal on their own."""
+    runner = _ensure_ready_runner(tmp_path)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema", AsyncMock()
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels",
+        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "abc123", BUILT_AT_LABEL: "t"}),
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
+        lambda: "abc123",
+    )
+
+    await runner.ensure_ready()
+
+    assert runner.runner_image_info == {
+        "digest": IMAGE,
+        "source_commit": "abc123",
+        "source_branch": None,
+        "built_at": "t",
+    }
+
+
+async def test_ensure_ready_warns_but_still_succeeds_on_a_non_ancestor_commit(
+    tmp_path, monkeypatch, caplog
+):
+    """233a rescope: a non-ancestor image only warns, never refuses."""
+    runner = _ensure_ready_runner(tmp_path)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema", AsyncMock()
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels",
+        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "image456"}),
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
+        lambda: "worker123",
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.build_info.is_ancestor",
+        lambda *a, **k: False,
+    )
+
+    with caplog.at_level("WARNING"):
+        await runner.ensure_ready()  # must not raise
+
+    warnings = [r.message for r in caplog.records if r.levelname == "WARNING"]
+    assert any("image456" in m and "worker123" in m for m in warnings)
+
+
+async def test_ensure_ready_tolerates_missing_labels_silently(
+    tmp_path, monkeypatch, caplog
+):
+    """233a: an image built before this change has no labels; no warning."""
+    runner = _ensure_ready_runner(tmp_path)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema", AsyncMock()
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.read_runner_image_labels",
+        AsyncMock(return_value=None),
+    )
+
+    with caplog.at_level("WARNING"):
+        await runner.ensure_ready()
+
+    assert runner.runner_image_info is None
+    assert not any(
+        "not an ancestor" in r.message
+        for r in caplog.records
+        if r.levelname == "WARNING"
+    )

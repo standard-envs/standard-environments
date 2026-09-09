@@ -17,11 +17,15 @@ from uuid import UUID, uuid4
 from botocore.exceptions import ClientError
 from pydantic import TypeAdapter
 
+from ge_core import build_info
 from ge_core.adapters.s3_storage import S3Storage, copy_bundle
 from ge_core.aws_batch.capacity import AllocationJournal, CapacityAcquirer
 from ge_core.aws_batch.client import AwsClients, AwsFleetClient, regional_capacity
 from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
-from ge_core.aws_batch.image_schema import check_manifest_schema
+from ge_core.aws_batch.image_schema import (
+    check_manifest_schema,
+    read_runner_image_labels,
+)
 from ge_core.aws_batch.journal import S3AllocationJournal
 from ge_core.aws_batch.models import (
     MANUAL_RETRY_REASONS,
@@ -33,6 +37,9 @@ from ge_core.aws_batch.objects import S3NamedObjectStore
 from ge_core.bundle import digest_from_bundle_path
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.gcp_batch.manifest import (
+    BUILT_AT_LABEL,
+    SOURCE_BRANCH_LABEL,
+    SOURCE_COMMIT_LABEL,
     SOURCE_PATH_PLACEHOLDER,
     TASK_PATH_SCHEME,
     BatchPhase,
@@ -84,6 +91,9 @@ class AwsBatchRunner:
         self._handles: dict[UUID, AwsBatchHandle] = {}
         self._allocation_journal = journal
         self._schema_checked = False
+        #: 233a: {digest, source_commit, source_branch, built_at} of the home
+        #: region's runner image -- read-only introspection, not a gate.
+        self.runner_image_info: dict[str, str | None] | None = None
 
     @property
     def allocation_journal(self) -> AllocationJournal:
@@ -189,7 +199,36 @@ class AwsBatchRunner:
             await check_manifest_schema(
                 self.clients, self.home.region, self.home.runner_image
             )
+            await self._read_runner_image_provenance()
             self._schema_checked = True
+
+    async def _read_runner_image_provenance(self) -> None:
+        """233a: surface `ge.source_commit`/`ge.built_at` and WARN (never
+        refuse) when the image is proven not on this worker's own history."""
+        assert self.home is not None
+        labels = await read_runner_image_labels(
+            self.clients, self.home.region, self.home.runner_image
+        )
+        if labels is None:
+            return
+        image_commit = labels.get(SOURCE_COMMIT_LABEL)
+        self.runner_image_info = {
+            "digest": self.home.runner_image,
+            "source_commit": image_commit,
+            "source_branch": labels.get(SOURCE_BRANCH_LABEL),
+            "built_at": labels.get(BUILT_AT_LABEL),
+        }
+        logger.info(
+            "runner image %s built from %s at %s",
+            self.home.runner_image,
+            image_commit or "unknown",
+            labels.get(BUILT_AT_LABEL) or "unknown",
+        )
+        warning = build_info.provenance_warning(
+            image_commit, build_info.worker_source_commit()
+        )
+        if warning is not None:
+            logger.warning("%s: %s", self.home.runner_image, warning)
 
     async def admit(
         self,

@@ -24,6 +24,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
+from ge_core import build_info
 from ge_core.bundle import digest_from_bundle_path
 from ge_core.config import GcpBatchSettings
 from ge_core.gcp_batch.client import (
@@ -56,7 +57,10 @@ from ge_core.gcp_batch.handle import (
     secret_id_for,
 )
 from ge_core.gcp_batch.manifest import (
+    BUILT_AT_LABEL,
     SECRET_ENV_NAME,
+    SOURCE_BRANCH_LABEL,
+    SOURCE_COMMIT_LABEL,
     SOURCE_PATH_PLACEHOLDER,
     TASK_PATH_SCHEME,
     BatchPhase,
@@ -282,6 +286,11 @@ class GcpBatchRunner:
         self._waiting_logged: set[tuple[UUID, str, int]] = set()
         #: 187: the absent-label fail-open warning is logged once, not per submit.
         self._schema_warning_logged = False
+        #: 233a: digests whose provenance INFO line has already been logged.
+        self._provenance_logged: set[str] = set()
+        #: 233a: {digest, source_commit, source_branch, built_at} of the last
+        #: runner image resolved -- read-only introspection, not a gate.
+        self.runner_image_info: dict[str, str | None] | None = None
 
     # -- plumbing --------------------------------------------------------
 
@@ -320,7 +329,42 @@ class GcpBatchRunner:
             logger.warning("runner image schema not checked: %s unresolved", reference)
             return digest
         await self._check_manifest_schema(reference, digest)
+        await self._check_source_commit(reference, digest)
         return digest
+
+    async def _check_source_commit(self, reference: str, digest: str) -> None:
+        """233a: surface `ge.source_commit`/`ge.built_at` as `runner_image_info`
+        and WARN (never refuse) when the image is proven not on worker history."""
+        clients = await self._c()
+        if clients.images is None:
+            return
+        labels_for = getattr(clients.images, "labels_for", None)
+        if labels_for is None:
+            return  # an older ImageResolver implementation: nothing to read
+        try:
+            labels = await labels_for(digest)
+        except (ImageResolveError, ValueError) as exc:
+            logger.warning("runner image provenance not read: %s", exc)
+            return
+        image_commit = labels.get(SOURCE_COMMIT_LABEL)
+        self.runner_image_info = {
+            "digest": digest,
+            "source_commit": image_commit,
+            "source_branch": labels.get(SOURCE_BRANCH_LABEL),
+            "built_at": labels.get(BUILT_AT_LABEL),
+        }
+        if digest not in self._provenance_logged:
+            self._provenance_logged.add(digest)
+            logger.info(
+                "runner image %s built from %s at %s",
+                digest,
+                image_commit or "unknown",
+                labels.get(BUILT_AT_LABEL) or "unknown",
+            )
+        worker_commit = build_info.worker_source_commit()
+        warning = build_info.provenance_warning(image_commit, worker_commit)
+        if warning is not None:
+            logger.warning("%s: %s", digest, warning)
 
     async def _check_manifest_schema(self, reference: str, digest: str) -> None:
         clients = await self._c()

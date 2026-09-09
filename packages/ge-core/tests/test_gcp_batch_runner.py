@@ -50,7 +50,10 @@ from ge_core.gcp_batch.client import (
 )
 from ge_core.gcp_batch.handle import GcpBatchHandle, batch_job_id
 from ge_core.gcp_batch.manifest import (
+    BUILT_AT_LABEL,
     SECRET_ENV_NAME,
+    SOURCE_BRANCH_LABEL,
+    SOURCE_COMMIT_LABEL,
     SOURCE_PATH_PLACEHOLDER,
     TASK_PATH_SCHEME,
     BatchPhase,
@@ -478,11 +481,19 @@ class RecordingObserver:
 class FakeImages:
     """Answers a tag with a digest and counts how often it was asked."""
 
-    def __init__(self, digest: str, *, schema_hash: str | None = None) -> None:
+    def __init__(
+        self,
+        digest: str,
+        *,
+        schema_hash: str | None = None,
+        labels: dict[str, str] | None = None,
+    ) -> None:
         self.digest = digest
         self.asked: list[str] = []
         #: 187: `None` mimics a pre-187 image (no label); the runner fails open.
         self.schema_hash = schema_hash
+        #: 233a: OCI labels the resolved digest carries.
+        self.labels = labels or {}
 
     async def digest_for(self, reference: str) -> str:
         self.asked.append(reference)
@@ -492,6 +503,9 @@ class FakeImages:
 
     async def manifest_schema_hash_for(self, reference: str) -> str | None:
         return self.schema_hash
+
+    async def labels_for(self, reference: str) -> dict[str, str]:
+        return self.labels
 
 
 class Harness:
@@ -4642,6 +4656,106 @@ async def test_a_stale_manifest_schema_label_fails_the_grader_phase(
     assert again.error is not None and "different manifest schema" in again.error
     assert again.failure_reason == "runner_image_stale"
     assert again.failure_retryable is False
+
+
+async def test_runner_image_provenance_labels_are_surfaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """233a: labels are read and exposed, never a launch gate."""
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.build_info.worker_source_commit",
+        lambda: "abc123",
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages(
+        "sha256:" + "e" * 64,
+        labels={
+            SOURCE_COMMIT_LABEL: "abc123",
+            SOURCE_BRANCH_LABEL: "main",
+            BUILT_AT_LABEL: "2026-09-09T00:00:00Z",
+        },
+    )
+
+    handle = await h.launch(h.spec())
+
+    assert handle.status is RunStatus.RUNNING
+    assert h.runner.runner_image_info == {
+        "digest": "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64,
+        "source_commit": "abc123",
+        "source_branch": "main",
+        "built_at": "2026-09-09T00:00:00Z",
+    }
+
+
+async def test_a_non_ancestor_source_commit_warns_naming_both_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """233a rescope: never a refusal -- a non-ancestor image still launches."""
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.build_info.worker_source_commit",
+        lambda: "worker123",
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.build_info.is_ancestor",
+        lambda *a, **k: False,
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages(
+        "sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "image456"}
+    )
+
+    with caplog.at_level("WARNING"):
+        handle = await h.launch(h.spec())
+
+    assert handle.status is RunStatus.RUNNING
+    warnings = [r.message for r in caplog.records if r.levelname == "WARNING"]
+    assert any("image456" in m and "worker123" in m for m in warnings)
+
+
+async def test_missing_source_commit_label_is_tolerated_silently(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """233a: a pre-233a image (no label) launches clean, no warning at all."""
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64, labels={})
+
+    with caplog.at_level("WARNING"):
+        handle = await h.launch(h.spec())
+
+    assert handle.status is RunStatus.RUNNING
+    assert h.runner.runner_image_info is not None
+    assert h.runner.runner_image_info["source_commit"] is None
+    assert not any(
+        "not an ancestor" in r.message
+        for r in caplog.records
+        if r.levelname == "WARNING"
+    )
+
+
+async def test_the_provenance_info_line_is_logged_once_per_digest(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """233a: the INFO line does not repeat on every phase's own resolution."""
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc123"})
+    spec = h.spec()
+
+    with caplog.at_level("INFO"):
+        await h.launch(spec)
+        agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+        h.batch.set_state(agent, SUCCEEDED)
+        await h.ship_done(spec.job_id, BatchPhase.AGENT)
+
+    info_lines = [
+        r.message
+        for r in caplog.records
+        if r.levelname == "INFO" and "built from" in r.message
+    ]
+    assert len(info_lines) == 1
 
 
 async def test_the_egress_sidecar_is_staged_under_harbors_name(tmp_path: Path) -> None:

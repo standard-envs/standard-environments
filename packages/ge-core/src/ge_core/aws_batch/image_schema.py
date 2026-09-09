@@ -1,6 +1,6 @@
 """229a #7: refuse a runner image whose baked schema label disagrees, the
 way `ge_core.gcp_batch.registry` does before launch -- via ECR instead of a
-generic OCI registry."""
+generic OCI registry. 233a adds provenance labels: surfaced, never refused."""
 
 from __future__ import annotations
 
@@ -34,15 +34,11 @@ def _split_pinned(image: str) -> tuple[str, str]:
     return repo, digest
 
 
-async def check_manifest_schema(
-    clients: AwsClients,
-    region: str,
-    image: str,
-    *,
-    fetch: BlobFetcher = _fetch_url,
-) -> None:
-    """Raise `ValueError` when the image's `ge.manifest_schema` OCI config
-    label disagrees with this worker; leniently proceed when unreadable."""
+async def _image_config_labels(
+    clients: AwsClients, region: str, image: str, *, fetch: BlobFetcher
+) -> dict[str, str] | None:
+    """The image's OCI config `Labels`, or `None` when unreadable -- never
+    raises; callers log their own "not checked" warning with context."""
     repo, digest = _split_pinned(image)
     try:
         described = await clients.call(
@@ -58,13 +54,11 @@ async def check_manifest_schema(
         )
         images = described.get("images") or []
         if not images:
-            logger.warning("runner image schema not checked: %s not in ECR", image)
-            return
+            return None
         manifest = json.loads(images[0]["imageManifest"])
         config_digest = manifest.get("config", {}).get("digest")
         if not config_digest:
-            logger.warning("runner image schema not checked: %s has no config", image)
-            return
+            return None
         download = await clients.call(
             "ecr",
             region,
@@ -74,10 +68,26 @@ async def check_manifest_schema(
         )
         blob = await fetch(download["downloadUrl"])
         config = json.loads(blob)
-    except (httpx.HTTPError, ValueError, KeyError, ClientError) as exc:
-        logger.warning("runner image schema not checked: %s (%s)", image, exc)
+    except (httpx.HTTPError, ValueError, KeyError, ClientError):
+        return None
+    labels = config.get("config", {}).get("Labels")
+    return labels if isinstance(labels, dict) else {}
+
+
+async def check_manifest_schema(
+    clients: AwsClients,
+    region: str,
+    image: str,
+    *,
+    fetch: BlobFetcher = _fetch_url,
+) -> None:
+    """Raise `ValueError` when the image's `ge.manifest_schema` OCI config
+    label disagrees with this worker; leniently proceed when unreadable."""
+    labels = await _image_config_labels(clients, region, image, fetch=fetch)
+    if labels is None:
+        logger.warning("runner image schema not checked: %s unreadable", image)
         return
-    remote_hash = config.get("config", {}).get("Labels", {}).get(MANIFEST_SCHEMA_LABEL)
+    remote_hash = labels.get(MANIFEST_SCHEMA_LABEL)
     if remote_hash is None:
         logger.warning(
             "runner image %s has no ge.manifest_schema label; assuming a "
@@ -92,3 +102,15 @@ async def check_manifest_schema(
         f"(image {remote_hash}, worker {manifest_schema_hash()}); rebuild it: "
         "DOCKER_HOST=ssh://beast make build-batch-runner"
     )
+
+
+async def read_runner_image_labels(
+    clients: AwsClients,
+    region: str,
+    image: str,
+    *,
+    fetch: BlobFetcher = _fetch_url,
+) -> dict[str, str] | None:
+    """233a: the raw OCI config labels of `image`, or `None` when unreadable
+    -- for provenance surfacing, never a launch decision."""
+    return await _image_config_labels(clients, region, image, fetch=fetch)
