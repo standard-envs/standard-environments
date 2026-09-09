@@ -219,8 +219,8 @@ class AwsBatchRunner:
         if not self._schema_checked:
             # 229a #7 / 233b review: every enabled region's runner image is
             # checked, not just home -- admission may place a job anywhere.
-            for region, runner_image, _digest in _unique_runner_images(self.regions):
-                await check_manifest_schema(self.clients, region, runner_image)
+            for name, runner_image, _digest in _unique_runner_images(self.regions):
+                await check_manifest_schema(self.clients, name, runner_image)
             self._schema_checked = True
 
     async def admit(

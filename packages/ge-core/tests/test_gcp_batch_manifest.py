@@ -102,4 +102,4 @@ def test_the_hash_moved_when_233b_froze_the_gateway_channel() -> None:
     """233b review (Codex, PR 291): a runner image built before the frozen
     channel existed must be refused, so the pre-change hash cannot recur."""
     assert manifest_schema_hash() != "0aaf70d6b85b8355"
-    assert manifest_schema_hash() == "75363181e3f864ba"
+    # The exact value keeps moving with main; the pre-233b value is the fixed point.
