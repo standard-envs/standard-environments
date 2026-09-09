@@ -185,6 +185,24 @@ variant live trials and additional candidate onboarding in the active goal.
 
 ## Review
 
+Publication checkpoint, 2026-09-09: local sync committed as `b2b34f97`.
+The real pre-push hook selected `make contracts check`, with xdist capped at two
+workers and stop-on-first-failure. Dependency policy, lockfiles, OpenAPI, one-head
+contract, Ruff, 324-file mypy and web typecheck/lint passed. The Python gate
+stopped after 377 passes at fresh database setup in migration 017:
+`UnsafeNewEnumValueUsage` for `component_kind.environment_image`. Nothing pushed;
+the remote feature branch is absent and no draft PR has been created.
+
+The same worker durability test reproduced that setup failure on clean main
+`394477e2`, against the separate disposable database
+`ge_test_native_sync_baseline_20260909` on port 55439. Migrations, testing helpers
+and the failing test are identical between main and the feature branch. Repairing
+this older migration is a separate scope decision; the gate was not bypassed.
+The baseline `uv run --frozen` unintentionally refreshed main's shared Python
+environment to its lockfile (four packages removed, fifteen installed); tracked
+main files and shared datasets were unchanged. Future baseline checks must use
+the isolated interpreter with explicit source paths, not synchronize main's venv.
+
 Sync review, 2026-09-09: retained group-wide native admission before credentials
 and sandbox resolution while preserving AWS ceiling checks and physical slots.
 The catalog and every roster page now use the same-origin authenticated bridge;
