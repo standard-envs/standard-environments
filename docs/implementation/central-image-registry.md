@@ -198,3 +198,7 @@ image. A mixed central/legacy image pair never advertises an enabled estate.
 The final estate layer removes the legacy digest flags entirely; it requires
 explicit central image references for cutover and never silently ignores a legacy
 flag. Its output enables an estate only when both central images are present.
+
+Source inspection enforces the same reserved-name rule before building, including
+standalone Dockerfile outputs and normalized Docker Hub aliases. This also guards
+source builds reached directly through Harbor, outside API admission.
