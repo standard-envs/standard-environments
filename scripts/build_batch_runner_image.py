@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ge_core.gcp_batch.manifest import manifest_schema_hash
@@ -39,6 +40,34 @@ class PinMismatch(RuntimeError):
     pass
 
 
+class DirtyCheckout(RuntimeError):
+    pass
+
+
+def _refuse_if_dirty(*, allow_dirty: bool, repo_root: Path = REPO_ROOT) -> None:
+    """233a: an uncommitted tree gets baked in silently otherwise -- the
+    `ge.source_commit` label would name a commit the image doesn't match."""
+    if allow_dirty:
+        return
+    status = _git("-C", str(repo_root), "status", "--porcelain")
+    if status.strip():
+        raise DirtyCheckout(
+            "refusing to build from a dirty tree; commit or stash, or pass "
+            "--allow-dirty"
+        )
+
+
+def _current_source_commit(repo_root: Path = REPO_ROOT) -> str:
+    return _git("-C", str(repo_root), "rev-parse", "HEAD").strip().lower()
+
+
+def _current_source_branch(repo_root: Path = REPO_ROOT) -> str:
+    branch = _git("-C", str(repo_root), "rev-parse", "--abbrev-ref", "HEAD").strip()
+    if branch != "HEAD":
+        return branch
+    return f"detached@{_current_source_commit(repo_root)[:12]}"
+
+
 @dataclass(frozen=True)
 class BuildInputs:
     harbor_url: str
@@ -49,6 +78,10 @@ class BuildInputs:
     #: 187: baked as OCI labels so a worker can preflight-refuse a stale image.
     manifest_schema: str
     ge_core_version: str
+    #: 233a: baked as OCI labels for provenance surfacing (never a refusal).
+    source_commit: str
+    source_branch: str
+    built_at: str
     tag: str
     provider: str = "gcpbatch"
 
@@ -60,6 +93,9 @@ class BuildInputs:
             "HARBOR_COMMIT": self.harbor_commit,
             "GE_MANIFEST_SCHEMA": self.manifest_schema,
             "GE_CORE_VERSION": self.ge_core_version,
+            "GE_SOURCE_COMMIT": self.source_commit,
+            "GE_SOURCE_BRANCH": self.source_branch,
+            "GE_BUILT_AT": self.built_at,
         }
 
     def docker_command(
@@ -110,7 +146,8 @@ def ge_core_version() -> str:
     return str(data["project"]["version"])
 
 
-def stage(stage_dir: Path = STAGE_DIR) -> BuildInputs:
+def stage(stage_dir: Path = STAGE_DIR, *, allow_dirty: bool = False) -> BuildInputs:
+    _refuse_if_dirty(allow_dirty=allow_dirty)
     pin = HarborPin.parse(declared_harbor_spec(), distribution="harbor")
     if pin.kind != "git" or pin.commit is None or pin.url is None:
         raise PinMismatch(f"harbor is pinned as {pin.identity}, not a fork commit")
@@ -187,6 +224,9 @@ def stage(stage_dir: Path = STAGE_DIR) -> BuildInputs:
             ge_core_wheel=wheels["ge_core"],
             manifest_schema=manifest_schema_hash(),
             ge_core_version=ge_core_version(),
+            source_commit=_current_source_commit(),
+            source_branch=_current_source_branch(),
+            built_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             tag="",
         )
     except KeyError as exc:
@@ -235,6 +275,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--provider", choices=["gcpbatch", "awsbatch"], default="gcpbatch"
     )
+    parser.add_argument(
+        "--allow-dirty", action="store_true", help="skip the 233a clean-tree check"
+    )
     args = parser.parse_args(argv)
 
     prefix = f"{args.registry}/" if args.registry else ""
@@ -242,7 +285,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.print_only:
         print(json.dumps({"tag": tag, "dockerfile": str(DOCKERFILE)}, indent=2))
         return 0
-    inputs = stage()
+    inputs = stage(allow_dirty=args.allow_dirty)
     inputs = BuildInputs(**{**inputs.__dict__, "tag": tag, "provider": args.provider})
     # The context holds only the stage: a symlinked `.ge-data` (worktree stacks)
     # cannot be followed by Docker, and the repo's blobs must never be sent.

@@ -96,6 +96,10 @@ def _build_spec(
         if manifest.model_route is not None
         else None
     )
+    # 233b review: the typed field wins when present; a legacy manifest without
+    # it keeps whatever raw mapping `harbor_job_config` already carried.
+    if manifest.gateway_channel is not None:
+        config["gateway_channel"] = manifest.gateway_channel
     return JobSpec(
         job_id=manifest.job_id,
         harbor_job_config=config,

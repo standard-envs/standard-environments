@@ -18,7 +18,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
 from ge_core.models.credential import CredentialMaterial
-from ge_core.ports.gateway_route import GatewayRuntime
+from ge_core.ports.gateway_route import GatewayChannel, GatewayRuntime
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import RunStatus
 
@@ -33,7 +33,13 @@ SECRET_ENV_NAME = "GE_BATCH_SECRET_PAYLOAD"
 #: of the `ge_core` it ships.
 MANIFEST_SCHEMA_LABEL = "ge.manifest_schema"
 #: OCI label baked alongside it: the `ge_core` version, informational only.
-CORE_VERSION_LABEL = "ge.core_version"
+CORE_VERSION_LABEL = "ge.ge_core_version"
+#: OCI label baked at build (233a): the built checkout's HEAD. Workers
+#: surface it (and warn on non-ancestry) but never refuse launch over it.
+SOURCE_COMMIT_LABEL = "ge.source_commit"
+#: OCI labels baked alongside it (233a): informational only, not read back.
+SOURCE_BRANCH_LABEL = "ge.source_branch"
+BUILT_AT_LABEL = "ge.built_at"
 
 
 class BatchPhase(StrEnum):
@@ -75,6 +81,10 @@ class PhaseManifest(BaseModel):
     images: dict[str, str] = Field(default_factory=dict)
     #: `pydantic.TypeAdapter(ModelRoute).dump_python(mode="json")`, or None.
     model_route: dict[str, Any] | None = None
+    #: The submit-time gateway route (233b), `GatewayChannel.as_mapping()`, or
+    #: None. Typed here so a runner built before this field changes the schema
+    #: hash and is refused, instead of silently ignoring the frozen channel.
+    gateway_channel: dict[str, Any] | None = None
     submitted_by: str | None = None
     n_concurrent_trials: int | None = None
 
@@ -149,8 +159,10 @@ def manifest_schema_hash() -> str:
         {
             "contract_version": BOUNDARY_CONTRACT_VERSION,
             **{m.__name__: _order_insensitive(m.model_json_schema()) for m in boundary},
-            # `model_route` travels as a plain dict; the VM validates it typed.
+            # `model_route` and `gateway_channel` travel as plain dicts; the VM
+            # validates each typed.
             "ModelRoute": _order_insensitive(_model_route_schema()),
+            "GatewayChannel": _order_insensitive(_gateway_channel_schema()),
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -160,6 +172,10 @@ def manifest_schema_hash() -> str:
 
 def _model_route_schema() -> dict[str, Any]:
     return TypeAdapter(ModelRoute).json_schema()
+
+
+def _gateway_channel_schema() -> dict[str, Any]:
+    return TypeAdapter(GatewayChannel).json_schema()
 
 
 def _order_insensitive(node: Any) -> Any:
