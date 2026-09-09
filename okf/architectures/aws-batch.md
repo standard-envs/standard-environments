@@ -167,7 +167,7 @@ allocation. Placement and grader relocation preserve the frozen reference.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
 
-The AWS grader transition preserves protocol-1 manifests for in-flight shared-image jobs while new submissions emit protocol 2. Legacy source jobs must be drained before rollout; old frozen runner images cannot enforce the new source approval boundary.
+The AWS grader transition preserves protocol-1 and protocol-2 manifests for in-flight shared-image jobs while new submissions emit protocol 3. Legacy source jobs must be drained before rollout; old frozen runner images cannot enforce the new source approval boundary.
 
 
 ## Isolated source-build networking (GE-265A)

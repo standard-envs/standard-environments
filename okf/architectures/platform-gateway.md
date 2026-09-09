@@ -178,13 +178,13 @@ Gateway routing and virtual-key allocation continue through the existing phase f
 
 ## Immutable source dependencies (GE-265B)
 
-Source protocol version 2 participates in the compatibility hash. Task-image
+Source protocol version 3 participates in the compatibility hash. Task-image
 approvals are non-secret manifest data, validated before image staging; gateway
 credentials remain outside dependency evidence.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
 
-Protocol 2 remains the default for new phase manifests; readers also accept protocol 1 for shared-image jobs already in flight. This preserves the frozen protocol when workers attach agent output instead of breaking durable grader transitions.
+Protocol 3 is the default for new phase manifests; readers also accept protocols 1 and 2 for shared-image jobs already in flight. This preserves the frozen protocol when workers attach agent output instead of breaking durable grader transitions.
 
 
 ## Isolated source-build networking (GE-265A)

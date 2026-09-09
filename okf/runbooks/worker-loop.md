@@ -223,7 +223,7 @@ archive digest and approved dependencies; build receipts retain local image IDs.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
 
-A new runner refuses protocol 1 after materializing an on-demand source task, before image staging or Harbor. Shared-image protocol-1 jobs can finish. Drain legacy source jobs before deploying this upgrade because their frozen older runner images cannot gain the new controls through a worker update.
+A new runner refuses protocols 1 and 2 after materializing an on-demand source task, before image staging or Harbor. Shared-image protocol-1 and protocol-2 jobs can finish. Drain legacy source jobs before deploying this upgrade because their frozen older runner images cannot gain the new controls through a worker update.
 
 
 ## Isolated source-build networking (GE-265A)

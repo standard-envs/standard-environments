@@ -200,8 +200,8 @@ async def run_phase(
         task_root = await materialise_bundle(task_cas, digest, bundle_root)
         sources = inspect_image_sources(task_root)
         if sources is not None:
-            if manifest.source_build_protocol != 2:
-                raise PhaseSetupError("source task requires source-build protocol 2")
+            if manifest.source_build_protocol != 3:
+                raise PhaseSetupError("source task requires source-build protocol 3")
             read_build_network_policy(task_root)
             images = approved_mirrors(
                 approved_source_images(task_root, sources), manifest.images

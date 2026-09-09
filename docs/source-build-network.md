@@ -104,3 +104,7 @@ Local Docker proof does not establish GCP/AWS VM acceptance. Keep source-build
 rollout pending provider-specific agent/grader metadata-token and private-service
 probes, exact deployed image/config revisions, cancellation evidence, and the
 TB2/TB4 dataset handoff. This change does not enable or deploy either provider.
+
+New source tasks require protocol 3. Shared-image jobs retain protocol 1 or 2
+through agent/grader transitions. Drain legacy source jobs before rollout: their
+frozen older runners cannot gain the new controls through a worker upgrade.

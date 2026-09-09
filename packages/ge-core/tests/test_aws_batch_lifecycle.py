@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import pytest
+
 from ge_core.adapters.aws_batch_runner import AwsBatchRunner
 from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
 from ge_core.aws_batch.models import Resources
@@ -691,7 +693,10 @@ async def test_direct_submission_cannot_overwrite_the_task_image_with_the_sideca
     runner.ensure_ready.assert_not_awaited()
 
 
-async def test_legacy_shared_manifest_advances_without_protocol_rewrite(tmp_path):
+@pytest.mark.parametrize("protocol", [1, 2, 3])
+async def test_legacy_shared_manifest_advances_without_protocol_rewrite(
+    tmp_path, protocol
+):
     import json
 
     from ge_core.gcp_batch.manifest import BatchPhase, CasLocation, PhaseManifest
@@ -706,15 +711,15 @@ async def test_legacy_shared_manifest_advances_without_protocol_rewrite(tmp_path
         harbor_job_config={},
         task_cas=CasLocation(bucket="bucket", project="p"),
     )
-    assert manifest.source_build_protocol == 2
+    assert manifest.source_build_protocol == 3
     legacy = manifest.model_dump(mode="json")
-    legacy["source_build_protocol"] = 1
+    legacy["source_build_protocol"] = protocol
     store = SimpleNamespace(
         read=AsyncMock(return_value=json.dumps(legacy).encode()), write=AsyncMock()
     )
     runner._named = lambda _: store
     await runner._advance(typed)
     emitted = json.loads(store.write.call_args.args[1])
-    assert emitted["source_build_protocol"] == 1
+    assert emitted["source_build_protocol"] == protocol
     assert emitted["source_output_digest"] == typed.agent.output_digest
     assert typed.staged
