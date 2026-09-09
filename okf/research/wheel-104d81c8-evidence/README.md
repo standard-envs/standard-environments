@@ -1,3 +1,27 @@
+---
+type: research
+title: "Reviewed Harbor wheel acceptance at 104d81c8"
+description: "Exact-pin local image receipts, gateway canary evidence, review scope, and production release boundaries."
+resource: "packages/ge-core/src/ge_core/harbor/provider_support.py"
+tags: [research, harbor, wheels, acceptance]
+timestamp: "2026-09-09T17:55:00+00:00"
+status: stable
+sources:
+  - "okf/research/wheel-104d81c8-evidence/manifest.json"
+  - "okf/research/wheel-104d81c8-evidence/trace-review.json"
+verified:
+  by: "codex/harbor-wheel-acceptance"
+  at: "2026-09-09T17:55:00+00:00"
+  method: "27 exact-pin local Docker canaries, retained artifact hashes, fresh registry reconstruction, and local image runtime probes; deployment remains pending"
+  status: pass
+stale_after: "2027-03-09"
+related:
+  - "okf/research/harbor-gateway-route-matrix.md"
+depends_on: []
+implements: []
+supersedes: []
+---
+
 # Reviewed Harbor wheel acceptance — 104d81c8
 
 This receipt accompanies the GE dependency/registry update after PR280. Harbor
