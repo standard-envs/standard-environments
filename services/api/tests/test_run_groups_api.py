@@ -6924,6 +6924,39 @@ async def test_aws_physical_slots_are_capped_by_the_lane_ceiling(
     assert count == 4
 
 
+async def test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix(
+    client, session, users, monkeypatch, api_app
+):
+    """229d: an oversized request must be refused before the target matrix is
+    built or sandboxes are resolved, not merely before jobs are created."""
+
+    async def _resolver_must_not_be_called(*args, **kwargs):
+        raise AssertionError(
+            "resolve_run_group_sandboxes ran for a request the ceiling refuses"
+        )
+
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes",
+        _resolver_must_not_be_called,
+    )
+    dataset_id, tasks = await _benchmark(session, count=2)
+    original_services = api_app.state.services
+    api_app.state.services = replace(
+        original_services,
+        settings=Settings(awsbatch={"max_group_slots": 4}),
+    )
+    try:
+        body = _request(dataset_id, tasks, key="aws-ceiling-before-expansion")
+        body["run"].update(
+            sandbox={"provider": "awsbatch"}, agents=["nop", "oracle"], n_attempts=2
+        )
+        refused = await client.post("/run-groups", json=body, headers=as_user(USER))
+    finally:
+        api_app.state.services = original_services
+    assert refused.status_code == 409, refused.text
+    assert "8 physical executions" in refused.json()["detail"]
+
+
 async def test_aws_explicit_estimate_is_prorated_across_physical_slots(
     client, session, users, monkeypatch
 ):
