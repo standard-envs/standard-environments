@@ -12,8 +12,8 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "codex/ticket-232b"
-  at: "2026-09-09T20:25:05.871455+00:00"
-  method: "232b: reproduced raised-marker orphan before fix; journal rollback regression and conditional ownership race tests pass. Full gate runs at push; no cloud changes."
+  at: "2026-09-09T21:58:00Z"
+  method: "232b: ambiguous create/replace response-loss cases fail before the change and pass after ownership-checked rollback includes attempted writes. Fourteen journal and S3 object tests pass, including successor-marker races. Prior full gate: 5744 Python tests passed."
   status: pass
 stale_after: "2027-03-08"
 related:

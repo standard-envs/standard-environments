@@ -268,3 +268,48 @@ async def test_rollback_preserves_a_marker_changed_after_ownership_check(
     with pytest.raises(ValueError, match="already has"):
         await journal.create(attempt)
     assert json.loads(await store.read(name))["allocation_id"] == successor
+
+
+@pytest.mark.parametrize("replace_previous", [False, True])
+async def test_response_timeout_rolls_back_the_ambiguously_written_marker(
+    replace_previous,
+):
+    store = Store()
+    journal = S3AllocationJournal(store)
+    previous = intent()
+    if replace_previous:
+        await journal.create(previous)
+        previous.state, previous.settled_at = "partial", datetime.now(UTC)
+        await journal.settle(previous)
+    slot = previous.slot_ids[0]
+    name = f"jobs/{slot}/agent/acquisition.json"
+    operation = "replace" if replace_previous else "create"
+    original = getattr(store, operation)
+    failed = False
+
+    async def timeout_after_write(key, data, **kwargs):
+        nonlocal failed
+        result = await original(key, data, **kwargs)
+        if key == name and result and not failed:
+            failed = True
+            raise TimeoutError("S3 response lost after write")
+        return result
+
+    setattr(store, operation, timeout_after_write)
+    fresh = uuid4()
+    attempt = previous.model_copy(
+        update={
+            "id": uuid4(),
+            "slot_ids": [slot, fresh],
+            "state": "intended",
+            "settled_at": None,
+        }
+    )
+    with pytest.raises(TimeoutError, match="response lost"):
+        await journal.create(attempt)
+    assert await journal.lookup(fresh, "agent") is None
+    recovered = await journal.lookup(slot, "agent")
+    if replace_previous:
+        assert recovered.id == previous.id
+    else:
+        assert recovered is None

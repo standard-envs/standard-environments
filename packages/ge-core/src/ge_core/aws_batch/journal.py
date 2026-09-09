@@ -25,8 +25,8 @@ class S3AllocationJournal:
         ):
             raise ValueError("allocation identity already exists")
         semaphore = asyncio.Semaphore(32)
-        # slot -> prior bytes (None if new), so a losing sibling rolls back
-        # only the markers this call wrote (229b).
+        # Record prior state before a write: S3 may accept it even if the
+        # client loses the response. Rollback checks ownership before changing it.
         written: dict[UUID, bytes | None] = {}
 
         async def mark(slot: UUID) -> bool:
@@ -40,8 +40,8 @@ class S3AllocationJournal:
                         "resources": intent.resources.model_dump(),
                     }
                 ).encode()
+                written[slot] = None
                 if await self.store.create(name, data):
-                    written[slot] = None
                     return True
                 raw, etag = await self.store.read_version(name)
                 previous = AllocationIntent.model_validate_json(
@@ -51,10 +51,8 @@ class S3AllocationJournal:
                 )
                 if not previous.permits_fallback(slot, intent.deadline):
                     return False
-                if await self.store.replace(name, data, etag=etag):
-                    written[slot] = raw
-                    return True
-                return False
+                written[slot] = raw
+                return await self.store.replace(name, data, etag=etag)
 
         results = await asyncio.gather(
             *(mark(slot) for slot in intent.slot_ids), return_exceptions=True
@@ -64,7 +62,10 @@ class S3AllocationJournal:
 
             async def rollback(slot: UUID, raw: bytes | None) -> None:
                 name = f"jobs/{slot}/{intent.phase}/acquisition.json"
-                current, etag = await self.store.read_version(name)
+                try:
+                    current, etag = await self.store.read_version(name)
+                except NamedObjectMissing:
+                    return
                 if json.loads(current)["allocation_id"] != str(intent.id):
                     return
                 if raw is None:
