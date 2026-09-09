@@ -185,6 +185,16 @@ variant live trials and additional candidate onboarding in the active goal.
 
 ## Review
 
+Publish-gate portability checks, 2026-09-09: the worker durability preview test
+reproduced its unsafe-directory refusal under this shell's `umask 002`, then
+passed unchanged under process-local `umask 022`. Both worker files match main;
+the publish process now uses 022 without changing production safety checks.
+The next gate reached 1,848 passes before the CLI fixture assumed `/usr/bin/true`
+was not a symlink (this host resolves it to `/usr/bin/gnutrue`). The isolated test
+reproduced; a self-contained binary/symlink fixture preserves exact command and
+credential isolation assertions and tests resolution on every host. All 60 local
+gate tests pass. Full publication remains pending; no hook was bypassed.
+
 Approved blocker repair, 2026-09-09: a fresh-database regression reproduced the
 enum failure before the fix. The environment-image migration now commits its
 additive enum label through Alembic's existing autocommit pattern before later
