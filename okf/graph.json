@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T19:38:19.170558+00:00",
+    "extracted_at": "2026-09-09T20:08:18.695580+00:00",
     "root_path": ".",
     "node_count": 318,
     "edge_count": 794,
@@ -404,12 +404,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T18:15:53Z",
+      "timestamp": "2026-09-09T18:51:16Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "61721326a0d9587e28d5c3214546dfc083504202d962c10cc24d6a4fa2aad32a",
+        "sha256": "a0e1c50bb6285f64938569d49a695ad6ee445809e90c77489a55078b3e93a3c4",
         "word_count": 828,
         "verified_count": 1
       }
@@ -1557,7 +1557,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1bcd9b6f4422b4ded679560e5017657fcefa85441cb6bb52f27f616a951b06ca",
+        "sha256": "0b2da504dd8806dd1b6d6d90db0fa2dc87d026a4f7348bddff92670e8d2a384f",
         "word_count": 1100,
         "verified_count": 1
       }
@@ -1609,7 +1609,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "254882d8471d2e2a6afad21f2d31734c58d660ea30181c4d9b9d348685702ad5",
+        "sha256": "306a90e66ea92d8f5925aa87bc5d1ddcd76f3763e33ae6a9ebfed9d0bc06f9e6",
         "word_count": 821,
         "verified_count": 1
       }

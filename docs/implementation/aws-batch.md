@@ -501,3 +501,55 @@ Four PR 248 round-eight and PR 249 findings, fixed with a red-then-green test ea
   which structurally refuses a `ReviewState.DRAFT` subject), threaded through
   the readiness payload, `openapi.json`, and the web client; the draft
   workbench filters lanes on that field instead of a hard-coded provider name.
+## Follow-on 229b (journal schema hardening)
+
+Four of the findings deferred above to ticket 229 (persisting `intent.errors`
+in Postgres, the `(job_id, phase)` uniqueness constraint, S3 marker rollback,
+and classifying a failed regional inspection) are resolved.
+
+- **`intent.errors` on the Postgres row.** `AwsAllocation.errors` (a text
+  array) is written by `PostgresAllocationJournal.create`/`.settle` and read
+  back by `_intent`, so a crash between the Postgres commit and the S3 mirror
+  write can no longer drop the AWS rejection code on recovery
+  (`test_settle_persists_the_rejection_code_across_a_mirror_crash`).
+- **`(job_id, phase)` uniqueness, as a partial index, not a plain constraint.**
+  A raw `UNIQUE(job_id, phase)` rejects the AWS region-fallback retry, which
+  deliberately keeps the superseded slot row for audit and reconciliation
+  (`PostgresAllocationJournal.create`, `AwsBatchRunner.reconcile` walks every
+  historical `AwsAllocation` via `intents()`). `AwsAllocationSlot.active`
+  marks the current row for a job and phase; `ix_aws_allocation_slots_active_job_phase`
+  is a `UNIQUE (job_id, phase) WHERE active` index, so the database now
+  refuses a second live intent for one execution and phase
+  (`test_a_second_active_slot_for_one_job_and_phase_is_refused_by_the_database`)
+  while a legitimate fallback demotes the row it replaces instead of leaving
+  two active rows behind
+  (`test_a_fallback_marks_the_superseded_slot_row_inactive`). Migration
+  `20260909_0100_aws_allocation_slot_active_index.py` backfills `active` with
+  a newest-wins ranking over any fallback history already in the table before
+  creating the index, and refuses with a clear message instead of failing
+  mid-ALTER if a (job_id, phase) pair still has more than one active row
+  afterward (`test_migration_resolves_existing_fallback_duplicates_before_the_new_index`).
+  **Operator runbook if the migration refuses:** query
+  `aws_allocation_slots` joined to `aws_allocations` for the named pairs,
+  decide which allocation is current (state, `settled_at`, `created_at`), and
+  manually `UPDATE aws_allocation_slots SET active = false` on the others
+  before re-running the migration.
+- **S3 marker rollback on a partial `create()`.** When one sibling slot's
+  conditional marker write loses to an existing, non-fallback intent,
+  `S3AllocationJournal.create` now rolls back only the markers *this call*
+  wrote (restoring the prior marker bytes it replaced, or deleting a marker it
+  created fresh) before raising, instead of leaving them pointed at the failed
+  intent forever and permanently blocking `permits_fallback` for those slots
+  (`test_failed_sibling_marker_does_not_poison_a_slot_this_call_won`).
+- **Failed regional inspection classified, not zeroed.** `RegionalCapacity`
+  gained an `error: str | None` field so a quota or EC2 discovery failure can
+  be represented as a rejected/unknown outcome carrying the AWS error code,
+  distinct from a confirmed empty region
+  (`test_regional_capacity_carries_the_aws_code_for_a_failed_inspection`).
+  Wiring the field into `AwsBatchRunner`'s regional-inspection call site and
+  `CapacityAcquirer`'s candidate ranking is left to ticket 229a (the runner
+  adapter), per the collision matrix; this only adds the model contract.
+
+Not done and known limits (carried forward, still deferred to ticket 229): a
+deployment-wide running-job cap, S3 state locking (`use_lockfile`), and
+importing a pre-existing EC2 Fleet service-linked role.

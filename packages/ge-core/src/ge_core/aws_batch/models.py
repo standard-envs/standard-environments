@@ -128,6 +128,9 @@ class RegionalCapacity(BaseModel):
     offerings: dict[str, list[str]] = Field(default_factory=dict)
     recent_success_rate: float = Field(default=0, ge=0, le=1)
     startup_seconds: float = Field(default=300, ge=0)
+    #: AWS error code when the inspection itself failed (quota or EC2
+    #: discovery), so callers can tell "unknown" from a confirmed empty region.
+    error: str | None = None
 
 
 class AllocationIntent(BaseModel):
