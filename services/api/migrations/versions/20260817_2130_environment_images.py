@@ -63,10 +63,12 @@ _DIGEST_SOURCE_COLUMN = postgresql.ENUM(
 
 
 def upgrade() -> None:
-    # Additive enum value. Postgres cannot add one inside a transaction that
-    # later depends on it, but nothing in this migration inserts a row using it,
-    # so the ordinary ALTER is safe here.
-    op.execute("ALTER TYPE component_kind ADD VALUE IF NOT EXISTS 'environment_image'")
+    # Later revisions use this label during the same upgrade-to-head call.
+    # Commit its addition before those queries are planned.
+    with op.get_context().autocommit_block():
+        op.execute(
+            "ALTER TYPE component_kind ADD VALUE IF NOT EXISTS 'environment_image'"
+        )
 
     _DIGEST_SOURCE.create(op.get_bind(), checkfirst=True)
 
@@ -169,9 +171,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("task_environment_images")
-    op.drop_index(
-        "ix_environment_images_repository", table_name="environment_images"
-    )
+    op.drop_index("ix_environment_images_repository", table_name="environment_images")
     op.drop_index(
         op.f("ix_environment_images_registry_host"), table_name="environment_images"
     )

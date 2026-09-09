@@ -28,7 +28,7 @@ from alembic import command
 from alembic.config import Config
 
 from ge_api.db.schema_revision import ALEMBIC_HEAD
-from ge_api.testing import API_ROOT
+from ge_api.testing import API_ROOT, temporary_migrated_database
 
 
 def _alembic_config(database_url: str) -> Config:
@@ -38,6 +38,29 @@ def _alembic_config(database_url: str) -> Config:
         "sqlalchemy.url", database_url.replace("+asyncpg", "+psycopg")
     )
     return config
+
+
+def test_fresh_upgrade_commits_enum_values_before_later_migrations(
+    database_url: str,
+) -> None:
+    with temporary_migrated_database(database_url, purpose="fresh-enums") as url:
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.connect() as connection:
+                assert (
+                    connection.scalar(
+                        sa.text("SELECT version_num FROM alembic_version")
+                    )
+                    == ALEMBIC_HEAD
+                )
+                assert (
+                    connection.scalar(
+                        sa.text("SELECT 'environment_image'::component_kind::text")
+                    )
+                    == "environment_image"
+                )
+        finally:
+            engine.dispose()
 
 
 def test_migration_round_trips(migrated_database: str) -> None:

@@ -185,6 +185,14 @@ variant live trials and additional candidate onboarding in the active goal.
 
 ## Review
 
+Approved blocker repair, 2026-09-09: a fresh-database regression reproduced the
+enum failure before the fix. The environment-image migration now commits its
+additive enum label through Alembic's existing autocommit pattern before later
+revisions consume it. All 42 migration tests passed, including fresh upgrade,
+round trip and ORM/schema comparison (four existing schema warnings). No new
+migration head or data rewrite is introduced. The user now requests a regular
+PR, superseding the earlier draft choice; merging still requires explicit approval.
+
 Publication checkpoint, 2026-09-09: local sync committed as `b2b34f97`.
 The real pre-push hook selected `make contracts check`, with xdist capped at two
 workers and stop-on-first-failure. Dependency policy, lockfiles, OpenAPI, one-head
