@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ge_api.db.base import Base, created_at
@@ -42,6 +43,12 @@ class AwsAllocation(Base):
     memory_mib: Mapped[int] = mapped_column(sa.Integer)
     disk_gib: Mapped[int] = mapped_column(sa.Integer)
     created_at: Mapped[datetime] = created_at()
+    #: AWS rejection code(s), persisted here (not just the S3 mirror) so a
+    #: crash between the commit and the mirror write cannot reclassify an
+    #: IAM refusal as retryable capacity loss on recovery (PR 248 review).
+    errors: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text), nullable=False, server_default="{}"
+    )
     slots: Mapped[list["AwsAllocationSlot"]] = relationship(
         lazy="selectin", order_by="AwsAllocationSlot.ordinal"
     )
@@ -60,6 +67,17 @@ class AwsAllocationSlot(Base):
         ),
         sa.UniqueConstraint("allocation_id", "ordinal"),
         sa.CheckConstraint("ordinal >= 0", name="ordinal_nonnegative"),
+        # A region-fallback retry deliberately leaves the superseded row in
+        # place for audit and reconciliation (PostgresAllocationJournal), so
+        # the invariant is "one *active* intent per job and phase", not a
+        # plain UNIQUE(job_id, phase) -- that would reject every retry.
+        sa.Index(
+            "ix_aws_allocation_slots_active_job_phase",
+            "job_id",
+            "phase",
+            unique=True,
+            postgresql_where=sa.text("active"),
+        ),
     )
     job_id: Mapped[UUID] = mapped_column(
         sa.ForeignKey("job_submissions.job_id", ondelete="RESTRICT"), primary_key=True
@@ -67,6 +85,9 @@ class AwsAllocationSlot(Base):
     phase: Mapped[str] = mapped_column(sa.Text, nullable=False)
     allocation_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
     ordinal: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    active: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, server_default=sa.true()
+    )
 
 
 class AwsAllocationInstance(Base):
