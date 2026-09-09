@@ -93,7 +93,11 @@ def _aws_sdk_owner(path: Path) -> bool:
         "packages/ge-core/src/ge_core/adapters/s3_storage.py",
         "packages/ge-core/tests/test_aws_s3_storage.py",
     } or relative.startswith(
-        ("packages/ge-core/src/ge_core/aws_batch/", "packages/ge-core/tests/test_aws_")
+        (
+            "packages/ge-core/src/ge_core/aws_batch/",
+            "packages/ge-core/tests/test_aws_",
+            "services/worker/tests/test_aws_",
+        )
     )
 
 

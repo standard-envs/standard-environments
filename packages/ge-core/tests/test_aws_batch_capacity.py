@@ -202,13 +202,20 @@ async def test_a_rejected_fleet_request_is_logged_and_carries_its_aws_code(caplo
 
     slot, journal = uuid4(), Journal()
     fleet = RejectingFleet({"us-east-2": 1}, journal)
-    with caplog.at_level(logging.ERROR, logger="ge_core.aws_batch.capacity"):
-        result = await CapacityAcquirer(fleet, journal).acquire(
-            uuid4(),
-            [slot],
-            Resources(vcpus=4, memory_mib=6144, disk_gib=100),
-            [region("us-east-2", 1)],
-        )
+    # Handler on the logger itself: the full suite leaves propagation configured
+    # by other tests, and the root-level caplog handler then sees nothing.
+    target = logging.getLogger("ge_core.aws_batch.capacity")
+    target.addHandler(caplog.handler)
+    try:
+        with caplog.at_level(logging.ERROR, logger=target.name):
+            result = await CapacityAcquirer(fleet, journal).acquire(
+                uuid4(),
+                [slot],
+                Resources(vcpus=4, memory_mib=6144, disk_gib=100),
+                [region("us-east-2", 1)],
+            )
+    finally:
+        target.removeHandler(caplog.handler)
     assert result.unknown == [slot]
     assert result.unknown_reasons[slot] == "UnauthorizedOperation"
     intent = journal.intents[result.allocation_ids[slot]]

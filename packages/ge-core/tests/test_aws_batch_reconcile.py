@@ -129,8 +129,15 @@ async def test_one_failing_allocation_does_not_stop_the_sweep(caplog):
         "TerminateInstances",
     )
     runner.fleet.terminate = AsyncMock(side_effect=[denied, None])
-    with caplog.at_level(logging.ERROR, logger="ge_core.adapters.aws_batch_runner"):
-        report = await runner.reconcile([], [first, second])
+    target = logging.getLogger("ge_core.adapters.aws_batch_runner")
+    target.addHandler(
+        caplog.handler
+    )  # see test_aws_batch_capacity: root caplog is unreliable
+    try:
+        with caplog.at_level(logging.ERROR, logger=target.name):
+            report = await runner.reconcile([], [first, second])
+    finally:
+        target.removeHandler(caplog.handler)
     assert report.failed == [str(journal.rows[0].id)]
     assert [s.state for s in journal.settled] == ["released"]
     assert journal.settled[0].slot_ids == [second]
