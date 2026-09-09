@@ -103,6 +103,8 @@ def dockerfile_dependencies(
             if match[2]:
                 names[match[2].lower()] = len(stages) - 1
         elif instruction[0].upper() in ("COPY", "ADD") and stages:
+            if len(instruction) == 1:
+                raise ImageSourceError(f"{instruction[0]} requires operands")
             for option in shlex.split(instruction[1]):
                 if not option.startswith("--"):
                     break

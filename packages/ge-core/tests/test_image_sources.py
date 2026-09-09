@@ -157,6 +157,12 @@ def test_target_closure_ignores_unused_stages():
     assert dockerfile_dependencies(dockerfile, {}) == ("broken:1",)
 
 
+@pytest.mark.parametrize("instruction", ["COPY", "ADD"])
+def test_bare_copy_or_add_is_rejected(instruction):
+    with pytest.raises(ImageSourceError, match="requires operands"):
+        dockerfile_dependencies(f"FROM scratch\n{instruction}", {})
+
+
 def test_arg_spacing_and_multiple_declarations():
     assert dockerfile_dependencies("ARG  BASE=alpine:3.22 \nFROM $BASE", {}) == (
         "alpine:3.22",
