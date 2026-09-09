@@ -20,6 +20,7 @@ _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))"
 _RESERVED = ("ge-", "ge_", "harbor-prebuilt:", "hb__")
 _LEADING_TOKEN = re.compile(r'\s*("[^"]*"|\'[^\']*\'|\S+)')
 _HEREDOC_WORD = re.compile(r"^\d*<<(-?)([^<]+)$")
+_DIRECTIVE = re.compile(r"^#\s*(syntax|escape|check)\s*=\s*(.+?)\s*$", re.I)
 
 
 def _raw_words(text: str) -> Iterator[str]:
@@ -50,15 +51,21 @@ def _dockerfile_instructions(text: str) -> Iterator[str]:
     lines = iter(text.lstrip("\ufeff").splitlines())
     escape = "\\"
     directives = True
+    seen_directives: set[str] = set()
     for line in lines:
         stripped = line.lstrip()
-        if directives and stripped.lower().startswith("# escape="):
-            escape = stripped.partition("=")[2].strip()
-            if escape not in ("\\", "`"):
-                raise ImageSourceError("invalid Dockerfile escape directive")
+        directive = _DIRECTIVE.fullmatch(stripped) if directives else None
+        if directive:
+            key, value = directive[1].lower(), directive[2]
+            if key in seen_directives:
+                raise ImageSourceError(f"duplicate Dockerfile {key} directive")
+            seen_directives.add(key)
+            if key == "escape":
+                escape = value
+                if escape not in ("\\", "`"):
+                    raise ImageSourceError("invalid Dockerfile escape directive")
             continue
-        if not stripped.startswith("# syntax="):
-            directives = False
+        directives = False
         if not stripped or stripped.startswith("#"):
             continue
         line = stripped
@@ -75,6 +82,8 @@ def _dockerfile_instructions(text: str) -> Iterator[str]:
         command = instruction[0].upper()
         if command == "ONBUILD":
             nested = body.split(None, 1)
+            if not nested:
+                raise ImageSourceError("ONBUILD requires an instruction")
             command, body = nested[0].upper(), nested[1] if len(nested) > 1 else ""
         words = list(_raw_words(body))
         operands = list(words)

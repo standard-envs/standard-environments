@@ -425,3 +425,42 @@ def test_explicit_scalar_build_args_preserve_compose_values(tmp_path):
         "ENABLED": "true",
         "other-name": "string",
     }
+
+
+@pytest.mark.parametrize("onbuild", ["ONBUILD", "ONBUILD   ", "onbuild\t"])
+def test_missing_onbuild_instruction_is_invalid_source(tmp_path, onbuild):
+    source_task(tmp_path)
+    (tmp_path / "environment/Dockerfile").write_text(f"FROM scratch\n{onbuild}\n")
+    with pytest.raises(ImageSourceError, match="ONBUILD requires an instruction"):
+        inspect_image_sources(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "directives",
+    [
+        "# escape = `\n",
+        "#ESCAPE=`\n",
+        "# SYNTAX=docker/dockerfile:1\n# escape = `\n",
+        "# check=skip=JSONArgsRecommended\n# escape = `\n",
+        "# syntax = docker/dockerfile:1\n"
+        "# ChEcK = skip=JSONArgsRecommended\n# EsCaPe = `\n",
+    ],
+)
+def test_directive_spellings_preserve_buildkit_instruction_boundaries(directives):
+    text = directives + "FROM actual-base:1\nRUN echo ok `\nFROM fake:1\n"
+    assert dockerfile_dependencies(text, {}) == ("actual-base:1",)
+
+
+@pytest.mark.parametrize(
+    "prefix", ["\n", "# ordinary comment\n", "# unknown=value\n", "FROM ignored:1\n"]
+)
+def test_parser_directives_stop_at_first_non_directive(prefix):
+    text = (
+        prefix + "# escape = `\nFROM actual-base:1\nRUN echo ok `\nFROM final-base:1\n"
+    )
+    assert dockerfile_dependencies(text, {}) == ("final-base:1",)
+
+
+def test_duplicate_directive_is_invalid_source():
+    with pytest.raises(ImageSourceError, match="duplicate Dockerfile escape directive"):
+        dockerfile_dependencies("# escape=`\n# escape=\\\nFROM scratch\n", {})
