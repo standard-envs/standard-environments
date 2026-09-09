@@ -10,7 +10,7 @@ tags:
   - registry
   - pre-publish
   - verification
-timestamp: "2026-09-09T22:36:42Z"
+timestamp: "2026-09-09T22:46:22Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/sandbox.py"
@@ -22,8 +22,8 @@ sources:
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
   by: "codex/ge-265b"
-  at: "2026-09-09T22:36:42Z"
-  method: "PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  at: "2026-09-09T22:46:22Z"
+  method: "PR297 compatibility follow-through: 17 focused protocol and phase-transition tests passed; scoped source readiness regression tests passed. PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -146,3 +146,5 @@ source tasks fail closed if runtime indexing still fails. Runtime backfill
 refreshes discovery only; legacy tasks need a new reviewed version.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
+
+Org-level source readiness checks accepted versions that are current or pinned by a canonical dataset publication. It excludes unaccepted source drafts and superseded unpinned source versions, while preserving pinned historical versions as blockers when their approval is missing. Shared-image discovery keeps its existing inventory scope.

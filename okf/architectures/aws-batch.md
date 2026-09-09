@@ -166,3 +166,5 @@ and requires the selected target to be in the configured central registry before
 allocation. Placement and grader relocation preserve the frozen reference.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
+
+The AWS grader transition preserves protocol-1 manifests for in-flight shared-image jobs while new submissions emit protocol 2. Legacy source jobs must be drained before rollout; old frozen runner images cannot enforce the new source approval boundary.

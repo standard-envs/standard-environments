@@ -18,6 +18,7 @@ from typing import Literal, Protocol
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables.canonical_datasets import CanonicalDatasetTask
 from ge_api.db.tables.catalog import EnvironmentImage
 from ge_api.db.tables.dataset_pipelines import DatasetPipelineDefinition
 from ge_api.db.tables.tasks import Task
@@ -33,6 +34,7 @@ from ge_core.config import Settings
 from ge_core.harbor.image_sources import ImageSourceError, inspect_image_sources
 from ge_core.harbor.source_approval import approved_source_images
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
 
 AMD64 = "amd64"
@@ -514,9 +516,18 @@ async def _stored_image_inventory(
     bundle_root: Path,
     heartbeat: Heartbeat | None = None,
 ) -> tuple[list[str], set[str], list[str], dict[str, str]]:
+    pinned = sa.exists().where(
+        CanonicalDatasetTask.task_id == Task.task_id,
+        CanonicalDatasetTask.task_digest == Task.digest,
+    )
+    source_runnable = sa.and_(
+        Task.state == ReviewState.ACCEPTED,
+        sa.or_(Task.superseded_by_task_id.is_(None), pinned),
+    )
     rows = (
         await session.execute(
             sa.select(
+                source_runnable,
                 Task.archive_digest,
                 Task.runtime_image_references,
                 Task.runtime_image_policy,
@@ -529,13 +540,23 @@ async def _stored_image_inventory(
     source_aliases: set[str] = set()
     builds: list[str] = []
     approved: dict[str, str] = {}
-    for index, (digest, refs, policy) in enumerate(rows, start=1):
+    for index, (runnable, digest, refs, policy) in enumerate(rows, start=1):
         if policy != "on_demand" and refs is not None:
             required.extend(refs)
             continue
         root = await materialise_bundle(storage, digest, bundle_root)
-        sources = inspect_image_sources(root)
+        try:
+            sources = inspect_image_sources(root)
+        except ImageSourceError:
+            if policy == "on_demand" and not runnable:
+                continue  # Inactive source versions cannot block org readiness.
+            raise
         if sources is not None:
+            source_aliases.update(sources.aliases)
+            source_aliases.update(sources.base_images)
+            source_aliases.update(sources.external_images)
+            if not runnable:
+                continue
             try:
                 dependencies = approved_source_images(root, sources)
             except ImageSourceError as exc:
@@ -546,8 +567,6 @@ async def _stored_image_inventory(
                 (f"{digest}/source/{alias}", target)
                 for alias, target in dependencies.items()
             )
-            source_aliases.update(dependencies)
-            source_aliases.update(sources.aliases)
             builds.extend(f"{digest}/{recipe.key}" for recipe in sources.recipes)
         else:
             required.extend(local_image_references(root))

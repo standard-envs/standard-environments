@@ -45,8 +45,11 @@ internal build stages with the same name. Additional mappings solely for hidden
 inherited dependencies are not supported. A runtime refusal is a task build
 error, not a scored zero.
 
-Dataset readiness probes each unique approved digest directly and reports a
-missing digest against its task archive and alias. Source aliases never select
+Org-level dataset readiness checks accepted source versions that are current or
+pinned by any canonical dataset publication. Superseded unpinned versions and
+unaccepted source drafts do not block that sweep; pinned historical versions
+still require valid approvals. It probes each unique approved digest directly
+and reports a missing digest against its task archive and alias. Source aliases never select
 a global catalog mapping or trigger publication during readiness checks.
 
 This pins OCI inputs, not packages fetched by `RUN`. Build-time network policy
@@ -60,3 +63,9 @@ accepted bundle. Plain Harbor/shared-image behavior remains unchanged; explicitl
 using `SourceDockerEnvironment` locally enforces the same immutable-image
 contract. Terminal Bench 2, then Terminal Bench 4, remains pending dataset
 packaging and separately authorized cloud acceptance for both security layers.
+
+New manifests emit source-build protocol 2. Readers retain protocol 1 for shared
+image jobs already in flight, preserving that protocol while attaching agent
+outputs. A new runner refuses protocol 1 when it materializes a source task.
+Before deploying this upgrade, drain legacy source jobs: their frozen old runner
+images cannot acquire the new approval controls through a worker upgrade.

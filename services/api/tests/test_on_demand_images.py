@@ -36,7 +36,11 @@ async def ingest_source_task(session, storage, root, approved=APPROVED):
         .replace("cpus = 1", "cpus = 2")
         .replace("[environment]\n", '[environment]\ndocker_image="terminal-local:1"\n')
         + '\n[metadata.ge]\nimage_policy="on_demand"\n'
-        + f'\n[metadata.ge.source_images]\n"alpine:3.22"="{approved}"\n'
+        + (
+            f'\n[metadata.ge.source_images]\n"alpine:3.22"="{approved}"\n'
+            if approved is not None
+            else ""
+        )
     )
     (root / "environment/Dockerfile").write_text("FROM alpine:3.22\n")
     (root / "tests/Dockerfile").write_text("FROM terminal-local:1\nCOPY . /tests\n")
@@ -55,6 +59,10 @@ async def test_source_inventory_probes_only_approved_digest_without_publishing(
     session, users, bundle_storage, tmp_path, monkeypatch, unindexed
 ):
     task = await ingest_source_task(session, bundle_storage, tmp_path / "task")
+    from ge_core.models.review import ReviewState
+
+    task.state = ReviewState.ACCEPTED
+    await session.flush()
     assert task.runtime_image_policy == "on_demand"
     assert task.runtime_image_references == []
     if unindexed:
@@ -443,3 +451,83 @@ async def test_group_missing_metadata_cannot_skip_missing_source_bundle(
             tasks=[task],
             session=session,
         )
+
+
+@pytest.mark.parametrize(
+    "scope", ["draft", "superseded", "pinned", "current", "malformed-draft"]
+)
+async def test_org_source_readiness_keeps_only_current_or_pinned_accepted_versions(
+    session, users, bundle_storage, tmp_path, monkeypatch, scope
+):
+    from test_dataset_reads_api import _publication
+
+    from ge_api.db.tables.canonical_datasets import CanonicalDatasetTask
+    from ge_api.services import dataset_images as di
+    from ge_api.services.dataset_images import ImagePublishError
+    from ge_core.harbor.image_sources import ImageSourceError
+    from ge_core.models.review import ReviewState
+
+    legacy = await ingest_source_task(
+        session, bundle_storage, tmp_path / "legacy", approved=None
+    )
+    replacement = await ingest_source_task(
+        session, bundle_storage, tmp_path / "replacement"
+    )
+    replacement.state = ReviewState.ACCEPTED
+    if scope not in ("draft", "malformed-draft"):
+        legacy.state = ReviewState.ACCEPTED
+    legacy.superseded_by_task_id = (
+        replacement.task_id if scope in ("superseded", "pinned") else None
+    )
+    if scope == "pinned":
+        dataset_id = await _publication(
+            session, name="pinned-source", seed="source-readiness", task_count=1
+        )
+        session.add(
+            CanonicalDatasetTask(
+                dataset_id=dataset_id,
+                ordinal=0,
+                source_task_id="legacy",
+                harbor_name="terminal-fixture/task",
+                bundle_path="tasks/legacy",
+                task_id=legacy.task_id,
+                task_digest=legacy.digest,
+                bundle_manifest_digest=legacy.archive_digest,
+                step_count=1,
+                verifier_environment_mode="separate",
+                environment_type="docker",
+                criterion_count=1,
+                dimensions=[],
+                app_identities=[],
+            )
+        )
+    await session.flush()
+    if scope == "malformed-draft":
+        inspect = di.inspect_image_sources
+
+        def malformed(root):
+            if root.name == legacy.archive_digest.replace(":", "-"):
+                raise ImageSourceError("unsupported draft recipe")
+            return inspect(root)
+
+        monkeypatch.setattr(di, "inspect_image_sources", malformed)
+    call = di._stored_image_inventory(
+        session,
+        bundle_storage,
+        dataset="terminal-fixture",
+        bundle_root=tmp_path / "bundles",
+    )
+    if scope in ("pinned", "current"):
+        with pytest.raises(ImagePublishError, match="source_image_approval"):
+            await call
+    else:
+        refs, aliases, builds, approved = await call
+        assert refs == []
+        assert builds == [
+            f"{replacement.archive_digest}/environment/main",
+            f"{replacement.archive_digest}/tests/main",
+        ]
+        assert approved == {
+            f"{replacement.archive_digest}/source/alpine:3.22": APPROVED
+        }
+        assert "terminal-local:1" in aliases

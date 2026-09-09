@@ -162,13 +162,15 @@ async def test_source_manifest_replacement_is_refused_before_staging(tmp_path, p
         )
 
 
+@pytest.mark.parametrize("protocol", [1, 2])
 async def test_agent_phase_runs_harbor_and_reports_done(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, protocol
 ) -> None:
     harbor = _fake_harbor(tmp_path)
     named, batch_cas, task_cas, manifest = await _stage(
         tmp_path, phase=BatchPhase.AGENT
     )
+    manifest.source_build_protocol = protocol
     remote = "us-east1-docker.pkg.dev/p/ge/ge-minimal@sha256:" + "d" * 64
     manifest = manifest.model_copy(update={"images": {"ge-minimal:0.1.0": remote}})
     await named.write(
@@ -565,3 +567,27 @@ async def test_source_cleanup_failure_retains_evidence_and_fails_phase(
     assert "builder is still live" in done.error
     assert done.output_digest.startswith("sha256:")
     assert await named.exists(done_object(manifest.job_id, BatchPhase.AGENT))
+
+
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+async def test_legacy_protocol_source_is_refused_before_staging(tmp_path, phase):
+    from test_image_sources import source_task
+
+    named, batch_cas, task_cas, manifest = await _stage(tmp_path, phase=phase)
+    stored = await task_cas.put_dir_layered(source_task(tmp_path / "source-task"))
+    manifest.task_archive_digests = [stored.digest]
+    manifest.source_build_protocol = 1
+    await named.write(
+        manifest_object(manifest.job_id, phase), manifest.model_dump_json().encode()
+    )
+    with pytest.raises(PhaseSetupError, match="requires source-build protocol 2"):
+        await run_phase(
+            job_id=manifest.job_id,
+            phase=phase,
+            named=named,
+            batch_cas=batch_cas,
+            task_cas_for=lambda _: task_cas,
+            work=tmp_path / "work",
+            secret=None,
+            stage=lambda _: pytest.fail("legacy source reached staging"),
+        )

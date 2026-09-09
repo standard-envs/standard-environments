@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T00:13:50.982155+00:00",
+    "extracted_at": "2026-09-10T00:14:22.416733+00:00",
     "root_path": ".",
     "node_count": 323,
     "edge_count": 805,
@@ -409,8 +409,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1482439a95e61e6011b1502667c0349a64d023345958d9ce78caa14b35f3dc57",
-        "word_count": 1023,
+        "sha256": "ec254c01328a0de7f324d1a70548674ca9304a5fed0aedab957efdc7e235c4cf",
+        "word_count": 1059,
         "verified_count": 1
       }
     },
@@ -637,8 +637,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c2f0c7a93dc046e601f7e58eb8c51f72b06543d0e4dd3b5a1890a2cba9418c10",
-        "word_count": 918,
+        "sha256": "c8ab0568071e06814064ad91b8f576e7fdb9d68805e75263d717b58b57217fb0",
+        "word_count": 954,
         "verified_count": 1
       }
     },
@@ -1439,13 +1439,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-09T22:36:42Z",
+      "timestamp": "2026-09-09T22:46:22Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5abcaa6e9da27d9b8219c71d431432da632ba7c7f72b33b426c5c3786fd9ae00",
-        "word_count": 892,
+        "sha256": "36121635adb8030c473fa2e2c9eb3de0549b28f0c19ab3666c0b606cbd9dd156",
+        "word_count": 937,
         "verified_count": 1
       }
     },
@@ -1552,13 +1552,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-09T22:03:57Z",
+      "timestamp": "2026-09-09T22:46:22Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dd5faf101fed45ad7ef9704292b3f939303e8aebbdb5606b127da726b009270f",
-        "word_count": 1376,
+        "sha256": "db0bd172dbfb16d4b7d04f2e8b70126c78da382baa40db971756dc7b80cc8f2a",
+        "word_count": 1421,
         "verified_count": 1
       }
     },
@@ -15821,7 +15821,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS lane",
-        "line_number": 55,
+        "line_number": 57,
         "raw_target": "../architectures/aws-batch.md"
       }
     },
@@ -15835,7 +15835,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 78,
+        "line_number": 80,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -15849,7 +15849,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 168,
+        "line_number": 170,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -15863,7 +15863,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 218,
+        "line_number": 220,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

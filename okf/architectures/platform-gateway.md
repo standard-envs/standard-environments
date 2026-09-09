@@ -183,3 +183,5 @@ approvals are non-secret manifest data, validated before image staging; gateway
 credentials remain outside dependency evidence.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
+
+Protocol 2 remains the default for new phase manifests; readers also accept protocol 1 for shared-image jobs already in flight. This preserves the frozen protocol when workers attach agent output instead of breaking durable grader transitions.

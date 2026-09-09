@@ -60,7 +60,7 @@ class PhaseManifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     schema_version: Literal[1] = 1
-    source_build_protocol: Literal[2] = 2
+    source_build_protocol: Literal[1, 2] = 2
     job_id: UUID
     phase: BatchPhase
     #: Harbor `JobConfig` as a dict with `tasks[].path` rewritten to
