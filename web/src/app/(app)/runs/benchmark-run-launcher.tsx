@@ -149,7 +149,9 @@ function BenchmarkRunLauncherIntent({
       ? "Enter a positive whole number for simultaneous executions."
       : null;
   const laneRefusal =
-    runLane === null
+    laneReadiness.error && lanes.length === 0
+      ? laneReadiness.error.message
+      : runLane === null
       ? lanes.length > 0
         ? `Choose ${lanes.map((lane) => lane.label).join(", ")}.`
         : "Choose an execution lane."
@@ -535,12 +537,14 @@ function BenchmarkRunLauncherIntent({
                   type="radio"
                   name="benchmark-run-lane"
                   checked={runLane === lane.provider}
+                  aria-describedby={`benchmark-run-lane-${lane.provider}-state`}
                   onChange={() =>
                     changeIntent(() => setRunLane(lane.provider))
                   }
                 />
                 {lane.label}
                 <span
+                  id={`benchmark-run-lane-${lane.provider}-state`}
                   aria-hidden="true"
                   className={lane.ready ? "text-ok" : "text-warn"}
                 >

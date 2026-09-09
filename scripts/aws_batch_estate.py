@@ -68,6 +68,11 @@ def plan_summary(module: Path, work: Path, plan: Path, region: str) -> dict:
     return summary
 
 
+def region_images(image_map: dict, previous: dict, region: str) -> dict:
+    """A partial --image-map keeps the images already exported for omitted regions."""
+    return image_map.get(region, previous.get(region, {}).get("images", {}))
+
+
 def bootstrap_global(
     session,
     account: str,
@@ -303,7 +308,7 @@ def main() -> None:
                     REGION, work, "output", "-json", "configuration", capture=True
                 )
             )
-            configuration["images"] = image_map.get(region, {})
+            configuration["images"] = region_images(image_map, configurations, region)
             configurations[region] = configuration
     if configurations:
         exported = {

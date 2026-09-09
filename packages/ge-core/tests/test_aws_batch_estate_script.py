@@ -86,3 +86,20 @@ def test_plan_only_never_applies_the_bootstrap_plan(tmp_path, monkeypatch):
     assert "apply" not in calls
     assert "plan" in calls
     assert (module / "backend.tf").exists()
+
+
+def test_a_partial_image_map_keeps_the_images_of_omitted_regions():
+    """CodeRabbit (PR 248): a one-region --image-map erased every other region."""
+    estate = _load()
+    previous = {
+        "us-east-2": {"images": {"runner": "sha256:aaa"}},
+        "us-west-2": {"images": {"runner": "sha256:bbb"}},
+    }
+    image_map = {"us-east-2": {"runner": "sha256:ccc"}}
+    assert estate.region_images(image_map, previous, "us-east-2") == {
+        "runner": "sha256:ccc"
+    }
+    assert estate.region_images(image_map, previous, "us-west-2") == {
+        "runner": "sha256:bbb"
+    }
+    assert estate.region_images(image_map, previous, "eu-west-1") == {}

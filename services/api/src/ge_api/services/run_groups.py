@@ -1179,6 +1179,7 @@ async def _run_group_reads(
             .cast(sa.Uuid)
             .label("job_id"),
         )
+        .where(RunGroupJob.group_id.in_(group_ids))
         .group_by(RunGroupJob.group_id, RunGroupJob.task_id)
         .subquery()
     )

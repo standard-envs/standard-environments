@@ -20,7 +20,8 @@ region requests. From this lane on (principal, 2026-09-08):
 - **Root credentials only for setup, never persisted.** The CLI, Terraform and
   the image mirror use the ambient credential chain (`aws login` sessions need
   `eval "$(aws configure export-credentials --format env)"`). Nothing under the
-  repository names an account or a key.
+  repository holds a credential or key; the account id appears only where the
+  live-acceptance record needs it, and the code reads it from STS.
 
 ## Accepted behavior
 
@@ -278,3 +279,20 @@ merge. It failed, and the failure found three defects.
   cancellation or restart acceptance on this account yet.
 - The application remains disabled until the operator sets `GE_AWSBATCH` from
   `.ge-data/aws-estates/076463784618/configuration.json` with `enabled: true`.
+
+## Review round four (CodeRabbit, 2026-09-09)
+
+Policy **v6 is in code but not yet applied**: `PhaseSecrets` gains the same
+`aws:RequestedRegion` fence as `CopyGraderSecrets`. The principal's `aws login`
+session had expired when the round closed, so the next operator with a session
+applies it with `uv run python scripts/aws_batch_estate.py global` (expected plan:
+one in-place update of `aws_iam_policy.worker`). Until then the deployed estate
+runs v5, which is a superset of v6. Also fixed: the run-group read's
+representative-job subquery is filtered to the requested groups; a partial
+`--image-map` keeps the pins of omitted regions; the service-quotas client is
+created on the event-loop thread; the web lane option carries readiness so an
+unavailable lane cannot be picked. Deferred to ticket 229 with reasons in the PR:
+marker rollback on a failed conditional create, a `(job_id, phase)` uniqueness
+constraint on allocation slots, a deployment-wide running-job cap, S3 state
+locking (`use_lockfile`, needs a backend re-init), and importing a pre-existing
+EC2 Fleet service-linked role.

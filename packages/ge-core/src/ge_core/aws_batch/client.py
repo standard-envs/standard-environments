@@ -195,14 +195,15 @@ async def regional_capacity(
             region=region, instance_types=[], subnets={}, available_instances=0
         )
     ec2 = clients.get("ec2", region)
+    quotas = clients.get("service-quotas", region)  # boto3 Sessions are not thread-safe
 
     def inspect() -> RegionalCapacity:
         empty = RegionalCapacity(
             region=region, instance_types=[], subnets={}, available_instances=0
         )
-        quota = clients.get("service-quotas", region).get_service_quota(
-            ServiceCode="ec2", QuotaCode=STANDARD_QUOTA
-        )["Quota"]["Value"]
+        quota = quotas.get_service_quota(ServiceCode="ec2", QuotaCode=STANDARD_QUOTA)[
+            "Quota"
+        ]["Value"]
         if quota < resources.vcpus:
             return empty
         definitions = ec2.describe_instance_types(

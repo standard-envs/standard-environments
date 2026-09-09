@@ -525,7 +525,8 @@ describe("BenchmarkRunLauncher", () => {
       "aider",
     );
     expect(screen.getByRole("group", { name: "Run on" })).toBeVisible();
-    expect(screen.getAllByText("ready")).toHaveLength(3);
+    expect(await screen.findAllByText("ready")).toHaveLength(3);
+    expect(screen.getByRole("radio", { name: label })).toHaveAccessibleDescription("ready");
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
 
     await user.click(screen.getByRole("radio", { name: label }));

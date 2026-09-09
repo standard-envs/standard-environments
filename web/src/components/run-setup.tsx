@@ -844,10 +844,12 @@ export function JudgeControls({
   );
 }
 
-/** What the run-on select needs from a registry lane. */
+/** What the run-on select needs from a registry lane (the API's lane record shape). */
 export interface ExecutionLaneOption {
   readonly provider: string;
   readonly description: string;
+  readonly ready: boolean;
+  readonly reason?: string | null;
 }
 
 export function EmptyRun({
@@ -1073,10 +1075,10 @@ export function EmptyRun({
             >
               {(lanes.some((lane) => lane.provider === sandboxProvider)
                 ? lanes
-                : [{ provider: sandboxProvider, description: sandboxProvider }, ...lanes]
+                : [{ provider: sandboxProvider, description: sandboxProvider, ready: true }, ...lanes]
               ).map((lane) => (
-                <option key={lane.provider} value={lane.provider}>
-                  {lane.description}
+                <option key={lane.provider} value={lane.provider} disabled={!lane.ready && lane.provider !== sandboxProvider}>
+                  {lane.ready ? lane.description : `${lane.description} — unavailable${lane.reason ? `: ${lane.reason}` : ""}`}
                 </option>
               ))}
             </select>

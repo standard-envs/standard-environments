@@ -18,9 +18,9 @@ vi.mock("next/navigation", () => ({
 }));
 
 const LANES = [
-  { provider: "docker", description: "this worker (docker or gke)" },
-  { provider: "gcpbatch", description: "GCP Batch (private VM pair)" },
-  { provider: "awsbatch", description: "AWS Batch (private host pair)" },
+  { provider: "docker", description: "this worker (docker or gke)", ready: true },
+  { provider: "gcpbatch", description: "GCP Batch (private VM pair)", ready: true },
+  { provider: "awsbatch", description: "AWS Batch (private host pair)", ready: false, reason: "GE_AWSBATCH__ENABLED is off" },
 ] as const;
 
 beforeEach(() => {
@@ -272,6 +272,11 @@ describe("execution lane", () => {
     expect(
       within(lane).getByRole("option", { name: /GCP Batch/ }),
     ).toHaveValue("gcpbatch");
+    // The API's readiness travels with the option (PR 248 review): an unavailable
+    // lane cannot be picked and says why.
+    const aws = within(lane).getByRole("option", { name: /AWS Batch/ });
+    expect(aws).toBeDisabled();
+    expect(aws).toHaveTextContent("unavailable: GE_AWSBATCH__ENABLED is off");
   });
 });
 
