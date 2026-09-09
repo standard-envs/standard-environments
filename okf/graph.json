@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T18:51:17.354624+00:00",
+    "extracted_at": "2026-09-09T20:56:55.304314+00:00",
     "root_path": ".",
     "node_count": 318,
     "edge_count": 794,
@@ -684,12 +684,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T20:56:54Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "509fabbddb94c80cd606d2638f3032504fff06efb388ec98c7e76412b57e6637",
+        "sha256": "a974f3b9d550af99fa540163015cbcdffe85106df939ce082019e17b76b2422d",
         "word_count": 957,
         "verified_count": 1
       }
@@ -1552,12 +1552,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-09T18:51:16Z",
+      "timestamp": "2026-09-09T20:56:53Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1b7568d472db0a895799bf9caa5ed6759a12c0537b0f031d8a1940ab6cbe6548",
+        "sha256": "bb8cc26714c7a642b304fab1c79bb72897fb411ccf02c69e7d550f4a46ad58b3",
         "word_count": 1013,
         "verified_count": 1
       }
