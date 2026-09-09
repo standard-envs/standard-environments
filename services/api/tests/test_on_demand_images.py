@@ -408,7 +408,8 @@ async def test_group_index_failure_cannot_skip_scratch_source_approval(
     toml = root / "task.toml"
     toml.write_text(
         toml.read_text()
-        + '\n[metadata.ge]\nimage_policy="on_demand"\n[metadata.ge.source_images]\n'
+        + '\n[metadata.ge]\nimage_policy="on_demand"\n'
+        + '[metadata.ge.build_network]\nmode="none"\n[metadata.ge.source_images]\n'
     )
     for role in ("environment", "tests"):
         (root / role / "Dockerfile").write_text("FROM scratch\n")
@@ -436,7 +437,7 @@ async def test_group_index_failure_cannot_skip_scratch_source_approval(
     ):
         await resolve_run_group_sandboxes(
             SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
-            settings=Settings(),
+            settings=source_settings(),
             tasks=[task],
             session=session,
             storage=bundle_storage,
