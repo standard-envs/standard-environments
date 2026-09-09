@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T21:32:38.960799+00:00",
+    "extracted_at": "2026-09-09T22:53:21.568314+00:00",
     "root_path": ".",
     "node_count": 318,
     "edge_count": 794,
@@ -157,12 +157,12 @@
       ],
       "description": "Architectural Decision Record mandating separate agent and grader virtual machines for secure, untrusted benchmark evaluation on GCP Batch.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-07T17:05:19Z",
+      "timestamp": "2026-09-09T21:45:41Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3649990046ef8e7c3ac33969be5c1fe92c050291f1164a5c396097bc28fcfeb6",
+        "sha256": "abb4b614ffefb417130c2a455924fd2a49efc1908bfd0dbd201f676a4d0b83f3",
         "word_count": 389,
         "verified_count": 1
       }
@@ -404,13 +404,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T20:46:06Z",
+      "timestamp": "2026-09-09T22:03:56Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "12b288e6f4dc5ae051ff31ef1847d424c2d4d9916efd309b4a09c5ba7abb52f0",
-        "word_count": 828,
+        "sha256": "bc78938525219554eef77dae505849fa77753442d9016a3d8176035bd1b2f71c",
+        "word_count": 890,
         "verified_count": 1
       }
     },
@@ -632,12 +632,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-09T19:20:49Z",
+      "timestamp": "2026-09-09T21:46:50Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c8dec13a79404e30e66cd04b1ffa17e224d3b19d20c3174263499d999c8a3835",
+        "sha256": "e044bfa85b5eb4d4c0ff6bb1aa650754d322d1413bf7db409f19fcaad6a6a797",
         "word_count": 873,
         "verified_count": 1
       }
@@ -659,12 +659,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-09T19:20:49Z",
+      "timestamp": "2026-09-09T21:45:41Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6150c23ef3b86d98621c9dfeeaeacb2059826138e531583156af418feb9f6aed",
+        "sha256": "8310f0998c54908176d2de083dacb053802a2e25ccf323237e9e70aaa1f28912",
         "word_count": 2279,
         "verified_count": 1
       }
@@ -684,12 +684,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-09T19:20:49Z",
+      "timestamp": "2026-09-09T21:38:50Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "12747844c5daa6421cb35d3f052d084a95e80d0727a37d5f71959a9c76e5056f",
+        "sha256": "f3affae65f59a6ab300d6d7ad096278b3ac487af91227c6f9c3bd50284961c1e",
         "word_count": 1020,
         "verified_count": 1
       }
@@ -803,12 +803,12 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-09T19:20:49Z",
+      "timestamp": "2026-09-09T21:45:41Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9ce3b2ff41ff273016fef702ae3ac18042674704bf1d73660b11bc1c6a1d05e2",
+        "sha256": "a5366a94b8b1a7f9e9e9b1b79667e4ec6d71aae0251137b7730c884ff942219d",
         "word_count": 1339,
         "verified_count": 1
       }
@@ -1133,12 +1133,12 @@
       ],
       "description": "Comparative research report evaluating 16 sandbox execution providers, BYOK credential models, and cost-concurrency trade-offs.",
       "resource": ".notes/Research/sandbox-providers-and-byok.md",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-09T21:45:41Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a35305c5732bf48175fb67cd3678534b7bd37c41f007c73513dfdde96178905b",
+        "sha256": "7335caca2ad860c3753593e88dfc1e8d9a18e71b473a051194634cb762f36a03",
         "word_count": 294,
         "verified_count": 1
       }
@@ -1355,12 +1355,12 @@
       ],
       "description": "Step-by-step operational guide for onboarding new evaluation datasets onto the two-VM GCP Batch execution lane.",
       "resource": "infra/gcpbatch/README.md",
-      "timestamp": "2026-09-07T16:01:19Z",
+      "timestamp": "2026-09-09T21:45:41Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "91c5f3ee2b14bcc8276fee5047482a0842f85a1cdd5d635fe1f0cd2b32371de6",
+        "sha256": "e717a8f8a61712c49cd139fd1629b2982ab02a72e188db316eb1d2c11d1e943d",
         "word_count": 373,
         "verified_count": 1
       }
@@ -1552,13 +1552,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-09T19:20:49Z",
+      "timestamp": "2026-09-09T22:03:57Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5afde3f958da7ce6863883377199c72bc23999a3d7e39e9c80561f9a811d1dd6",
-        "word_count": 1270,
+        "sha256": "2892a3e3fde935e1e16aaa4ef8c1b406833ea4e90ace8e823557a591b3727993",
+        "word_count": 1325,
         "verified_count": 1
       }
     },
@@ -1779,12 +1779,12 @@
       ],
       "description": "Formal schema specification and validation rules for Harbor task.toml configuration files.",
       "resource": "docs/spike/a2-sep/task.toml",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-09T21:45:42Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fe10f2d862b89bbd7cfddfd022a4f2a47720571e1a9336fcb6ec4b89ed4851b1",
+        "sha256": "6d3e732096d91b206e121fb55dfeefdf9aaaf676daa36d26093da95259c60c26",
         "word_count": 307,
         "verified_count": 1
       }

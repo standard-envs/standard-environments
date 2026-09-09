@@ -1,8 +1,5 @@
 # general-environments
 
-Working name. An open market for verifiable agent tasks.
-Spec: `../studio/.notes/NEXT-GEN/SPEC.md` — §11 Principal rulings are authoritative.
-Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
 
 ## Rules
 
@@ -48,14 +45,7 @@ Backlog and state: `.notes/tickets/`, with `PROGRESS.md` as the source of truth.
    something is genuinely unknown, do everything that does not depend on it, state the
    assumption in the ticket, and keep going.
 
-6. **Mandatory per-diff independent reviews are RETIRED (principal ruling, 2026-08-26 — SPEC
-   §11 R33).** The old sequence (independent review at xhigh on Opus on every diff before
-   claiming done) cost more wall-clock and tokens than it caught at this phase. The bar for
-   done is now: `make check` green plus acceptance commands with real output. Reviews run
-   only when the principal asks for one (Devin on PRs, `/code-review ultra`, or an explicit
-   request) — and a requested review still runs at `xhigh` on Opus, never Haiku or Sonnet.
-
-   Still in force from the old rule: keep the `## Review` self-review note honest; record
+6. keep the `## Review` self-review note honest; record
    findings you judged wrong with a one-line rebuttal rather than dropping them silently;
    and never weaken an assertion to go green — a test relaxed to match broken behaviour
    certifies the bug.
@@ -194,10 +184,16 @@ way these decide.
     regression the PR introduced (principal, 2026-09-09, PR 248: eight thousand
     lines, nine review rounds, fifty-nine threads).
 
+## Scope of the two agent rules below (Dave, 2026-09-09)
+
+The Sonnet pin and the no-subagent rule bind Claude Code sessions and the lanes
+they spawn. Codex sessions are not bound by them and may use whatever Codex
+agents they choose; the rules exist because Claude sessions inherit an expensive
+model rung by default, which Codex does not.
+
 ## Delegated agents run on Sonnet — repository rule (Dave, 2026-09-02)
 
 Every `Agent` spawn from a session in this repo MUST pass an explicit `model: "sonnet"`. Never omit the model field: an omitted field inherits the main session's pinned rung (Fable/Opus), which has twice now maxed out usage within minutes. This applies to every lane type — conversion, scout, docs, receipts, trials, acquisition. Escalating one specific task to Opus/Fable requires Dave's explicit OK in the conversation first; spawn on Sonnet with a "report the design before building" checkpoint instead. If you catch a lane running above Sonnet, stop it and respawn on Sonnet with the same brief (briefs must be idempotent: check existing state before acting).
-
 
 ## Delegated agents may not spawn agents — repository rule (Dave, 2026-09-02)
 
