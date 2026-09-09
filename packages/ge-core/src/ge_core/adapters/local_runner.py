@@ -239,6 +239,8 @@ class LocalHarborRunner:
         n_concurrent_trials: int | None = None,
         launch_intent_timeout_seconds: float = 30.0,
         assume_egress_kernel_support: bool = False,
+        source_image_builds: bool = False,
+        source_build_images: dict[str, str] | None = None,
     ) -> None:
         # The launch supervisor changes cwd to the job directory. Pin the
         # configured root once so handoff/output paths cannot be reinterpreted
@@ -253,6 +255,8 @@ class LocalHarborRunner:
         self._harbor_bin: str | None = None
         #: Platform-owned hosts skip Harbor's Docker Hub nftables probe (shim).
         self._assume_egress_kernel_support = assume_egress_kernel_support
+        self._source_image_builds = source_image_builds
+        self._source_build_images = source_build_images or {}
         self._bootstrap_env: dict[str, str] | None = None
         self._runtime_lock = threading.Lock()
         self._environment = environment
@@ -422,7 +426,19 @@ class LocalHarborRunner:
         config["jobs_dir"] = _JOBS_SUBDIR
         environment = dict(config.get("environment") or {})
         environment["type"] = spec.environment or self._environment
-        environment["import_path"] = None
+        environment["import_path"] = (
+            "ge_core.harbor.source_environment:SourceDockerEnvironment"
+            if self._source_image_builds
+            else None
+        )
+        if self._source_image_builds:
+            build_state = self._work_dir / ".image-builds" / str(spec.job_id)
+            build_state.mkdir(parents=True, exist_ok=True, mode=0o700)
+            environment["kwargs"] = {
+                **(environment.get("kwargs") or {}),
+                "source_build_state": str(build_state),
+                "source_build_images": self._source_build_images,
+            }
         config["environment"] = environment
         if self._n_concurrent_trials is not None:
             config.setdefault("n_concurrent_trials", self._n_concurrent_trials)

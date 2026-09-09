@@ -3,12 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Identity Lifecycle Preparation"
 description: "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates."
 status: draft
-timestamp: "2026-09-09T17:14:00Z"
+timestamp: "2026-09-09T19:20:49Z"
 tags: [workos, identity, security, migrations]
 verified:
-  by: "claude/lane-229b-journal"
-  at: "2026-09-09T17:14:00Z"
-  method: "229b follow-on: AwsAllocation.errors persisted (test_settle_persists_the_rejection_code_across_a_mirror_crash), one active slot per job+phase via partial unique index and migration a5b4c3d2e106 (test_migration_resolves_existing_fallback_duplicates_before_the_new_index), S3 marker rollback (test_failed_sibling_marker_does_not_poison_a_slot_this_call_won), RegionalCapacity.error; then as before: PR 248: ALEMBIC_HEAD advances to a5b4c3d2e105 (five AWS Batch migrations rebased onto 4c7f9ede62a2); identity schema unchanged; then as before: source-inspection; re-attested for ticket 402, which added the api_keys table and its migration to the identity schema this runbook documents, bumping ALEMBIC_HEAD -- the reconciliation, dry-run mapping and lifecycle behavior described below is unchanged"
+  by: "codex/ge-265"
+  at: "2026-09-09T19:20:49Z"
+  method: "GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming AWS journal migration a5b4c3d2e106 retained; GE-265 now follows it. Prior incoming evidence: 229b follow-on: AwsAllocation.errors persisted (test_settle_persists_the_rejection_code_across_a_mirror_crash), one active slot per job+phase via partial unique index and migration a5b4c3d2e106 (test_migration_resolves_existing_fallback_duplicates_before_the_new_index), S3 marker rollback (test_failed_sibling_marker_does_not_poison_a_slot_this_call_won), RegionalCapacity.error; then as before: PR 248: ALEMBIC_HEAD advances to a5b4c3d2e105 (five AWS Batch migrations rebased onto 4c7f9ede62a2); identity schema unchanged; then as before: source-inspection; re-attested for ticket 402, which added the api_keys table and its migration to the identity schema this runbook documents, bumping ALEMBIC_HEAD -- the reconciliation, dry-run mapping and lifecycle behavior described below is unchanged"
   status: pass
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
@@ -129,3 +129,10 @@ Local proof: 54 focused Python tests passed (36 unrelated migration tests desele
 including schema/model comparison, full empty-schema migration round trip and one-head
 check. Four existing schema-comparison warnings concern older cyclic/computed columns.
 Focused mypy passed four source files; Ruff passes across the checkout.
+
+## Per-task source builds (GE-265)
+
+The schema readiness head advances from `a5b4c3d2e106` to `265a1b2c3d4e` for the
+nullable, constrained task `runtime_image_policy` column. Apply that migration before
+running the new API build. It adds no identity tables and changes no reconciliation
+or owner-mapping behavior; existing lifecycle deployment gates remain outstanding.
