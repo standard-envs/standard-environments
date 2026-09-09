@@ -141,7 +141,7 @@ export function useRunGroupRetryState(
 export function useExecutionLanes(devUserId: string) {
   return useQuery({
     queryKey: ["run-group-lane-readiness", devUserId],
-    queryFn: ({ signal }) => fetchRunGroupLaneReadiness(devUserId, signal),
+    queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
   });
 }
 
