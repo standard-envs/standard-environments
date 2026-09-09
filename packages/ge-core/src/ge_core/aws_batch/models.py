@@ -31,6 +31,12 @@ class CapacityPool(BaseModel):
     grader_cluster: str = ""
 
 
+class RegistrySettings(BaseModel):
+    repository: str = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
+    audience: str = Field(min_length=1)
+    puller_service_account: str = Field(min_length=1)
+
+
 class RegionConfig(CapacityPool):
     region: str
     bucket: str
@@ -40,6 +46,7 @@ class RegionConfig(CapacityPool):
     subnets: dict[str, str]
     instance_types: list[str] = Field(min_length=1)
     runner_image: str
+    registry_secret_arn: str = ""
     egress_sidecar_image: str = ""
     pools: dict[int, CapacityPool] = Field(default_factory=dict)
     images: dict[str, str] = Field(default_factory=dict)
@@ -52,6 +59,7 @@ class RegionConfig(CapacityPool):
 class AwsBatchSettings(BaseModel):
     #: Exported by the estate CLI from the deploying caller's STS identity;
     #: never a hand-typed copy (checked live by AwsClients.check_account).
+    registry: RegistrySettings | None = None
     account_id: str = ""
     home_region: str = "us-east-2"
     regions: list[RegionConfig] = Field(default_factory=list)
@@ -81,6 +89,10 @@ class AwsBatchSettings(BaseModel):
         if len({r.region for r in self.regions}) != len(self.regions):
             reasons.append("AWS regional estates contain duplicates")
         for region in enabled:
+            if self.registry is not None and not region.registry_secret_arn:
+                reasons.append(
+                    f"AWS estate {region.region} has no registry credential secret"
+                )
             required = (
                 region.bucket,
                 region.agent_queue,

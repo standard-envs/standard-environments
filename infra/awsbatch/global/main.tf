@@ -131,6 +131,8 @@ resource "aws_iam_policy" "worker" {
       "s3:GetObject", "s3:GetObjectAttributes", "s3:PutObject", "s3:DeleteObject",
       "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"
     ], Resource = "arn:aws:s3:::${local.prefix}-${var.account_id}-*/*" },
+    { Sid = "RegistryCredentials", Effect = "Allow", Action = ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"],
+    Resource = [for region in var.regions : "arn:aws:secretsmanager:${region}:${var.account_id}:secret:ge/registry/awsbatch/${region}-*"] },
     # The Terraform state bucket shares the prefix; the runtime never touches it.
     { Sid = "NeverTerraformState", Effect = "Deny", Action = "s3:*", Resource = [
       aws_s3_bucket.state.arn, "${aws_s3_bucket.state.arn}/*"
