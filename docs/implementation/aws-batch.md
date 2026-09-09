@@ -393,3 +393,16 @@ resource-shape group with no bound, so many concurrent groups (heterogeneous
 job specs in one tick) could fire an unbounded number of concurrent AWS API
 calls. The existing per-`admit()` semaphore (sized from `api_concurrency`) now
 also bounds the region inspection fan-out.
+
+`_delete_secrets` (reported by ticket 229c while working the estate/infra
+lane) appended a secret name to its `deleted` list unconditionally, even when
+`delete_secret` raised `ResourceNotFoundException` because a prior sweep had
+already removed it -- every reconcile tick re-reported already-deleted
+secrets as fresh deletions. The append now happens only after a successful
+`delete_secret` call.
+
+Worker policy **v8** (applied 2026-09-09, plan `{"update": 1, "no-op": 8}`): a
+`ReadRunnerImages` statement grants `ecr:BatchGetImage` and
+`ecr:GetDownloadUrlForLayer` on the `ge-awsbatch` repository in the estate
+regions, which `ensure_ready()`'s manifest-schema check needs; without it the
+check logs a warning and proceeds. Simulation: both actions allowed for the worker.

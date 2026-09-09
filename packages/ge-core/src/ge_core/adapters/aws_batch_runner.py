@@ -679,10 +679,11 @@ class AwsBatchRunner:
                     SecretId=name,
                     ForceDeleteWithoutRecovery=True,
                 )
+                # 229c: already gone from a prior sweep is not a fresh delete.
+                deleted.append(name)
             except ClientError as exc:
                 if exc.response["Error"]["Code"] != "ResourceNotFoundException":
                     raise
-            deleted.append(name)
         return deleted
 
     async def status(self, handle: RunHandle) -> RunHandle:

@@ -640,3 +640,25 @@ async def test_regional_capacity_inspections_are_bounded_by_api_concurrency(
     jobs = {uuid4(): Resources(vcpus=v, memory_mib=8192) for v in (4, 8, 16, 32, 64)}
     await runner.admit(uuid4(), jobs)
     assert peak <= settings.api_concurrency
+
+
+async def test_delete_secrets_does_not_recount_an_already_gone_secret(tmp_path):
+    """229c: an already-deleted secret from a prior sweep was reported as a
+    fresh deletion every tick, since `deleted.append` ran unconditionally
+    even when `delete_secret` raised ResourceNotFoundException."""
+    from botocore.exceptions import ClientError
+
+    runner, typed = runner_and_handle(tmp_path)
+
+    async def call(service, region, method, **kwargs):
+        assert method == "delete_secret"
+        if kwargs["SecretId"].endswith("/agent"):
+            raise ClientError(
+                {"Error": {"Code": "ResourceNotFoundException", "Message": "gone"}},
+                "DeleteSecret",
+            )
+        return {}
+
+    runner.clients = SimpleNamespace(call=AsyncMock(side_effect=call))
+    deleted = await runner._delete_secrets(typed)
+    assert deleted == [f"ge/awsbatch/{typed.job_id}/grader"]
