@@ -119,7 +119,7 @@ resource "aws_iam_policy" "worker" {
     { Sid = "PhaseSecrets", Effect = "Allow", Action = [
       "secretsmanager:CreateSecret", "secretsmanager:DescribeSecret", "secretsmanager:PutSecretValue",
       "secretsmanager:DeleteSecret", "secretsmanager:TagResource"
-    ], Resource = "arn:aws:secretsmanager:*:${var.account_id}:secret:ge/awsbatch/*",
+      ], Resource = "arn:aws:secretsmanager:*:${var.account_id}:secret:ge/awsbatch/*",
     Condition = { StringEquals = { "aws:RequestedRegion" = var.regions } } },
     { Sid = "EstateBuckets", Effect = "Allow", Action = ["s3:ListBucket", "s3:GetBucketLocation", "s3:ListBucketMultipartUploads"],
     Resource = "arn:aws:s3:::${local.prefix}-${var.account_id}-*" },

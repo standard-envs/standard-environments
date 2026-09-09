@@ -1,7 +1,9 @@
-"""scripts/aws_batch_estate.py refuses a worker profile issued by another account."""
+"""Unit tests for scripts/aws_batch_estate.py's CLI logic, stubbing terraform."""
 
 import configparser
 import importlib.util
+import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -88,6 +90,95 @@ def test_plan_only_never_applies_the_bootstrap_plan(tmp_path, monkeypatch):
     assert (module / "backend.tf").exists()
 
 
+def test_backend_args_enables_s3_state_locking():
+    """229c: the S3 backend must use native lockfile locking, not DynamoDB."""
+    estate = _load()
+    args = estate.backend_args("bucket", "key", "us-east-2")
+    assert "-backend-config=use_lockfile=true" in args
+
+
+def test_global_reconfigures_existing_backend_with_the_lockfile_flag(
+    tmp_path, monkeypatch
+):
+    """229c: an existing checkout must pick up the lockfile flag without manual
+    intervention, so every init on the S3 path always carries -reconfigure."""
+    estate = _load()
+    module = tmp_path / "global"
+    module.mkdir()
+    (module / "backend.tf").write_text("terraform {}\n")
+    monkeypatch.setattr(estate, "GLOBAL", module)
+    calls: list[tuple] = []
+    monkeypatch.setattr(
+        estate, "terraform", lambda _module, _work, *args, **kwargs: calls.append(args)
+    )
+    monkeypatch.setattr(estate, "plan_summary", lambda *args, **kwargs: {})
+    s3 = SimpleNamespace(
+        head_bucket=lambda **kwargs: None,
+        exceptions=SimpleNamespace(ClientError=Exception),
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    estate.bootstrap_global(
+        SimpleNamespace(client=lambda name: s3),
+        "076463784618",
+        "us-east-2",
+        ["us-east-2"],
+        work,
+    )
+    reconfigure_calls = [c for c in calls if c[0] == "init" and "-reconfigure" in c]
+    assert reconfigure_calls, "the S3-backend init must reconfigure every run"
+    assert any("-backend-config=use_lockfile=true" in c for c in reconfigure_calls), (
+        "the reconfiguring init must carry the lockfile backend arg"
+    )
+
+
+def test_global_apply_reports_the_import_command_when_the_role_already_exists(
+    tmp_path, monkeypatch
+):
+    """229c: AWSServiceRoleForEC2Fleet 'has been taken' points at the fix."""
+    estate = _load()
+    module = tmp_path / "global"
+    module.mkdir()
+    (module / "backend.tf").write_text("terraform {}\n")
+    monkeypatch.setattr(estate, "GLOBAL", module)
+
+    def fake_terraform(_module, _work, *args, **kwargs):
+        if args[0] == "apply":
+            raise subprocess.CalledProcessError(
+                1,
+                args,
+                stderr=(
+                    "Error: InvalidInput: Service role name "
+                    "AWSServiceRoleForEC2Fleet has been taken"
+                ),
+            )
+        return ""
+
+    monkeypatch.setattr(estate, "terraform", fake_terraform)
+    monkeypatch.setattr(estate, "plan_summary", lambda *args, **kwargs: {})
+
+    class Missing(Exception):
+        pass
+
+    s3 = SimpleNamespace(
+        head_bucket=lambda **kwargs: (_ for _ in ()).throw(Missing()),
+        exceptions=SimpleNamespace(ClientError=Missing),
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    with pytest.raises(SystemExit, match="import aws_iam_service_linked_role"):
+        estate.bootstrap_global(
+            SimpleNamespace(client=lambda name: s3),
+            "076463784618",
+            "us-east-2",
+            ["us-east-2"],
+            work,
+        )
+    # the backend.tf swap is always undone, even on this recovery path
+    assert (module / "backend.tf").exists()
+    assert not (module / "backend_override.tf").exists()
+
+
 def test_a_partial_image_map_keeps_the_images_of_omitted_regions():
     """CodeRabbit (PR 248): a one-region --image-map erased every other region."""
     estate = _load()
@@ -103,3 +194,110 @@ def test_a_partial_image_map_keeps_the_images_of_omitted_regions():
         "runner": "sha256:bbb"
     }
     assert estate.region_images(image_map, previous, "eu-west-1") == {}
+
+
+def _change(address, resource_type, actions, after=None):
+    return {
+        "address": address,
+        "type": resource_type,
+        "change": {"actions": actions, "after": after or {}},
+    }
+
+
+def _stub_show(document, monkeypatch, estate):
+    monkeypatch.setattr(
+        estate, "terraform", lambda *args, **kwargs: json.dumps(document)
+    )
+
+
+def test_plan_summary_refuses_a_quota_request(tmp_path, monkeypatch):
+    """229c: quotas are read, never requested (principal, 2026-09-08)."""
+    estate = _load()
+    plan = tmp_path / "plan.tfplan"
+    plan.write_text("placeholder")
+    _stub_show(
+        {
+            "resource_changes": [
+                _change(
+                    "aws_servicequotas_template.x",
+                    "aws_servicequotas_template",
+                    ["create"],
+                )
+            ]
+        },
+        monkeypatch,
+        estate,
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        estate.plan_summary(tmp_path, tmp_path, plan, "us-east-2")
+    assert "aws_servicequotas_template.x" in str(excinfo.value)
+    assert not plan.exists()
+
+
+def test_plan_summary_refuses_a_support_case(tmp_path, monkeypatch):
+    """229c: no support cases opened on our behalf."""
+    estate = _load()
+    plan = tmp_path / "plan.tfplan"
+    plan.write_text("placeholder")
+    _stub_show(
+        {
+            "resource_changes": [
+                _change("aws_support_case.x", "aws_support_case", ["create"])
+            ]
+        },
+        monkeypatch,
+        estate,
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        estate.plan_summary(tmp_path, tmp_path, plan, "us-east-2")
+    assert "aws_support_case.x" in str(excinfo.value)
+    assert not plan.exists()
+
+
+def test_plan_summary_refuses_a_foreign_region_resource(tmp_path, monkeypatch):
+    """229c: one region only; a plan may not target another."""
+    estate = _load()
+    plan = tmp_path / "plan.tfplan"
+    plan.write_text("placeholder")
+    _stub_show(
+        {
+            "resource_changes": [
+                _change(
+                    "aws_instance.x",
+                    "aws_instance",
+                    ["create"],
+                    after={"region": "eu-west-1"},
+                )
+            ]
+        },
+        monkeypatch,
+        estate,
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        estate.plan_summary(tmp_path, tmp_path, plan, "us-east-2")
+    assert "eu-west-1" in str(excinfo.value)
+    assert not plan.exists()
+
+
+def test_plan_summary_allows_an_in_region_resource(tmp_path, monkeypatch):
+    """229c: the guard must not false-positive on ordinary in-region changes."""
+    estate = _load()
+    plan = tmp_path / "plan.tfplan"
+    plan.write_text("placeholder")
+    _stub_show(
+        {
+            "resource_changes": [
+                _change(
+                    "aws_instance.x",
+                    "aws_instance",
+                    ["create"],
+                    after={"region": "us-east-2"},
+                )
+            ]
+        },
+        monkeypatch,
+        estate,
+    )
+    summary = estate.plan_summary(tmp_path, tmp_path, plan, "us-east-2")
+    assert summary["actions"] == {"create": 1}
+    assert plan.exists()

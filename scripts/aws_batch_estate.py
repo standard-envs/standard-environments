@@ -21,6 +21,20 @@ ESTATES = ROOT / ".ge-data" / "aws-estates"
 WORKER = "ge-awsbatch-worker"
 #: Resource types a plan may never contain: nothing here asks AWS for more.
 FORBIDDEN_RESOURCE_PREFIXES = ("aws_servicequotas_", "aws_support")
+#: Substring AWS returns when the account already has the EC2 Fleet service-linked role.
+EC2_FLEET_ROLE_TAKEN = "AWSServiceRoleForEC2Fleet"
+
+
+def service_linked_role_import_command(account: str, work: Path) -> str:
+    """Recovery for EC2_FLEET_ROLE_TAKEN; see docs/implementation/aws-batch.md."""
+    arn = (
+        f"arn:aws:iam::{account}:role/aws-service-role/"
+        "ec2fleet.amazonaws.com/AWSServiceRoleForEC2Fleet"
+    )
+    return (
+        f"TF_DATA_DIR={work / 'terraform-data'} terraform -chdir={GLOBAL} "
+        f"import aws_iam_service_linked_role.ec2_fleet {arn}"
+    )
 
 
 def terraform(module: Path, work: Path, *args: str, capture: bool = False) -> str:
@@ -118,7 +132,23 @@ def bootstrap_global(
             plan_summary(GLOBAL, work, plan, home_region)
             if plan_only:
                 return bucket
-            terraform(GLOBAL, work, "apply", "-input=false", str(plan))
+            try:
+                print(
+                    terraform(
+                        GLOBAL, work, "apply", "-input=false", str(plan), capture=True
+                    ),
+                    end="",
+                )
+            except subprocess.CalledProcessError as exc:
+                output = (exc.stderr or "") + (exc.stdout or "")
+                if EC2_FLEET_ROLE_TAKEN in output and "has been taken" in output:
+                    raise SystemExit(
+                        "aws_iam_service_linked_role.ec2_fleet already exists in "
+                        "this account; import it, then rerun (see "
+                        "docs/implementation/aws-batch.md):\n"
+                        + service_linked_role_import_command(account, work)
+                    ) from exc
+                raise
         finally:
             override.unlink(missing_ok=True)
             remote.with_suffix(".tf.disabled").rename(remote)
