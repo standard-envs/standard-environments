@@ -78,3 +78,10 @@ Bootstrap blocks link-local credential endpoints from Harbor's user-defined
 Docker bridges while allowing the trusted ECS runner's ordinary bridge path.
 The live isolation probe remains required; no proxy or new sandbox egress grant
 is introduced.
+
+The live isolation probe found that ECS redirects `169.254.170.2` to its host
+credential listener before the filter-table Docker chain. Bootstrap therefore
+drops link-local traffic from Harbor bridges in raw `PREROUTING`, before DNAT.
+`infra/awsbatch/tests/registry_metadata_isolation.sh` reproduces this path in
+independent Linux network namespaces: the former rule fails; the new rule blocks
+the task bridge while preserving the trusted runner's `docker0` access.

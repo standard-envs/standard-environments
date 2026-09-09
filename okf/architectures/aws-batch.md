@@ -12,8 +12,8 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "codex/ticket-232"
-  at: "2026-09-09T20:28:06.873811+00:00"
-  method: "232 runtime: 201 focused AWS and API tests passed; 13 credential/schema tests passed after additions; mypy and regional Terraform validate passed; live acceptance pending."
+  at: "2026-09-09T20:59:43.214360+00:00"
+  method: "232 runtime gate: 5749 Python and 1381 web passed. Live isolation found ECS DNAT bypass of DOCKER-USER. Linux namespace integration test fails before and passes after raw PREROUTING block; live rerun pending."
   status: pass
 stale_after: "2027-03-08"
 related:
