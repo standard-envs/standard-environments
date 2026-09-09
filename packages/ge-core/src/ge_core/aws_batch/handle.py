@@ -28,6 +28,7 @@ class AwsPhaseRecord(BaseModel):
     submission_intended: bool = False
     submission_name: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    staged_at: datetime | None = None
     scheduled_at: datetime | None = None
     running_at: datetime | None = None
     granted_at: datetime | None = None
@@ -70,6 +71,8 @@ class AwsBatchHandle(BaseModel):
     error: str | None = None
     materialised: bool = False
     staged: bool = False
+    #: 229a: cleanup already proved inactive; the sweep skips it forever after.
+    reconcile_settled: bool = False
 
     def live(self) -> AwsPhaseRecord:
         if self.phase is BatchPhase.GRADER:

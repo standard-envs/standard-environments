@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -7,6 +8,51 @@ from ge_core.adapters.aws_batch_runner import AwsBatchRunner
 from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
 from ge_core.aws_batch.models import Resources
 from ge_core.ports.runner import RunStatus, RuntimeState
+
+
+def region_config(name):
+    from ge_core.aws_batch.models import RegionConfig
+
+    return RegionConfig(
+        region=name,
+        bucket="bucket",
+        agent_queue="aq",
+        grader_queue="gq",
+        agent_template="at",
+        grader_template="gt",
+        agent_definition="ad",
+        grader_definition="gd",
+        subnets={"az": "subnet"},
+        instance_types=["m6i.xlarge"],
+        runner_image="unused",
+    )
+
+
+def admit_ready_runner(tmp_path, settings, clients):
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.gcp_batch.objects import NamedObjectMissing
+
+    async def missing(name):
+        raise NamedObjectMissing(name)
+
+    runner = AwsBatchRunner(
+        tmp_path / "runs",
+        settings=settings,
+        storage=LocalFileStorage(tmp_path / "cas"),
+        clients=clients,
+    )
+    runner.ensure_ready = AsyncMock()
+    store = SimpleNamespace(
+        read=missing, write=AsyncMock(), create=AsyncMock(return_value=True)
+    )
+    runner._control = lambda: store
+    runner._named = lambda region, prefix="control": store
+    runner.allocation_journal = SimpleNamespace(
+        lookup=AsyncMock(return_value=None),
+        create=AsyncMock(),
+        settle=AsyncMock(),
+    )
+    return runner
 
 
 def runner_and_handle(tmp_path):
@@ -290,6 +336,9 @@ async def test_cancel_discovers_all_pages_of_interrupted_submissions(tmp_path):
 
 
 async def test_uncertain_grader_acquisition_stays_in_runtime_proof(tmp_path):
+    """229a #2: an unknown grader allocation at the deadline must stay
+    nonterminal -- the fleet request may still land -- not fail the job
+    and risk a replacement double-spending the same capacity."""
     from ge_core.gcp_batch.manifest import BatchPhase
 
     runner, typed = runner_and_handle(tmp_path)
@@ -299,7 +348,12 @@ async def test_uncertain_grader_acquisition_stays_in_runtime_proof(tmp_path):
     await runner._advance(typed)
     assert typed.phase == BatchPhase.GRADER
     assert typed.grader is not None and typed.grader.allocation_status == "unknown"
-    runner._fail.assert_awaited_once_with(typed, "grader_capacity_unavailable")
+    runner._fail.assert_not_awaited()
+    assert typed.terminal_status is None
+    assert (
+        typed.error
+        == "AWS grader acquisition outcome is unknown; reconciliation required"
+    )
 
     async def call(service, region, method, **kwargs):
         if method == "describe_instances":
@@ -403,3 +457,208 @@ async def test_released_allocations_without_a_handle_prove_inactivity(tmp_path):
     assert await runner.runtime_state(typed.job_id) == RuntimeState.UNKNOWN
     intent.state = "released"
     assert await runner.runtime_state(typed.job_id) == RuntimeState.INACTIVE
+
+
+async def test_stop_persists_retirement_so_aged_out_records_prove_inactive(tmp_path):
+    """229a #1: `_stop` discarded `_retire_instance`'s result, so a worker
+    that stops after AWS ages the records out never recorded a durable
+    terminal state and `runtime_state` returned UNKNOWN forever."""
+    from botocore.exceptions import ClientError
+
+    from ge_core.adapters.aws_batch_runner import _TERMINAL
+
+    runner, typed = runner_and_handle(tmp_path)
+    typed.agent.job_name = None
+    saved = {}
+
+    async def save(handle):
+        saved["typed"] = handle.model_copy(deep=True)
+
+    runner._save = save
+    await runner._stop(typed, "user cancellation")
+    assert typed.agent.terminated is True
+    assert typed.agent.state in _TERMINAL
+    assert saved["typed"].agent.terminated is True
+
+    async def aged_out(service, region, method, **kwargs):
+        if method == "describe_instances":
+            raise ClientError(
+                {"Error": {"Code": "InvalidInstanceID.NotFound", "Message": "gone"}},
+                "DescribeInstances",
+            )
+        raise AssertionError(method)
+
+    runner._load = AsyncMock(return_value=saved["typed"])
+    runner.clients = SimpleNamespace(call=AsyncMock(side_effect=aged_out))
+    assert await runner.runtime_state(typed.job_id) == RuntimeState.INACTIVE
+
+
+async def test_fleet_grant_is_recorded_before_the_batch_job_reaches_running(tmp_path):
+    """229a #4: `granted_at` was only set once ECS reported RUNNING, so
+    sandbox_stage() showed acquiring_capacity through the whole
+    PENDING/RUNNABLE/STARTING window even though the fleet already granted
+    a host."""
+    from ge_core.adapters.aws_batch_runner import AwsBatchRunner
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.aws_batch.models import AwsBatchSettings, RegionConfig
+    from ge_core.ports.runner import JobSpec
+
+    region = RegionConfig(
+        region="us-east-2",
+        bucket="bucket",
+        agent_queue="aq",
+        grader_queue="gq",
+        agent_template="at",
+        grader_template="gt",
+        agent_definition="ad",
+        grader_definition="gd",
+        subnets={"az": "subnet"},
+        instance_types=["m6i.xlarge"],
+        runner_image="unused",
+    )
+    settings = AwsBatchSettings(regions=[region])
+    runner = AwsBatchRunner(
+        tmp_path / "runs",
+        settings=settings,
+        storage=LocalFileStorage(tmp_path / "cas"),
+        clients=SimpleNamespace(call=AsyncMock(), settings=settings),
+    )
+    runner.ensure_ready = AsyncMock()
+    runner._load = AsyncMock(return_value=None)
+    runner._allocation = AsyncMock(
+        return_value={
+            "status": "acquired",
+            "region": "us-east-2",
+            "instance_id": "i-fresh",
+            "allocation_id": str(uuid4()),
+        }
+    )
+    control = SimpleNamespace(create=AsyncMock(), write=AsyncMock())
+    runner._control = lambda: control
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={"tasks": [], "agents": [{"name": "nop"}]},
+        environment_kwargs={
+            "resources": {"vcpus": 4, "memory_mib": 8192},
+            "images": {},
+        },
+    )
+    with __import__("pytest").raises(ValueError, match="no task bundles"):
+        await runner.submit(spec)
+    handle = runner._handles[spec.job_id]
+    assert handle.agent.job_name is None
+    assert handle.agent.granted_at is not None
+    assert handle.agent.granted_at == handle.agent.created_at
+
+
+async def test_startup_deadline_starts_after_staging_not_at_acquisition(tmp_path):
+    """229a #5: a large first-run bundle can spend most of the 5-minute
+    startup budget inside `copy_bundle`; the deadline must start when
+    staging finishes, not when the fleet handed out the instance."""
+    runner, typed = runner_and_handle(tmp_path)
+    typed.agent.created_at = datetime.now(UTC) - timedelta(seconds=301)
+    typed.agent.staged_at = datetime.now(UTC)
+    typed.staged = True
+    typed.agent.job_name = None
+    runner._submit_phase = AsyncMock()
+    runner._fail = AsyncMock(side_effect=AssertionError("must not fail"))
+    await runner.status(runner._handle(typed))
+    runner._submit_phase.assert_awaited_once()
+
+
+async def test_capacity_ties_prefer_the_configured_home_region(tmp_path, monkeypatch):
+    """229a #6: `CapacityAcquirer`'s tie-break defaulted to a hard-coded
+    'us-east-2' regardless of the estate's real home region."""
+    from ge_core.aws_batch.models import AwsBatchSettings, RegionalCapacity
+
+    settings = AwsBatchSettings(
+        home_region="us-west-2",
+        regions=[region_config("us-east-2"), region_config("us-west-2")],
+    )
+
+    async def call(service, region, method, **kwargs):
+        if method == "create_fleet":
+            return {"Instances": [{"InstanceIds": [f"i-{region}"]}], "Errors": []}
+        raise AssertionError(method)
+
+    clients = SimpleNamespace(call=AsyncMock(side_effect=call), settings=settings)
+    runner = admit_ready_runner(tmp_path, settings, clients)
+
+    async def regional_capacity_stub(_clients, region, _resources):
+        return RegionalCapacity(
+            region=region,
+            instance_types=["m6i.xlarge"],
+            subnets={"az": "subnet"},
+            available_instances=5,
+        )
+
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.regional_capacity", regional_capacity_stub
+    )
+    job_id = uuid4()
+    allocated = await runner.admit(
+        uuid4(), {job_id: Resources(vcpus=4, memory_mib=8192)}
+    )
+    assert allocated[job_id]["region"] == "us-west-2"
+
+
+async def test_regional_capacity_inspections_are_bounded_by_api_concurrency(
+    tmp_path, monkeypatch
+):
+    """229a #8: each resource-shape group fanned out one `regional_capacity`
+    call per region with no bound; many concurrent groups could fire an
+    unbounded number of AWS calls at once."""
+    from ge_core.aws_batch.models import AwsBatchSettings
+
+    settings = AwsBatchSettings(
+        home_region="us-east-1",
+        regions=[region_config(f"us-east-{i}") for i in (1, 2, 3)],
+        api_concurrency=2,
+    )
+    clients = SimpleNamespace(call=AsyncMock(), settings=settings)
+    runner = admit_ready_runner(tmp_path, settings, clients)
+
+    inflight = 0
+    peak = 0
+    lock = asyncio.Lock()
+
+    async def fake_regional_capacity(_clients, _region, _resources):
+        nonlocal inflight, peak
+        async with lock:
+            inflight += 1
+            peak = max(peak, inflight)
+        await asyncio.sleep(0.01)
+        async with lock:
+            inflight -= 1
+        return None
+
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.regional_capacity", fake_regional_capacity
+    )
+    # Distinct vcpus per job force distinct resource groups, each with its
+    # own concurrent acquire() call fanning out over every region.
+    jobs = {uuid4(): Resources(vcpus=v, memory_mib=8192) for v in (4, 8, 16, 32, 64)}
+    await runner.admit(uuid4(), jobs)
+    assert peak <= settings.api_concurrency
+
+
+async def test_delete_secrets_does_not_recount_an_already_gone_secret(tmp_path):
+    """229c: an already-deleted secret from a prior sweep was reported as a
+    fresh deletion every tick, since `deleted.append` ran unconditionally
+    even when `delete_secret` raised ResourceNotFoundException."""
+    from botocore.exceptions import ClientError
+
+    runner, typed = runner_and_handle(tmp_path)
+
+    async def call(service, region, method, **kwargs):
+        assert method == "delete_secret"
+        if kwargs["SecretId"].endswith("/agent"):
+            raise ClientError(
+                {"Error": {"Code": "ResourceNotFoundException", "Message": "gone"}},
+                "DeleteSecret",
+            )
+        return {}
+
+    runner.clients = SimpleNamespace(call=AsyncMock(side_effect=call))
+    deleted = await runner._delete_secrets(typed)
+    assert deleted == [f"ge/awsbatch/{typed.job_id}/grader"]
