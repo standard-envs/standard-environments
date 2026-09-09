@@ -83,7 +83,10 @@ resource "aws_iam_policy" "worker" {
       "arn:aws:ec2:*:${var.account_id}:security-group/*", "arn:aws:ec2:*:${var.account_id}:network-interface/*",
       "arn:aws:ec2:*:${var.account_id}:volume/*", "arn:aws:ec2:*::image/*"
     ], Condition = { StringEquals = { "aws:RequestedRegion" = var.regions } } },
-    { Sid = "AcquireManagedFleets", Effect = "Allow", Action = ["ec2:CreateFleet"], Resource = "arn:aws:ec2:*:${var.account_id}:fleet/*",
+    # An instant fleet launches its instances synchronously, so CreateFleet is
+    # authorized against instance/* too (PR 248 live rerun ee83a4c0).
+    { Sid      = "AcquireManagedFleets", Effect = "Allow", Action = ["ec2:CreateFleet"],
+      Resource = ["arn:aws:ec2:*:${var.account_id}:fleet/*", "arn:aws:ec2:*:${var.account_id}:instance/*"],
     Condition = { StringEquals = { "aws:RequestedRegion" = var.regions, "aws:RequestTag/ge:managed" = "awsbatch" } } },
     { Sid = "AcquireManagedInstances", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "arn:aws:ec2:*:${var.account_id}:instance/*",
       Condition = {
@@ -94,7 +97,7 @@ resource "aws_iam_policy" "worker" {
     Condition = { StringEquals = { "ec2:CreateAction" = ["RunInstances", "CreateFleet"] } } },
     { Sid      = "ReleaseOwnHosts", Effect = "Allow", Action = ["ec2:TerminateInstances"],
       Resource = "arn:aws:ec2:*:${var.account_id}:instance/*",
-    Condition = { StringEquals = { "aws:ResourceTag/ge:managed" = "awsbatch" } } },
+    Condition = { StringEquals = { "aws:RequestedRegion" = var.regions, "aws:ResourceTag/ge:managed" = "awsbatch" } } },
     { Sid      = "PassHostRole", Effect = "Allow", Action = ["iam:PassRole"],
       Resource = "arn:aws:iam::${var.account_id}:role/${local.prefix}-*-host",
     Condition = { StringEquals = { "iam:PassedToService" = "ec2.amazonaws.com" } } },
