@@ -9,16 +9,16 @@ tags:
   - execution-topology
   - sandbox
   - security-isolation
-timestamp: "2026-09-07T17:05:19Z"
+timestamp: "2026-09-09T20:58:14Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
   - ".notes/tickets/PROGRESS.md"
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
 verified:
-  by: "claude/ticket-187-runner-preflight"
-  at: "2026-09-07T17:04:45Z"
-  method: "source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
+  by: "claude/lane-233a-provenance"
+  at: "2026-09-09T20:58:14Z"
+  method: "233a: runner image bakes ge.source_commit, ge.source_branch, ge.built_at and ge.ge_core_version; GCP and AWS runners surface them in runner_image_info and log one WARNING when the image commit is proven not an ancestor of the worker's (never a refusal); build refuses a dirty tree unless --allow-dirty (test_build_info.py, test_build_batch_runner_image_script.py, test_gcp_batch_registry.py); then as before: source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
   status: pass
 stale_after: "2027-08-29"
 related:

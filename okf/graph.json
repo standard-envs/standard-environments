@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T18:51:17.354624+00:00",
+    "extracted_at": "2026-09-09T20:58:15.394419+00:00",
     "root_path": ".",
     "node_count": 318,
     "edge_count": 794,
@@ -157,12 +157,12 @@
       ],
       "description": "Architectural Decision Record mandating separate agent and grader virtual machines for secure, untrusted benchmark evaluation on GCP Batch.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-07T17:05:19Z",
+      "timestamp": "2026-09-09T20:58:14Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3649990046ef8e7c3ac33969be5c1fe92c050291f1164a5c396097bc28fcfeb6",
+        "sha256": "9a31439a16732245837e803a595db88e6f6a08fec9a032cec0c8e6f2224ca7fb",
         "word_count": 389,
         "verified_count": 1
       }
@@ -404,12 +404,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T18:51:16Z",
+      "timestamp": "2026-09-09T20:58:14Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a0e1c50bb6285f64938569d49a695ad6ee445809e90c77489a55078b3e93a3c4",
+        "sha256": "2f0ca7e4478623a968887e50308e8e59ef835bfab2899719cd6cf50e075d7b99",
         "word_count": 828,
         "verified_count": 1
       }
@@ -489,17 +489,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T20:58:14Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "921de341b2a6d54c726d77702664971d26e6eac61d430e5bb8ab744ac0ce4c4c",
+        "sha256": "e0af4aee048fad2be3ed1175011572563ba5c18c8b0baf1256e091a716cf87b4",
         "word_count": 3688,
         "verified_count": 1,
         "generated": {
-          "by": "claude/lane-229d-admission",
-          "at": "2026-09-09T17:24:14Z",
+          "by": "claude/lane-233a-provenance",
+          "at": "2026-09-09T20:58:14Z",
           "tool": null,
           "metadata": {}
         }
@@ -632,12 +632,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T20:58:14Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "959baca155e24f9592e1279149789f72c674b64bb85380098cafe5d68de9c33a",
+        "sha256": "dbd148d9caad4df2649f608ae070163853fff2a62325bdca8008f2016586fe38",
         "word_count": 817,
         "verified_count": 1
       }
@@ -803,12 +803,12 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T20:58:14Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2512d4772d840547f6df4b2d6affdec9d80948911799e3d8c33a3a66bb3bcc98",
+        "sha256": "61400669d56b2b2d36006322ba8afb9401c679113ee30da782108a474fc12e3b",
         "word_count": 1205,
         "verified_count": 1
       }
