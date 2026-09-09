@@ -4,7 +4,7 @@ title: "AWS Batch Resilience Lane"
 description: "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery."
 resource: "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
 tags: [aws, batch, resiliency, execution, capacity]
-timestamp: "2026-09-08T23:28:57Z"
+timestamp: "2026-09-09T00:10:00Z"
 status: stable
 sources:
   - resource: "docs/implementation/aws-batch.md"
@@ -12,8 +12,8 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "claude/lane-248-aws"
-  at: "2026-09-08T23:28:57Z"
-  method: "PR 248 review round one: worker policy denies the state bucket and fences CreateFleet/RunInstances by estate region, launch template and ge:managed request tag (iam simulate-principal-policy: allowed in home region, implicitDeny for foreign region, unmanaged tag, foreign template); runtime_state trusts durable termination once AWS records age out; S3 create retries 409; expired group deadlines are not inherited; worker-profile checks the existing profile's account; phase roles may abort multipart uploads and the bucket expires incomplete parts after one day; then as before: live single-job acceptance in account 076463784618 / us-east-2 (job 3d6369e4, nop on agencybench/code-scenario1, both phases SUCCEEDED, trial batch_attested, hosts terminated) plus focused suites: packages/ge-core/tests/test_aws_*.py, services/api/tests/test_aws_sandbox_preflight.py, test_run_groups_api.py, services/worker/tests/test_aws_*.py; Terraform validate on both modules; quotas read only"
+  at: "2026-09-09T00:10:00Z"
+  method: "PR 248 live rerun under the fenced worker policy: the first rerun (job ee83a4c0) was refused because v3 granted ec2:CreateFleet on fleet/* only while an instant fleet is also authorized against instance/*; policy v4 adds instance/* to AcquireManagedFleets and fences TerminateInstances by region (plan {update:1,no-op:8}, DryRun CreateFleet as ge-awsbatch-worker returns DryRunOperation, simulate-principal-policy allows home region and denies us-west-2 and an unmanaged tag); reconcile settles retired intents as released, describes before terminating and continues past one failing allocation (test_aws_batch_reconcile.py, test_aws_fleet_client.py); a rejected CreateFleet is logged at ERROR and fails the job with the AWS error code (test_a_rejected_fleet_request_is_logged_and_carries_its_aws_code, test_a_denied_fleet_request_fails_the_job_with_the_aws_code); second rerun job d648853a succeeded (agent i-0793d51490cbd7125, grader i-0b1143ec0d888e287, trial batch_attested, hosts terminated); then as before: PR 248 review round one: worker policy denies the state bucket and fences CreateFleet/RunInstances by estate region, launch template and ge:managed request tag (iam simulate-principal-policy: allowed in home region, implicitDeny for foreign region, unmanaged tag, foreign template); runtime_state trusts durable termination once AWS records age out; S3 create retries 409; expired group deadlines are not inherited; worker-profile checks the existing profile's account; phase roles may abort multipart uploads and the bucket expires incomplete parts after one day; then as before: live single-job acceptance in account 076463784618 / us-east-2 (job 3d6369e4, nop on agencybench/code-scenario1, both phases SUCCEEDED, trial batch_attested, hosts terminated) plus focused suites: packages/ge-core/tests/test_aws_*.py, services/api/tests/test_aws_sandbox_preflight.py, test_run_groups_api.py, services/worker/tests/test_aws_*.py; Terraform validate on both modules; quotas read only"
   status: pass
 stale_after: "2027-03-08"
 related:
@@ -107,7 +107,14 @@ discovers an interrupted submission across ListJobs pages and adopts a canonical
 id. Cancellation revokes the grant and stops known jobs and owned instances, and
 requires provider evidence of inactivity. The reconciler scans allocation intent
 and known handles for orphaned hosts, unused reservations and per-job secrets;
-host shutdown is also scheduled on the host itself.
+host shutdown is also scheduled on the host itself. An intent is settled as
+`released` once every host it names is retired, so the next sweep never
+re-terminates it; the fleet client describes hosts before terminating and skips
+ids EC2 has already forgotten; one failing allocation is logged and counted in
+the sweep report without stopping the others. A CreateFleet request AWS rejects
+outright (a `ClientError`, for example `UnauthorizedOperation`) is logged at
+ERROR with the allocation id and fails the job with that AWS error code as its
+`failure_reason`, distinguishable from `startup_timeout`.
 
 ## Provisioning
 

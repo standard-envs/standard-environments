@@ -167,6 +167,62 @@ $0.20/month.
   rerun by design; a regrade-only AWS path that grades `agent.output_digest`
   without a new agent host is follow-on work recorded in ticket 229.
 
+## Live rerun under the fenced policy (PR 248, round one follow-up)
+
+The tightened worker policy (v3) was re-verified with one more `nop` job before
+merge. It failed, and the failure found three defects.
+
+- **Rerun 1, job `ee83a4c0-3ac8-43e9-ab49-0a9caa1aa01e` (23:38Z): refused by
+  IAM, nothing launched, zero spend.** `ec2:CreateFleet` was denied on
+  `arn:aws:ec2:us-east-2:076463784618:instance/*` (decoded: implicit deny, no
+  matching statement). v3 granted CreateFleet on `fleet/*` and the input ARNs
+  only, but an instant fleet launches its instances synchronously, so EC2 also
+  authorizes CreateFleet against `instance/*`. The IAM simulator cannot model
+  that path, which is why the round-one check passed. Policy v4
+  (`AcquireManagedFleets`) adds `instance/*` with the same region and
+  `ge:managed` request-tag conditions; `ec2:LaunchTemplate` stays on
+  RunInstances only because CreateFleet never populates that key.
+  `ReleaseOwnHosts` gained the `aws:RequestedRegion` fence and keeps its
+  `ResourceTag` condition (see the next point). Plan `{"update": 1, "no-op":
+  8}`, applied; a DryRun CreateFleet with the runner's exact request as
+  `ge-awsbatch-worker` now returns `DryRunOperation`; simulation allows
+  CreateFleet and TerminateInstances in `us-east-2` and denies `us-west-2` and
+  an unmanaged tag.
+- **The reconciler failed every sweep.** Settled `acquired` intents were never
+  marked done, so each sweep re-terminated their hosts; once EC2 had aged the
+  terminated instances out (about an hour), IAM could no longer evaluate
+  `ResourceTag/ge:managed` and TerminateInstances came back
+  `UnauthorizedOperation`, aborting the whole sweep (secrets of later jobs were
+  never deleted). Fixes: the fleet client describes hosts first and terminates
+  only live ones, tolerating `InvalidInstanceID.NotFound`; an intent whose hosts
+  are all retired is settled `released` and released intents are skipped; one
+  failing allocation is logged and counted (`ReconcileReport.failed`) while the
+  others proceed. The `ResourceTag` condition therefore stays: IAM has no key
+  for "instances this identity launched", and the code now never names an
+  instance IAM cannot see. One sweep against the dev database settled the four
+  stale `acquired` intents and the rerun's `unknown` intent as `released` and
+  failed job `ee83a4c0` (`startup_timeout`, recorded before the next fix).
+- **A rejected CreateFleet was silent.** The `ClientError` was swallowed into
+  "acquisition outcome is unknown" and the job would have failed five minutes
+  later as `startup_timeout`. `CapacityAcquirer` now logs the AWS code and
+  message with the allocation id at ERROR, records the code on the intent and
+  in `AdmissionResult.unknown_reasons`, and the runner fails the job at once
+  with that code as `failure_reason` (`UnauthorizedOperation`, not retryable);
+  the reconciler still verifies nothing launched.
+- **Rerun 2, job `d648853a-d893-4dde-aca1-733b03d80355` (submitted 00:02:36Z,
+  succeeded 00:07:30Z), policy v4.**
+
+  | Phase | Host | Acquired to granted | Batch job | Harbor | Exit |
+  |---|---|---|---|---|---|
+  | Agent | r6a.xlarge `i-0793d51490cbd7125` | 00:02:49 to 00:03:35Z (46 s) | `416a16cf…` started 00:03:32Z | 00:04:17 to 00:04:55Z | 0 |
+  | Grader | r6a.xlarge `i-0b1143ec0d888e287` | 00:05:01 to 00:05:50Z (48 s) | `dc970edd…` started 00:05:47Z | 00:06:34 to 00:07:21Z | 0 |
+
+  One trial `e205cbc9…` ingested, reward 0.1, evidence authority
+  `batch_attested`. Both hosts terminated, no live fleets or managed instances
+  afterwards. Per-job secrets deleted by the reconciler sweep at 00:11:33Z (0 `ge/awsbatch/*` secrets remain). Spend: two r6a.xlarge for about
+  4.5 minutes in total (about $0.02) plus NAT data for the image pulls (about
+  $0.15); the failed rerun cost nothing.
+
 ## Not done and known limits
 
 - Only `us-east-2` is provisioned; the Terraform supports more regions but none
