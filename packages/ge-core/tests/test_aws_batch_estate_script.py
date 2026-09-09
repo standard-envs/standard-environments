@@ -186,9 +186,8 @@ def test_bootstrap_global_recovers_in_place_when_the_role_already_exists(
         ["us-east-2"],
         work,
     )
-    # the failed apply, the import that recovers, and the successful retry --
-    # the function continues afterward to migrate state and re-apply against
-    # S3, which is unrelated pre-existing behavior this slice ignores.
+    # Only the recovery prefix is asserted; the state migration and re-apply
+    # against S3 that follow are pre-existing behavior.
     assert calls[:8] == [
         "init",
         "plan",
