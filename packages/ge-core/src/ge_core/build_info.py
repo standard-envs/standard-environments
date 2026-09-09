@@ -7,6 +7,7 @@ from __future__ import annotations
 import functools
 import logging
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -18,6 +19,16 @@ _SOURCE_COMMIT_ENV = "GE_SOURCE_COMMIT"
 #: below can use plain functools.lru_cache (Path isn't reliably hashable
 #: the same way across call sites; str is).
 _NO_CWD = ""
+#: 233a review round 3 #2: a plausible git commit -- short or full hex sha.
+_COMMIT_PATTERN = re.compile(r"^[0-9a-fA-F]{7,64}$")
+
+
+def validate_commit(value: object) -> str | None:
+    """A 7-64 char hex string, lowercased, or `None` for anything else
+    (wrong type, NUL byte, garbage) -- never reaches a git call unvalidated."""
+    if not isinstance(value, str) or not _COMMIT_PATTERN.fullmatch(value):
+        return None
+    return value.lower()
 
 
 def _run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
@@ -94,7 +105,11 @@ def provenance_warning(
     image_commit: str | None, worker_commit: str | None, *, cwd: Path | None = None
 ) -> str | None:
     """233a (rescoped, never a refusal): one line naming both commits when
-    `image_commit` is proven not an ancestor of `worker_commit`; else `None`."""
+    `image_commit` is proven not an ancestor of `worker_commit`; else `None`.
+    233a review round 3 #2: both are validated here too, so no unvalidated
+    value ever reaches `is_ancestor`'s git call, regardless of caller."""
+    image_commit = validate_commit(image_commit)
+    worker_commit = validate_commit(worker_commit)
     if (
         worker_commit is None
         or image_commit is None
@@ -113,5 +128,6 @@ __all__ = [
     "clear_caches",
     "is_ancestor",
     "provenance_warning",
+    "validate_commit",
     "worker_source_commit",
 ]

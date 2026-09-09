@@ -174,3 +174,35 @@ def test_is_ancestor_is_cached_and_does_not_reinvoke_git(
     assert first is second is True
     assert calls_after_first > 0
     assert len(calls) == calls_after_first
+
+
+def test_validate_commit_accepts_a_plausible_hex_sha() -> None:
+    assert build_info.validate_commit("abc1234") == "abc1234"
+    assert build_info.validate_commit("A" * 40) == "a" * 40  # normalized lowercase
+
+
+def test_validate_commit_rejects_an_int() -> None:
+    """233a review round 3 #2: a non-string label must never reach git."""
+    assert build_info.validate_commit(12345670) is None
+
+
+def test_validate_commit_rejects_a_list() -> None:
+    assert build_info.validate_commit(["abc1234"]) is None
+
+
+def test_validate_commit_rejects_a_nul_containing_string() -> None:
+    assert build_info.validate_commit("abc123\x00") is None
+
+
+def test_validate_commit_rejects_too_short_or_non_hex() -> None:
+    assert build_info.validate_commit("abc12") is None  # 5 chars, below 7
+    assert build_info.validate_commit("not-hex!") is None
+    assert build_info.validate_commit(None) is None
+
+
+def test_provenance_warning_treats_a_malformed_image_commit_as_unreadable() -> None:
+    """233a review round 3 #2: validated in provenance_warning itself, so
+    no unvalidated value reaches is_ancestor's git call from any caller."""
+    assert build_info.provenance_warning(["not", "a", "string"], "abc1234") is None  # type: ignore[arg-type]
+    assert build_info.provenance_warning(12345, "abc1234") is None  # type: ignore[arg-type]
+    assert build_info.provenance_warning("abc123\x00", "abc1234") is None

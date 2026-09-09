@@ -291,6 +291,9 @@ class GcpBatchRunner:
         #: 233a review #3: digests whose non-ancestor WARNING has already
         #: been logged -- `_runner_image()` runs on every phase, not once.
         self._provenance_warned: set[str] = set()
+        #: 233a review round 3 #2: digests whose malformed-label WARNING
+        #: has already been logged.
+        self._provenance_invalid_logged: set[str] = set()
         #: 233a: {digest, source_commit, source_branch, built_at} of the last
         #: runner image resolved -- read-only introspection, not a gate.
         self.runner_image_info: dict[str, str | None] | None = None
@@ -331,6 +334,16 @@ class GcpBatchRunner:
             # compare a label against without naming a digest it may not run.
             logger.warning("runner image schema not checked: %s unresolved", reference)
             return digest
+        if self.runner_image_info is None or self.runner_image_info["digest"] != digest:
+            # 233a review round 3 #1: never let a stale record from a
+            # previous digest survive a resolve to a new one -- even if
+            # every check below fails or is skipped.
+            self.runner_image_info = {
+                "digest": digest,
+                "source_commit": None,
+                "source_branch": None,
+                "built_at": None,
+            }
         schema_readable = await self._check_manifest_schema(reference, digest)
         if schema_readable:
             await self._check_source_commit(reference, digest)
@@ -350,7 +363,21 @@ class GcpBatchRunner:
         except (ImageResolveError, ValueError) as exc:
             logger.warning("runner image provenance not read: %s", exc)
             return
-        image_commit = labels.get(SOURCE_COMMIT_LABEL)
+        raw_commit = labels.get(SOURCE_COMMIT_LABEL)
+        image_commit = build_info.validate_commit(raw_commit)
+        # 233a review round 3 #2: a malformed label is unreadable provenance,
+        # never a value that reaches a git call.
+        if (
+            raw_commit is not None
+            and image_commit is None
+            and digest not in self._provenance_invalid_logged
+        ):
+            self._provenance_invalid_logged.add(digest)
+            logger.warning(
+                "runner image %s has a malformed ge.source_commit label: %r",
+                digest,
+                raw_commit,
+            )
         self.runner_image_info = {
             "digest": digest,
             "source_commit": image_commit,

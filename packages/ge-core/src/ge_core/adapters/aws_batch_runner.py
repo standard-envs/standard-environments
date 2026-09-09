@@ -107,6 +107,9 @@ class AwsBatchRunner:
         #: 233a review #3: gate the INFO/WARNING lines per digest, not per call.
         self._provenance_logged: set[str] = set()
         self._provenance_warned: set[str] = set()
+        #: 233a review round 3 #2: digests whose malformed-label WARNING
+        #: has already been logged.
+        self._provenance_invalid_logged: set[str] = set()
         self.registry_credentials = (
             RegistryCredentials(
                 self.clients,
@@ -260,7 +263,21 @@ class AwsBatchRunner:
         not per reference -- the same digest replicated to two regions'
         ECRs must not double-log. Git probes run off the event loop (#5)."""
         digest = _digest_of(image)
-        image_commit = labels.get(SOURCE_COMMIT_LABEL)
+        raw_commit = labels.get(SOURCE_COMMIT_LABEL)
+        image_commit = build_info.validate_commit(raw_commit)
+        # 233a review round 3 #2: a malformed label is unreadable provenance,
+        # never a value that reaches a git call.
+        if (
+            raw_commit is not None
+            and image_commit is None
+            and digest not in self._provenance_invalid_logged
+        ):
+            self._provenance_invalid_logged.add(digest)
+            logger.warning(
+                "runner image %s has a malformed ge.source_commit label: %r",
+                image,
+                raw_commit,
+            )
         built_at = labels.get(BUILT_AT_LABEL)
         if digest not in self._provenance_logged:
             self._provenance_logged.add(digest)

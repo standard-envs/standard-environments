@@ -196,11 +196,15 @@ async def test_ensure_ready_refuses_a_mismatched_runner_image(tmp_path, monkeypa
 async def test_read_runner_image_labels_returns_the_raw_label_dict():
     async def fetch(url):
         return json.dumps(
-            {"config": {"Labels": {SOURCE_COMMIT_LABEL: "abc123", BUILT_AT_LABEL: "t"}}}
+            {
+                "config": {
+                    "Labels": {SOURCE_COMMIT_LABEL: "abc1234", BUILT_AT_LABEL: "t"}
+                }
+            }
         ).encode()
 
     labels = await read_runner_image_labels(_clients(), "us-east-2", IMAGE, fetch=fetch)
-    assert labels == {SOURCE_COMMIT_LABEL: "abc123", BUILT_AT_LABEL: "t"}
+    assert labels == {SOURCE_COMMIT_LABEL: "abc1234", BUILT_AT_LABEL: "t"}
 
 
 async def test_read_runner_image_labels_is_none_when_unreadable():
@@ -217,11 +221,11 @@ async def test_ensure_ready_surfaces_runner_image_provenance(tmp_path, monkeypat
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "abc123", BUILT_AT_LABEL: "t"}),
+        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "abc1234", BUILT_AT_LABEL: "t"}),
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
-        lambda: "abc123",
+        lambda: "abc1234",
     )
 
     await runner.ensure_ready()
@@ -229,7 +233,7 @@ async def test_ensure_ready_surfaces_runner_image_provenance(tmp_path, monkeypat
     assert runner.runner_image_info == {
         "us-east-2": {
             "digest": IMAGE,
-            "source_commit": "abc123",
+            "source_commit": "abc1234",
             "source_branch": None,
             "built_at": "t",
         }
@@ -243,11 +247,11 @@ async def test_ensure_ready_warns_but_still_succeeds_on_a_non_ancestor_commit(
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "image456"}),
+        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "bbbbbbb"}),
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
-        lambda: "worker123",
+        lambda: "aaaaaaa",
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.is_ancestor",
@@ -258,7 +262,7 @@ async def test_ensure_ready_warns_but_still_succeeds_on_a_non_ancestor_commit(
         await runner.ensure_ready()  # must not raise
 
     warnings = [r.message for r in caplog.records if r.levelname == "WARNING"]
-    assert any("image456" in m and "worker123" in m for m in warnings)
+    assert any("bbbbbbb" in m and "aaaaaaa" in m for m in warnings)
 
 
 async def test_ensure_ready_warns_only_once_per_digest(tmp_path, monkeypatch, caplog):
@@ -267,13 +271,13 @@ async def test_ensure_ready_warns_only_once_per_digest(tmp_path, monkeypatch, ca
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
-        lambda: "worker123",
+        lambda: "aaaaaaa",
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.is_ancestor",
         lambda *a, **k: False,
     )
-    labels = {SOURCE_COMMIT_LABEL: "image456"}
+    labels = {SOURCE_COMMIT_LABEL: "bbbbbbb"}
 
     with caplog.at_level("WARNING"):
         await runner._surface_runner_image_provenance(labels)
@@ -313,6 +317,32 @@ async def test_ensure_ready_tolerates_missing_labels_silently(
     )
 
 
+@pytest.mark.parametrize(
+    "malformed_commit",
+    [12345670, ["abc1234"], "abc123\x00"],
+    ids=["int", "list", "nul-byte"],
+)
+async def test_ensure_ready_tolerates_a_malformed_source_commit_label(
+    tmp_path, monkeypatch, malformed_commit
+):
+    """233a review round 3 #2: a syntactically valid config whose
+    ge.source_commit is the wrong type or contains a NUL must not escape
+    the awaited provenance probe -- ensure_ready() completes cleanly."""
+    runner = _ensure_ready_runner(tmp_path)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
+        AsyncMock(return_value={SOURCE_COMMIT_LABEL: malformed_commit}),
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
+        lambda: "abc1234",
+    )
+
+    await runner.ensure_ready()  # must not raise
+
+    assert runner.runner_image_info["us-east-2"]["source_commit"] is None
+
+
 async def test_check_manifest_schema_returns_the_fetched_labels_for_reuse():
     """233a review finding 1: the caller reuses these labels instead of a
     second `_image_config_labels` round trip for provenance."""
@@ -323,7 +353,7 @@ async def test_check_manifest_schema_returns_the_fetched_labels_for_reuse():
                 "config": {
                     "Labels": {
                         MANIFEST_SCHEMA_LABEL: manifest_schema_hash(),
-                        SOURCE_COMMIT_LABEL: "abc123",
+                        SOURCE_COMMIT_LABEL: "abc1234",
                     }
                 }
             }
@@ -332,7 +362,7 @@ async def test_check_manifest_schema_returns_the_fetched_labels_for_reuse():
     labels = await check_manifest_schema(_clients(), "us-east-2", IMAGE, fetch=fetch)
     assert labels == {
         MANIFEST_SCHEMA_LABEL: manifest_schema_hash(),
-        SOURCE_COMMIT_LABEL: "abc123",
+        SOURCE_COMMIT_LABEL: "abc1234",
     }
 
 
@@ -362,7 +392,7 @@ async def test_ensure_ready_fetches_the_runner_image_config_exactly_once(
                     "config": {
                         "Labels": {
                             MANIFEST_SCHEMA_LABEL: manifest_schema_hash(),
-                            SOURCE_COMMIT_LABEL: "abc123",
+                            SOURCE_COMMIT_LABEL: "abc1234",
                         }
                     }
                 }
@@ -371,13 +401,13 @@ async def test_ensure_ready_fetches_the_runner_image_config_exactly_once(
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
-        lambda: "abc123",
+        lambda: "abc1234",
     )
 
     await runner.ensure_ready()
 
     assert call_counts == {"batch_get_image": 1, "get_download_url_for_layer": 1}
-    assert runner.runner_image_info["us-east-2"]["source_commit"] == "abc123"
+    assert runner.runner_image_info["us-east-2"]["source_commit"] == "abc1234"
 
 
 async def test_provenance_read_tolerates_a_botocore_transport_error(tmp_path):
@@ -429,26 +459,26 @@ async def test_ensure_ready_gives_each_region_its_own_provenance_record(
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "abc123"}),
+        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "abc1234"}),
     )
     calls = []
 
     async def fake_read(clients, region, image):
         calls.append((region, image))
-        return {SOURCE_COMMIT_LABEL: "xyz789"}
+        return {SOURCE_COMMIT_LABEL: "3333333"}
 
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.read_runner_image_labels", fake_read
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
-        lambda: "abc123",
+        lambda: "abc1234",
     )
 
     await runner.ensure_ready()
 
-    assert runner.runner_image_info["us-east-2"]["source_commit"] == "abc123"
-    assert runner.runner_image_info["us-west-2"]["source_commit"] == "xyz789"
+    assert runner.runner_image_info["us-east-2"]["source_commit"] == "abc1234"
+    assert runner.runner_image_info["us-west-2"]["source_commit"] == "3333333"
     assert calls == [("us-west-2", IMAGE_B)]
 
 
@@ -463,27 +493,27 @@ async def test_ensure_ready_shares_one_fetch_for_regions_pinning_the_same_digest
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "abc123"}),
+        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "abc1234"}),
     )
     calls = []
 
     async def fake_read(clients, region, image):
         calls.append((region, image))
-        return {SOURCE_COMMIT_LABEL: "abc123"}
+        return {SOURCE_COMMIT_LABEL: "abc1234"}
 
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.read_runner_image_labels", fake_read
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
-        lambda: "abc123",
+        lambda: "abc1234",
     )
 
     await runner.ensure_ready()
 
     assert calls == []  # us-west-2 shares us-east-2's (home) already-fetched labels
-    assert runner.runner_image_info["us-east-2"]["source_commit"] == "abc123"
-    assert runner.runner_image_info["us-west-2"]["source_commit"] == "abc123"
+    assert runner.runner_image_info["us-east-2"]["source_commit"] == "abc1234"
+    assert runner.runner_image_info["us-west-2"]["source_commit"] == "abc1234"
 
 
 async def test_the_info_and_warning_lines_log_once_across_regions_sharing_a_digest(
@@ -498,11 +528,11 @@ async def test_the_info_and_warning_lines_log_once_across_regions_sharing_a_dige
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "image456"}),
+        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "bbbbbbb"}),
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.worker_source_commit",
-        lambda: "worker123",
+        lambda: "aaaaaaa",
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.build_info.is_ancestor",

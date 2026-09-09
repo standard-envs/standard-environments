@@ -4664,14 +4664,14 @@ async def test_runner_image_provenance_labels_are_surfaced(
     """233a: labels are read and exposed, never a launch gate."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.build_info.worker_source_commit",
-        lambda: "abc123",
+        lambda: "abc1234",
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = FakeImages(
         "sha256:" + "e" * 64,
         labels={
-            SOURCE_COMMIT_LABEL: "abc123",
+            SOURCE_COMMIT_LABEL: "abc1234",
             SOURCE_BRANCH_LABEL: "main",
             BUILT_AT_LABEL: "2026-09-09T00:00:00Z",
         },
@@ -4682,7 +4682,7 @@ async def test_runner_image_provenance_labels_are_surfaced(
     assert handle.status is RunStatus.RUNNING
     assert h.runner.runner_image_info == {
         "digest": "us-east1-docker.pkg.dev/proj/ge/batch-runner@sha256:" + "e" * 64,
-        "source_commit": "abc123",
+        "source_commit": "abc1234",
         "source_branch": "main",
         "built_at": "2026-09-09T00:00:00Z",
     }
@@ -4694,7 +4694,7 @@ async def test_a_non_ancestor_source_commit_warns_naming_both_commits(
     """233a rescope: never a refusal -- a non-ancestor image still launches."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.build_info.worker_source_commit",
-        lambda: "worker123",
+        lambda: "aaaaaaa",
     )
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.build_info.is_ancestor",
@@ -4702,16 +4702,14 @@ async def test_a_non_ancestor_source_commit_warns_naming_both_commits(
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
-    h.images = FakeImages(
-        "sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "image456"}
-    )
+    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "bbbbbbb"})
 
     with caplog.at_level("WARNING"):
         handle = await h.launch(h.spec())
 
     assert handle.status is RunStatus.RUNNING
     warnings = [r.message for r in caplog.records if r.levelname == "WARNING"]
-    assert any("image456" in m and "worker123" in m for m in warnings)
+    assert any("bbbbbbb" in m and "aaaaaaa" in m for m in warnings)
 
 
 async def test_missing_source_commit_label_is_tolerated_silently(
@@ -4735,13 +4733,38 @@ async def test_missing_source_commit_label_is_tolerated_silently(
     )
 
 
+@pytest.mark.parametrize(
+    "malformed_commit",
+    [12345670, ["abc1234"], "abc123\x00"],
+    ids=["int", "list", "nul-byte"],
+)
+async def test_a_malformed_source_commit_label_never_raises(
+    tmp_path: Path, malformed_commit: object
+) -> None:
+    """233a review round 3 #2: a syntactically valid config whose
+    ge.source_commit is the wrong type or contains a NUL must not escape
+    the awaited provenance probe -- it is treated as unreadable and
+    launch continues."""
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages(
+        "sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: malformed_commit}
+    )
+
+    handle = await h.launch(h.spec())  # must not raise
+
+    assert handle.status is RunStatus.RUNNING
+    assert h.runner.runner_image_info is not None
+    assert h.runner.runner_image_info["source_commit"] is None
+
+
 async def test_the_provenance_info_line_is_logged_once_per_digest(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """233a: the INFO line does not repeat on every phase's own resolution."""
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc123"})
+    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc1234"})
     spec = h.spec()
 
     with caplog.at_level("INFO"):
@@ -4756,6 +4779,50 @@ async def test_the_provenance_info_line_is_logged_once_per_digest(
         if r.levelname == "INFO" and "built from" in r.message
     ]
     assert len(info_lines) == 1
+
+
+async def test_runner_image_info_is_replaced_not_stale_on_a_new_digest(
+    tmp_path: Path,
+) -> None:
+    """233a review round 3 #1: when the mutable tag resolves to a new digest
+    and its schema-label read fails, `runner_image_info` must describe the
+    new digest (provenance unknown), never the previous one's stale data."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    class MutableImages(FakeImages):
+        """The runner caches its `GcpBatchClients` (and this images object)
+        for its own lifetime, so the digest/failure mode must flip in
+        place -- swapping in a whole new `h.images` would go unseen."""
+
+        def __init__(self, digest: str) -> None:
+            super().__init__(digest)
+            self.fail_schema = False
+
+        async def manifest_schema_hash_for(self, reference: str) -> str | None:
+            if self.fail_schema:
+                raise ImageResolveError("registry unreachable")
+            return self.schema_hash
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = MutableImages("sha256:" + "a" * 64)
+    h.images.schema_hash = manifest_schema_hash()
+    h.images.labels = {SOURCE_COMMIT_LABEL: "abc1234"}
+
+    digest_a = await h.runner._runner_image()
+    assert h.runner.runner_image_info is not None
+    assert h.runner.runner_image_info["digest"] == digest_a
+    assert h.runner.runner_image_info["source_commit"] == "abc1234"
+
+    h.images.digest = "sha256:" + "b" * 64
+    h.images.fail_schema = True
+    h.images.labels = {SOURCE_COMMIT_LABEL: "bbbbbbb"}
+
+    digest_b = await h.runner._runner_image()
+
+    assert digest_a != digest_b
+    assert h.runner.runner_image_info["digest"] == digest_b
+    assert h.runner.runner_image_info["source_commit"] is None
 
 
 async def test_a_schema_read_failure_skips_the_redundant_provenance_read(
@@ -4797,7 +4864,7 @@ async def test_the_non_ancestor_warning_is_logged_once_per_digest(
     WARNING must be too, or every phase's own resolution floods the log."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.build_info.worker_source_commit",
-        lambda: "worker123",
+        lambda: "aaaaaaa",
     )
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.build_info.is_ancestor",
@@ -4805,9 +4872,7 @@ async def test_the_non_ancestor_warning_is_logged_once_per_digest(
     )
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
-    h.images = FakeImages(
-        "sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "image456"}
-    )
+    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "bbbbbbb"})
     spec = h.spec()
 
     with caplog.at_level("WARNING"):
@@ -4849,7 +4914,7 @@ async def test_provenance_probes_run_off_the_event_loop(
 
     tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc123"})
+    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc1234"})
 
     handle = await h.launch(h.spec())
 
