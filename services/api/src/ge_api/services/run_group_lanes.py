@@ -112,6 +112,9 @@ class ExecutionLane:
     readiness: Callable[[Services], Awaitable[list[str]]]
     #: Most physical executions one group may create; None leaves it to the worker caps.
     slot_ceiling: Callable[[Settings], int | None] = lambda settings: None
+    #: False when the lane structurally refuses an unreviewed draft subject
+    #: (229d) -- AWS Batch runs `ReviewState.ACCEPTED` tasks only.
+    accepts_drafts: bool = True
 
 
 EXECUTION_LANES: tuple[ExecutionLane, ...] = (
@@ -136,6 +139,7 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         supports_parallelism=True,
         readiness=_awsbatch_reasons,
         slot_ceiling=lambda settings: settings.awsbatch.max_group_slots,
+        accepts_drafts=False,
     ),
 )
 

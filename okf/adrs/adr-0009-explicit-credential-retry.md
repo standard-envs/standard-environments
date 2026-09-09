@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-09-08T22:34:41Z"
+timestamp: "2026-09-09T17:24:13Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -16,9 +16,9 @@ sources:
   - "services/api/tests/test_credentials.py"
   - "services/api/tests/test_run_groups_api.py"
 verified:
-  by: "claude/lane-248-aws"
-  at: "2026-09-08T22:34:41Z"
-  method: "PR 248: test_run_groups_api.py readiness tests read the lane list and the AWS waves test pins a zero automatic budget on the group; the explicit-retry decision is unaffected; then as before: merge of main into PR 239: credentials.py changed on main for 192 (credential_requirements_for_agents public, preferred_credential); this ADR's explicit-retry decision is unaffected; then as before: source inspection; focused database tests recorded below"
+  by: "claude/lane-229d-admission"
+  at: "2026-09-09T17:24:13Z"
+  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: PR 248: test_run_groups_api.py readiness tests read the lane list and the AWS waves test pins a zero automatic budget on the group; the explicit-retry decision is unaffected; then as before: merge of main into PR 239: credentials.py changed on main for 192 (credential_requirements_for_agents public, preferred_credential); this ADR's explicit-retry decision is unaffected; then as before: source inspection; focused database tests recorded below"
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"

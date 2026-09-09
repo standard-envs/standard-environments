@@ -5,11 +5,13 @@ from uuid import uuid4
 
 import pytest
 
+from ge_api.db.tables import EnvironmentImage
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.sandbox import resolve_aws_sandbox
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.aws_batch.models import AwsBatchSettings, RegionConfig
 from ge_core.config import Settings
+from ge_core.models.catalog import ImageOrigin
 from ge_core.models.review import ReviewState
 
 
@@ -144,6 +146,34 @@ async def test_aws_preflight_refuses_an_unreviewed_uploaded_bundle(tmp_path):
             gateway=None,
         )
     assert not (tmp_path / "bundles").exists()
+
+
+async def test_aws_disk_reservation_covers_recorded_image_bytes(tmp_path, session):
+    """229d, PR 248 round eight follow-on: the disk reservation must cover the
+    task's mirrored image bytes, recorded at ingest, not just scratch space."""
+    storage, task = await task_bundle(tmp_path)
+    settings = configured()
+    settings.awsbatch.regions[0].disk_gib = 200
+    session.add(
+        EnvironmentImage(
+            reference="env:test",
+            repository="env",
+            tag="test",
+            image_origin=ImageOrigin.PLATFORM,
+            size_bytes=50 * 1024**3,
+        )
+    )
+    await session.flush()
+    environment, values = await resolve_aws_sandbox(
+        settings=settings,
+        storage=storage,
+        task=task,
+        bundle_root=tmp_path / "bundles",
+        gateway=None,
+        session=session,
+    )
+    assert environment == "awsbatch"
+    assert values["resources"]["disk_gib"] == 120
 
 
 async def test_aws_refuses_embedded_registry_digest_before_cloud_execution(tmp_path):

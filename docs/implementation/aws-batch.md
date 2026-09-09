@@ -476,6 +476,31 @@ Verification: `terraform -chdir=infra/awsbatch/global validate`,
 main.tf` policy heredoc had one pre-existing formatting nit (indentation of a
 closing bracket in the `PhaseSecrets` statement); `terraform fmt` fixed it,
 no resource attributes changed.
+## Follow-on 229d
+
+Four PR 248 round-eight and PR 249 findings, fixed with a red-then-green test each:
+
+- A deployment-wide RUNNING cap: `GE_AWSBATCH__MAX_RUNNING_JOBS` (new
+  `AwsBatchSettings` field, default 256) bounds RUNNING awsbatch jobs across
+  every group, enforced in the worker's claim path before admission
+  (`test_aws_running_jobs_are_capped_deployment_wide`). The per-group
+  `max_group_slots` ceiling is unrelated and unchanged.
+- The AWS slot ceiling in `routers/run_groups.py` is now evaluated right after
+  `prepare_run_group`, before `resolve_run_group_sandboxes` and before the
+  agent/model target-matrix expansion, so an oversized request is refused
+  without doing either
+  (`test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix`).
+- `task_resources(..., image_bytes=...)` now receives the sum of
+  `EnvironmentImage.size_bytes` for the task's declared images -- the local
+  `docker image inspect` size recorded at ingest (`services/images.py`) -- so
+  the AWS disk reservation covers large mirrored images instead of defaulting
+  to 0 (`test_aws_disk_reservation_covers_recorded_image_bytes`).
+- Web: `run-setup.tsx` folds `lanesUnknown` into `selectedLaneBlocked`, so a
+  failed readiness refetch blocks Run even when a cached lane still reads
+  ready. The lane registry row gained `accepts_drafts` (false for AWS Batch,
+  which structurally refuses a `ReviewState.DRAFT` subject), threaded through
+  the readiness payload, `openapi.json`, and the web client; the draft
+  workbench filters lanes on that field instead of a hard-coded provider name.
 ## Follow-on 229b (journal schema hardening)
 
 Four of the findings deferred above to ticket 229 (persisting `intent.errors`

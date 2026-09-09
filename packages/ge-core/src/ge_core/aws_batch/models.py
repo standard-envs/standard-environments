@@ -61,6 +61,9 @@ class AwsBatchSettings(BaseModel):
     api_concurrency: int = Field(default=32, gt=0, le=128)
     #: Physical executions one run group may create (Codex security review, PR 248).
     max_group_slots: int = Field(default=128, ge=1)
+    #: RUNNING awsbatch jobs across every group, deployment-wide (PR 248 round
+    #: eight follow-on, ticket 229d). Enforced by the worker's AWS claim path.
+    max_running_jobs: int = Field(default=256, ge=1)
     profile: str | None = None
     enabled: bool = False
 

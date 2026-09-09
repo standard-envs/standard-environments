@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_durability import FakeRunner, make_service
 
 from ge_api.db.tables.jobs import JobSubmission
+from ge_core.aws_batch.models import AwsBatchSettings
 from ge_core.ports.runner import RunStatus
 from ge_worker.settings import WorkerSettings
 
@@ -66,7 +67,14 @@ async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine, 
             ),
         )
         service._sessionmaker = factory
-        service._services = replace(service._services, runners={"awsbatch": remote})
+        # 229d's deployment-wide cap is orthogonal to this test's claim (local
+        # and GCP caps don't bound AWS); keep it wide enough to admit all of them.
+        wide_settings = service._services.settings.model_copy(
+            update={"awsbatch": AwsBatchSettings(max_running_jobs=max(count, 1))}
+        )
+        service._services = replace(
+            service._services, runners={"awsbatch": remote}, settings=wide_settings
+        )
     await service.tick()
     assert {spec.job_id for spec in remote.submissions} == set(job_ids)
     assert all(
@@ -82,6 +90,66 @@ async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine, 
             .where(JobSubmission.status == RunStatus.PENDING)
         )
         assert remaining == 0
+
+
+async def test_aws_running_jobs_are_capped_deployment_wide(isolated_engine):
+    """229d: GE_AWSBATCH__MAX_RUNNING_JOBS bounds RUNNING awsbatch jobs across
+    every group, independent of the per-group `max_group_slots` ceiling."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    remote = FakeRunner()
+    job_ids = [uuid4() for _ in range(5)]
+    async with factory() as session:
+        session.add_all(
+            [
+                JobSubmission(
+                    job_id=job_id,
+                    kind="harbor_run",
+                    status=RunStatus.PENDING,
+                    environment="awsbatch",
+                    sandbox_vcpus=4,
+                    sandbox_memory_mib=8192,
+                    sandbox_disk_gib=100,
+                    harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+                    max_attempts=1,
+                )
+                for job_id in job_ids
+            ]
+        )
+        await session.commit()
+        service = make_service(
+            session,
+            FakeRunner(),
+            WorkerSettings(
+                max_running_jobs=100,
+                max_running_remote_jobs=100,
+                max_launches_per_tick=100,
+                max_aws_launches_per_tick=500,
+                runtime_index_batch=0,
+                reconcile_interval_seconds=0,
+            ),
+        )
+        new_settings = service._services.settings.model_copy(
+            update={"awsbatch": AwsBatchSettings(max_running_jobs=2)}
+        )
+        service._services = replace(
+            service._services, runners={"awsbatch": remote}, settings=new_settings
+        )
+        service._sessionmaker = factory
+    await service.tick()
+    async with factory() as session:
+        running = await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.status == RunStatus.RUNNING)
+        )
+        pending = await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.status == RunStatus.PENDING)
+        )
+        assert running == 2
+        assert pending == 3
+    assert len(remote.submissions) == 2
 
 
 async def test_real_aws_runner_refusal_is_acknowledged_without_a_retry_loop(

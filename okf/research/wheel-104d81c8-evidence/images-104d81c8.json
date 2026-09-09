@@ -1,0 +1,59 @@
+[
+  {
+    "id": "sha256:e8e373c00c644840e7bf2b69825666854fc2e5e030395f5fb0db1a48ece46387",
+    "tags": [
+      "ge-reviewed-batch-runner:104d81c8"
+    ],
+    "architecture": "amd64",
+    "os": "linux",
+    "entrypoint": [
+      "python",
+      "-m",
+      "ge_core.gcp_batch.runner"
+    ],
+    "labels": {
+      "ge.core_version": "0.1.0",
+      "ge.harbor.commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+      "ge.manifest_schema": "0aaf70d6b85b8355",
+      "org.opencontainers.image.title": "ge-batch-runner"
+    }
+  },
+  {
+    "id": "sha256:13d6eabe930df7a0815764a33b95beb25b5985e3f6496badb516142926a8bdf5",
+    "tags": [
+      "ge-reviewed-verifier:104d81c8"
+    ],
+    "architecture": "amd64",
+    "os": "linux",
+    "entrypoint": null,
+    "labels": {
+      "com.generalenvironments.verifier.agy-version": "1.1.21",
+      "com.generalenvironments.verifier.image-version": "104d81c8",
+      "com.generalenvironments.verifier.judges": "agy,claude-code,codex",
+      "com.generalenvironments.verifier.rewardkit-commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+      "org.opencontainers.image.description": "Platform verifier image: rewardkit + ge-criteria with all grading dependencies preinstalled.",
+      "org.opencontainers.image.source": "https://github.com/general-environments/general-environments",
+      "org.opencontainers.image.title": "ge-verifier",
+      "org.opencontainers.image.version": "104d81c8"
+    }
+  },
+  {
+    "id": "sha256:7778f13627dd0f23a4aceb61dfb83e32e6a6d01117cc0d50752ee35bb06fc1b3",
+    "tags": [
+      "ge-reviewed-awsbatch-runner:104d81c8"
+    ],
+    "architecture": "amd64",
+    "os": "linux",
+    "entrypoint": [
+      "python",
+      "-m",
+      "ge_core.aws_batch.runner"
+    ],
+    "labels": {
+      "ge.core_version": "0.1.0",
+      "ge.harbor.commit": "104d81c8e098c5604a10f609503c6536d19f7516",
+      "ge.manifest_schema": "0aaf70d6b85b8355",
+      "org.opencontainers.image.title": "ge-batch-runner"
+    }
+  }
+]

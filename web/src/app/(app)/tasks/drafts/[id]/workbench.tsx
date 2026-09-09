@@ -338,7 +338,11 @@ function DraftRunControls({
         onPickModel={pickModel}
         sandboxProvider={sandboxProvider}
         onPickSandbox={setSandboxProvider}
-        lanes={executionLanes.data?.lanes ?? []}
+        // A draft subject is never ReviewState.ACCEPTED, so a lane that
+        // refuses drafts (229d, derived from the registry) is not offered.
+        lanes={(executionLanes.data?.lanes ?? []).filter(
+          (lane) => lane.acceptsDrafts,
+        )}
         judgeCredentialId={judgeCredentialId}
         onPickJudgeCredential={setJudgeCredentialId}
         judgeBackend={judgeBackend}
