@@ -13,6 +13,7 @@ import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Protocol
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -62,6 +63,11 @@ class StoredRunSubject(Protocol):
 
     @property
     def org(self) -> str: ...
+
+    #: `None` for a `DraftRunSubject` -- a task never published, let alone
+    #: reviewed. Only a persisted `Task` row carries a real id here.
+    @property
+    def task_id(self) -> UUID | None: ...
 
 
 def local_image_references(root: Path) -> list[str]:
@@ -357,6 +363,10 @@ async def resolve_aws_sandbox(
     gateway: str | None,
 ) -> tuple[str, dict[str, Any]]:
     reasons = settings.awsbatch.missing()
+    if task.task_id is None:
+        # PR 248r7 PRRT_...tNK2: an unpublished draft never satisfies the
+        # "private until published AND reviewed" rule; refuse before AWS.
+        reasons.append("AWS Batch refuses draft tasks; publish and pass review first")
     if gateway == "litellm":
         host = settings.meter.cloud_unreachable_host("awsbatch")
         if host:

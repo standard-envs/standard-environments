@@ -452,6 +452,7 @@ class JobService:
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
         self._last_runner_unavailable_warning_at: float | None = None
+        self._last_aws_runner_unavailable_warning_at: float | None = None
         self._last_capacity_exhausted_warning_at: float | None = None
 
     # -- submit ----------------------------------------------------------
@@ -1036,6 +1037,32 @@ class JobService:
                 self._last_runner_unavailable_warning_at = now
             return False
         self._last_runner_unavailable_warning_at = None
+        return True
+
+    async def _aws_runner_ready(self) -> bool:
+        """Probe AWS readiness before an AWS job is claimed RUNNING.
+
+        PR 248r7 PRRT_...tEOI: a bad profile must fail here, not after claims commit.
+        """
+        runner = self._services.runner_for(RunnerEnvironment.AWSBATCH.value)
+        ensure_ready = getattr(runner, "ensure_ready", None)
+        if ensure_ready is None:
+            return True
+        try:
+            await ensure_ready()
+        except Exception as exc:  # noqa: BLE001 - any failure means "not ready this tick"
+            now = time.monotonic()
+            last_warning = self._last_aws_runner_unavailable_warning_at
+            if (
+                last_warning is None
+                or now - last_warning >= _RUNNER_UNAVAILABLE_WARNING_INTERVAL_SECONDS
+            ):
+                logger.error(
+                    "AWS runner unavailable; leaving AWS queue untouched: %s", exc
+                )
+                self._last_aws_runner_unavailable_warning_at = now
+            return False
+        self._last_aws_runner_unavailable_warning_at = None
         return True
 
     async def _warn_if_capacity_exhausted(
@@ -3233,6 +3260,8 @@ class JobService:
             aws_enabled = (
                 RunnerEnvironment.AWSBATCH.value in self._remote_environments()
             )
+            # PR 248r7 PRRT_...tEOI: probe readiness before claims commit.
+            aws_ready = aws_enabled and await self._aws_runner_ready()
             claim_kinds = (
                 self._settings.kinds
                 if runner_ready or remote or aws_enabled
@@ -3305,7 +3334,7 @@ class JobService:
                     reservations.append(claimed)
                     touched += 1
 
-                if aws_enabled:
+                if aws_ready:
                     eligible_aws = await self._aws_claimable_ids(session)
                     await self._start_aws_admission(session, eligible_aws)
                     for _ in range(len(eligible_aws)):

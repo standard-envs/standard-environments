@@ -860,6 +860,8 @@ export function EmptyRun({
   sandboxProvider,
   onPickSandbox,
   lanes,
+  lanesLoading,
+  lanesError,
   judgeCredentialId,
   onPickJudgeCredential,
   judgeBackend,
@@ -894,6 +896,10 @@ export function EmptyRun({
   onPickSandbox: (provider: SandboxProvider) => void;
   /** The server's lane registry; the select offers exactly these. */
   lanes: readonly ExecutionLaneOption[];
+  /** True while the readiness query is still in flight -- `lanes` reads
+   *  empty then too, and that must not read as "no unready lanes". */
+  lanesLoading?: boolean;
+  lanesError?: Error | null;
   judgeCredentialId: string;
   onPickJudgeCredential: (id: string) => void;
   judgeBackend: string;
@@ -924,9 +930,17 @@ export function EmptyRun({
   const selectedModel = target?.providerModelId ?? pendingModel;
 
   const selectedLane = lanes.find((lane) => lane.provider === sandboxProvider);
-  const selectedLaneBlocked = selectedLane !== undefined && !selectedLane.ready;
+  // Missing readiness (pending or failed query) must block Run, not read as
+  // ready -- an empty `lanes` list is indistinguishable from "all unready".
+  const lanesUnknown = Boolean(lanesLoading) || Boolean(lanesError) || lanes.length === 0;
+  const selectedLaneBlocked = !(selectedLane?.ready ?? false);
   const selectedLaneReason = selectedLaneBlocked
-    ? (selectedLane.reason ?? "Selected execution lane is unavailable.")
+    ? (selectedLane?.reason ??
+      (lanesError
+        ? lanesError.message || "Execution lane readiness failed to load."
+        : lanesUnknown
+          ? "Checking execution lane readiness…"
+          : "Selected execution lane is unavailable."))
     : null;
 
   return (
@@ -1081,7 +1095,14 @@ export function EmptyRun({
             >
               {(lanes.some((lane) => lane.provider === sandboxProvider)
                 ? lanes
-                : [{ provider: sandboxProvider, description: sandboxProvider, ready: true }, ...lanes]
+                : [
+                    {
+                      provider: sandboxProvider,
+                      description: sandboxProvider,
+                      ready: !lanesUnknown,
+                    },
+                    ...lanes,
+                  ]
               ).map((lane) => (
                 <option key={lane.provider} value={lane.provider} disabled={!lane.ready && lane.provider !== sandboxProvider}>
                   {lane.ready ? lane.description : `${lane.description} — unavailable${lane.reason ? `: ${lane.reason}` : ""}`}

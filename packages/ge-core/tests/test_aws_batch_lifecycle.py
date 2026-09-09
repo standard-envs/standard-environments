@@ -193,6 +193,61 @@ async def test_unknown_submission_does_not_become_inactive_with_terminated_host(
     assert await runner.runtime_state(typed.job_id) == RuntimeState.UNKNOWN
 
 
+async def test_aged_intent_with_no_discoverable_job_becomes_inactive(tmp_path):
+    """PR 248 round 7, thread PRRT_kwDOT8sw5c6gtEOG: a worker dying between
+    recording intent and `submit_job` reaching AWS must not leave
+    runtime_state UNKNOWN forever once discovery finds nothing past the
+    startup budget."""
+    runner, typed = runner_and_handle(tmp_path)
+    typed.agent.job_name = None
+    typed.agent.submission_intended = True
+    typed.agent.submission_name = "ge-job-agent"
+    typed.agent.created_at = datetime.now(UTC) - timedelta(seconds=3600)
+    runner.regions["us-east-2"].pool = lambda cpus: SimpleNamespace(
+        agent_queue="agents"
+    )
+
+    async def call(service, region, method, **kwargs):
+        if method == "list_jobs":
+            return {"jobSummaryList": []}
+        raise AssertionError(method)
+
+    runner.clients = SimpleNamespace(call=AsyncMock(side_effect=call))
+    assert await runner.runtime_state(typed.job_id) == RuntimeState.INACTIVE
+
+
+async def test_staging_retry_refreshes_a_rotated_secret_instead_of_reading_it(
+    tmp_path,
+):
+    """PR 248 round 7, thread PRRT_kwDOT8sw5c6gtEN8: a retry after a partial
+    staging failure must push fresh credential material, not describe
+    whatever the earlier attempt already wrote."""
+    from botocore.exceptions import ClientError
+
+    from ge_core.gcp_batch.manifest import BatchPhase, SecretPayload
+
+    runner = object.__new__(AwsBatchRunner)
+    calls = []
+
+    async def call(service, region, method, **kwargs):
+        calls.append((method, kwargs))
+        if method == "create_secret":
+            raise ClientError(
+                {"Error": {"Code": "ResourceExistsException", "Message": "exists"}},
+                "CreateSecret",
+            )
+        if method == "put_secret_value":
+            return {"ARN": "secret-arn"}
+        raise AssertionError(method)
+
+    runner.clients = SimpleNamespace(call=AsyncMock(side_effect=call))
+    payload = SecretPayload(litellm_key="fresh-rotated-key")
+    arn = await runner._secret(uuid4(), BatchPhase.AGENT, "us-east-2", payload)
+    assert arn == "secret-arn"
+    assert [method for method, _ in calls] == ["create_secret", "put_secret_value"]
+    assert calls[1][1]["SecretString"] == payload.model_dump_json()
+
+
 async def test_cancel_discovers_all_pages_of_interrupted_submissions(tmp_path):
     runner, typed = runner_and_handle(tmp_path)
     typed.agent.job_name = None

@@ -332,6 +332,8 @@ export function Workbench({
               sandboxProvider={sandboxProvider}
               onPickSandbox={setSandboxProvider}
               lanes={lanes}
+              lanesLoading={executionLanes.isPending}
+              lanesError={executionLanes.error}
               judgeCredentialId={judgeCredentialId}
               onPickJudgeCredential={setJudgeCredentialId}
               judgeBackend={judgeBackend}

@@ -345,3 +345,52 @@ async def test_a_denied_fleet_request_fails_the_job_with_the_aws_code(
         ref = json.loads(job.external_ref)
         assert "UnauthorizedOperation" in ref["error"]
         assert ref["agent"]["allocation_status"] == "unknown"
+
+
+async def test_unready_aws_profile_leaves_pending_jobs_unclaimed(isolated_engine):
+    """PR 248 round 7, thread PRRT_kwDOT8sw5c6gtEOI: a missing/revoked/wrong-
+    account profile must fail the STS probe before any AWS job is claimed
+    RUNNING, not after -- claims must never outlive a failed admission."""
+
+    class UnreadyAwsRunner(FakeRunner):
+        def __init__(self) -> None:
+            super().__init__()
+            self.readiness_checks = 0
+
+        async def ensure_ready(self) -> None:
+            self.readiness_checks += 1
+            raise ValueError("AWS credentials belong to a different account")
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    unready = UnreadyAwsRunner()
+    job_id = uuid4()
+    async with factory() as session:
+        session.add(
+            JobSubmission(
+                job_id=job_id,
+                kind="harbor_run",
+                status=RunStatus.PENDING,
+                environment="awsbatch",
+                sandbox_vcpus=4,
+                sandbox_memory_mib=8192,
+                sandbox_disk_gib=100,
+                harbor_job_config={"n_attempts": 1, "agents": [{"name": "nop"}]},
+                max_attempts=1,
+            )
+        )
+        await session.commit()
+        service = make_service(
+            session,
+            FakeRunner(),
+            WorkerSettings(runtime_index_batch=0, reconcile_interval_seconds=0),
+        )
+        service._sessionmaker = factory
+        service._services = replace(service._services, runners={"awsbatch": unready})
+    await service.tick()
+    assert unready.readiness_checks == 1
+    assert unready.submissions == []
+    async with factory() as session:
+        job = await session.get(JobSubmission, job_id)
+        assert job.status == RunStatus.PENDING
+        assert job.attempts == 0
+        assert job.lease_token is None

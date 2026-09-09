@@ -270,6 +270,68 @@ describe("execution lane", () => {
     expect(screen.getByText("GE_AWSBATCH__ENABLED is off")).toBeVisible();
   });
 
+  it("blocks Run while lane readiness has not loaded, instead of reading empty as ready (PR 248 r7 PRRT_...tEOD)", () => {
+    render(
+      <EmptyRun
+        agents={[]}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="docker"
+        onPickSandbox={vi.fn()}
+        lanes={[]}
+        lanesLoading={true}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend=""
+        onPickJudgeBackend={vi.fn()}
+        judgeModel=""
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
+    expect(
+      screen.getByText("Checking execution lane readiness…"),
+    ).toBeVisible();
+  });
+
+  it("blocks Run and surfaces the query error when lane readiness fails to load", () => {
+    render(
+      <EmptyRun
+        agents={[]}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="docker"
+        onPickSandbox={vi.fn()}
+        lanes={[]}
+        lanesError={new Error("network unreachable")}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend=""
+        onPickJudgeBackend={vi.fn()}
+        judgeModel=""
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
+    expect(screen.getByText("network unreachable")).toBeVisible();
+  });
+
   it("offers every registry lane with this worker selected by default", () => {
     const onPickSandbox = vi.fn();
     render(

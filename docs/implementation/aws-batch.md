@@ -306,3 +306,26 @@ inspection is logged at ERROR with its AWS code instead of vanishing into zero
 capacity. Deferred to ticket 229: persisting `intent.errors` in the PostgreSQL
 allocation row (crash window between commit and the S3 mirror write), and
 classifying inspection failures as unknown rather than no capacity.
+
+## Review round seven (Codex)
+
+Five findings, all fixed with a red-then-green test. The worker now probes
+`AwsBatchRunner.ensure_ready()` before `_aws_claimable_ids` and skips AWS
+claims for the tick on failure, so a missing, revoked, or wrong-account
+profile leaves jobs PENDING instead of claiming them RUNNING ahead of a
+failed admission. `runtime_state()` now runs one more discovery pass and,
+past the phase's startup budget, reports INACTIVE instead of UNKNOWN forever
+for a `submission_intended` record whose `submit_job` call never reached AWS
+(a worker death between the two). A staging retry that hits
+`ResourceExistsException` now calls `PutSecretValue` with the freshly
+resolved payload instead of merely describing the existing secret, so a
+credential rotated between attempts is re-staged. The run-setup UI treats an
+empty, pending, or errored lane-readiness query as blocked rather than ready:
+Run stays disabled and the panel shows "Checking execution lane
+readiness…" or the query's error until the registry actually answers. AWS
+Batch submission now refuses a draft (unpublished/unreviewed) task with a 409
+naming the reason, since a contributor-owned draft can still name a Compose
+service that binds the host Docker socket and inspects the shared phase
+role; this is the narrow safe default from the "private until published AND
+reviewed" intuition, not the deferred per-job IAM scoping (needs a role
+quota, ticket 229).

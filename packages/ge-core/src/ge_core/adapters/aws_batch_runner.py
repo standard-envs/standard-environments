@@ -520,8 +520,14 @@ class AwsBatchRunner:
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "ResourceExistsException":
                 raise
+            # PR 248r7 PRRT_...tEN8: a staging retry must refresh material
+            # that may have rotated since the first attempt, not describe it.
             response = await self.clients.call(
-                "secretsmanager", region, "describe_secret", SecretId=name
+                "secretsmanager",
+                region,
+                "put_secret_value",
+                SecretId=name,
+                SecretString=payload.model_dump_json(),
             )
         return response["ARN"]
 
@@ -1041,7 +1047,16 @@ class AwsBatchRunner:
                 if record is None:
                     continue
                 if record.submission_intended and not record.job_name:
-                    return RuntimeState.UNKNOWN
+                    # PR 248r7 PRRT_...tEOG: a submit_job that never reached
+                    # AWS must age out of UNKNOWN, not stay stuck in it.
+                    await self._discover_submissions(typed, BatchPhase(phase), record)
+                    if not record.job_name:
+                        deadline = record.created_at + timedelta(
+                            seconds=self.settings.startup_seconds
+                        )
+                        if datetime.now(UTC) < deadline:
+                            return RuntimeState.UNKNOWN
+                        return RuntimeState.INACTIVE
                 if not record.instance_id and record.allocation_status != "refused":
                     intent = await self.allocation_journal.lookup(typed.job_id, phase)
                     if intent is None or intent.state != "released":

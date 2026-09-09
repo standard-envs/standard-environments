@@ -1,6 +1,7 @@
 """AWS admission checks real Harbor resource metadata and regional image readiness."""
 
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -59,7 +60,9 @@ docker_image = "verifier:test"
 """)
     storage = LocalFileStorage(tmp_path / "cas")
     receipt = await storage.put_dir_layered(root)
-    return storage, SimpleNamespace(archive_digest=receipt.digest, org="test")
+    return storage, SimpleNamespace(
+        archive_digest=receipt.digest, org="test", task_id=uuid4()
+    )
 
 
 async def test_aws_preflight_freezes_task_resources_without_provider_calls(tmp_path):
@@ -89,7 +92,23 @@ async def test_aws_preflight_refuses_unpublished_sidecar_before_materialising(tm
         await resolve_aws_sandbox(
             settings=settings,
             storage=None,
-            task=SimpleNamespace(archive_digest="sha256:" + "a" * 64),
+            task=SimpleNamespace(archive_digest="sha256:" + "a" * 64, task_id=uuid4()),
+            bundle_root=tmp_path / "bundles",
+            gateway=None,
+        )
+    assert not (tmp_path / "bundles").exists()
+
+
+async def test_aws_preflight_refuses_a_draft_task(tmp_path):
+    """PR 248 round 7, thread PRRT_kwDOT8sw5c6gtNK2: an unpublished draft
+    never satisfies "private until published AND reviewed" -- AWS Batch
+    must refuse it before touching storage or provider APIs."""
+    settings = configured()
+    with pytest.raises(JobSubmissionRefused, match="draft"):
+        await resolve_aws_sandbox(
+            settings=settings,
+            storage=None,
+            task=SimpleNamespace(archive_digest="sha256:" + "a" * 64, task_id=None),
             bundle_root=tmp_path / "bundles",
             gateway=None,
         )
