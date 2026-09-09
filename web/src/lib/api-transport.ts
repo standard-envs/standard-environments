@@ -65,7 +65,7 @@ async function forwardIdentifiedRequest(
     }
     return new Response(upstream.body, { status: upstream.status, headers: outgoing });
   } catch {
-    return error(exceeded ? 413 : 502, exceeded ? "Request body is too large" : "GE API is unavailable");
+    return error(exceeded ? 413 : 502, exceeded ? "Request body is too large" : `GE API is unavailable at ${configuration.upstream}`);
   } finally {
     clearTimeout(headerTimer);
   }

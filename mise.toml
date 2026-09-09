@@ -50,14 +50,7 @@ shell = "bash -c"
 env = { _.file = { path = ".env", redact = true } }
 run = """
 set -euo pipefail
-uv run python - <<'PY'
-from sqlalchemy.engine import make_url
-from ge_api.settings import get_api_settings
-target = make_url(get_api_settings().database_url)
-print(f"migrating {target.host}:{target.port or 5432}/{target.database}")
-PY
-uv run alembic upgrade head
-uv run alembic current
+uv run python scripts/migrate.py
 """
 
 [tasks.temporal]
