@@ -320,3 +320,25 @@ def test_no_answer_requires_a_string_note(note):
         )
         is None
     )
+
+
+def test_task_build_failure_is_unscored_and_not_automatically_retried():
+    from ge_core.harbor.attempt_outcome import (
+        classify_agent_record,
+        classify_verifier_phase,
+    )
+
+    def record(role):
+        return {
+            "exception_info": {
+                "exception_type": "TaskImageBuildError",
+                "exception_message": f"{role}: build failed",
+            }
+        }
+
+    agent = classify_agent_record(record("environment"))
+    verifier = classify_verifier_phase(record("tests"), None)
+    assert agent.code == verifier.code == "task_image_build_failed"
+    assert agent.phase == "agent" and verifier.phase == "verifier"
+    assert not agent.retryable and not verifier.retryable
+    assert classify_verifier_phase(record("environment"), None) is None
