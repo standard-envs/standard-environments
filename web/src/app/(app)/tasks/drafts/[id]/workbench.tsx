@@ -18,6 +18,7 @@ import {
   writeDraftInstruction,
 } from "@/data/authoring-client";
 import { queryKeys } from "@/data/hooks";
+import { useExecutionLanes } from "@/data/run-groups-hooks";
 import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
 import type { LayoutConfig } from "@/modules/types";
@@ -233,6 +234,7 @@ function DraftRunControls({
   workspace: import("@/data/authoring-client").DraftAuthoringWorkspace;
 }) {
   const { identity, capabilities } = useIdentity();
+  const executionLanes = useExecutionLanes(identity.userId);
   const queryClient = useQueryClient();
   const refreshedJobState = useRef<string | null>(null);
   const setup = useRunSetupController(
@@ -336,6 +338,7 @@ function DraftRunControls({
         onPickModel={pickModel}
         sandboxProvider={sandboxProvider}
         onPickSandbox={setSandboxProvider}
+        lanes={executionLanes.data?.lanes ?? []}
         judgeCredentialId={judgeCredentialId}
         onPickJudgeCredential={setJudgeCredentialId}
         judgeBackend={judgeBackend}

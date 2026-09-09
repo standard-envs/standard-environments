@@ -373,12 +373,29 @@ it("submits the launch selection and rounds through the run-groups contract", as
   expect(group).toMatchObject({ groupId: GROUP_ID, nAttempts: 4 });
 });
 
-it("reads server-owned readiness for both execution lanes", async () => {
+it("reads the server's execution-lane registry with readiness", async () => {
+  // Wire shape from RunGroupLaneReadinessRead (routers/run_groups.py).
   const fetchMock = vi.fn().mockResolvedValue(
     new Response(
       JSON.stringify({
-        docker: { ready: false, reason: "Docker daemon is not running" },
-        gcpbatch: { ready: true, reason: null },
+        lanes: [
+          {
+            provider: "docker",
+            label: "Local Docker",
+            description: "this worker (docker or gke)",
+            supports_parallelism: false,
+            ready: false,
+            reason: "Docker daemon is not running",
+          },
+          {
+            provider: "awsbatch",
+            label: "AWS Batch",
+            description: "AWS Batch (private host pair)",
+            supports_parallelism: true,
+            ready: true,
+            reason: null,
+          },
+        ],
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     ),
@@ -392,8 +409,24 @@ it("reads server-owned readiness for both execution lanes", async () => {
     { signal: undefined },
   );
   expect(readiness).toEqual({
-    docker: { ready: false, reason: "Docker daemon is not running" },
-    gcpbatch: { ready: true, reason: null },
+    lanes: [
+      {
+        provider: "docker",
+        label: "Local Docker",
+        description: "this worker (docker or gke)",
+        supportsParallelism: false,
+        ready: false,
+        reason: "Docker daemon is not running",
+      },
+      {
+        provider: "awsbatch",
+        label: "AWS Batch",
+        description: "AWS Batch (private host pair)",
+        supportsParallelism: true,
+        ready: true,
+        reason: null,
+      },
+    ],
   });
 });
 

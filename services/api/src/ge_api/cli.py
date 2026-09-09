@@ -161,6 +161,7 @@ from ge_api.services.ingest import (
     ingest_job,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
 from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.task_taxonomy import set_taxonomy_alias
@@ -764,12 +765,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     submit.add_argument(
         "--sandbox",
-        choices=("docker", "gcpbatch"),
+        choices=lane_providers(),
         default="docker",
         help=(
-            "Where the trial runs (ticket 121). `gcpbatch` runs it as a private "
-            "GCP Batch VM pair (agent job, then grader job); needs --project "
-            "and --region naming the estate this worker serves."
+            "Execution lane (ticket 121): "
+            + "; ".join(
+                f"`{lane.provider}` {lane.description}" for lane in EXECUTION_LANES
+            )
+            + ". gcpbatch takes --project and --region naming this worker's estate."
         ),
     )
     submit.add_argument("--project", default=None, help="GCP project (gcpbatch).")

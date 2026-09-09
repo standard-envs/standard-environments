@@ -20,3 +20,4 @@ Plans/
 .worktrees
 .harbor
 .brooks-lint-history.json
+.env.bak-*

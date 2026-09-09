@@ -6,6 +6,7 @@ from enum import StrEnum
 
 from pydantic import ValidationError
 
+from ge_core.aws_batch.handle import AwsBatchHandle
 from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle
 from ge_core.ports.runner import RunStatus
@@ -30,7 +31,9 @@ STAGE_ORDER = (
     SandboxStage.GRADING,
 )
 
-_NOT_YET_RUNNING = frozenset({None, "", "QUEUED", "SCHEDULED"})
+_NOT_YET_RUNNING = frozenset(
+    {None, "", "QUEUED", "SCHEDULED", "SUBMITTED", "PENDING", "RUNNABLE", "STARTING"}
+)
 
 
 def sandbox_stage(
@@ -39,10 +42,18 @@ def sandbox_stage(
     """None unless the job is live; docker jobs are running the moment they are live."""
     if status is not RunStatus.RUNNING:
         return None
-    if environment != RunnerEnvironment.GCPBATCH.value or not external_ref:
+    if (
+        environment
+        not in {RunnerEnvironment.GCPBATCH.value, RunnerEnvironment.AWSBATCH.value}
+        or not external_ref
+    ):
         return SandboxStage.RUNNING
     try:
-        handle = GcpBatchHandle.model_validate_json(external_ref)
+        handle = (
+            AwsBatchHandle.model_validate_json(external_ref)
+            if environment == RunnerEnvironment.AWSBATCH.value
+            else GcpBatchHandle.model_validate_json(external_ref)
+        )
     except ValidationError:
         return SandboxStage.RUNNING
     if handle.phase is BatchPhase.GRADER:

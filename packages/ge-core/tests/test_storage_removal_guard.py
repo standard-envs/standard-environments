@@ -84,7 +84,24 @@ def _owned_surfaces() -> list[Path]:
     return sorted(files)
 
 
-def test_s3_minio_and_boto_surfaces_are_fully_removed() -> None:
+def _aws_sdk_owner(path: Path) -> bool:
+    relative = path.relative_to(REPO_ROOT).as_posix()
+    return relative in {
+        "packages/ge-core/pyproject.toml",
+        "uv.lock",
+        "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
+        "packages/ge-core/src/ge_core/adapters/s3_storage.py",
+        "packages/ge-core/tests/test_aws_s3_storage.py",
+    } or relative.startswith(
+        (
+            "packages/ge-core/src/ge_core/aws_batch/",
+            "packages/ge-core/tests/test_aws_",
+            "services/worker/tests/test_aws_",
+        )
+    )
+
+
+def test_legacy_object_store_removed_and_aws_sdk_confined_to_batch() -> None:
     findings: list[str] = []
     scanned = _owned_surfaces()
     assert scanned
@@ -102,7 +119,12 @@ def test_s3_minio_and_boto_surfaces_are_fully_removed() -> None:
         for line_number, line in enumerate(lines, 1):
             if line.startswith("["):
                 toml_section = line.strip()
-            if match := _forbidden_surface_match(line, toml_section):
+            checked = (
+                re.sub(r"\b(?:boto3|botocore)\b", "aws_sdk", line)
+                if _aws_sdk_owner(path)
+                else line
+            )
+            if match := _forbidden_surface_match(checked, toml_section):
                 findings.append(
                     f"{path.relative_to(REPO_ROOT)}:{line_number}: {match.group(0)}"
                 )
@@ -119,3 +141,13 @@ def test_uv_cutoff_exemption_does_not_hide_forbidden_values() -> None:
     match = _forbidden_surface_match('note = "boto3"', section)
     assert match is not None
     assert match.group(0) == "boto3"
+
+
+def test_aws_sdk_exception_does_not_restore_the_api_storage_backend() -> None:
+    assert _aws_sdk_owner(
+        REPO_ROOT / "packages/ge-core/src/ge_core/aws_batch/client.py"
+    )
+    assert not _aws_sdk_owner(REPO_ROOT / "services/api/src/ge_api/settings.py")
+    assert not _aws_sdk_owner(REPO_ROOT / "packages/ge-core/src/ge_core/config.py")
+    match = _forbidden_surface_match('s3_endpoint_url = "http://example"', "")
+    assert match is not None and match.group(0) == "s3_endpoint_url"

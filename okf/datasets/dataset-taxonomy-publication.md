@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-08T20:25:26Z"
+timestamp: "2026-09-09T00:35:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -19,9 +19,9 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
-  by: "claude/lane-403-dev-header"
-  at: "2026-09-08T20:25:26Z"
-  method: "ticket 403: services/api/openapi.json regenerated to drop the dev header from the contract; dataset taxonomy, publication lifecycle, and schema unchanged; then as before: merge of main (Benchmarks filters, 193/194) into PR 239; body unchanged by the merge; then as before: source inspection and read-only database discovery; publication lifecycle prose remains historical"
+  by: "claude/lane-248-aws"
+  at: "2026-09-09T00:35:00Z"
+  method: "ticket 403: services/api/openapi.json regenerated to drop the dev header from the contract; dataset taxonomy, publication lifecycle, and schema unchanged; then as before: merge of main (Benchmarks filters, 193/194) into PR 239; body unchanged by the merge; then as before: source inspection and read-only database discovery; publication lifecycle prose remains historical PR 248 (aws-batch, merged origin/main after PRs 277 and 278): AWS execution lane added beside docker and gcpbatch through the EXECUTION_LANES registry; this document's own evidence otherwise unchanged, re-attested on the merge."
   status: pass
 stale_after: "2027-08-29"
 related:

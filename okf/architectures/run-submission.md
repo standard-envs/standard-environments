@@ -4,19 +4,21 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-08T22:20:47Z"
+timestamp: "2026-09-09T00:35:00Z"
 status: stable
 verified:
-  by: "claude/lane-194"
-  at: "2026-09-08T22:20:47Z"
-  method: "PR 194: RunGroupAutomaticRetryPolicy.max_retries defaults to 1 (was 0); spend_ceiling_usd defaults to None and is derived server-side from the launch's own per-attempt cost x max_retries in finalize_run_group when omitted, so the frozen budget is never a zero ceiling that refuses the retry it just granted; then as before: PR 264: the explicitly selected OAuth credential enumerates its own provider when the adapter accepts OAuth (ModelCatalogService.supports_oauth); PR 262 round six: an explicitly selected API key is the enumeration key for its own provider, and credentialless agents (nop, oracle) are skipped by explicit-model admission; then as before: PR 262 round five: submit-time enumeration uses the roster's credential_scope (an API key, never the launch subscription); PR 262 round four: explicit-model admission is per agent and the static credential-path list applies only when no provider row serves the agent; then as before: source review for PR 262: explicit-model validation now also consults harness-less credential-path provider rows (openai, google) and passes the caller credential for the per-user fallback; submission flow otherwise unchanged; then as before: source-inspection; runtime not re-executed; re-attested for 180/183 after rebasing onto the 244 merge (body unchanged by the rebase). ticket 403: web/src/data/run-groups-client.ts and run-groups-hooks.ts dropped the dead devUserId/userId argument from every function (fetchRunGroups, submitRunGroup, cancelRunGroup, retryRunGroupFailures, etc.) -- identity now travels via the /api/ge bridge cookie, not through these call signatures; submission and retry semantics are unchanged."
+  by: "claude/lane-248-aws"
+  at: "2026-09-09T00:35:00Z"
+  method: "PR 194: RunGroupAutomaticRetryPolicy.max_retries defaults to 1 (was 0); spend_ceiling_usd defaults to None and is derived server-side from the launch's own per-attempt cost x max_retries in finalize_run_group when omitted, so the frozen budget is never a zero ceiling that refuses the retry it just granted; then as before: PR 264: the explicitly selected OAuth credential enumerates its own provider when the adapter accepts OAuth (ModelCatalogService.supports_oauth); PR 262 round six: an explicitly selected API key is the enumeration key for its own provider, and credentialless agents (nop, oracle) are skipped by explicit-model admission; then as before: PR 262 round five: submit-time enumeration uses the roster's credential_scope (an API key, never the launch subscription); PR 262 round four: explicit-model admission is per agent and the static credential-path list applies only when no provider row serves the agent; then as before: source review for PR 262: explicit-model validation now also consults harness-less credential-path provider rows (openai, google) and passes the caller credential for the per-user fallback; submission flow otherwise unchanged; then as before: source-inspection; runtime not re-executed; re-attested for 180/183 after rebasing onto the 244 merge (body unchanged by the rebase). ticket 403: web/src/data/run-groups-client.ts and run-groups-hooks.ts dropped the dead devUserId/userId argument from every function (fetchRunGroups, submitRunGroup, cancelRunGroup, retryRunGroupFailures, etc.) -- identity now travels via the /api/ge bridge cookie, not through these call signatures; submission and retry semantics are unchanged. PR 248 (aws-batch, merged origin/main after PRs 277 and 278): AWS execution lane added beside docker and gcpbatch through the EXECUTION_LANES registry; this document's own evidence otherwise unchanged, re-attested on the merge."
   status: pass
 covers:
+  - "services/api/openapi.json"
   - "services/api/src/ge_api/db/tables/model_routes.py"
   - "services/api/src/ge_api/db/tables/gateway_routes.py"
   - "services/api/src/ge_api/services/run_group*.py"
   - "services/api/src/ge_api/services/jobs.py"
   - "services/api/src/ge_api/services/job_env.py"
+  - "services/api/src/ge_api/services/task_runtime.py"
   - "services/api/src/ge_api/services/submission_eligibility.py"
   - "services/api/src/ge_api/services/sandbox*.py"
   - "services/api/src/ge_api/routers/run_groups.py"
@@ -132,3 +134,33 @@ the agent and grader stages; the earlier five reasons remain agent-only.
 This page was reconciled against services and their frontend consumers. It does
 not certify a fresh benchmark run or claim completion of canary/quota admission
 work retained in private Ticket 174.
+
+
+## AWS physical execution admission
+
+The optional [AWS Batch lane](aws-batch.md) freezes CPU, memory, disk and regional
+image aliases at submission. It materializes the stored task before admitting
+resources and refuses unsupported host classes or image mappings. Execution lanes
+come from one registry (`ge_api.services.run_group_lanes.EXECUTION_LANES`): the
+readiness endpoint lists every lane with its live readiness, the CLI `--sandbox`
+choices and the launcher radios derive from that list, and a sandbox provider
+outside the registry is refused at validation (PR 248).
+
+AWS groups create one physical job per task/target/sample, while task-level
+children retain their existing summary role. Each physical Harbor config has one
+target and one attempt. Queries choose a representative task job instead of
+multiplying result rows through all physical memberships. Existing Docker/GCP
+fan-out and historical idempotency hashes retain their behavior.
+
+`run.parallelism` is optional and positive. An omitted value admits the initial
+group together, with one durable acquisition deadline across worker ticks.
+A deliberate limit admits waves; retries and new waves get fresh acquisition
+windows. A single-task AWS submission must describe exactly one execution;
+multiple targets/samples use the group endpoint.
+
+AWS capacity and startup refusals are typed retryable system failures through
+the shared retry-policy registry (`capacity_unavailable`,
+`grader_capacity_unavailable`, `startup_timeout`), bounded by the group's frozen
+automatic-retry budget like every other provider; a zero budget leaves them to the
+operator. An operator retry retains logical lineage and frozen resources in a new
+physical job.

@@ -3,9 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import {
   fetchRunGroup,
   fetchRunGroupCohort,
+  fetchRunGroupLaneReadiness,
   fetchRunGroupLineage,
   fetchRunGroupRetryState,
   fetchRunGroups,
+  type RunGroupLane,
 } from "./run-groups-client";
 import { isActiveRunStatus, type RunStatus } from "./runs-client";
 
@@ -133,4 +135,20 @@ export function useRunGroupRetryState(
     refetchInterval: (query) =>
       runGroupRetryStatePollingInterval(query.state.data, enabled),
   });
+}
+
+/** The server's execution-lane registry with live readiness (one query per user). */
+export function useExecutionLanes(devUserId: string) {
+  return useQuery({
+    queryKey: ["run-group-lane-readiness", devUserId],
+    queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
+  });
+}
+
+/** A lane's display name, or the raw provider for one the registry no longer lists. */
+export function laneLabel(
+  lanes: readonly Pick<RunGroupLane, "provider" | "label">[] | undefined,
+  provider: string,
+): string {
+  return lanes?.find((lane) => lane.provider === provider)?.label ?? provider;
 }

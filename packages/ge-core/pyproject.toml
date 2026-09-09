@@ -62,6 +62,7 @@ requires-python = ">=3.12"
 # had never heard of `agy` (job 3990fc52). The Dockerfile now names no version
 # at all, so there is nothing left to drift from.
 dependencies = [
+    "boto3==1.43.78",
     "google-cloud-batch==0.22.2",
     "google-cloud-compute==1.51.0",
     "google-cloud-secret-manager==2.30.0",

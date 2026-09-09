@@ -305,6 +305,16 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
         frozenset({"agent", "grader"}),
         automatic=True,
     ),
+    # 229: AWS Batch host acquisition and boot; the group's frozen retry
+    # budget bounds automatic retries, then the operator decides.
+    "grader_capacity_unavailable": RetryPolicyRow(
+        SystemErrorKind.CAPACITY_UNAVAILABLE, frozenset({"grader"}), automatic=True
+    ),
+    "startup_timeout": RetryPolicyRow(
+        SystemErrorKind.SANDBOX_STARTUP_LOSS,
+        frozenset({"agent", "grader"}),
+        automatic=True,
+    ),
 }
 
 

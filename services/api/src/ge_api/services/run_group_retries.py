@@ -739,7 +739,11 @@ def _build_frozen_replacement(
 ) -> JobSubmission:
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
-    target_ordinal = _target_ordinal(slot, source_attempt_number)
+    target_ordinal = (
+        0
+        if source.environment == "awsbatch"
+        else _target_ordinal(slot, source_attempt_number)
+    )
     expected_config = deepcopy(source.harbor_job_config)
     targets = expected_config.get("agents")
     if not isinstance(targets, list) or target_ordinal >= len(targets):
@@ -769,6 +773,9 @@ def _build_frozen_replacement(
         sandbox_region=source.sandbox_region,
         sandbox_machine_type=source.sandbox_machine_type,
         sandbox_provisioning_model=source.sandbox_provisioning_model,
+        sandbox_vcpus=source.sandbox_vcpus,
+        sandbox_memory_mib=source.sandbox_memory_mib,
+        sandbox_disk_gib=source.sandbox_disk_gib,
         harbor_job_config=expected_config,
         estimated_usd=(float(slot_estimate) if slot_estimate is not None else None),
         max_attempts=source.max_attempts,

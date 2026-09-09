@@ -31,7 +31,7 @@ def _request(app: object) -> Request:
 def test_api_and_worker_have_one_services_storage_authority() -> None:
     authority = object()
     shadow = object()
-    services = SimpleNamespace(storage=authority)
+    services = SimpleNamespace(storage=authority, runners={})
     app = SimpleNamespace(
         state=SimpleNamespace(services=services, bundle_storage=shadow)
     )

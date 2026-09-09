@@ -94,7 +94,8 @@ export type StartRunInput = RunSubject & {
   readonly sandbox?: SandboxProvider;
 };
 
-export type SandboxProvider = "docker" | "gcpbatch";
+/** A lane provider from the server registry (`fetchRunGroupLaneReadiness`). */
+export type SandboxProvider = string;
 
 export class ApiRequestError extends Error {
   constructor(
@@ -563,9 +564,7 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
         ? { judge_credential_id: input.judgeCredentialId }
         : {}),
       ...(input.env ? { env: input.env } : {}),
-      ...(input.sandbox === "gcpbatch"
-        ? { sandbox: { provider: "gcpbatch" } }
-        : {}),
+      ...(input.sandbox ? { sandbox: { provider: input.sandbox } } : {}),
     }),
   });
 }

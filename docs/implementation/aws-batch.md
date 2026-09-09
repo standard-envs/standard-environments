@@ -1,0 +1,339 @@
+# AWS Batch implementation ledger
+
+Branch `aws-batch` (PR 248), merged with `origin/main` at `b9534427`. The lane
+runs in AWS account `076463784618`, home region `us-east-2`, and passed a live
+single-job acceptance on 2026-09-08. The application switch (`GE_AWSBATCH__ENABLED`)
+stays off by default; the estate CLI exports a disabled configuration.
+
+Worker policy **v6 is deployed** (applied 2026-09-09 by the principal's session:
+plan `{"update": 1, "no-op": 8}`, `aws iam get-policy-version` shows the
+`PhaseSecrets` statement conditioned on `aws:RequestedRegion = us-east-2`).
+
+## Standing rules for this account
+
+The first account (`304104589301`) was suspended after automated capacity and
+region requests. From this lane on (principal, 2026-09-08):
+
+- **Read quotas, never request them.** `scripts/aws_account_setup.py` is
+  read-only; `scripts/aws_batch_estate.py` refuses any Terraform plan that
+  contains an `aws_servicequotas_*` or `aws_support*` resource or targets another
+  region. No support cases, no region enablement, no account-wide opt-ins.
+- **One region, `us-east-2`.** Quotas read on 2026-09-08: Running On-Demand
+  Standard instances 1,920 vCPUs; All Standard Spot requests 384 vCPUs. Neither
+  was touched.
+- **Root credentials only for setup, never persisted.** The CLI, Terraform and
+  the image mirror use the ambient credential chain (`aws login` sessions need
+  `eval "$(aws configure export-credentials --format env)"`). Nothing under the
+  repository holds a credential or key; the account id appears only where the
+  live-acceptance record needs it, and the code reads it from STS.
+
+## Accepted behavior
+
+- Explicit platform-operated AWS selection beside Docker and GCP, from one
+  execution-lane registry (`ge_api.services.run_group_lanes.EXECUTION_LANES`).
+- Regional inspection of quota headroom, eligible instance types, zones and subnet
+  addresses; instant EC2 Fleet establishes acquisition.
+- At most 30 seconds to acquire; at most five minutes from acquisition to Harbor
+  startup. Run the acquired subset and refuse the remainder as a typed retryable
+  system failure.
+- Capacity and startup refusals are rows in the shared retry-policy registry
+  (`capacity_unavailable`, `grader_capacity_unavailable`, `startup_timeout`) and
+  are bounded by the group's frozen automatic-retry budget like every provider.
+- Frozen task/Compose CPU and memory needs, minimum 100 GiB disk; agent and
+  grader each get a fresh, single-use host and separate credential channels.
+
+## Estate
+
+Provisioned with `scripts/aws_batch_estate.py`; the account is read from STS and
+passed to Terraform as `account_id`, never typed:
+
+```sh
+eval "$(aws configure export-credentials --format env)"   # aws login session
+uv run python scripts/aws_batch_estate.py global          # state bucket, worker identity
+uv run python scripts/aws_batch_estate.py worker-profile  # one key for ge-awsbatch-worker
+uv run python scripts/aws_batch_estate.py plan --regions us-east-2 \
+  --runner-digest sha256:… --egress-sidecar-digest sha256:…
+uv run python scripts/aws_batch_estate.py apply --regions us-east-2
+uv run python scripts/aws_batch_estate.py outputs --regions us-east-2 --image-map <regional map>
+```
+
+`global` bootstraps `ge-awsbatch-076463784618-state-us-east-2` with local state,
+migrates that state into the bucket, and applies the rest: bucket versioning,
+public-access block, SSE, TLS-only policy, the `ec2fleet.amazonaws.com`
+service-linked role, and the `ge-awsbatch-worker` IAM user with a managed policy
+listing exactly the calls `AwsBatchRunner` makes (STS identity, quota reads, EC2
+describes, CreateFleet/RunInstances, tag-on-launch, TerminateInstances on
+`ge:managed=awsbatch` hosts, PassRole on the host role, ECS container-instance
+lease, Batch submit/describe/list/terminate/tag on `ge-awsbatch-*`, Secrets
+Manager on `ge/awsbatch/*`, S3 on `ge-awsbatch-<account>-*`). The regional
+module applied 61 resources plus two digest-pinned job definitions: VPC, one
+public and three private subnets, NAT and its EIP, S3 gateway endpoint, security
+group, encrypted private S3, immutable ECR, log group (14-day retention), IAM host,
+phase and Batch service roles, and ten unmanaged Batch pools (agent/grader × 2, 4,
+8, 16, 32 vCPUs). Pools hold no hosts when idle. Plan summaries for every apply
+read `{"actions": {"create": …}}` with no quota, support or foreign-region entries.
+
+Terraform state: `ge-awsbatch-076463784618-state-us-east-2`, keys
+`global/terraform.tfstate` and `regions/us-east-2/terraform.tfstate`, S3
+lockfile locking. Work directories and the exported configuration live under
+`.ge-data/aws-estates/<account>/` (ignored).
+
+Two defects surfaced only in the live run and are fixed in this branch:
+
+1. The phase roles allowed `s3:ListBucket` only for their own prefix, so the
+   runtime's poll for a not-yet-written `control/…/grant.json` received 403
+   instead of 404 and the first job died at boot (job `ca8f338e`). ListBucket now
+   covers `inputs/*`, `control/*` and the phase prefix (grader adds `agent/*`).
+2. `_poll_aws_jobs` held the job row `FOR UPDATE` for the whole poll; the grader
+   allocation journal's write-ahead insert takes a KEY SHARE lock on that row
+   through its foreign key and blocked until the 30 s deadline, so every grader
+   acquisition reported `grader_capacity_unavailable` without a fleet request
+   (job `5fc9c534`). The poll now locks `FOR NO KEY UPDATE` and the journal
+   serializes intents with per-job advisory locks
+   (`test_grader_intent_is_written_while_the_poll_holds_the_job_row`).
+
+## Images
+
+Built on beast through the existing publish process and mirrored from Artifact
+Registry; nothing is built locally and Docker Hub is never contacted.
+
+| Purpose | Artifact Registry source | ECR mirror (`076463784618.dkr.ecr.us-east-2.amazonaws.com/ge-awsbatch@`) |
+|---|---|---|
+| Runtime (`--provider awsbatch`, tag `awsbatch-b9534427`) | `ge/batch-runner@sha256:a96b8cadc8280c31bf7a5ced0baaf5b0b9a75920d20168f2198eba653a036add` | `sha256:0183ec8d9f41114cd520a29b5366ec72520a204e246990bb72d91f47ee0a6952` |
+| Egress sidecar (`:main`) | `ge/harbor-egress-sidecar@sha256:2dc5b0be4d4c6540b68ac1d091bf0aeb0109fb998745afa38fa2bd8acf08f473` | `sha256:3ffa890ffc4639852259b7308fb734ac0af8fdede39b616f6ceefc94ca7375d8` |
+| `agencybench-env:0.1.0` | `ge/agencybench-env@sha256:f743dc4a566a10f9b0ce45882d4575a4654ef17e097b42a988eead210ce69773` | `sha256:986dea668adf0f855b0e788a84ad2d57b7b21c12e88afa29706aca9e3db193db` |
+| `agencybench-grader:0.1.0` | `ge/agencybench-grader@sha256:1bc589e23a5c1af15d14439bfbed75a92d1e0c4a19915680503de598aa4db94d` | `sha256:60710ce12d47cd2a8491ff37b335b9687e6b504c02d5640c3390188259416e91` |
+
+```sh
+DOCKER_HOST=ssh://beast uv run python scripts/build_batch_runner_image.py \
+  --registry us-east1-docker.pkg.dev/<project>/ge --provider awsbatch --image-version awsbatch-<sha>
+uv run python scripts/aws_batch_images.py --images <alias -> registry@digest map> \
+  --regions us-east-2 --output <regional map>
+```
+
+## Live acceptance (2026-09-08)
+
+Local API on `:8011` and worker against database `ge_dev_aws248`, storage backend
+`local`, `GE_AWSBATCH` set to the exported configuration with `enabled: true`,
+worker profile `ge-awsbatch-worker`. `GET /run-groups/readiness` listed
+`awsbatch` ready beside `docker` (ready) and `gcpbatch` (unconfigured).
+
+```
+uv run ge-ingest job-submit f5868429-486f-4473-a569-597571c063bd --agent nop --sandbox awsbatch
+```
+
+Job `3d6369e4-1e1b-4455-ac1b-b039d5f19416`, task `agencybench/code-scenario1`,
+frozen resources 4 vCPU / 6,144 MiB / 100 GiB (host class 4):
+
+| Phase | Host | Batch job | Acquired | Granted | Harbor running | Ended |
+|---|---|---|---|---|---|---|
+| agent | `i-0374d08c1bd6ea6cd` r6a.xlarge us-east-2 | `78eb32ea-d09f-4f1e-9262-6279264ad6b6` | 22:32:40Z | 22:33:28Z | 22:34:10Z | 22:34:48Z (exit 0) |
+| grader | `i-058d3b8f0c6b20471` r6a.xlarge us-east-2 | `3dc75d32-0218-459f-8d0c-c50abb93ecec` | 22:34:52Z | 22:35:38Z | 22:36:21Z | 22:37:05Z (exit 0) |
+
+Submitted 22:32:34Z, terminal `succeeded` at 22:37:14Z with one ingested trial
+(`0974250c-16b1-4541-ba40-feafe7992ff1`, agent `nop`, reward 0.1 from the task's
+deterministic grader, `_ge_evidence_authority = batch_attested`, grader window
+22:36:23Z to 22:36:58Z): 4 min 40 s wall clock, of which acquisition-to-grant was
+48 s and 46 s and the three image pulls about 40 s per phase. Both hosts are `terminated`; the two
+earlier hosts from the failed attempts (`i-03224cacb081d234b`, `i-01fbe9f24e99de9d5`)
+are terminated as well; no fleets remain and no orphaned instances carry the
+`ge:managed=awsbatch` tag. Per-job secrets are deleted by the lane reconciler on
+its next sweep.
+
+Estimated spend for the acceptance: four r6a.xlarge hosts for about 8.5 minutes
+in total (~$0.03 at $0.2268/h), NAT data for the image pulls (~$0.30), Secrets
+Manager, S3, ECR and CloudWatch below $0.05. The estate's only idle charge is the
+NAT gateway and its EIP, about $1.10/day; unmanaged pools, queues, roles and
+templates are free while empty. ECR storage for the four mirrored images is about
+$0.20/month.
+
+## Review round one (PR 248)
+
+- Worker policy: an explicit Deny on the Terraform state bucket (it shares the
+  `ge-awsbatch-<account>-` prefix); CreateFleet/RunInstances fenced to the
+  estate's regions (`regions` input, home plus applied regions), a launch template
+  from this account, and the `ge:managed=awsbatch` request tag on fleets and
+  instances. Phase roles gained `s3:AbortMultipartUpload` and the execution bucket
+  a one-day incomplete-multipart lifecycle rule. Plan summaries: global
+  `{"update": 1, "no-op": 8}`, region `{"update": 2, "create": 1, "no-op": 61}`.
+- `runtime_state` treats a phase whose host was terminated and whose Batch job
+  reached a terminal state as inactive once AWS has aged the records out, so a
+  worker restarting days later can still delete per-job secrets.
+- `S3NamedObjectStore.create` retries a `ConditionalRequestConflict` (409) up to
+  three times before treating the marker as lost or won.
+- `_launch_aws_jobs` ignores a group acquisition deadline that has already passed,
+  so jobs beyond `max_aws_launches_per_tick` get their own window instead of an
+  unattempted refusal.
+- `worker-profile` refuses an existing `ge-awsbatch-worker` section whose STS
+  account differs from the signed-in account.
+- Not changed: the handle deliberately omits `retained_output_ref`. The AWS lane
+  has no regrade-only execution path yet (the runner always runs the agent phase
+  from a fresh host), so an operator retry after a grader-stage failure is a full
+  rerun by design; a regrade-only AWS path that grades `agent.output_digest`
+  without a new agent host is follow-on work recorded in ticket 229.
+
+## Live rerun under the fenced policy (PR 248, round one follow-up)
+
+The tightened worker policy (v3) was re-verified with one more `nop` job before
+merge. It failed, and the failure found three defects.
+
+- **Rerun 1, job `ee83a4c0-3ac8-43e9-ab49-0a9caa1aa01e` (23:38Z): refused by
+  IAM, nothing launched, zero spend.** `ec2:CreateFleet` was denied on
+  `arn:aws:ec2:us-east-2:076463784618:instance/*` (decoded: implicit deny, no
+  matching statement). v3 granted CreateFleet on `fleet/*` and the input ARNs
+  only, but an instant fleet launches its instances synchronously, so EC2 also
+  authorizes CreateFleet against `instance/*`. The IAM simulator cannot model
+  that path, which is why the round-one check passed. Policy v4
+  (`AcquireManagedFleets`) adds `instance/*` with the same region and
+  `ge:managed` request-tag conditions; `ec2:LaunchTemplate` stays on
+  RunInstances only because CreateFleet never populates that key.
+  `ReleaseOwnHosts` gained the `aws:RequestedRegion` fence and keeps its
+  `ResourceTag` condition (see the next point). Plan `{"update": 1, "no-op":
+  8}`, applied; a DryRun CreateFleet with the runner's exact request as
+  `ge-awsbatch-worker` now returns `DryRunOperation`; simulation allows
+  CreateFleet and TerminateInstances in `us-east-2` and denies `us-west-2` and
+  an unmanaged tag.
+- **The reconciler failed every sweep.** Settled `acquired` intents were never
+  marked done, so each sweep re-terminated their hosts; once EC2 had aged the
+  terminated instances out (about an hour), IAM could no longer evaluate
+  `ResourceTag/ge:managed` and TerminateInstances came back
+  `UnauthorizedOperation`, aborting the whole sweep (secrets of later jobs were
+  never deleted). Fixes: the fleet client describes hosts first and terminates
+  only live ones, tolerating `InvalidInstanceID.NotFound`; an intent whose hosts
+  are all retired is settled `released` and released intents are skipped; one
+  failing allocation is logged and counted (`ReconcileReport.failed`) while the
+  others proceed. The `ResourceTag` condition therefore stays: IAM has no key
+  for "instances this identity launched", and the code now never names an
+  instance IAM cannot see. One sweep against the dev database settled the four
+  stale `acquired` intents and the rerun's `unknown` intent as `released` and
+  failed job `ee83a4c0` (`startup_timeout`, recorded before the next fix).
+- **A rejected CreateFleet was silent.** The `ClientError` was swallowed into
+  "acquisition outcome is unknown" and the job would have failed five minutes
+  later as `startup_timeout`. `CapacityAcquirer` now logs the AWS code and
+  message with the allocation id at ERROR, records the code on the intent and
+  in `AdmissionResult.unknown_reasons`, and the runner fails the job at once
+  with that code as `failure_reason` (`UnauthorizedOperation`, not retryable);
+  the reconciler still verifies nothing launched.
+- **Rerun 2, job `d648853a-d893-4dde-aca1-733b03d80355` (submitted 00:02:36Z,
+  succeeded 00:07:30Z), policy v4.**
+
+  | Phase | Host | Acquired to granted | Batch job | Harbor | Exit |
+  |---|---|---|---|---|---|
+  | Agent | r6a.xlarge `i-0793d51490cbd7125` | 00:02:49 to 00:03:35Z (46 s) | `416a16cf…` started 00:03:32Z | 00:04:17 to 00:04:55Z | 0 |
+  | Grader | r6a.xlarge `i-0b1143ec0d888e287` | 00:05:01 to 00:05:50Z (48 s) | `dc970edd…` started 00:05:47Z | 00:06:34 to 00:07:21Z | 0 |
+
+  One trial `e205cbc9…` ingested, reward 0.1, evidence authority
+  `batch_attested`. Both hosts terminated, no live fleets or managed instances
+  afterwards. Per-job secrets deleted by the reconciler sweep at 00:11:33Z (0 `ge/awsbatch/*` secrets remain). Spend: two r6a.xlarge for about
+  4.5 minutes in total (about $0.02) plus NAT data for the image pulls (about
+  $0.15); the failed rerun cost nothing.
+
+## Review round three (PR 248, Codex)
+
+- `global --plan-only` on a fresh account applied the bootstrap plan (bucket,
+  user, policy, service-linked role) through the local-state path. Plan-only now
+  returns after printing that plan (`test_plan_only_never_applies_the_bootstrap_plan`).
+- Cross-region grader placement re-reads the grader secret the worker wrote in
+  the agent region, which the worker policy could not do. Policy v5 adds
+  `secretsmanager:GetSecretValue` on `ge/awsbatch/*/grader-*` only, fenced to the
+  estate's regions (plan `{"update": 1, "no-op": 8}`; simulation: grader secret
+  in `us-east-2` allowed, agent secret and `us-west-2` denied). Granting beats
+  refusing cross-region placement: the worker authored those secrets, so reading
+  them back exposes nothing new, and the fallback region is a designed feature.
+- A worker that dies between `admit` and `submit` leaves an intent the reconciler
+  now releases (round two), but `runtime_state` treated any journal row as
+  proof of life. A released intent is now proof of inactivity, so lease recovery
+  can fail or retry the job (`test_released_allocations_without_a_handle_prove_inactivity`).
+- NULL `parallelism` meant a 480-task group with `n_attempts=8` could create
+  3,840 hosts. The lane row now carries a slot ceiling; for AWS it is
+  `GE_AWSBATCH__MAX_GROUP_SLOTS` (default 128 physical executions per group),
+  refused with a 409 before any job is created
+  (`test_aws_physical_slots_are_capped_by_the_lane_ceiling`). Docker and GCP
+  keep their worker-side concurrency caps and no group ceiling.
+- CAS conditional writes (`put_bytes`, `put_file`, multipart complete) retry S3's
+  `ConditionalRequestConflict` the way `S3NamedObjectStore.create` does, sharing
+  one definition of the retry constants (`test_put_bytes_retries_a_conditional_request_conflict`,
+  `test_put_file_conflict_then_loss_verifies_the_winner`).
+- An explicit `estimated_usd` is a per-task estimate; it is now divided across
+  that task's physical slots instead of copied to each
+  (`test_aws_explicit_estimate_is_prorated_across_physical_slots`).
+- The fan-out migration's downgrade refuses, with a clear message, when any
+  run-group task holds several physical jobs; there is no loss policy that could
+  collapse them (`test_aws_fanout_downgrade_refuses_to_collapse_physical_jobs`).
+- Not changed: shared per-region, per-phase roles. Per-job IAM would need a role
+  or job definition per job (IAM role quota; no quota requests) and ECS task
+  credentials accept no session policy, so a per-job condition cannot be
+  expressed on the secret ARN today. The boundary that holds: a phase role reads
+  only its own phase's secrets and prefixes, tasks are published and reviewed
+  before they can run, and the Docker-socket escape is a platform-wide runner
+  property shared with GCP, not an AWS regression. Two follow-ons are recorded
+  below: inject phase secrets through the Batch execution role so the task role
+  needs no `GetSecretValue`, and reject privileged, host-namespace and host-bind
+  Compose services at admission for every lane.
+
+## Not done and known limits
+
+- Only `us-east-2` is provisioned; the Terraform supports more regions but none
+  will be applied without an explicit ask.
+- The untrusted-task host/metadata boundary is unchanged from the previous
+  ledger: phase IAM is scoped per region and phase, not per job. Follow-on:
+  deliver phase secrets through the Batch execution role and reject privileged,
+  host-namespace and host-bind Compose services at admission (round three).
+- One acceptance job with the free `nop` agent; no credentialed agent, no
+  cancellation or restart acceptance on this account yet.
+- The application remains disabled until the operator sets `GE_AWSBATCH` from
+  `.ge-data/aws-estates/076463784618/configuration.json` with `enabled: true`.
+
+## Review round four (CodeRabbit, 2026-09-09)
+
+Policy **v6**: `PhaseSecrets` gains the same `aws:RequestedRegion` fence as
+`CopyGraderSecrets`. The principal's session had expired when the round closed;
+it was applied later the same night once they signed in again (plan: one in-place
+update of `aws_iam_policy.worker`, verified with `get-policy-version`). Also fixed: the run-group read's
+representative-job subquery is filtered to the requested groups; a partial
+`--image-map` keeps the pins of omitted regions; the service-quotas client is
+created on the event-loop thread; the web lane option carries readiness so an
+unavailable lane cannot be picked. Deferred to ticket 229 with reasons in the PR:
+marker rollback on a failed conditional create, a `(job_id, phase)` uniqueness
+constraint on allocation slots, a deployment-wide running-job cap, S3 state
+locking (`use_lockfile`, needs a backend re-init), and importing a pre-existing
+EC2 Fleet service-linked role.
+
+Round six (Codex): `AwsClients` builds its boto3 session lazily, so the API can
+construct the runner without the worker profile; the single-task run setup blocks
+Run while the selected lane is unavailable and shows the reason; a failed regional
+inspection is logged at ERROR with its AWS code instead of vanishing into zero
+capacity. Deferred to ticket 229: persisting `intent.errors` in the PostgreSQL
+allocation row (crash window between commit and the S3 mirror write), and
+classifying inspection failures as unknown rather than no capacity.
+
+## Review round seven (Codex)
+
+Five findings, all fixed with a red-then-green test. The worker now probes
+`AwsBatchRunner.ensure_ready()` before `_aws_claimable_ids` and skips AWS
+claims for the tick on failure, so a missing, revoked, or wrong-account
+profile leaves jobs PENDING instead of claiming them RUNNING ahead of a
+failed admission. `runtime_state()` now runs one more discovery pass and,
+past the phase's startup budget, reports INACTIVE instead of UNKNOWN forever
+for a `submission_intended` record whose `submit_job` call never reached AWS
+(a worker death between the two). A staging retry that hits
+`ResourceExistsException` now calls `PutSecretValue` with the freshly
+resolved payload instead of merely describing the existing secret, so a
+credential rotated between attempts is re-staged. The run-setup UI treats an
+empty, pending, or errored lane-readiness query as blocked rather than ready:
+Run stays disabled and the panel shows "Checking execution lane
+readiness…" or the query's error until the registry actually answers. AWS
+Batch submission now refuses a draft (unpublished/unreviewed) task with a 409
+naming the reason, since a contributor-owned draft can still name a Compose
+service that binds the host Docker socket and inspects the shared phase
+role; this is the narrow safe default from the "private until published AND
+reviewed" intuition, not the deferred per-job IAM scoping (needs a role
+quota, ticket 229).
+
+Round eight (Codex): worker policy **v7** grants `secretsmanager:PutSecretValue`,
+which round seven's secret refresh needs (applied and verified the same hour:
+plan `{"update": 1, "no-op": 8}`); the AWS lane requires `ReviewState.ACCEPTED`,
+not merely a persisted task id, since an uploaded bundle is a DRAFT-state task
+row. Deferred to ticket 229: mirrored image bytes in the disk reservation, a
+bound on concurrent regional inspections, and starting the startup deadline
+after input staging.

@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-09-08T16:37:28Z"
+timestamp: "2026-09-08T22:34:41Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -16,9 +16,9 @@ sources:
   - "services/api/tests/test_credentials.py"
   - "services/api/tests/test_run_groups_api.py"
 verified:
-  by: "claude/controller-239"
-  at: "2026-09-08T16:37:28Z"
-  method: "merge of main into PR 239: credentials.py changed on main for 192 (credential_requirements_for_agents public, preferred_credential); this ADR's explicit-retry decision is unaffected; then as before: source inspection; focused database tests recorded below"
+  by: "claude/lane-248-aws"
+  at: "2026-09-08T22:34:41Z"
+  method: "PR 248: test_run_groups_api.py readiness tests read the lane list and the AWS waves test pins a zero automatic budget on the group; the explicit-retry decision is unaffected; then as before: merge of main into PR 239: credentials.py changed on main for 192 (credential_requirements_for_agents public, preferred_credential); this ADR's explicit-retry decision is unaffected; then as before: source inspection; focused database tests recorded below"
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"

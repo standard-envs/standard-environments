@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StateChip } from "@/components/state-chip";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { submitTaskForReview } from "@/data/authoring-client";
+import { laneLabel, useExecutionLanes } from "@/data/run-groups-hooks";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
@@ -45,6 +46,8 @@ export function Workbench({
   const refreshedJobState = useRef<string | null>(null);
   const { capabilities, identity } = useIdentity();
   const setup = useRunSetupController(taskId, identity.userId, initialJobId);
+  const executionLanes = useExecutionLanes(identity.userId);
+  const lanes = executionLanes.data?.lanes ?? [];
   const {
     run,
     roster,
@@ -180,7 +183,7 @@ export function Workbench({
             ) : null}
             <Chip>{judgeCredentialId ? "judged" : "unjudged"}</Chip>
             <Chip title="execution lane">
-              {laneLabel(run.job?.environment ?? sandboxProvider)}
+              {laneLabel(lanes, run.job?.environment ?? sandboxProvider)}
             </Chip>
           </div>
         ) : null}
@@ -285,6 +288,7 @@ export function Workbench({
         <section className="flex min-h-0 flex-col overflow-hidden border-t border-border lg:border-t-0">
           {initialJobId && !activeTrial && !configuring ? (
             <ExactRunPending
+              lanes={lanes}
               jobId={initialJobId}
               job={run.job ?? undefined}
               loading={run.isReentering}
@@ -327,6 +331,9 @@ export function Workbench({
               onPickModel={pickModel}
               sandboxProvider={sandboxProvider}
               onPickSandbox={setSandboxProvider}
+              lanes={lanes}
+              lanesLoading={executionLanes.isPending}
+              lanesError={executionLanes.error}
               judgeCredentialId={judgeCredentialId}
               onPickJudgeCredential={setJudgeCredentialId}
               judgeBackend={judgeBackend}
@@ -397,18 +404,17 @@ export function ExactRunPending({
   job,
   loading,
   error,
+  lanes,
 }: {
   jobId: string;
   job?: PlatformJob;
   loading: boolean;
   error: string | null;
+  lanes?: readonly { readonly provider: string; readonly label: string }[];
 }) {
-  const environment =
-    job?.environment === "gcpbatch"
-      ? "GCP Batch"
-      : job?.environment === "docker"
-        ? "Local Docker"
-        : job?.environment;
+  const environment = job?.environment
+    ? laneLabel(lanes, job.environment)
+    : undefined;
 
   return (
     <div className="flex h-full flex-col overflow-y-auto p-5">
@@ -604,9 +610,3 @@ export function GatePanel({
   );
 }
 
-/** Every lane gets its own name; an unknown value shows as itself. */
-function laneLabel(environment: string): string {
-  if (environment === "gcpbatch") return "gcp batch";
-  if (environment === "docker") return "local docker";
-  return environment;
-}

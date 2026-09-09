@@ -129,6 +129,7 @@ async def claim(
     kinds: list[str] | None = None,
     environments: Sequence[str] | None = None,
     lease_seconds: int = 300,
+    job_ids: Sequence[UUID] | None = None,
 ) -> JobSubmission | None:
     """Lease the next available job, or None.
 
@@ -148,6 +149,10 @@ async def claim(
             conditions.append(JobSubmission.kind.in_(kinds))
         if environments is not None:
             conditions.append(JobSubmission.environment.in_(list(environments)))
+        if job_ids is not None:
+            if not job_ids:
+                return None
+            conditions.append(JobSubmission.job_id.in_(list(job_ids)))
 
         candidate = await session.scalar(
             sa.select(JobSubmission)

@@ -844,6 +844,14 @@ export function JudgeControls({
   );
 }
 
+/** What the run-on select needs from a registry lane (the API's lane record shape). */
+export interface ExecutionLaneOption {
+  readonly provider: string;
+  readonly description: string;
+  readonly ready: boolean;
+  readonly reason?: string | null;
+}
+
 export function EmptyRun({
   agents,
   target,
@@ -851,6 +859,9 @@ export function EmptyRun({
   onPickModel,
   sandboxProvider,
   onPickSandbox,
+  lanes,
+  lanesLoading,
+  lanesError,
   judgeCredentialId,
   onPickJudgeCredential,
   judgeBackend,
@@ -883,6 +894,12 @@ export function EmptyRun({
   onPickModel: (providerModelId: string, gateway?: "litellm") => void;
   sandboxProvider: SandboxProvider;
   onPickSandbox: (provider: SandboxProvider) => void;
+  /** The server's lane registry; the select offers exactly these. */
+  lanes: readonly ExecutionLaneOption[];
+  /** True while the readiness query is still in flight -- `lanes` reads
+   *  empty then too, and that must not read as "no unready lanes". */
+  lanesLoading?: boolean;
+  lanesError?: Error | null;
   judgeCredentialId: string;
   onPickJudgeCredential: (id: string) => void;
   judgeBackend: string;
@@ -911,6 +928,20 @@ export function EmptyRun({
   const selectedGatewayModel = gatewayModelId(selectedAgent);
   const modelChoices = modelDiscoveryOptions(agents);
   const selectedModel = target?.providerModelId ?? pendingModel;
+
+  const selectedLane = lanes.find((lane) => lane.provider === sandboxProvider);
+  // Missing readiness (pending or failed query) must block Run, not read as
+  // ready -- an empty `lanes` list is indistinguishable from "all unready".
+  const lanesUnknown = Boolean(lanesLoading) || Boolean(lanesError) || lanes.length === 0;
+  const selectedLaneBlocked = !(selectedLane?.ready ?? false);
+  const selectedLaneReason = selectedLaneBlocked
+    ? (selectedLane?.reason ??
+      (lanesError
+        ? lanesError.message || "Execution lane readiness failed to load."
+        : lanesUnknown
+          ? "Checking execution lane readiness…"
+          : "Selected execution lane is unavailable."))
+    : null;
 
   return (
     <div className="grid flex-1 place-content-center justify-items-center gap-3 p-10 text-center text-faint">
@@ -1062,16 +1093,29 @@ export function EmptyRun({
                 onPickSandbox(event.target.value as SandboxProvider)
               }
             >
-              <option value="docker">this worker (docker or gke)</option>
-              <option value="gcpbatch">GCP Batch (private VM pair)</option>
+              {(lanes.some((lane) => lane.provider === sandboxProvider)
+                ? lanes
+                : [
+                    {
+                      provider: sandboxProvider,
+                      description: sandboxProvider,
+                      ready: !lanesUnknown,
+                    },
+                    ...lanes,
+                  ]
+              ).map((lane) => (
+                <option key={lane.provider} value={lane.provider} disabled={!lane.ready && lane.provider !== sandboxProvider}>
+                  {lane.ready ? lane.description : `${lane.description} — unavailable${lane.reason ? `: ${lane.reason}` : ""}`}
+                </option>
+              ))}
             </select>
           </label>
-          {unavailableReason ? (
-            <p className="font-mono text-[10.5px] text-warn">{unavailableReason}</p>
+          {unavailableReason ?? selectedLaneReason ? (
+            <p className="font-mono text-[10.5px] text-warn">{unavailableReason ?? selectedLaneReason}</p>
           ) : null}
         </div>
       )}
-      <Button onClick={onRun} disabled={disabled}>
+      <Button onClick={onRun} disabled={disabled || selectedLaneBlocked}>
         ▸ Run
       </Button>
     </div>

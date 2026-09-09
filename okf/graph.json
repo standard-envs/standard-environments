@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T14:54:39.684924+00:00",
+    "extracted_at": "2026-09-09T15:36:00.802606+00:00",
     "root_path": ".",
-    "node_count": 281,
-    "edge_count": 734,
-    "density": 0.009329,
+    "node_count": 286,
+    "edge_count": 747,
+    "density": 0.009165,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -47,8 +47,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "89bce33501c248cd28a1d2aecd20d6847b5f09a78dcd10f9826a5c01295fde10",
-        "word_count": 801,
+        "sha256": "80d32b221d517bb255bcbdcc4094dbc92f32ce14b23698cfe3a2b82587b4f5aa",
+        "word_count": 819,
         "verified_count": 1,
         "generated": {
           "by": "process:security-threat-model-index-sync",
@@ -297,12 +297,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-08T16:37:28Z",
+      "timestamp": "2026-09-08T22:34:41Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3967566e8d478692d493034a2acf5fea7b9326598c01955964e68d0d7de2bd0f",
+        "sha256": "33a88c4c996eeca8ebd8a5df48273578803c7ddb72e118dc95b10daf0a1d2768",
         "word_count": 687,
         "verified_count": 1
       }
@@ -388,6 +388,33 @@
       }
     },
     {
+      "id": "okf/architectures/aws-batch.md",
+      "label": "AWS Batch Resilience Lane",
+      "concept_type": "architecture",
+      "file_type": "okf_concept",
+      "domain": "architectures",
+      "source_file": "okf/architectures/aws-batch.md",
+      "status": "stable",
+      "tags": [
+        "aws",
+        "batch",
+        "resiliency",
+        "execution",
+        "capacity"
+      ],
+      "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
+      "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
+      "timestamp": "2026-09-09T00:26:00Z",
+      "stale_after": "2027-03-08T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "bc25da04f248c51bec193e710034e901c1387eea8fa88fcb5ce0bd71ba5b617d",
+        "word_count": 828,
+        "verified_count": 1
+      }
+    },
+    {
       "id": "okf/architectures/content-addressed-storage.md",
       "label": "Content-Addressed Storage Architecture",
       "concept_type": "architecture",
@@ -467,7 +494,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3e5e3be4abc49a73c2374152d1e9f309f921c72bce0112312a46a9eb1925579d",
+        "sha256": "3eff9d4315873f8067a2614df8ef46f67864ff11c1b48581463394b03ce0d8d4",
         "word_count": 3688,
         "verified_count": 1,
         "generated": {
@@ -632,12 +659,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-08T20:25:26Z",
+      "timestamp": "2026-09-09T00:35:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2268a0ebd93c03d35bda8ace74d96868503e79875f32e1865556fd65eef6e465",
+        "sha256": "09acb0814a521641beb5672b7c58caac8ea26b7bcabd976ab4829cfe80fbb71a",
         "word_count": 2206,
         "verified_count": 1
       }
@@ -657,13 +684,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-08T22:20:47Z",
+      "timestamp": "2026-09-09T00:35:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "905cc93083b1b9328179fcadc77d56a8ed2e1ad84604af159aefbcb9ac23340d",
-        "word_count": 728,
+        "sha256": "c844738e23e7b078debb4acbf9131fb55805f6982b65e8cab9b043350656e58d",
+        "word_count": 957,
         "verified_count": 1
       }
     },
@@ -886,12 +913,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-08T20:25:26Z",
+      "timestamp": "2026-09-09T00:35:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4c4eb842b5be51d67ebc62b66cbfd1d9f70600da17248d7ff0aef9b53fc57ee9",
+        "sha256": "5d4fb9d3e901ce259d67174c07c0f765bd77c47b00c17ed0d48feb60432797d8",
         "word_count": 580,
         "verified_count": 1
       }
@@ -1386,12 +1413,12 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-07T19:00:00Z",
+      "timestamp": "2026-09-08T22:34:41Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dc4215dbb92c7a1adac27adbe41e92449e72f9a017f18cfbcad528a1c5d086a1",
+        "sha256": "af3109ac31134880e1c510dfe6825e5263787bd9926d24bcb31301121af316e3",
         "word_count": 595,
         "verified_count": 1
       }
@@ -1499,13 +1526,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-08T19:17:38Z",
+      "timestamp": "2026-09-09T00:10:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c9f2b8168f5ca5764f34ab2d4233157034fd9a7ff134b002e586c7bc62f6d3d1",
-        "word_count": 981,
+        "sha256": "c9c76cb112102b9aabdec2c290ea25f27cf1608ca90e41f82ae05b3bf60bfa1b",
+        "word_count": 1013,
         "verified_count": 1
       }
     },
@@ -1525,12 +1552,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-09T13:40:00Z",
+      "timestamp": "2026-09-09T15:40:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2c292cc8cf85d7efc84ad1b8997b96d081da6887b2b13bb38bbec28374135c7d",
+        "sha256": "cd173d458c70e774f076531792fe387f2373d661bb56fc47cc81a8dcad7673f1",
         "word_count": 2090,
         "verified_count": 1
       }
@@ -1551,12 +1578,12 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-08T20:15:00Z",
+      "timestamp": "2026-09-08T22:34:41Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "be641ce2bc6c4460bc0d1eb529ac11c6841ea3c9deba73bac9692557cad36000",
+        "sha256": "fbbb047ccf1ee648ef183a18f94b49ca7bed662b70f78d3ec4a4ad058facfe50",
         "word_count": 773,
         "verified_count": 1
       }
@@ -2793,6 +2820,82 @@
         "external-url"
       ],
       "description": "External resource: https://developers.openai.com/codex/auth",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "docs/implementation/aws-batch.md",
+      "label": "Aws Batch",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/implementation/aws-batch.md",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: docs/implementation/aws-batch.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/worker/src/ge_worker/aws_batch_journal.py",
+      "label": "Aws Batch Journal",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/worker/src/ge_worker/aws_batch_journal.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/worker/src/ge_worker/aws_batch_journal.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/awsbatch/region/main.tf",
+      "label": "Main",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/awsbatch/region/main.tf",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/awsbatch/region/main.tf",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
+      "label": "Aws Batch Runner",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -5992,6 +6095,18 @@
     },
     {
       "source": "okf/README.md",
+      "target": "okf/architectures/aws-batch.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/aws-batch.md"
+      }
+    },
+    {
+      "source": "okf/README.md",
       "target": "okf/architectures/run-outcome-classification.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
@@ -6180,7 +6295,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OKF v0.2 Frontmatter Specification",
-        "line_number": 55,
+        "line_number": 56,
         "raw_target": "schemas/okf-frontmatter-v02.md",
         "reference_count": 2
       }
@@ -6195,7 +6310,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OKF integrity and maintenance",
-        "line_number": 65,
+        "line_number": 66,
         "raw_target": "architectures/knowledge-integrity.md"
       }
     },
@@ -6209,7 +6324,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 65,
+        "line_number": 66,
         "raw_target": "architectures/run-submission.md"
       }
     },
@@ -6223,7 +6338,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "freshness triage",
-        "line_number": 65,
+        "line_number": 66,
         "raw_target": "research/okf-freshness-triage.md"
       }
     },
@@ -6237,7 +6352,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectures",
-        "line_number": 73,
+        "line_number": 74,
         "raw_target": "architectures/"
       }
     },
@@ -6251,7 +6366,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "General Environments Threat Model",
-        "line_number": 75,
+        "line_number": 76,
         "raw_target": "architectures/security-threat-model.md"
       }
     },
@@ -6265,7 +6380,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Conversion and Import Boundary Architecture",
-        "line_number": 76,
+        "line_number": 77,
         "raw_target": "architectures/conversion-import-boundary.md"
       }
     },
@@ -6279,8 +6394,22 @@
       "weight": 0.6,
       "metadata": {
         "text": "Two-VM GCP Batch Execution Architecture",
-        "line_number": 77,
+        "line_number": 78,
         "raw_target": "architectures/two-vm-gcp-batch.md"
+      }
+    },
+    {
+      "source": "okf/README.md",
+      "target": "okf/architectures/aws-batch.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "AWS Batch Resilience Lane",
+        "line_number": 79,
+        "raw_target": "architectures/aws-batch.md"
       }
     },
     {
@@ -6293,7 +6422,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Run Outcome Classification",
-        "line_number": 78,
+        "line_number": 80,
         "raw_target": "architectures/run-outcome-classification.md"
       }
     },
@@ -6307,7 +6436,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harbor Harness and Provider Matrix Architecture",
-        "line_number": 79,
+        "line_number": 81,
         "raw_target": "architectures/harbor-harness-matrix.md"
       }
     },
@@ -6321,7 +6450,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Self-Hosted Model Relay Architecture",
-        "line_number": 80,
+        "line_number": 82,
         "raw_target": "architectures/self-hosted-model-relay.md"
       }
     },
@@ -6335,7 +6464,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Content-Addressed Storage Architecture",
-        "line_number": 81,
+        "line_number": 83,
         "raw_target": "architectures/content-addressed-storage.md"
       }
     },
@@ -6349,7 +6478,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OIDC and BYOK Credential Vaulting Architecture",
-        "line_number": 82,
+        "line_number": 84,
         "raw_target": "architectures/oidc-byok-vaulting.md"
       }
     },
@@ -6363,7 +6492,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Auth and BYOK Security Specification",
-        "line_number": 83,
+        "line_number": 85,
         "raw_target": "architectures/auth-byok-run-security-spec.md"
       }
     },
@@ -6377,7 +6506,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Auth and BYOK User Flows",
-        "line_number": 84,
+        "line_number": 86,
         "raw_target": "architectures/auth-byok-user-flows.md"
       }
     },
@@ -6391,7 +6520,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "WorkOS Authentication Foundation",
-        "line_number": 85,
+        "line_number": 87,
         "raw_target": "runbooks/workos-auth-foundation.md"
       }
     },
@@ -6405,7 +6534,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Temporal Workflow Orchestration Architecture",
-        "line_number": 86,
+        "line_number": 88,
         "raw_target": "architectures/temporal-orchestration.md"
       }
     },
@@ -6419,7 +6548,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "UI Lab and Workbench Console Architecture",
-        "line_number": 87,
+        "line_number": 89,
         "raw_target": "architectures/ui-lab-consoles.md"
       }
     },
@@ -6433,7 +6562,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Loading Pipeline Architecture",
-        "line_number": 88,
+        "line_number": 90,
         "raw_target": "architectures/dataset-loading-pipeline.md"
       }
     },
@@ -6447,7 +6576,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Platform Gateway Architecture",
-        "line_number": 89,
+        "line_number": 91,
         "raw_target": "architectures/platform-gateway.md"
       }
     },
@@ -6461,7 +6590,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "GCP Control Plane Architecture",
-        "line_number": 90,
+        "line_number": 92,
         "raw_target": "architectures/gcp-control-plane.md"
       }
     },
@@ -6475,7 +6604,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Architectural Decision Records (ADRs)",
-        "line_number": 92,
+        "line_number": 94,
         "raw_target": "adrs/"
       }
     },
@@ -6489,7 +6618,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0001: Separate Dataset Conversion from Harbor Import",
-        "line_number": 94,
+        "line_number": 96,
         "raw_target": "adrs/adr-0001-conversion-import-boundary.md"
       }
     },
@@ -6503,7 +6632,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0002: Content-Addressed Storage and Immutable Task Bundles",
-        "line_number": 95,
+        "line_number": 97,
         "raw_target": "adrs/adr-0002-content-addressed-task-store.md"
       }
     },
@@ -6517,7 +6646,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0003: Provider-Neutral Model Gateway and Credential Isolation",
-        "line_number": 96,
+        "line_number": 98,
         "raw_target": "adrs/adr-0003-provider-neutral-model-gateway.md"
       }
     },
@@ -6531,7 +6660,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0004: Two-VM Isolated Execution Topology on GCP Batch",
-        "line_number": 97,
+        "line_number": 99,
         "raw_target": "adrs/adr-0004-two-vm-isolated-execution.md"
       }
     },
@@ -6545,7 +6674,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0005: Temporal Workflow Engine for Long-Running Operations",
-        "line_number": 98,
+        "line_number": 100,
         "raw_target": "adrs/adr-0005-temporal-workflow-orchestration.md"
       }
     },
@@ -6559,7 +6688,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0006: Self-Hosted Model Endpoints Reach the Platform Through a Platform-Owned Relay",
-        "line_number": 99,
+        "line_number": 101,
         "raw_target": "adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
       }
     },
@@ -6573,7 +6702,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0007: The Platform LiteLLM Gateway Runs on Cloud Run with a Cloud SQL Key Store",
-        "line_number": 100,
+        "line_number": 102,
         "raw_target": "adrs/adr-0007-platform-gateway-on-cloud-run.md"
       }
     },
@@ -6587,7 +6716,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008: Subscription Tokens in the Vault Are Refreshed by the Platform",
-        "line_number": 101,
+        "line_number": 103,
         "raw_target": "adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -6601,7 +6730,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbooks",
-        "line_number": 103,
+        "line_number": 105,
         "raw_target": "runbooks/"
       }
     },
@@ -6615,7 +6744,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Benchmark Onboarding onto GCP Batch",
-        "line_number": 105,
+        "line_number": 107,
         "raw_target": "runbooks/benchmark-onboarding.md"
       }
     },
@@ -6629,7 +6758,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Beast RewardKit Wheel Validation",
-        "line_number": 106,
+        "line_number": 108,
         "raw_target": "runbooks/beast-wheel-validation.md"
       }
     },
@@ -6643,7 +6772,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Task Execution through the Internal Worker Queue",
-        "line_number": 107,
+        "line_number": 109,
         "raw_target": "runbooks/worker-loop.md"
       }
     },
@@ -6657,7 +6786,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Agent Execution, LLM Judging, and Independent Ticket Review",
-        "line_number": 108,
+        "line_number": 110,
         "raw_target": "runbooks/agent-and-review.md"
       }
     },
@@ -6671,7 +6800,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Archipelago Skills and Tools Checksum Validation",
-        "line_number": 109,
+        "line_number": 111,
         "raw_target": "runbooks/archipelago-checksum-validation.md"
       }
     },
@@ -6685,7 +6814,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Connect a Self-Hosted Model Server",
-        "line_number": 110,
+        "line_number": 112,
         "raw_target": "runbooks/connect-self-hosted-server.md"
       }
     },
@@ -6699,7 +6828,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Relay Operations",
-        "line_number": 111,
+        "line_number": 113,
         "raw_target": "runbooks/relay-operations.md"
       }
     },
@@ -6713,7 +6842,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Isolated Worktree Dev Stack for Real Trials",
-        "line_number": 112,
+        "line_number": 114,
         "raw_target": "runbooks/isolated-worktree-dev-stack.md"
       }
     },
@@ -6727,7 +6856,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: Platform Gateway on Cloud Run",
-        "line_number": 113,
+        "line_number": 115,
         "raw_target": "runbooks/platform-gateway-cloud-run.md"
       }
     },
@@ -6741,7 +6870,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Runbook: GE Development Database Cloud SQL Cutover",
-        "line_number": 114,
+        "line_number": 116,
         "raw_target": "runbooks/cloud-sql-database-cutover.md"
       }
     },
@@ -6755,7 +6884,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Datasets",
-        "line_number": 116,
+        "line_number": 118,
         "raw_target": "datasets/"
       }
     },
@@ -6769,7 +6898,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Canonical Harbor Task Shape Specification",
-        "line_number": 118,
+        "line_number": 120,
         "raw_target": "datasets/harbor-task-shape.md"
       }
     },
@@ -6783,7 +6912,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset Taxonomy and Publication Pipeline",
-        "line_number": 119,
+        "line_number": 121,
         "raw_target": "datasets/dataset-taxonomy-publication.md"
       }
     },
@@ -6797,7 +6926,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Supported Benchmark Suites and Corpus Inventory",
-        "line_number": 120,
+        "line_number": 122,
         "raw_target": "datasets/benchmark-suites.md"
       }
     },
@@ -6811,7 +6940,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "APEX Benchmark Adapter and Conversion Specification",
-        "line_number": 121,
+        "line_number": 123,
         "raw_target": "datasets/apex-adapter.md"
       }
     },
@@ -6825,7 +6954,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research",
-        "line_number": 123,
+        "line_number": 125,
         "raw_target": "research/"
       }
     },
@@ -6839,7 +6968,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Sandbox Providers, BYOK Vaulting, and Execution Topologies",
-        "line_number": 125,
+        "line_number": 127,
         "raw_target": "research/sandbox-providers-and-byok.md"
       }
     },
@@ -6853,7 +6982,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Task Artifacts to Composed Images Gap Matrix",
-        "line_number": 126,
+        "line_number": 128,
         "raw_target": "research/ticket-133-task-artifact-gap-matrix.md"
       }
     },
@@ -6867,7 +6996,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Run and Trial Metadata Inventory and Capture Design",
-        "line_number": 127,
+        "line_number": 129,
         "raw_target": "research/ticket-143-metadata-capture.md"
       }
     },
@@ -6881,7 +7010,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Endpoints and Hugging Face Probes",
-        "line_number": 128,
+        "line_number": 130,
         "raw_target": "research/ticket-144-local-endpoint-hf-probes.md"
       }
     },
@@ -6895,7 +7024,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)",
-        "line_number": 129,
+        "line_number": 131,
         "raw_target": "research/local-model-server-facts.md"
       }
     },
@@ -6909,7 +7038,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Relay and Tunnel Options for Self-Hosted Model Servers",
-        "line_number": 130,
+        "line_number": 132,
         "raw_target": "research/relay-and-tunnel-options.md"
       }
     },
@@ -6923,7 +7052,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: S4 Acceptance Trials and Model-Agent Journey Verification",
-        "line_number": 131,
+        "line_number": 133,
         "raw_target": "research/acceptance-trials.md"
       }
     },
@@ -6937,7 +7066,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Research: Milestone Ticket History and Monorepo Roadmap Reconciliation",
-        "line_number": 132,
+        "line_number": 134,
         "raw_target": "research/milestone-ticket-history.md"
       }
     },
@@ -6951,7 +7080,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schemas",
-        "line_number": 134,
+        "line_number": 136,
         "raw_target": "schemas/"
       }
     },
@@ -6965,7 +7094,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor task.toml Specification",
-        "line_number": 136,
+        "line_number": 138,
         "raw_target": "schemas/task-toml.md"
       }
     },
@@ -6979,7 +7108,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Harbor Dataset Manifest v1 Specification",
-        "line_number": 137,
+        "line_number": 139,
         "raw_target": "schemas/harbor-dataset-manifest-v1.md"
       }
     },
@@ -6993,7 +7122,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: CTRF and RewardKit Evaluation Results Specification",
-        "line_number": 138,
+        "line_number": 140,
         "raw_target": "schemas/ctrf-test-results.md"
       }
     },
@@ -7007,7 +7136,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Agent Roster and Harness Interface Contract",
-        "line_number": 139,
+        "line_number": 141,
         "raw_target": "schemas/agent-roster.md"
       }
     },
@@ -7021,7 +7150,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Schema: Graphify Structural Knowledge Graph Specification",
-        "line_number": 141,
+        "line_number": 143,
         "raw_target": "schemas/graphify-knowledge-graph.md"
       }
     },
@@ -8670,6 +8799,114 @@
       }
     },
     {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "okf/adrs/adr-0004-two-vm-isolated-execution.md",
+      "relation": "depends_on",
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "provenance": "frontmatter:depends_on",
+      "weight": 1.0,
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "docs/implementation/aws-batch.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "docs/implementation/aws-batch.md"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "services/worker/src/ge_worker/aws_batch_journal.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/worker/src/ge_worker/aws_batch_journal.py"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "infra/awsbatch/region/main.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/awsbatch/region/main.tf"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "okf/architectures/two-vm-gcp-batch.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/two-vm-gcp-batch.md"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "okf/architectures/run-submission.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/run-submission.md"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "okf/runbooks/worker-loop.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/worker-loop.md"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "okf/architectures/content-addressed-storage.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/architectures/content-addressed-storage.md"
+      }
+    },
+    {
       "source": "okf/architectures/content-addressed-storage.md",
       "target": "okf/adrs/adr-0002-content-addressed-task-store.md",
       "relation": "depends_on",
@@ -10277,7 +10514,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 127,
+        "line_number": 129,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -10291,7 +10528,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 128,
+        "line_number": 130,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
@@ -10305,7 +10542,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 129,
+        "line_number": 131,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -10319,8 +10556,22 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 129,
+        "line_number": 131,
         "raw_target": "platform-gateway.md"
+      }
+    },
+    {
+      "source": "okf/architectures/run-submission.md",
+      "target": "okf/architectures/aws-batch.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "AWS Batch lane",
+        "line_number": 141,
+        "raw_target": "aws-batch.md"
       }
     },
     {
@@ -14109,6 +14360,20 @@
     },
     {
       "source": "okf/runbooks/worker-loop.md",
+      "target": "okf/architectures/aws-batch.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "AWS lane",
+        "line_number": 55,
+        "raw_target": "../architectures/aws-batch.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/worker-loop.md",
       "target": "okf/runbooks/isolated-worktree-dev-stack.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -14117,7 +14382,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 75,
+        "line_number": 78,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -14131,7 +14396,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 165,
+        "line_number": 168,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },

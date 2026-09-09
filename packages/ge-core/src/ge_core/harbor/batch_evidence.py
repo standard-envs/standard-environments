@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID
 
+from ge_core.aws_batch.handle import AwsBatchHandle
 from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.harbor.evidence import (
@@ -98,9 +99,17 @@ def batch_job_dir(output_dir: Path) -> Path | None:
     return grader.parent
 
 
-def read_batch_handle(job_dir: Path) -> GcpBatchHandle | None:
+def read_batch_handle(job_dir: Path) -> GcpBatchHandle | AwsBatchHandle | None:
     try:
-        return GcpBatchHandle.model_validate_json((job_dir / _HANDLE_FILE).read_text())
+        raw = (job_dir / _HANDLE_FILE).read_text()
+        payload = json.loads(raw)
+        if not isinstance(payload, dict):
+            return None
+        if payload.get("provider") == "awsbatch":
+            return AwsBatchHandle.model_validate(payload)
+        if payload.get("provider") not in {None, "gcpbatch"}:
+            return None
+        return GcpBatchHandle.model_validate(payload)
     except (OSError, ValueError):
         return None
 
@@ -186,7 +195,9 @@ def agent_phase_window(grader_trial: Path) -> dict[str, Any] | None:
     return {k: result.get(k) for k in _AGENT_WINDOW_FIELDS if k in result}
 
 
-def _job_reason(handle: GcpBatchHandle, job_dir: Path) -> _Reason | None:
+def _job_reason(
+    handle: GcpBatchHandle | AwsBatchHandle, job_dir: Path
+) -> _Reason | None:
     grader = handle.grader
     if (
         handle.phase is not BatchPhase.GRADER
