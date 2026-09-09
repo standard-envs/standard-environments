@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import re
 import shlex
 import tomllib
@@ -15,6 +16,43 @@ POLICY = "on_demand"
 _FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", re.I)
 _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))")
 _RESERVED = ("ge-", "ge_", "harbor-prebuilt:", "hb__")
+_LEADING_TOKEN = re.compile(r'\s*("[^"]*"|\'[^\']*\'|\S+)')
+
+
+def _leading_flags(rest: str) -> list[str]:
+    """Tokenize only the ``--flag=...`` prefix of a RUN instruction.
+
+    Stops at the first non-flag token so the shell command that follows
+    (which may hold heredocs or unbalanced quotes) is never parsed.
+    """
+    flags: list[str] = []
+    pos = 0
+    while pos < len(rest):
+        match = _LEADING_TOKEN.match(rest, pos)
+        if not match:
+            break
+        token = match[1]
+        if len(token) >= 2 and token[0] == token[-1] and token[0] in "\"'":
+            token = token[1:-1]
+        if not token.startswith("--"):
+            break
+        flags.append(token)
+        pos = match.end()
+    return flags
+
+
+def _mount_from_refs(value: str) -> list[str]:
+    """Extract every ``from=`` target out of one ``--mount=...`` value."""
+    try:
+        fields = next(csv.reader([value]))
+    except (csv.Error, StopIteration):
+        return []
+    refs = []
+    for field_ in fields:
+        key, sep, val = field_.partition("=")
+        if sep and key.strip().lower() == "from" and val.strip():
+            refs.append(val.strip())
+    return refs
 
 
 class ImageSourceError(ValueError):
@@ -70,6 +108,12 @@ def dockerfile_dependencies(
                     break
                 if option.startswith("--from="):
                     stages[-1].append(option.partition("=")[2])
+        elif instruction[0].upper() == "RUN" and stages:
+            rest = instruction[1] if len(instruction) > 1 else ""
+            for option in _leading_flags(rest):
+                if option.startswith("--mount="):
+                    for ref in _mount_from_refs(option[len("--mount=") :]):
+                        stages[-1].append(ref)
     if not stages:
         raise ImageSourceError("Dockerfile has no FROM stage")
     if target is not None and (not isinstance(target, str) or not target):

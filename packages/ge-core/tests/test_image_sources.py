@@ -96,6 +96,53 @@ def test_copy_dependency_can_follow_other_options():
     ) == ("task-base:1",)
 
 
+def test_run_mount_bind_dependency_tracked():
+    assert dockerfile_dependencies(
+        "FROM scratch\nRUN --mount=type=bind,from=task-base:1,target=/src make -C /src",
+        {},
+    ) == ("task-base:1",)
+
+
+def test_run_mount_bind_can_reference_earlier_stage_by_index():
+    dockerfile = (
+        "FROM base:1 AS base\n"
+        "FROM scratch\n"
+        "RUN --mount=type=bind,from=0,target=/src make -C /src\n"
+    )
+    assert dockerfile_dependencies(dockerfile, {}) == ("base:1",)
+
+
+def test_run_multiple_mounts_all_tracked():
+    dockerfile = (
+        "FROM scratch\n"
+        "RUN --mount=type=bind,from=task-base:1,target=/src "
+        "--mount=type=cache,from=cache-base:1,target=/cache "
+        "make -C /src\n"
+    )
+    assert dockerfile_dependencies(dockerfile, {}) == ("task-base:1", "cache-base:1")
+
+
+def test_run_mount_ignores_types_without_from():
+    assert (
+        dockerfile_dependencies(
+            "FROM scratch\nRUN --mount=type=tmpfs,target=/tmp echo hi\n", {}
+        )
+        == ()
+    )
+
+
+def test_run_mount_does_not_shlex_the_shell_command():
+    # A trailing shell command with an unescaped apostrophe would raise from
+    # shlex.split if the whole RUN line were tokenized; only the leading
+    # --mount flag may be parsed.
+    dockerfile = (
+        "FROM scratch\n"
+        "RUN --mount=type=bind,from=task-base:1,target=/src "
+        "echo it's fine && echo done\n"
+    )
+    assert dockerfile_dependencies(dockerfile, {}) == ("task-base:1",)
+
+
 def test_target_closure_ignores_unused_stages():
     dockerfile = (
         "FROM unused:1 AS debug\nFROM base:1 AS base\n"
