@@ -318,3 +318,33 @@ async def test_expired_records_without_durable_termination_stay_unknown(tmp_path
     typed.agent.state = "RUNNING"
     runner.clients = SimpleNamespace(call=AsyncMock(side_effect=_aged_out))
     assert await runner.runtime_state(typed.job_id) == RuntimeState.UNKNOWN
+
+
+async def test_released_allocations_without_a_handle_prove_inactivity(tmp_path):
+    """Codex PR 248: a worker that died between admit and submit left an intent
+    the reconciler releases; that job must then be INACTIVE, not UNKNOWN forever."""
+    from ge_core.aws_batch.models import AllocationIntent
+
+    runner, typed = runner_and_handle(tmp_path)
+    runner._load = AsyncMock(return_value=None)
+    intent = AllocationIntent(
+        group_id=typed.job_id,
+        phase="agent",
+        region="us-east-2",
+        slot_ids=[typed.job_id],
+        resources=typed.resources,
+        instance_types=[],
+        subnets={},
+        deadline=datetime.now(UTC) - timedelta(hours=1),
+        settled_at=datetime.now(UTC) - timedelta(hours=1),
+        state="acquired",
+        instance_ids=["i-0793d514"],
+    )
+
+    async def lookup(job_id, phase):
+        return intent if phase == "agent" else None
+
+    runner._allocation_journal = SimpleNamespace(lookup=lookup)
+    assert await runner.runtime_state(typed.job_id) == RuntimeState.UNKNOWN
+    intent.state = "released"
+    assert await runner.runtime_state(typed.job_id) == RuntimeState.INACTIVE

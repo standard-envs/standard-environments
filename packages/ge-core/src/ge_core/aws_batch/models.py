@@ -59,6 +59,8 @@ class AwsBatchSettings(BaseModel):
     startup_seconds: int = Field(default=300, gt=0, le=300)
     max_run_seconds: int = Field(default=14400, gt=0, le=14400)
     api_concurrency: int = Field(default=32, gt=0, le=128)
+    #: Physical executions one run group may create (Codex security review, PR 248).
+    max_group_slots: int = Field(default=128, ge=1)
     profile: str | None = None
     enabled: bool = False
 

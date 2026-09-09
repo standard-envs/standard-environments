@@ -48,3 +48,41 @@ def test_worker_profile_refuses_credentials_from_another_account(tmp_path, monke
     session = SimpleNamespace(client=lambda name: iam)
     with pytest.raises(SystemExit, match="304104589301"):
         estate.worker_profile(session, "076463784618")
+
+
+def test_plan_only_never_applies_the_bootstrap_plan(tmp_path, monkeypatch):
+    """Codex PR 248: on a fresh account `global --plan-only` still applied the
+    bucket, user, policy and service-linked role through the local-state path."""
+    estate = _load()
+    module = tmp_path / "global"
+    module.mkdir()
+    (module / "backend.tf").write_text("terraform {}\n")
+    monkeypatch.setattr(estate, "GLOBAL", module)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        estate, "terraform", lambda _module, _work, *args: calls.append(args[0])
+    )
+    monkeypatch.setattr(estate, "plan_summary", lambda *args, **kwargs: {})
+
+    class Missing(Exception):
+        pass
+
+    def head_bucket(**kwargs):
+        raise Missing()
+
+    s3 = SimpleNamespace(
+        head_bucket=head_bucket, exceptions=SimpleNamespace(ClientError=Missing)
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    estate.bootstrap_global(
+        SimpleNamespace(client=lambda name: s3),
+        "076463784618",
+        "us-east-2",
+        ["us-east-2"],
+        work,
+        plan_only=True,
+    )
+    assert "apply" not in calls
+    assert "plan" in calls
+    assert (module / "backend.tf").exists()

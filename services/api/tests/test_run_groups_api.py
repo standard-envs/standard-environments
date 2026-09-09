@@ -6876,3 +6876,78 @@ async def test_operator_retry_without_reason_codes_refuses_when_nothing_is_retry
     )
 
     assert response.status_code == 409, response.text
+
+
+async def _aws_resolver(selection, *, tasks, **kwargs):
+    assert selection.provider == "awsbatch"
+    return [
+        ("awsbatch", {"resources": {"vcpus": 4, "memory_mib": 8192, "disk_gib": 100}})
+        for _ in tasks
+    ]
+
+
+async def test_aws_physical_slots_are_capped_by_the_lane_ceiling(
+    client, session, users, monkeypatch, api_app
+):
+    """Codex security review PR 248: NULL parallelism made a 480-task group with
+    n_attempts=8 create 3,840 hosts; the ceiling is GE_AWSBATCH__MAX_GROUP_SLOTS."""
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _aws_resolver
+    )
+    dataset_id, tasks = await _benchmark(session, count=2)
+    original_services = api_app.state.services
+    api_app.state.services = replace(
+        original_services,
+        settings=Settings(awsbatch={"max_group_slots": 4}),
+    )
+    try:
+        body = _request(dataset_id, tasks, key="aws-slot-ceiling")
+        body["run"].update(
+            sandbox={"provider": "awsbatch"}, agents=["nop", "oracle"], n_attempts=2
+        )
+        refused = await client.post("/run-groups", json=body, headers=as_user(USER))
+        body["run"].update(n_attempts=1)
+        body["idempotency_key"] = "aws-slot-ceiling-fits"
+        accepted = await client.post("/run-groups", json=body, headers=as_user(USER))
+    finally:
+        api_app.state.services = original_services
+    assert refused.status_code == 409, refused.text
+    assert "8 physical executions" in refused.json()["detail"]
+    assert "max_group_slots" in refused.json()["detail"]
+    assert accepted.status_code == 202, accepted.text
+    count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(JobSubmission)
+        .join(RunGroupJob)
+        .where(RunGroupJob.group_id == UUID(accepted.json()["group_id"]))
+    )
+    assert count == 4
+
+
+async def test_aws_explicit_estimate_is_prorated_across_physical_slots(
+    client, session, users, monkeypatch
+):
+    """Codex PR 248: the per-task estimate was copied to every slot, multiplying
+    the reserved spend by the fan-out."""
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _aws_resolver
+    )
+    dataset_id, tasks = await _benchmark(session, count=2)
+    body = _request(dataset_id, tasks, key="aws-prorated-estimate")
+    body["run"].update(
+        sandbox={"provider": "awsbatch"},
+        agents=["nop", "oracle"],
+        n_attempts=2,
+        estimated_usd=8.0,
+    )
+    response = await client.post("/run-groups", json=body, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    estimates = list(
+        await session.scalars(
+            sa.select(JobSubmission.estimated_usd)
+            .join(RunGroupJob)
+            .where(RunGroupJob.group_id == UUID(response.json()["group_id"]))
+        )
+    )
+    assert len(estimates) == 8
+    assert all(estimate == pytest.approx(2.0) for estimate in estimates)

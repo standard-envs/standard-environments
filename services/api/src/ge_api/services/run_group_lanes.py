@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import preflight_reasons
-from ge_core.config import RunnerEnvironment, StorageBackend
+from ge_core.config import RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 
@@ -110,6 +110,8 @@ class ExecutionLane:
     #: `run.parallelism` (explicit waves) is an AWS run-group control (229).
     supports_parallelism: bool
     readiness: Callable[[Services], Awaitable[list[str]]]
+    #: Most physical executions one group may create; None leaves it to the worker caps.
+    slot_ceiling: Callable[[Settings], int | None] = lambda settings: None
 
 
 EXECUTION_LANES: tuple[ExecutionLane, ...] = (
@@ -133,6 +135,7 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         "AWS Batch (private host pair)",
         supports_parallelism=True,
         readiness=_awsbatch_reasons,
+        slot_ceiling=lambda settings: settings.awsbatch.max_group_slots,
     ),
 )
 

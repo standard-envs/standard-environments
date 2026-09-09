@@ -111,6 +111,8 @@ def bootstrap_global(
                 f"-out={plan}",
             )
             plan_summary(GLOBAL, work, plan, home_region)
+            if plan_only:
+                return bucket
             terraform(GLOBAL, work, "apply", "-input=false", str(plan))
         finally:
             override.unlink(missing_ok=True)

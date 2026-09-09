@@ -1025,7 +1025,8 @@ class AwsBatchRunner:
                 if external_ref:
                     return RuntimeState.UNKNOWN
                 for phase in ("agent", "grader"):
-                    if await self.allocation_journal.lookup(job_id, phase) is not None:
+                    intent = await self.allocation_journal.lookup(job_id, phase)
+                    if intent is not None and intent.state != "released":
                         return RuntimeState.UNKNOWN
                 return RuntimeState.INACTIVE
             for phase, record in (("agent", typed.agent), ("grader", typed.grader)):

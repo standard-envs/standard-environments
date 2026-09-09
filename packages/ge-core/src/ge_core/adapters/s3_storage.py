@@ -8,8 +8,9 @@ import hashlib
 import re
 import shutil
 import tempfile
+import time
 import urllib.request
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,24 @@ def missing(error: ClientError) -> bool:
         "NoSuchKey",
         "NotFound",
     )
+
+
+CREATE_CONFLICT_RETRIES = 3
+CREATE_CONFLICT_BACKOFF = 0.05
+
+
+def conditional_put(call: Callable[[], Any]) -> None:
+    """S3 answers overlapping IfNoneMatch writes with a 409; retry until it settles."""
+    for attempt in range(CREATE_CONFLICT_RETRIES + 1):
+        try:
+            call()
+            return
+        except ClientError as exc:
+            conflict = exc.response["Error"]["Code"] == "ConditionalRequestConflict"
+            if conflict and attempt < CREATE_CONFLICT_RETRIES:
+                time.sleep(CREATE_CONFLICT_BACKOFF * (attempt + 1))
+                continue
+            raise
 
 
 class S3Storage:
@@ -103,13 +122,17 @@ class S3Storage:
         digest = digest_bytes(data)
         try:
             await asyncio.to_thread(
-                self.client.put_object,
-                Bucket=self.bucket,
-                Key=self.key(digest),
-                Body=data,
-                IfNoneMatch="*",
-                ContentType=content_type or "application/octet-stream",
-                ChecksumSHA256=base64.b64encode(hashlib.sha256(data).digest()).decode(),
+                conditional_put,
+                lambda: self.client.put_object(
+                    Bucket=self.bucket,
+                    Key=self.key(digest),
+                    Body=data,
+                    IfNoneMatch="*",
+                    ContentType=content_type or "application/octet-stream",
+                    ChecksumSHA256=base64.b64encode(
+                        hashlib.sha256(data).digest()
+                    ).decode(),
+                ),
             )
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "PreconditionFailed":
@@ -127,17 +150,21 @@ class S3Storage:
                 raise ValueError("source digest mismatch")
             if source.stat().st_size >= MULTIPART_BYTES:
                 return self._multipart(source, expected_digest, content_type)
-            with source.open("rb") as body:
-                self.client.put_object(
-                    Bucket=self.bucket,
-                    Key=self.key(expected_digest),
-                    Body=body,
-                    IfNoneMatch="*",
-                    ContentType=content_type or "application/octet-stream",
-                    ChecksumSHA256=base64.b64encode(
-                        bytes.fromhex(expected_digest[7:])
-                    ).decode(),
-                )
+
+            def put() -> None:
+                with source.open("rb") as body:
+                    self.client.put_object(
+                        Bucket=self.bucket,
+                        Key=self.key(expected_digest),
+                        Body=body,
+                        IfNoneMatch="*",
+                        ContentType=content_type or "application/octet-stream",
+                        ChecksumSHA256=base64.b64encode(
+                            bytes.fromhex(expected_digest[7:])
+                        ).decode(),
+                    )
+
+            conditional_put(put)
             if _sha256_file(source) != expected_digest:
                 raise ValueError("source changed during upload")
             return source.stat().st_size
@@ -193,11 +220,13 @@ class S3Storage:
                 or _sha256_file(source) != digest
             ):
                 raise ValueError("source changed during multipart upload")
-            self.client.complete_multipart_upload(
-                **args,
-                UploadId=upload,
-                MultipartUpload={"Parts": parts},
-                IfNoneMatch="*",
+            conditional_put(
+                lambda: self.client.complete_multipart_upload(
+                    **args,
+                    UploadId=upload,
+                    MultipartUpload={"Parts": parts},
+                    IfNoneMatch="*",
+                )
             )
         except BaseException:
             with suppress(ClientError):

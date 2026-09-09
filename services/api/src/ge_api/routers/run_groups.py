@@ -42,7 +42,11 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
-from ge_api.services.run_group_lanes import lane_readiness, require_docker_lane
+from ge_api.services.run_group_lanes import (
+    lane_for,
+    lane_readiness,
+    require_docker_lane,
+)
 from ge_api.services.run_group_retries import (
     list_run_group_attempt_execution_history,
     read_run_group_operator_retry_state,
@@ -215,11 +219,22 @@ async def create_run_group(
                     for agent in body.run.agents
                     for model in model_choices
                 ]
+        samples = body.run.n_attempts if is_aws else 1
+        slots_per_task = len(launches) * samples
+        lane = lane_for(body.run.sandbox.provider)
+        ceiling = lane.slot_ceiling(services.settings)
+        slots = len(prepared.tasks) * slots_per_task
+        if ceiling is not None and slots > ceiling:
+            raise RunGroupRefused(
+                f"{slots} physical executions exceed the {lane.provider} lane "
+                f"ceiling of {ceiling} (max_group_slots); lower n_attempts, agents, "
+                "models or the task selection"
+            )
         for selected, (child_environment, child_kwargs) in zip(
             prepared.tasks, resolved_sandboxes, strict=True
         ):
             for target_ordinal, launch in enumerate(launches):
-                for sample_ordinal in range(body.run.n_attempts if is_aws else 1):
+                for sample_ordinal in range(samples):
                     job = await submit_task_job(
                         session,
                         selected.task,
@@ -250,7 +265,12 @@ async def create_run_group(
                         model_catalogs=settings.credential_model_catalogs,
                         n_attempts=launch.n_attempts,
                         submitted_by=principal.user_id,
-                        estimated_usd=launch.estimated_usd,
+                        # One logical per-task estimate, shared by its physical slots.
+                        estimated_usd=(
+                            launch.estimated_usd / slots_per_task
+                            if launch.estimated_usd is not None
+                            else None
+                        ),
                         estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
                         blended_usd_per_million_tokens=(
                             settings.job_blended_usd_per_million_tokens

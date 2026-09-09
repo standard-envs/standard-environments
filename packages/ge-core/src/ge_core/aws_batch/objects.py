@@ -8,11 +8,12 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 
-from ge_core.adapters.s3_storage import missing
+from ge_core.adapters.s3_storage import (
+    CREATE_CONFLICT_BACKOFF,
+    CREATE_CONFLICT_RETRIES,
+    missing,
+)
 from ge_core.gcp_batch.objects import NamedObjectMissing
-
-CREATE_CONFLICT_RETRIES = 3
-CREATE_CONFLICT_BACKOFF = 0.05
 
 
 class S3NamedObjectStore:

@@ -126,3 +126,46 @@ async def test_multipart_verifies_whole_content_before_conditional_publication(
             source, expected_digest=digest
         )
     assert client.aborted and not client.completed
+
+
+class ConflictingS3(S3):
+    """S3 answers overlapping IfNoneMatch writes with 409 ConditionalRequestConflict."""
+
+    def __init__(self, conflicts):
+        super().__init__()
+        self.conflicts = conflicts
+        self.attempts = 0
+
+    def put_object(self, *, Bucket, Key, Body, **kwargs):
+        self.attempts += 1
+        if self.conflicts:
+            self.conflicts -= 1
+            raise ClientError(
+                {"Error": {"Code": "ConditionalRequestConflict"}}, "PutObject"
+            )
+        return super().put_object(Bucket=Bucket, Key=Key, Body=Body, **kwargs)
+
+
+async def test_put_bytes_retries_a_conditional_request_conflict():
+    """Codex PR 248: parallel jobs publishing one blob raced to a 409 that
+    surfaced as a launch failure; S3NamedObjectStore.create already retries it."""
+    client = ConflictingS3(conflicts=1)
+    body = b"shared blob"
+    stored = await S3Storage("bucket", client=client).put_bytes(body)
+    assert stored.digest == digest_bytes(body)
+    assert client.objects[key_for(stored.digest)] == body
+    assert client.attempts == 2
+
+
+async def test_put_file_conflict_then_loss_verifies_the_winner(tmp_path):
+    client = ConflictingS3(conflicts=1)
+    body = b"shared file"
+    source = tmp_path / "blob"
+    source.write_bytes(body)
+    digest = digest_bytes(body)
+    client.objects[key_for(digest)] = body
+    stored = await S3Storage("bucket", client=client).put_file(
+        source, expected_digest=digest
+    )
+    assert stored.size_bytes == len(body)
+    assert client.attempts == 2
