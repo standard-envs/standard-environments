@@ -10,7 +10,7 @@ tags:
   - registry
   - pre-publish
   - verification
-timestamp: "2026-09-09T22:46:22Z"
+timestamp: "2026-09-09T22:56:51Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/sandbox.py"
@@ -22,8 +22,8 @@ sources:
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
   by: "codex/ge-265b"
-  at: "2026-09-09T22:46:22Z"
-  method: "PR297 compatibility follow-through: 17 focused protocol and phase-transition tests passed; scoped source readiness regression tests passed. PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  at: "2026-09-09T22:56:51Z"
+  method: "PR297 CLI follow-through: 97 focused CLI, readiness and source admission tests passed; plan and verify share one inventory and exact-digest probes. PR297 compatibility follow-through: 17 focused protocol and phase-transition tests passed; scoped source readiness regression tests passed. PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -148,3 +148,11 @@ See [source image approval](../../docs/source-image-approval.md) for the metadat
 contract, supported dependency forms, receipts, and rollout limits.
 
 Org-level source readiness checks accepted versions that are current or pinned by a canonical dataset publication. It excludes unaccepted source drafts and superseded unpinned source versions, while preserving pinned historical versions as blockers when their approval is missing. Shared-image discovery keeps its existing inventory scope.
+
+
+`plan` and `verify` share a single inventory and approved-digest probe path.
+A missing source dependency appears as `unavailable` with its exact target in
+`plan`; diagnostic planning still exits zero for missing images while `verify`
+exits nonzero. Planning retains shared-image `--force` and unplannable-image
+error behavior. The publication workflow receives only publishable shared
+references, so it never pushes task-local recipes or approved source inputs.

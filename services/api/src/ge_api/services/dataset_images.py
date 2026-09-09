@@ -606,6 +606,7 @@ class ImageReadiness:
     #: with `detail` set when the image cannot even be planned (unbuildable).
     action: Action | None
     detail: str | None = None
+    registry_ref: str | None = None
 
 
 @dataclass(frozen=True)
@@ -634,9 +635,15 @@ async def dataset_images_ready(
     build_shell: Shell,
     bundle_root: Path,
     heartbeat: Heartbeat | None = None,
+    force: bool = False,
+    planning: bool = False,
 ) -> DatasetReadiness:
     """Every referenced image is live in the registry (its `plan` is `mapped`);
-    the not-ready set names each image and how it would be published (179)."""
+    the not-ready set names each image and how it would be published (179).
+
+    Planning keeps registry targets and propagates unplannable-image errors;
+    `force` affects shared-image plans only, never source digest selection.
+    """
     references, builds, approved = await _dataset_image_inventory(
         session,
         storage,
@@ -647,7 +654,11 @@ async def dataset_images_ready(
         bundle_root=bundle_root,
         heartbeat=heartbeat,
     )
-    if not references and not await _dataset_is_known(session, dataset):
+    if (
+        not planning
+        and not references
+        and not await _dataset_is_known(session, dataset)
+    ):
         # A typo names no images and would otherwise read as vacuously ready,
         # silently passing the CI/launcher gate (179; PR 230 review).
         raise ImagePublishError(
@@ -658,13 +669,20 @@ async def dataset_images_ready(
     images: list[ImageReadiness] = []
     for reference in references:
         try:
-            plan = await publisher.plan(reference, dataset_dir, mapped=mapping)
+            plan = await publisher.plan(
+                reference, dataset_dir, mapped=mapping, force=force
+            )
             images.append(
-                ImageReadiness(reference, plan.action == "mapped", plan.action)
+                ImageReadiness(
+                    reference,
+                    plan.action == "mapped",
+                    plan.action,
+                    registry_ref=plan.registry_ref,
+                )
             )
         except ImagePublishError as exc:
-            if exc.code in _CONNECTIVITY_ERRORS:
-                raise  # a registry outage aborts the sweep, not 120s per image
+            if planning or exc.code in _CONNECTIVITY_ERRORS:
+                raise  # planning errors and outages abort, unlike missing images
             images.append(ImageReadiness(reference, False, None, exc.code))
     probed: dict[str, str | None] = {}
     for reference, target in approved.items():
@@ -672,9 +690,18 @@ async def dataset_images_ready(
             probed[target] = await publisher.registry_digest(target)
         ready = probed[target] == target.rsplit("@", 1)[1]
         images.append(
-            ImageReadiness(reference, ready, "mapped" if ready else None, target)
+            ImageReadiness(
+                reference,
+                ready,
+                "mapped" if ready else None,
+                target,
+                registry_ref=target,
+            )
         )
-    images.extend(ImageReadiness(build, True, "build_on_run") for build in builds)
+    images.extend(
+        ImageReadiness(build, True, "build_on_run", registry_ref="bundle")
+        for build in builds
+    )
     return DatasetReadiness(dataset, tuple(images))
 
 
