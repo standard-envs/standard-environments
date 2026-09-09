@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from uuid import UUID
 
 from ge_core.aws_batch.models import AllocationIntent
 from ge_core.aws_batch.objects import S3NamedObjectStore
 from ge_core.gcp_batch.objects import NamedObjectMissing
+
+logger = logging.getLogger(__name__)
 
 
 class S3AllocationJournal:
@@ -22,6 +25,9 @@ class S3AllocationJournal:
         ):
             raise ValueError("allocation identity already exists")
         semaphore = asyncio.Semaphore(32)
+        # slot -> prior bytes (None if new), so a losing sibling rolls back
+        # only the markers this call wrote (229b).
+        written: dict[UUID, bytes | None] = {}
 
         async def mark(slot: UUID) -> bool:
             async with semaphore:
@@ -35,6 +41,7 @@ class S3AllocationJournal:
                     }
                 ).encode()
                 if await self.store.create(name, data):
+                    written[slot] = None
                     return True
                 raw, etag = await self.store.read_version(name)
                 previous = AllocationIntent.model_validate_json(
@@ -44,9 +51,29 @@ class S3AllocationJournal:
                 )
                 if not previous.permits_fallback(slot, intent.deadline):
                     return False
-                return await self.store.replace(name, data, etag=etag)
+                if await self.store.replace(name, data, etag=etag):
+                    written[slot] = raw
+                    return True
+                return False
 
         if not all(await asyncio.gather(*(mark(slot) for slot in intent.slot_ids))):
+
+            async def rollback(slot: UUID, raw: bytes | None) -> None:
+                name = f"jobs/{slot}/{intent.phase}/acquisition.json"
+                if raw is None:
+                    await self.store.delete(name)
+                else:
+                    await self.store.write(name, raw)
+
+            slots = list(written)
+            # Best-effort: one slot's rollback failing must not stop the
+            # others or hide the real error behind an S3 exception (229b).
+            outcomes = await asyncio.gather(
+                *(rollback(s, written[s]) for s in slots), return_exceptions=True
+            )
+            for slot, outcome in zip(slots, outcomes, strict=True):
+                if isinstance(outcome, BaseException):
+                    logger.warning("rollback failed for slot %s: %s", slot, outcome)
             raise ValueError("an execution already has an acquisition intent")
 
     async def settle(self, intent: AllocationIntent) -> None:
