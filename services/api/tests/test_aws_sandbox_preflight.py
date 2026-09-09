@@ -194,3 +194,44 @@ async def test_aws_refuses_embedded_registry_digest_before_cloud_execution(tmp_p
             bundle_root=tmp_path / "bundles",
             gateway=None,
         )
+
+
+@pytest.mark.parametrize("host_disk", [100, 200])
+async def test_source_bases_contribute_once_to_aws_disk_reservation(
+    tmp_path, session, host_disk
+):
+    storage, task = await task_bundle(tmp_path)
+    root = tmp_path / "task"
+    with (root / "task.toml").open("a") as stream:
+        stream.write('\n[metadata.ge]\nimage_policy="on_demand"\n')
+    for role in ("environment", "tests"):
+        (root / role).mkdir()
+        (root / role / "Dockerfile").write_text("FROM large-base:1\n")
+    task.archive_digest = (await storage.put_dir_layered(root)).digest
+    settings = configured()
+    settings.awsbatch.regions[0].disk_gib = host_disk
+    session.add(
+        EnvironmentImage(
+            reference="large-base:1",
+            repository="large-base",
+            tag="1",
+            image_origin=ImageOrigin.PLATFORM,
+            size_bytes=50 * 1024**3,
+        )
+    )
+    await session.flush()
+    call = resolve_aws_sandbox(
+        settings=settings,
+        storage=storage,
+        task=task,
+        bundle_root=tmp_path / "bundles",
+        gateway=None,
+        session=session,
+    )
+    if host_disk == 100:
+        with pytest.raises(JobSubmissionRefused, match="disk host class"):
+            await call
+    else:
+        environment, values = await call
+        assert environment == "awsbatch"
+        assert values["resources"]["disk_gib"] == 120
