@@ -160,6 +160,10 @@ class ImageSources:
         for recipe in self.recipes:
             if recipe.role == role:
                 visit(recipe)
+        if role == "environment" and any(
+            recipe.role != role for recipe in ordered.values()
+        ):
+            raise ImageSourceError("agent images cannot depend on verifier recipes")
         return tuple(ordered.values())
 
 
@@ -184,7 +188,9 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
         ("tests", verifier.get("environment") or {}),
     ):
         directory = root / role
-        compose = directory / "docker-compose.yaml"
+        if directory.is_symlink():
+            raise ImageSourceError(f"{role}: build role directory cannot be a symlink")
+        compose = contained(directory, directory / "docker-compose.yaml")
         if (directory / "docker-compose.yml").exists():
             raise ImageSourceError(
                 "use docker-compose.yaml, the Harbor-supported filename"
@@ -204,6 +210,17 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
         for service, settings in services.items():
             if not isinstance(settings, dict) or settings.get("extends"):
                 raise ImageSourceError(f"{role}/{service}: unsupported Compose service")
+            if "profiles" in settings:
+                raise ImageSourceError(
+                    f"{role}/{service}: unsupported Compose profiles"
+                )
+            platform = settings.get("platform")
+            if platform is not None and (
+                not isinstance(platform, str) or not platform.strip() or "$" in platform
+            ):
+                raise ImageSourceError(
+                    f"{role}/{service}: platform must be a resolved string"
+                )
             alias = settings.get("image") or (
                 config.get("docker_image") if service == "main" else None
             )
@@ -233,16 +250,16 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
                 raise ImageSourceError(
                     f"{role}/{service}: unsupported Compose build options"
                 )
-            context = contained(root, directory / build.get("context", "."))
+            context = contained(directory, directory / build.get("context", "."))
             dockerfile = contained(
-                root, context / build.get("dockerfile", "Dockerfile")
+                directory, context / build.get("dockerfile", "Dockerfile")
             )
             if not context.is_dir() or not dockerfile.is_file():
                 raise ImageSourceError(
                     f"{role}/{service}: missing Dockerfile or build context"
                 )
             for child in context.rglob("*"):
-                contained(root, child)
+                contained(directory, child)
             args = build.get("args") or {}
             if not isinstance(args, dict) or any(v is None for v in args.values()):
                 raise ImageSourceError("build args must have explicit values")
@@ -262,7 +279,7 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
                     ),
                     args=args,
                     target=build.get("target"),
-                    platform=settings.get("platform"),
+                    platform=platform,
                 )
             )
     if not recipes:

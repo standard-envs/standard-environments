@@ -464,7 +464,10 @@ async def resolve_aws_sandbox(
     sources = _admission_sources(root, "awsbatch")
     all_refs = inspect_image_references(root, include_pinned=True)
     try:
-        image_bytes = await _recorded_image_bytes(session, all_refs)
+        size_refs = list(
+            dict.fromkeys([*all_refs, *(sources.base_images if sources else ())])
+        )
+        image_bytes = await _recorded_image_bytes(session, size_refs)
         resources = task_resources(root, image_bytes=image_bytes)
     except ValueError as exc:
         raise JobSubmissionRefused(f"awsbatch resources: {exc}") from exc

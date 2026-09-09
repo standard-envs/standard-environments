@@ -144,3 +144,82 @@ def test_selected_compose_target_omits_unused_local_cycle(tmp_path):
         "tests/main",
     ]
     assert sources.base_images == ("alpine:3.22",)
+
+
+@pytest.mark.parametrize(
+    "platform", ["123", "{}", "[]", "true", "''", "' '", "'${ARCH}'"]
+)
+def test_platform_must_be_resolved_string(tmp_path, platform):
+    source_task(tmp_path)
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        f"services:\n  main:\n    platform: {platform}\n"
+    )
+    with pytest.raises(ImageSourceError, match="platform"):
+        inspect_image_sources(tmp_path)
+
+
+@pytest.mark.parametrize("service", ["main", "db"])
+def test_profiles_are_refused_before_any_build(tmp_path, service):
+    source_task(tmp_path)
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        f"services:\n  {service}:\n    image: service:1\n    profiles: [debug]\n"
+    )
+    with pytest.raises(ImageSourceError, match="profiles"):
+        inspect_image_sources(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "build", ["{context: ..}", "{context: ., dockerfile: ../tests/Dockerfile}"]
+)
+def test_agent_recipe_cannot_read_verifier_paths(tmp_path, build):
+    source_task(tmp_path)
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        f"services:\n  main:\n    build: {build}\n"
+    )
+    with pytest.raises(ImageSourceError, match="escapes"):
+        inspect_image_sources(tmp_path)
+
+
+@pytest.mark.parametrize("name", ["verifier-files", "docker-compose.yaml"])
+def test_agent_symlinks_cannot_reach_verifier_directory(tmp_path, name):
+    source_task(tmp_path)
+    (tmp_path / "environment" / name).symlink_to(tmp_path / "tests")
+    with pytest.raises(ImageSourceError, match="escapes"):
+        inspect_image_sources(tmp_path)
+
+
+def test_agent_role_directory_cannot_alias_verifier(tmp_path):
+    source_task(tmp_path)
+    (tmp_path / "environment/Dockerfile").unlink()
+    (tmp_path / "environment").rmdir()
+    (tmp_path / "environment").symlink_to(tmp_path / "tests")
+    with pytest.raises(ImageSourceError, match="role directory"):
+        inspect_image_sources(tmp_path)
+
+
+def test_agent_cannot_consume_verifier_recipe_without_a_cycle(tmp_path):
+    source_task(tmp_path)
+    with (tmp_path / "task.toml").open("a") as stream:
+        stream.write('[verifier.environment]\ndocker_image="grader:1"\n')
+    (tmp_path / "tests/Dockerfile").write_text("FROM alpine:3.22")
+    (tmp_path / "environment/Dockerfile").write_text("FROM grader:1")
+    with pytest.raises(ImageSourceError, match="cannot depend on verifier"):
+        inspect_image_sources(tmp_path)
+
+
+def test_context_can_share_files_within_its_role(tmp_path):
+    source_task(tmp_path)
+    (tmp_path / "environment/sub").mkdir()
+    (tmp_path / "environment/sub/Dockerfile").write_text("FROM alpine:3.22")
+    (tmp_path / "environment/sub/shared").symlink_to(
+        tmp_path / "environment/Dockerfile"
+    )
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    platform: linux/amd64\n    build: ./sub\n"
+    )
+    sources = inspect_image_sources(tmp_path)
+    assert sources.ordered("environment")[0].platform == "linux/amd64"
+    assert [recipe.role for recipe in sources.ordered("tests")] == [
+        "environment",
+        "tests",
+    ]

@@ -27,8 +27,10 @@ Compose supports self-contained `docker-compose.yaml` service builds with local
 `context`, `dockerfile`, explicit `args`, and `target`, plus service `platform`.
 Dependency discovery follows the selected target (or final stage) and its ancestors,
 including `COPY --from` after other options. Global build arguments are supported
-with one declaration per `ARG` instruction.
-Other build options, Compose includes/extends, escaping contexts, duplicate output
+with one declaration per `ARG` instruction. Platform values must be resolved,
+nonempty strings. Contexts, Dockerfiles, and their symlinks must remain inside the
+recipe's role directory; agent dependencies cannot consume verifier recipes.
+Other build options, Compose includes/extends/profiles, escaping contexts, duplicate output
 aliases, and dependency cycles are refused instead of silently changing behavior.
 Additional image-only services retain their normal registry mapping requirements.
 External Dockerfile bases are pulled as declared; an existing platform mapping,
@@ -42,7 +44,8 @@ build failures remain errors, never a fallback to an archived image or a zero sc
 `runtime_image_policy` indexes the immutable policy. Existing indexed shared-image
 inventories remain readable without opening their source bundles. On-demand image
 readiness validates packaged source, reports `build_on_run`, and excludes those
-outputs from image publishing. Individual and grouped cloud submissions use source
+outputs from image publishing. AWS disk sizing includes recorded external source-base image sizes.
+Individual and grouped cloud submissions use source
 requirements rather than stale image aliases from the flattened runtime index.
 
 Each Harbor environment owns a digest-pinned BuildKit container, unique image tags,
