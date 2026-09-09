@@ -277,12 +277,12 @@ async def test_ensure_ready_warns_only_once_per_digest(tmp_path, monkeypatch, ca
         "ge_core.adapters.aws_batch_runner.build_info.is_ancestor",
         lambda *a, **k: False,
     )
-    labels = {SOURCE_COMMIT_LABEL: "bbbbbbb"}
+    by_digest = {IMAGE.rpartition("@")[2]: {SOURCE_COMMIT_LABEL: "bbbbbbb"}}
 
     with caplog.at_level("WARNING"):
-        await runner._surface_runner_image_provenance(labels)
-        await runner._surface_runner_image_provenance(labels)
-        await runner._surface_runner_image_provenance(labels)
+        await runner._surface_runner_image_provenance(by_digest)
+        await runner._surface_runner_image_provenance(by_digest)
+        await runner._surface_runner_image_provenance(by_digest)
 
     warnings = [
         r.message
@@ -457,9 +457,14 @@ async def test_ensure_ready_gives_each_region_its_own_provenance_record(
     runner = _runner(
         tmp_path, [_region("us-east-2", IMAGE), _region("us-west-2", IMAGE_B)]
     )
+
+    # After PR 291 every region's image is schema-checked, so each check's
+    # labels are that region's provenance; no separate label read happens.
+    async def fake_check(clients, region, image):
+        return {SOURCE_COMMIT_LABEL: "3333333" if image == IMAGE_B else "abc1234"}
+
     monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={SOURCE_COMMIT_LABEL: "abc1234"}),
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema", fake_check
     )
     calls = []
 
@@ -479,7 +484,7 @@ async def test_ensure_ready_gives_each_region_its_own_provenance_record(
 
     assert runner.runner_image_info["us-east-2"]["source_commit"] == "abc1234"
     assert runner.runner_image_info["us-west-2"]["source_commit"] == "3333333"
-    assert calls == [("us-west-2", IMAGE_B)]
+    assert calls == []
 
 
 async def test_ensure_ready_shares_one_fetch_for_regions_pinning_the_same_digest(
