@@ -3,12 +3,12 @@ type: architecture
 title: "Draft User Flows: Sign-in, Credentials, and Runs"
 description: "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation."
 status: draft
-timestamp: "2026-09-08T20:15:00Z"
+timestamp: "2026-09-09T17:25:38Z"
 tags: [user-flows, security, byok, identity]
 verified:
-  by: "claude/ticket-402-api-keys"
-  at: "2026-09-08T20:15:00Z"
-  method: "source-inspection; re-attested only because ticket 402's identity-port addition (ApiKeyAuthenticator, durable hashed API keys) touched the sibling run-security-spec these flows walk through -- no proposed UX below changed"
+  by: "claude/lane-229d-admission"
+  at: "2026-09-09T17:25:38Z"
+  method: "229d follow-on: governed dependency re-attested after auth-byok-run-security-spec.md was refreshed for the accepts_drafts lane-registry column and the deployment-wide AWS running cap; no content change to this concept; then as before: source-inspection; re-attested only because ticket 402's identity-port addition (ApiKeyAuthenticator, durable hashed API keys) touched the sibling run-security-spec these flows walk through -- no proposed UX below changed"
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"

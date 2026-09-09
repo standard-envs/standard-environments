@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T17:24:15.006776+00:00",
+    "extracted_at": "2026-09-09T17:25:40.799590+00:00",
     "root_path": ".",
     "node_count": 286,
     "edge_count": 747,
@@ -351,12 +351,12 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-08T20:15:00Z",
+      "timestamp": "2026-09-09T17:25:38Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "815490feaef588d4d6fffc524c279edf521422fe8f96ebfdb410620b4ed7d05e",
+        "sha256": "0d1796380fd8631e047c574cdc327f624225cb42aa5898566475861f86fdae67",
         "word_count": 762,
         "verified_count": 1
       }
@@ -377,12 +377,12 @@
       ],
       "description": "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation.",
       "resource": null,
-      "timestamp": "2026-09-08T20:15:00Z",
+      "timestamp": "2026-09-09T17:25:38Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "de8f01b2c1f5a847e3da46e5bc9ba01f026884a91ff57185a342c19f08761c5e",
+        "sha256": "2d3387962c07aad11f535923ee48b03e76dc079dc6bb64bee650c9af4f4776a2",
         "word_count": 1851,
         "verified_count": 1
       }
