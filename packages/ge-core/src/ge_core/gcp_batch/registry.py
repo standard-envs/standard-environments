@@ -59,6 +59,8 @@ class ImageResolver(Protocol):
 
     async def manifest_schema_hash_for(self, reference: str) -> str | None: ...
 
+    async def labels_for(self, reference: str) -> dict[str, str]: ...
+
 
 def split_reference(reference: str) -> tuple[str, str, str]:
     """`host/path:tag` -> (host, path, tag). A digest reference raises."""
@@ -92,9 +94,9 @@ class RegistryImageResolver:
         self._ttl = ttl_seconds
         self._clock = clock
         self._cache: dict[str, tuple[float, str]] = {}
-        #: 187: OCI config labels per resolved digest reference, cached forever
-        #: -- a digest is content-addressed, so its labels never change.
-        self._label_cache: dict[str, str | None] = {}
+        #: 187/233a: OCI config labels per resolved digest reference, cached
+        #: forever -- a digest is content-addressed, so labels never change.
+        self._label_cache: dict[str, dict[str, str]] = {}
         self._lock = asyncio.Lock()
 
     @staticmethod
@@ -170,6 +172,13 @@ class RegistryImageResolver:
     async def manifest_schema_hash_for(self, reference: str) -> str | None:
         """187: the `ge.manifest_schema` OCI label of the resolved image, or
         `None` when unset (pre-187 image) or unreadable."""
+        labels = await self.labels_for(reference)
+        value = labels.get(MANIFEST_SCHEMA_LABEL)
+        return value if isinstance(value, str) else None
+
+    async def labels_for(self, reference: str) -> dict[str, str]:
+        """233a: every OCI config label of the resolved image, cached per
+        digest -- content-addressed, so a digest's labels never change."""
         resolved = (
             reference if "@sha256:" in reference else await self.digest_for(reference)
         )
@@ -180,11 +189,9 @@ class RegistryImageResolver:
         labels = await self._labels(host, path, digest)
         if labels is None:
             raise ImageResolveError(f"{resolved}: image labels unreadable")
-        value = labels.get(MANIFEST_SCHEMA_LABEL)
-        schema_label = value if isinstance(value, str) else None
         async with self._lock:
-            self._label_cache[resolved] = schema_label  # confirmed value or absence
-        return schema_label
+            self._label_cache[resolved] = labels
+        return labels
 
     async def _labels(self, host: str, path: str, digest: str) -> dict[str, str] | None:
         """OCI image config `Labels` for one manifest digest: `{}` when the config
