@@ -1,0 +1,161 @@
+# Task-aware native admission implementation plan
+
+> **For agentic workers:** Use `superpowers:executing-plans` inline in the existing
+> isolated worktree. Use test-first implementation; Sonnet delegation is unavailable.
+
+**Goal:** Make task-specific native compatibility authoritative across selection,
+submission, retries and worker launch, using the existing gateway lifecycle.
+
+**Architecture:** Load an operator-owned profile registry, derive immutable image
+facts from the stored task, and resolve exact profiles before allocation. Freeze
+the selected identities with the persisted execution config and revalidate at the
+worker. The GUI reads the same task-selection decision; it never supplies proof.
+
+**Tech Stack:** Existing Pydantic, Python, FastAPI, SQLAlchemy, pytest and Harbor.
+No new dependencies or database schema are needed for the config receipt.
+
+**Spec:** `docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md`
+
+## Global constraints
+
+- Preserve Harbor lifecycle, grading, credential separation and cancellation.
+- Never edit shared datasets, old results, published task digests or main.
+- Profiles and receipts are server-owned; missing/stale facts refuse, not fallback.
+- First support the local Docker/LiteLLM path. Other lanes remain visible with
+  explicit unmet prerequisites until independently qualified.
+- One bounded live trial at a time; no model requests in fixture verification.
+- Keep the wider ten-variant and additional-candidate goal intact.
+- Use a unique database before any database-bearing tests; no parallel full suite.
+- No pushing, publishing images/tasks, or deployment without separate authority.
+
+## Task 1: Derive task image identities and load trusted profiles
+
+**Files:** Create `packages/ge-core/src/ge_core/harbor/native_task.py` and
+`packages/ge-core/tests/test_native_task.py`; extend `native_launch.py` and its tests.
+
+**Interfaces:** `native_task_images(root: Path) -> tuple[tuple[str, str], ...]`
+and `load_native_launch_registry(path: Path) -> NativeLaunchRegistry`.
+
+- [x] Test `environment.docker_image` as `main`, a separate verifier image as
+  `verifier`, and additional Compose services as `environment/<name>` or
+  `verifier/<name>`. Main-service Compose overrides must affect the actual image.
+
+```python
+assert native_task_images(task_root) == (
+    ("main", AGENT_IMAGE),
+    ("verifier", JUDGE_IMAGE),
+)
+```
+
+- [x] Observe missing interface failures, then implement bounded parsing without
+  executing Compose, Dockerfiles, shell expansion or task code. Honor Harbor's
+  `${PREBUILT_IMAGE_NAME}` substitution only; reject unresolved image variables,
+  mutable tags, build-only images, unsupported includes/extends, ambiguous YAML
+  keys, symlinked inputs and unsupported extra Compose files explicitly.
+- [x] Test stored profile JSON round-trip; missing file yields an empty registry,
+  malformed/incoherent file refuses with an actionable error. Never load profiles
+  from inside a task bundle. Use the existing frozen Pydantic registry.
+- [x] Run both focused core suites, type/lint checks and verify the prepared APEX
+  task's exact agent and separate-verifier image identities read without mutation.
+
+## Task 2: Shared selection and frozen execution receipt
+
+**Files:** Create `packages/ge-core/src/ge_core/harbor/native_admission.py` and
+`packages/ge-core/tests/test_native_admission.py`.
+
+**Interfaces:** `admit_native_agents(registry, *, task_digest, images, agents,
+models, environment, gateway_registry, now)` returns immutable selected profiles
+or raises `NativeLaunchRefused`. `freeze_native_agents(config, profiles)` returns
+a copied Harbor config with approved native entries and a GE-owned profile receipt.
+`validate_frozen_native_agents(config, registry, *, task_digest, images,
+environment, gateway_registry, now)` verifies the same receipt and exact entries.
+
+- [x] Test exact selection and Harbor model conversion via the binding's channel;
+  reject absent models, source/task/image/lane drift, ambiguous profiles and
+  missing operation-specific gateway proof. Built-in entries remain untouched.
+- [x] Test changed kwargs/import/model/receipt identity on retries and worker
+  execution. A frozen receipt cannot silently select a replacement profile.
+- [x] Implement source hashing via `custom_agent_source_sha256`, matching via
+  `resolve_native_launch`, and routing via `platform_litellm_plan`. No credentials,
+  DB writes or spend allocation in these pure functions.
+- [ ] Add a narrow config-rendering seam to remove the GE receipt only after
+  worker validation, so Harbor receives its own schema unchanged. Keep CLI binding
+  behavior separate from public API admission; do not grant authority to a boolean.
+
+## Task 3: API and worker consumers
+
+**Files:** `services/api/src/ge_api/deps.py`, `ge_api/services/jobs.py`,
+`ge_api/routers/jobs.py`, `ge_api/routers/run_groups.py`,
+`services/worker/src/ge_worker/service.py`, plus isolated API/worker tests.
+
+- [ ] Load `data_dir/registry/native-launches.json` as trusted deployment data
+  through an API dependency and worker-side loader. Missing registry leaves custom
+  launches unavailable; no checked-in fixture is a deployment seed.
+- [ ] Resolve task/draft visibility first. For custom selections, derive actual
+  stored task image facts and call shared admission before credential probes or
+  job/spend allocation. Built-in-only requests retain their existing path.
+- [ ] Preflight every run-group task before the first child allocates anything.
+  Reuse `prepare_run_group`/`select_tasks`, including canonical all/subset selection.
+- [ ] Pass profiles into submission, freeze exact native entries and receipt,
+  and keep current rejection for a caller without qualified profiles or LiteLLM.
+- [ ] Revalidate original receipt on retry before credentials; never rebind to a
+  newly edited profile. Worker validates the materialized bundle and frozen profile
+  before `_gateway_runtime` can mint a key or the runner executes.
+- [ ] Isolated tests prove visibility, group-wide refusal without side effects,
+  valid config persistence, rejected stale retry and worker drift, and unchanged
+  Harbor-native launch behavior.
+
+## Task 4: Compatibility API and GUI handoff
+
+**Files:** `ge_api/routers/agents.py`, API schemas and selection service/tests;
+subsequent shared-selector web work remains its own verified implementation unit.
+
+- [ ] Add an authenticated read-only compatibility operation for task/draft or
+  canonical run-group selection. Reuse Task 3's visibility and admission functions.
+- [ ] Return names, exact eligible model choices and actionable refusal reasons;
+  combinations must work for every task, not a browser's first visible page.
+- [ ] Test private-task non-disclosure and agreement with actual submission.
+- [ ] Document the response contract for both GUI launch surfaces. UI still needs
+  pending/error/late-response handling and a real selection-to-results browser run.
+
+## Verification and checkpoint
+
+- [ ] Run focused red/green tests with `-c pyproject.toml`, repository Ruff and
+  relevant mypy. Use `set -o pipefail`, with `set -e` for multi-command gates.
+- [ ] Update maintained integration/status docs and graph, strict OKF validation,
+  impact, freshness and honest inline `## Review`. Commit owned files locally.
+- [ ] Keep all live-pairing and browser criteria open until actually observed.
+
+## Core checkpoint and next actions
+
+Task 1 and Task 2's pure functions are implemented. Task 2 rendering and all
+API/worker/GUI consumers remain open. No public launch path has changed.
+Observed red/green: missing loader/task inspector; four malformed declaration
+cases; missing admission module. After implementation, 216 focused tests passed
+with one existing Starlette/httpx warning; mypy passed for three changed modules.
+The actual prepared APEX v2 task yielded the two retained immutable image IDs.
+
+Before API integration, preserve the existing storage boundary: layered tasks
+can supply only the small control files from their CAS manifests, rather than
+copying every world just to populate a selector. Reuse `runtime_from_storage`'s
+pattern and validate the manifest/content identity. At the worker, verify the
+materialized task still corresponds to the frozen bundle; cached directory names
+alone are insufficient. Existing `materialise_bundle` returns a nonempty cached
+directory without re-hashing it, so that is not proof of current contents.
+
+The API currently probes credentials and resolves sandboxes before `submit_task_job`.
+Custom preflight must move ahead of those probes, and run groups must preflight
+all children before the first submit. Submission still needs existing gateway
+intent/model-catalog checks; a pure profile match does not allocate or authorize
+an ambient credential. Freeze `ge_native_launch` only in server-created config.
+
+## Review
+
+Inline only under the repository ruling. Cleanup reused one image-pin validator
+between loaded profiles and actual task inspection; no trust checks were removed.
+Reuse/quality/efficiency applied counts: 1/0/0. Skipped replacing strict image
+inspection with `task_runtime.inspect_image_references`: that older helper omits
+already-registry-pinned refs and silently ignores malformed Compose, so its
+semantics cannot prove this contract. Filesystem parsing remains bounded/read-only.
+Full task integrity, image liveness and actual native protocol evidence remain
+consumer/runtime requirements, not properties these unit fixtures establish.

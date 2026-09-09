@@ -13,11 +13,13 @@ sources:
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_recovery.py"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py"
   - resource: "packages/ge-core/src/ge_core/harbor/native_launch.py"
+  - resource: "packages/ge-core/src/ge_core/harbor/native_admission.py"
+  - resource: "packages/ge-core/src/ge_core/harbor/native_task.py"
   - resource: "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T18:04:03Z"
-stale_after: "2026-12-09T18:04:03Z"
+  at: "2026-09-09T18:23:03Z"
+stale_after: "2026-12-09T18:23:03Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/survey.md"
@@ -29,8 +31,12 @@ covers:
   - "packages/ge-core/src/ge_core/benchmark_agents/**"
   - "packages/ge-core/src/ge_core/harbor/custom_agents.py"
   - "packages/ge-core/src/ge_core/harbor/native_launch.py"
+  - "packages/ge-core/src/ge_core/harbor/native_admission.py"
+  - "packages/ge-core/src/ge_core/harbor/native_task.py"
   - "packages/ge-core/tests/test_native_launch.py"
   - "packages/ge-core/tests/test_native_gateway.py"
+  - "packages/ge-core/tests/test_native_admission.py"
+  - "packages/ge-core/tests/test_native_task.py"
   - "packages/ge-core/src/ge_core/harbor_process.py"
 ---
 
@@ -111,6 +117,29 @@ The current API and worker do not yet consume these profiles, and all ten native
 bindings remain unavailable. Fixture records in tests grant no launch permission.
 
 ### Source-bound gateway routing
+
+The shared admission functions in `native_admission.py` combine exact profile
+resolution with retained gateway proof. `freeze_native_agents` copies approved
+native entries into a config and records ordered profile IDs under
+`ge_native_launch`; `validate_frozen_native_agents` re-resolves those same IDs and
+refuses changed model/import/kwargs/env or replacement profiles. These helpers
+are not yet consumed by API submission or workers. The GE receipt must be checked
+there and removed from the execution copy before Harbor receives its schema.
+
+`native_task_images(root)` independently reads the task-owned prebuilt main and
+separate-verifier images, plus explicit Compose service overrides. It recognizes
+Harbor's `PREBUILT_IMAGE_NAME` reference without shell expansion. Mutable images,
+build-only services, unresolved image variables, external Compose includes/extends,
+duplicate YAML keys and symlinked control inputs refuse. Other task shapes need
+an explicit supported inspection path, not an assumed image list. This does not
+probe whether Docker or a registry currently has the images, or inspect arbitrary
+task scripts for nested container launches.
+
+`load_native_launch_registry(path)` reads only an operator-selected registry:
+absence returns an empty registry; malformed or incoherent data refuses. Task
+authors and browsers cannot supply this path as authorization. Caller visibility,
+stored-bundle identity and live credential/model/image checks remain required at
+the consumer boundary. No fixture registry is installed as an admission seed.
 
 The existing harness registry now projects all ten custom bindings after the
 unchanged Harbor factory inventory. Each binding declares its `GatewayChannel`

@@ -17,8 +17,8 @@ sources:
   - resource: "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T18:04:03Z"
-stale_after: "2026-12-09T18:04:03Z"
+  at: "2026-09-09T18:23:03Z"
+stale_after: "2026-12-09T18:23:03Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -107,6 +107,9 @@ remain open in the [implementation checkpoint](implementation-status.md).
 The wrapper now also captures its source fingerprint and declared API operation
 before execution. New gateway proof requires those recorded facts; historical
 trial artifacts remain unchanged and do not automatically acquire new proof.
+The shared task-image inspector now reads both exact images from the prepared
+APEX v2 task, without executing code or changing its files. Frozen-profile helpers
+are tested, but have not yet enabled that pairing through API submission or GUI.
 
 ## Reviewed source entrypoints
 

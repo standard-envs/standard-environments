@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
 
@@ -46,16 +47,20 @@ class _Pairing(_FrozenModel):
     def ordered_images(
         cls, value: tuple[tuple[str, str], ...]
     ) -> tuple[tuple[str, str], ...]:
-        services = set()
-        for service, image in value:
-            if not service.strip() or service in services:
-                raise ValueError("image service names must be nonempty and unique")
-            services.add(service)
-            if not re.fullmatch(
-                r"(?:[a-z0-9][a-z0-9._:/-]*@)?sha256:[0-9a-f]{64}", image
-            ):
-                raise ValueError("native images must use immutable SHA-256 identities")
-        return tuple(sorted(value))
+        return validate_native_images(value)
+
+
+def validate_native_images(
+    value: tuple[tuple[str, str], ...],
+) -> tuple[tuple[str, str], ...]:
+    services = set()
+    for service, image in value:
+        if not service.strip() or service in services:
+            raise ValueError("image service names must be nonempty and unique")
+        services.add(service)
+        if not re.fullmatch(r"(?:[a-z0-9][a-z0-9._:/-]*@)?sha256:[0-9a-f]{64}", image):
+            raise ValueError("native images must use immutable SHA-256 identities")
+    return tuple(sorted(value))
 
 
 def _canonical_json(value: Any) -> str:
@@ -208,6 +213,26 @@ class NativeLaunchRegistry(_FrozenModel):
 
 class NativeLaunchRequest(_Pairing):
     profile_id: Digest | None = None
+
+
+def load_native_launch_registry(path: Path) -> NativeLaunchRegistry:
+    """Load operator-owned profiles; an absent registry admits no native pairing."""
+    try:
+        payload = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return NativeLaunchRegistry()
+    except (OSError, ValueError) as exc:
+        raise NativeLaunchRefused("native launch registry cannot be read") from exc
+    try:
+        data = json.loads(payload, object_pairs_hook=_unique_json_object)
+        if (
+            not isinstance(data, dict)
+            or not {"schema_version", "records"} <= data.keys()
+        ):
+            raise ValueError("missing registry envelope")
+        return NativeLaunchRegistry.model_validate(data)
+    except ValueError as exc:
+        raise NativeLaunchRefused("native launch registry is invalid") from exc
 
 
 def resolve_native_launch(

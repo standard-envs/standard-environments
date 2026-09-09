@@ -14,10 +14,11 @@ sources:
   - resource: "docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md"
   - resource: "docs/superpowers/plans/2026-09-09-native-launch-contracts.md"
   - resource: "docs/superpowers/plans/2026-09-09-native-gateway-integration.md"
+  - resource: "docs/superpowers/plans/2026-09-09-native-task-admission.md"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T18:04:03Z"
-stale_after: "2026-12-09T18:04:03Z"
+  at: "2026-09-09T18:23:03Z"
+stale_after: "2026-12-09T18:23:03Z"
 related:
   - "okf/README.md"
   - "okf/architectures/harbor-harness-matrix.md"
@@ -89,3 +90,6 @@ admission or claim that the GUI launch path is finished.
 The following [gateway integration](../../docs/superpowers/plans/2026-09-09-native-gateway-integration.md)
 projects source-bound native routing through the existing registry while keeping
 all custom API launch blocks in place.
+The [task-admission work](../../docs/superpowers/plans/2026-09-09-native-task-admission.md)
+adds shared task-image inspection and frozen-profile checks; API/worker consumers
+and GUI compatibility remain in progress.

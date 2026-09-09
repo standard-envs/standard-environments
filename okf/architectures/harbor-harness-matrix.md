@@ -10,7 +10,7 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-09T18:04:03+00:00"
+timestamp: "2026-09-09T18:23:03+00:00"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -77,6 +77,12 @@ proof additionally binds its exact model and API operation, with runtime identit
 recorded before execution and checked when retaining a trial. The task-profile
 gate and caller credentials remain separate required checks. This routing
 extension does not enable the ten custom rows in the public selector.
+
+The shared task-admission helpers now combine profile and gateway checks, derive
+prebuilt task/Compose image identities, and validate frozen profile receipts.
+API and worker consumers are still pending. These helpers alone neither prove
+live image availability nor authorize a request; the
+[integration runbook](../agents/integration.md) records that boundary explicitly.
 
 ## Implemented contract (source checked 2026-09-05)
 

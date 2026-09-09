@@ -11,6 +11,7 @@ from ge_core.harbor.native_launch import (
     NativeLaunchRefused,
     NativeLaunchRegistry,
     NativeLaunchRequest,
+    load_native_launch_registry,
     resolve_native_launch,
 )
 
@@ -135,6 +136,17 @@ def test_registry_round_trip_preserves_resolution():
     restored = NativeLaunchRegistry.model_validate_json(registry.model_dump_json())
     profile = resolve_native_launch(restored, make_request(), now=NOW)
     assert profile.agent_entry()["kwargs"] == json.loads('{"timeout_sec":900}')
+
+
+def test_operator_registry_load_preserves_profile_evidence(tmp_path):
+    registry = NativeLaunchRegistry(records=(make_record(),))
+    path = tmp_path / "native-launches.json"
+    path.write_text(registry.model_dump_json())
+    loaded = load_native_launch_registry(path)
+    assert (
+        resolve_native_launch(loaded, make_request(), now=NOW).profile_id
+        == registry.records[0].profile.profile_id
+    )
 
 
 @pytest.mark.parametrize(

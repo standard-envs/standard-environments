@@ -10,6 +10,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/harbor/native_launch.py"
   - resource: "packages/ge-core/tests/test_native_launch.py"
   - resource: "packages/ge-core/tests/test_native_gateway.py"
+  - resource: "packages/ge-core/tests/test_native_admission.py"
+  - resource: "packages/ge-core/tests/test_native_task.py"
   - resource: "packages/ge-core/src/ge_core/harbor/harness_registry.py"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/README.md"
   - resource: "packages/ge-core/tests/test_agent_catalog.py"
@@ -37,8 +39,8 @@ sources:
   - resource: "docs/spike/benchmark-native-free-20260908/prebuilt-followup.json"
 generated:
   by: "process:benchmark-native-harness-implementation"
-  at: "2026-09-09T18:04:03Z"
-stale_after: "2026-12-09T18:04:03Z"
+  at: "2026-09-09T18:23:03Z"
+stale_after: "2026-12-09T18:23:03Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -121,7 +123,30 @@ changed source files. The existing Starlette/httpx warning remains. Tests used
 local fixtures, not new live model calls or benchmarks. There is still no new GUI
 launch evidence, and task-aware submission/worker/GUI integration remains open.
 
+## Shared task-admission and frozen-config checkpoint, 2026-09-09
+
+The [task-admission plan](../../docs/superpowers/plans/2026-09-09-native-task-admission.md)
+now has a strict prebuilt-image inspector, operator registry loader and pure
+admission/frozen-configuration helpers. Initial selection checks current native
+source, task/images/model/lane and gateway proof. Frozen validation keeps the
+original profile ID and refuses changed native execution fields or replacement
+profiles. Built-in entries remain unchanged.
+
+The image inspector was also run read-only against the prepared APEX v2 task.
+It returned the actual agent image `sha256:fe1fecfbbd3bcb6e1cc970689205547bbc54d5d2914f085ef38206911b188c6c`
+and verifier image `sha256:7e48e9e309ebce8905c448596c682c2a8f90886068a7410dcccb149dfb2a2bda`.
+No task or image was changed and no model request occurred.
+
+Verification: **216 focused tests passed**, covering the prior routing/runtime
+checks plus image inspection, registry loading and immutable admission helpers.
+New missing interfaces and four malformed-declaration cases failed before their
+implementations. Focused mypy passed for three changed source files. This is not
+API/worker/GUI integration: those consumers, stored-bundle verification, live
+image/model checks and receipt stripping before Harbor remain open. All ten public
+native launch blocks remain, and no fixture proof is deployed.
+
 ## Reproducible local task preparation, 2026-09-09
+
 
 
 The [local validation tooling](../../scripts/agents/README.md) now prepares
