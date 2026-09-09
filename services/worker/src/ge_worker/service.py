@@ -3335,7 +3335,18 @@ class JobService:
                     touched += 1
 
                 if aws_ready:
-                    eligible_aws = await self._aws_claimable_ids(session)
+                    running_aws = await store.running_count(
+                        session,
+                        kinds=self._settings.kinds,
+                        environments=[RunnerEnvironment.AWSBATCH.value],
+                    )
+                    # Deployment-wide cap across every group (229d); the
+                    # per-group ceiling above is unrelated and stays.
+                    cap_aws = max(
+                        0,
+                        self._services.settings.awsbatch.max_running_jobs - running_aws,
+                    )
+                    eligible_aws = (await self._aws_claimable_ids(session))[:cap_aws]
                     await self._start_aws_admission(session, eligible_aws)
                     for _ in range(len(eligible_aws)):
                         claimed = await store.claim(

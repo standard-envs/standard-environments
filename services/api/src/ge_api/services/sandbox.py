@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
@@ -140,6 +140,7 @@ async def resolve_sandbox(
             task=task,
             bundle_root=bundle_root,
             gateway=gateway,
+            session=session,
         )
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
@@ -245,6 +246,7 @@ async def resolve_run_group_sandboxes(
                 task=task,
                 bundle_root=bundle_root,
                 gateway=gateway,
+                session=session,
             )
             for task in tasks
         ]
@@ -358,6 +360,31 @@ async def _unmapped_reasons(
     return reasons
 
 
+async def _recorded_image_bytes(
+    session: AsyncSession | None, references: Sequence[str]
+) -> int:
+    """Sum this task's images' recorded sizes (best-effort; 0 for the unknown),
+    so the AWS disk reservation covers what the host will actually pull."""
+    if session is None or not references:
+        return 0
+    rows = await session.execute(
+        sa.select(EnvironmentImage.reference, EnvironmentImage.size_bytes)
+        .where(
+            EnvironmentImage.reference.in_(references),
+            EnvironmentImage.size_bytes.is_not(None),
+        )
+        .order_by(
+            EnvironmentImage.resolved_at.desc().nulls_last(),
+            EnvironmentImage.image_id.desc(),
+        )
+    )
+    sizes: dict[str, int] = {}
+    for reference, size in rows.tuples():
+        if size is not None:
+            sizes.setdefault(reference, size)
+    return sum(sizes.values())
+
+
 async def resolve_aws_sandbox(
     *,
     settings: Settings,
@@ -365,6 +392,7 @@ async def resolve_aws_sandbox(
     task: StoredRunSubject,
     bundle_root: Path,
     gateway: str | None,
+    session: AsyncSession | None = None,
 ) -> tuple[str, dict[str, Any]]:
     reasons = settings.awsbatch.missing()
     if task.task_id is None or task.state is not ReviewState.ACCEPTED:
@@ -387,8 +415,10 @@ async def resolve_aws_sandbox(
     if not task_toml.is_file():
         raise JobSubmissionRefused("awsbatch task bundle has no task.toml")
     reasons.extend(task_regrade_reasons(task_toml.read_text()))
+    all_refs = inspect_image_references(root, include_pinned=True)
     try:
-        resources = task_resources(root)
+        image_bytes = await _recorded_image_bytes(session, all_refs)
+        resources = task_resources(root, image_bytes=image_bytes)
     except ValueError as exc:
         raise JobSubmissionRefused(f"awsbatch resources: {exc}") from exc
     if not any(
@@ -396,7 +426,6 @@ async def resolve_aws_sandbox(
         for r in settings.awsbatch.regions
     ):
         reasons.append("no AWS estate has the requested CPU and disk host class")
-    all_refs = inspect_image_references(root, include_pinned=True)
     refs = local_image_references(root)
     for ref in set(all_refs) - set(refs):
         reasons.append(

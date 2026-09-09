@@ -144,6 +144,7 @@ const laneWireSchema = z.object({
   label: z.string().min(1),
   description: z.string(),
   supports_parallelism: z.boolean(),
+  accepts_drafts: z.boolean(),
   ready: z.boolean(),
   reason: z.string().nullable(),
 });
@@ -312,6 +313,9 @@ export interface RunGroupLane {
   readonly label: string;
   readonly description: string;
   readonly supportsParallelism: boolean;
+  /** False when the lane structurally refuses an unreviewed draft subject
+   *  (229d) -- the draft workbench must not offer it. */
+  readonly acceptsDrafts: boolean;
   readonly ready: boolean;
   readonly reason: string | null;
 }
@@ -513,6 +517,7 @@ export async function fetchRunGroupLaneReadiness(
       label: lane.label,
       description: lane.description,
       supportsParallelism: lane.supports_parallelism,
+      acceptsDrafts: lane.accepts_drafts,
       ready: lane.ready,
       reason: lane.reason,
     })),

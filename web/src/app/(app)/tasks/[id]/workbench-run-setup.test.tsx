@@ -27,9 +27,9 @@ beforeEach(() => {
   // Registry rows as the API returns them (RunGroupLaneReadinessRead).
   vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
     lanes: [
-      { ...LANES[0], label: "Local Docker", supportsParallelism: false, ready: true, reason: null },
-      { ...LANES[1], label: "GCP Batch", supportsParallelism: false, ready: true, reason: null },
-      { ...LANES[2], label: "AWS Batch", supportsParallelism: true, ready: false, reason: null },
+      { ...LANES[0], label: "Local Docker", supportsParallelism: false, acceptsDrafts: true, ready: true, reason: null },
+      { ...LANES[1], label: "GCP Batch", supportsParallelism: false, acceptsDrafts: true, ready: true, reason: null },
+      { ...LANES[2], label: "AWS Batch", supportsParallelism: true, acceptsDrafts: false, ready: false, reason: null },
     ],
   });
 });
@@ -312,6 +312,36 @@ describe("execution lane", () => {
         sandboxProvider="docker"
         onPickSandbox={vi.fn()}
         lanes={[]}
+        lanesError={new Error("network unreachable")}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend=""
+        onPickJudgeBackend={vi.fn()}
+        judgeModel=""
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
+    expect(screen.getByText("network unreachable")).toBeVisible();
+  });
+
+  it("blocks Run when a readiness refetch fails, even with a cached ready lane (229d)", () => {
+    render(
+      <EmptyRun
+        agents={[]}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="docker"
+        onPickSandbox={vi.fn()}
+        lanes={LANES}
         lanesError={new Error("network unreachable")}
         judgeCredentialId=""
         onPickJudgeCredential={vi.fn()}

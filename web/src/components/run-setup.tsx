@@ -933,7 +933,9 @@ export function EmptyRun({
   // Missing readiness (pending or failed query) must block Run, not read as
   // ready -- an empty `lanes` list is indistinguishable from "all unready".
   const lanesUnknown = Boolean(lanesLoading) || Boolean(lanesError) || lanes.length === 0;
-  const selectedLaneBlocked = !(selectedLane?.ready ?? false);
+  // A failed refetch must block Run even if a cached lane still reads ready
+  // (229d): `lanesUnknown` alone was computed but never gated the button.
+  const selectedLaneBlocked = lanesUnknown || !(selectedLane?.ready ?? false);
   const selectedLaneReason = selectedLaneBlocked
     ? (selectedLane?.reason ??
       (lanesError

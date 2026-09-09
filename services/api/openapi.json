@@ -8147,6 +8147,10 @@
       "RunGroupLaneRead": {
         "description": "One execution lane from the registry, with its live readiness.",
         "properties": {
+          "accepts_drafts": {
+            "title": "Accepts Drafts",
+            "type": "boolean"
+          },
           "description": {
             "title": "Description",
             "type": "string"
@@ -8184,6 +8188,7 @@
           "label",
           "description",
           "supports_parallelism",
+          "accepts_drafts",
           "ready"
         ],
         "title": "RunGroupLaneRead",

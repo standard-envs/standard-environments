@@ -188,6 +188,12 @@ way these decide.
     (roster, registry, descriptor row) instead. PR 249: a route label keyed by
     CLI name became a label derived from the roster's provider and credential kind.
 
+14. **One layer per PR, about a thousand hand-written lines (generated files
+    excluded); anything larger needs a one-line reason in the body.** Late
+    review findings on a merge-ready PR go to a follow-on PR unless they are a
+    regression the PR introduced (principal, 2026-09-09, PR 248: eight thousand
+    lines, nine review rounds, fifty-nine threads).
+
 ## Delegated agents run on Sonnet — repository rule (Dave, 2026-09-02)
 
 Every `Agent` spawn from a session in this repo MUST pass an explicit `model: "sonnet"`. Never omit the model field: an omitted field inherits the main session's pinned rung (Fable/Opus), which has twice now maxed out usage within minutes. This applies to every lane type — conversion, scout, docs, receipts, trials, acquisition. Escalating one specific task to Opus/Fable requires Dave's explicit OK in the conversation first; spawn on Sonnet with a "report the design before building" checkpoint instead. If you catch a lane running above Sonnet, stop it and respawn on Sonnet with the same brief (briefs must be idempotent: check existing state before acting).

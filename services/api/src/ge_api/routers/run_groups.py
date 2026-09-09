@@ -126,6 +126,7 @@ async def read_run_group_lane_readiness(
                 label=status.lane.label,
                 description=status.lane.description,
                 supports_parallelism=status.lane.supports_parallelism,
+                accepts_drafts=status.lane.accepts_drafts,
                 ready=status.ready,
                 reason="; ".join(status.reasons) or None,
             )
@@ -156,6 +157,29 @@ async def create_run_group(
         prepared = await prepare_run_group(session, principal, body)
         if prepared.replayed:
             return await read_run_group(session, prepared.group_id, principal)
+        # Refuse an oversized fan-out against the lane ceiling before the matrix
+        # is expanded or any sandbox resolved (229d).
+        is_aws = body.run.sandbox.provider == "awsbatch"
+        model_choices: list[str | None] = list(body.run.models or ()) or [None]
+        if is_aws:
+            num_launches = (
+                len(body.run.targets)
+                if body.run.targets
+                else len(body.run.agents) * len(model_choices)
+            )
+        else:
+            num_launches = 1
+        samples = body.run.n_attempts if is_aws else 1
+        slots_per_task = num_launches * samples
+        lane = lane_for(body.run.sandbox.provider)
+        ceiling = lane.slot_ceiling(services.settings)
+        slots = len(prepared.tasks) * slots_per_task
+        if ceiling is not None and slots > ceiling:
+            raise RunGroupRefused(
+                f"{slots} physical executions exceed the {lane.provider} lane "
+                f"ceiling of {ceiling} (max_group_slots); lower n_attempts, agents, "
+                "models or the task selection"
+            )
         if body.run.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
         if body.run.sandbox.provider == RunnerEnvironment.DOCKER.value:
@@ -198,7 +222,6 @@ async def create_run_group(
 
         jobs = []
         job_slots: list[tuple[int, int]] = []
-        is_aws = body.run.sandbox.provider == "awsbatch"
         launches = [body.run]
         if is_aws:
             if body.run.targets:
@@ -207,7 +230,6 @@ async def create_run_group(
                     for target in body.run.targets
                 ]
             else:
-                model_choices: list[str | None] = list(body.run.models or ()) or [None]
                 launches = [
                     body.run.model_copy(
                         update={
@@ -219,17 +241,6 @@ async def create_run_group(
                     for agent in body.run.agents
                     for model in model_choices
                 ]
-        samples = body.run.n_attempts if is_aws else 1
-        slots_per_task = len(launches) * samples
-        lane = lane_for(body.run.sandbox.provider)
-        ceiling = lane.slot_ceiling(services.settings)
-        slots = len(prepared.tasks) * slots_per_task
-        if ceiling is not None and slots > ceiling:
-            raise RunGroupRefused(
-                f"{slots} physical executions exceed the {lane.provider} lane "
-                f"ceiling of {ceiling} (max_group_slots); lower n_attempts, agents, "
-                "models or the task selection"
-            )
         for selected, (child_environment, child_kwargs) in zip(
             prepared.tasks, resolved_sandboxes, strict=True
         ):
