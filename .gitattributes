@@ -3,3 +3,7 @@ services/worker/tests/data/harbor_criterion_judged_v1/** -whitespace
 # Retained canary bytes must match their recorded hashes on every platform.
 okf/research/harness-enablement-evidence/** -text linguist-generated
 okf/research/harness-enablement-evidence/**/*.csv whitespace=cr-at-eol
+okf/research/wheel-104d81c8-evidence/** -text linguist-generated
+okf/research/wheel-104d81c8-evidence/**/*.csv whitespace=cr-at-eol
+okf/research/wheel-104d81c8-evidence/README.md !linguist-generated
+okf/research/wheel-104d81c8-evidence/trace-review.json !linguist-generated
