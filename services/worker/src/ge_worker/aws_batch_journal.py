@@ -1,6 +1,7 @@
 """Postgres authority precedes the S3 mirror and all AWS allocation calls."""
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -192,3 +193,17 @@ class PostgresAllocationJournal:
             if len(intents) < 100:
                 return
             offset += 100
+
+
+class RegistryRefreshLock:
+    def __init__(self, sessions: async_sessionmaker[AsyncSession]):
+        self.sessions = sessions
+
+    @asynccontextmanager
+    async def __call__(self):
+        async with self.sessions() as session, session.begin():
+            await session.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+                {"key": "aws-registry-credential-refresh"},
+            )
+            yield
