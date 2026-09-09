@@ -1,0 +1,338 @@
+{
+  "schema_version": 1,
+  "description": "Prepared APEX v2: actual Harbor nop, oracle and free Ling trials after fixing local verifier BuildKit resolution. Historical failed v1 run retained separately.",
+  "artifact_root": ".ge-data/benchmark-native-trials-jUtYdS",
+  "billing_note": "Cleanup-time gateway snapshots, not final reconciled billing.",
+  "preparation": {
+    "schema_version": 1,
+    "profile": "apex-accounting-console-archipelago-v2",
+    "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
+    "source_checksum": "1c60ff3da384ba891526e51466fb30e8a102fecc562cf8e80458ba7fc86ec67a",
+    "prepared_checksum": "96cca22327ef860f1cd0530fcf03a078b0dd0773f87c3958eb271f0d9ae443bd",
+    "native_image": "sha256:fe1fecfbbd3bcb6e1cc970689205547bbc54d5d2914f085ef38206911b188c6c",
+    "grader_base_image": "sha256:1d75802f39f2e985352d557054af56df625989d2dc24def61a03cbbff49c08fd",
+    "prebuilt_verifier_image": "sha256:7e48e9e309ebce8905c448596c682c2a8f90886068a7410dcccb149dfb2a2bda",
+    "patches": {
+      "required-prose-answer.patch": "1ef4ea44bc90d37e2d5482dfc9eb9020279e5ff903b3bc115e5a9d5e76d205cf",
+      "console-answer-contract.patch": "6283bcccf6dc5b5e271d948cd46e075f6ea6b267a6493b34c137f871d81dc88e"
+    },
+    "agent_config_sha256": "f1ded70e1d6ef2181d7b930e0d1d0e165031d9fd16306ea8b7d1691ae68e1c4c",
+    "admission_promoted": false
+  },
+  "preparation_script_sha256": "269191852651bd8b1ce74f2fdbc70be8cd5bc15fe50e372e4c493c1e1b7d2849",
+  "trials": [
+    {
+      "task_checksum": "ca2dcfd4e2ee83e4ff72febb6bbf938664b1d942730e34a50fb9b1882344e981",
+      "agent_info": {
+        "name": "archipelago-loop-truncated-tools",
+        "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+        "model_info": {
+          "name": "inclusionai/ling-3.0-flash-fin:free",
+          "provider": "openrouter"
+        }
+      },
+      "started_at": "2026-09-09T15:37:28.170257Z",
+      "finished_at": "2026-09-09T15:43:10.621010Z",
+      "verifier_result": null,
+      "trial": "apex-accounting-prepared-ling-free",
+      "duration_seconds": 342.450753,
+      "exception_type": "RuntimeError",
+      "artifacts": {
+        "result.json": "79f5060d23345c0ce2bc3e0d8d8d7241d1e1a90e0d24ab959e4bc078a0a47922",
+        "agent/native.json": "a69548d84555741d8fc66e8d4f038150330ef0662f6eefac7f2e0348db14ad7d",
+        "agent/trajectory.json": "3549cf92600044316a3acb1e3e8223127cf9e17c374d103ac23a35d9b07447bd",
+        "agent/final-answer.txt": "f1d1bd02e630c9a3ecb7836ec9624b82b92da08f33c592a6a33be07b0c81a564",
+        "artifacts/tmp/apex_final.tar.gz": "1641eb5dd24e6615369a60d70655609b6a315819703de8ca33d5da59c6c8846a"
+      },
+      "native_status": "completed",
+      "runtime_status": null,
+      "answer_delivery": {
+        "policy": "native-final-answer-file-v1",
+        "path": "/app/answer.md",
+        "source": "native_final_answer",
+        "bytes": 7659,
+        "sha256": "f1d1bd02e630c9a3ecb7836ec9624b82b92da08f33c592a6a33be07b0c81a564"
+      },
+      "recovery": {
+        "policy": "regenerate-invalid-tool-calls-v1",
+        "discarded_response_count": 3,
+        "discarded_usage": {
+          "prompt_tokens": 367783,
+          "completion_tokens": 4978,
+          "cached_tokens": 356992
+        },
+        "artifact": "native.json#recovery"
+      },
+      "native_usage": {
+        "prompt_tokens": 1237906,
+        "completion_tokens": 19968,
+        "total_tokens": 1257874,
+        "final_answer_tokens": 2952,
+        "max_prompt_tokens": 138415,
+        "compaction_count": 0,
+        "reasoning_tokens": 8366,
+        "cached_tokens": 961216,
+        "cache_creation_tokens": 0,
+        "accounting_mode": "default"
+      },
+      "accepted_native_assistant_messages": 14,
+      "tool_calls": 30,
+      "collected_answer_bytes": 7659,
+      "collected_answer_sha256": "f1d1bd02e630c9a3ecb7836ec9624b82b92da08f33c592a6a33be07b0c81a564",
+      "answer_matches_native_atif_and_receipt": true,
+      "changed_world_files": [],
+      "removed_world_files": [],
+      "outcome": "native_answer_delivered_but_verifier_build_failed",
+      "failure": "Compose BuildKit resolved the bare local grader sha256 ID as docker.io/library/sha256:<id>; grading was not reached.",
+      "gateway_usage_snapshot_at_cleanup": {
+        "requests": 16,
+        "prompt_tokens": 1473536,
+        "completion_tokens": 21994,
+        "spend_usd": 0,
+        "failed_requests": 0
+      },
+      "judge_gateway_usage_snapshot_at_cleanup": {
+        "requests": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "spend_usd": 0,
+        "failed_requests": 0
+      },
+      "scoped_key_revoked": true,
+      "judge_scoped_key_revoked": true
+    },
+    {
+      "task_checksum": "96cca22327ef860f1cd0530fcf03a078b0dd0773f87c3958eb271f0d9ae443bd",
+      "agent_info": {
+        "name": "nop",
+        "version": "1.0.0",
+        "model_info": null
+      },
+      "started_at": "2026-09-09T15:49:41.017288Z",
+      "finished_at": "2026-09-09T15:50:13.067824Z",
+      "verifier_result": {
+        "rewards": {
+          "mean_score": 0,
+          "reward": 0
+        }
+      },
+      "trial": "apex-accounting-prebuilt-nop",
+      "duration_seconds": 32.050536,
+      "exception_type": null,
+      "artifacts": {
+        "result.json": "1b151a042e3bb0bf346c36df8ad824289f3b24cb85ba9a6e4165d7d94596b17f",
+        "verifier/reward.json": "07d9ca4fba43908bf75c6a0e8d874c7ba844dda3518a91f56d85efc476d12877",
+        "verifier/reward-details.json": "8c7900002b414641acd2d1deb1b054d3aa7c3516212bdb67f3cd925878a32f95",
+        "verifier/test-stdout.txt": "69d272598fe5c93fadc67c9e4975d4b537e1a152ac320f9d5ecb5283ef5a0d81",
+        "artifacts/tmp/apex_final.tar.gz": "e0031e04ddce2ac6222699f59572fd3e0beaf79b745ee00b2e146daa5fc20e3f"
+      },
+      "collected_answer_bytes": 0,
+      "collected_answer_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "changed_world_files": [],
+      "removed_world_files": [],
+      "outcome": "deterministic_zero_no_judge",
+      "model_credentials_used": false,
+      "guard_note": "required prose answer absent; judge not invoked"
+    },
+    {
+      "task_checksum": "96cca22327ef860f1cd0530fcf03a078b0dd0773f87c3958eb271f0d9ae443bd",
+      "agent_info": {
+        "name": "oracle",
+        "version": "1.0.0",
+        "model_info": null
+      },
+      "started_at": "2026-09-09T15:51:35.416041Z",
+      "finished_at": "2026-09-09T15:52:46.208453Z",
+      "verifier_result": {
+        "rewards": {
+          "mean_score": 1,
+          "reward": 1
+        }
+      },
+      "trial": "apex-accounting-prebuilt-oracle",
+      "duration_seconds": 70.792412,
+      "exception_type": null,
+      "artifacts": {
+        "result.json": "a0a177b4e5f2e09225ab23c09d31ff11c01841c95340f0bc9c48b264bf678e1d",
+        "verifier/reward.json": "450f304adb30a6e1e2c124ffb3fdcec5962ffa3a50256b399ecc84453727e069",
+        "verifier/reward-details.json": "3db814de5230ac66d131fd9b86ac3a107221d18dec787fdfb695e5f371cd0097",
+        "verifier/test-stdout.txt": "0510116821a9d3ec8da48974d7cf86a6e784d80a8e71e2261355a245b3e0132d",
+        "artifacts/tmp/apex_final.tar.gz": "62a783e04ea7ab729937a6ddab4b48b430a03c1891b825b0076b8dd599d1e27e"
+      },
+      "collected_answer_bytes": 338,
+      "collected_answer_sha256": "dd7d8679ccdb0ddd3e85efe7b89d4fd1ddfde9f52a756685fc1d14880f391f12",
+      "oracle_matches_reference": true,
+      "changed_world_files": [],
+      "removed_world_files": [],
+      "outcome": "reference_answer_control_pass",
+      "agent_model_calls": 0,
+      "judge_model": "openrouter/deepseek/deepseek-v3.2",
+      "judge_gateway_usage_snapshot_at_cleanup": {
+        "requests": 1,
+        "prompt_tokens": 1205,
+        "completion_tokens": 1019,
+        "spend_usd": 0.00058634,
+        "failed_requests": 0
+      },
+      "judge_scoped_key_revoked": true
+    },
+    {
+      "task_checksum": "96cca22327ef860f1cd0530fcf03a078b0dd0773f87c3958eb271f0d9ae443bd",
+      "agent_info": {
+        "name": "archipelago-loop-truncated-tools",
+        "version": "5782671c5bfefb154fd13210b21705feb29e38f0",
+        "model_info": {
+          "name": "inclusionai/ling-3.0-flash-fin:free",
+          "provider": "openrouter"
+        }
+      },
+      "started_at": "2026-09-09T15:53:36.030077Z",
+      "finished_at": "2026-09-09T15:59:08.853252Z",
+      "verifier_result": {
+        "rewards": {
+          "mean_score": 0,
+          "reward": 0
+        }
+      },
+      "trial": "apex-accounting-prebuilt-ling-free",
+      "duration_seconds": 332.823175,
+      "exception_type": null,
+      "artifacts": {
+        "result.json": "7dde9d6c863b779c50869b3e09680dbf324051f951ec309b38b47a6fd7406acd",
+        "agent/native.json": "2d82916481350a1720cf79e7b68cfe9ae9e079604f40989149429bf05b6264a2",
+        "agent/trajectory.json": "7b5db475f8108ce1da5f6bf3bc13eca72c34693daf3e3916576627f9107fec8d",
+        "agent/final-answer.txt": "0dbc3e9591754d625028fec116c78f8024de1949cd2751ddae06955d8ef28153",
+        "verifier/reward.json": "9941807480ef3702a7b8e750bdaf2e8a9e7b0337b68c35b8fcd8e2b1297880d9",
+        "verifier/reward-details.json": "087172bbadf84dd1e6358dc9641bbae1125779c079d6cb2bcba0a74e0fc501cc",
+        "verifier/test-stdout.txt": "0f87ab65dd6c5dc9ef8a9e767499a44e86fa92f3af9068c096f10b7af057081c",
+        "artifacts/tmp/apex_final.tar.gz": "0822804533ecced3f2260fbe598b64840357e75ad7d8cd20e93f00c2d2cb8ed4"
+      },
+      "native_status": "completed",
+      "runtime_status": null,
+      "answer_delivery": {
+        "policy": "native-final-answer-file-v1",
+        "path": "/app/answer.md",
+        "source": "native_final_answer",
+        "bytes": 6717,
+        "sha256": "0dbc3e9591754d625028fec116c78f8024de1949cd2751ddae06955d8ef28153"
+      },
+      "recovery": {
+        "policy": "regenerate-invalid-tool-calls-v1",
+        "discarded_response_count": 2,
+        "discarded_usage": {
+          "prompt_tokens": 156063,
+          "completion_tokens": 4690,
+          "cached_tokens": 147712
+        },
+        "artifact": "native.json#recovery"
+      },
+      "native_usage": {
+        "prompt_tokens": 611655,
+        "completion_tokens": 15465,
+        "total_tokens": 627120,
+        "final_answer_tokens": 2533,
+        "max_prompt_tokens": 90702,
+        "compaction_count": 0,
+        "reasoning_tokens": 7473,
+        "cached_tokens": 455296,
+        "cache_creation_tokens": 0,
+        "accounting_mode": "default"
+      },
+      "accepted_native_assistant_messages": 11,
+      "tool_calls": 20,
+      "collected_answer_bytes": 6717,
+      "collected_answer_sha256": "0dbc3e9591754d625028fec116c78f8024de1949cd2751ddae06955d8ef28153",
+      "answer_matches_native_atif_and_receipt": true,
+      "changed_world_files": [],
+      "removed_world_files": [],
+      "outcome": "integration_completed_benchmark_not_passed",
+      "gateway_usage_snapshot_at_cleanup": {
+        "requests": 13,
+        "prompt_tokens": 767718,
+        "completion_tokens": 20155,
+        "spend_usd": 0,
+        "failed_requests": 0
+      },
+      "judge_gateway_usage_snapshot_at_cleanup": {
+        "requests": 1,
+        "prompt_tokens": 2938,
+        "completion_tokens": 2300,
+        "spend_usd": 0.00172694,
+        "failed_requests": 0
+      },
+      "judge_model": "openrouter/deepseek/deepseek-v3.2",
+      "scoped_key_revoked": true,
+      "judge_scoped_key_revoked": true,
+      "audit": {
+        "accepted_integration_trial": true,
+        "accepted_benchmark_pass": false,
+        "first_criterion": "The answer recognizes a $29,700 return obligation but defers its adjusting entry as outside scope instead of proposing the required current entry.",
+        "second_criterion": "The judge counts two already-posted entries discussed in the answer against 'identifies no more than one journal entry'. This is literal rubric interpretation, not proof that the agent proposed two new entries.",
+        "judge_reliability_certified": false,
+        "score_adjusted": false
+      }
+    }
+  ],
+  "admission_promoted": false,
+  "accepted_benchmark_agent_pass": false,
+  "recorded_at": "2026-09-09T16:04:46Z",
+  "code_commit": "2976be52",
+  "verifier_baked_file_hashes": {
+    "test.sh": "97be86c36d8fe33fd16612ddfbcfa5ad09fe33c7161a23c2b070574d01e9b4d2",
+    ".lib/apex_finalize.py": "44599e1ebdd26906a04263e1d66045f64bf43c944d72e217f40163a56d04ae7a",
+    ".lib/apex_diff.py": "42a44d109e645c232b876a8b7429985cb4bf24e37017f868961ddfc374d1d2fc",
+    "mean_score/prompt.md": "5c8a3d5dc65a4c665dc5748ee77c53efc9dc1b0bde4d924fc31fd11d94dc65af",
+    "mean_score/rubric.toml": "246949f13b76e33304dd3af42c22878cdbca1712681935b80f27b7d4160f1e78",
+    "Dockerfile": "c311de930c65880fbda4117067a8496f4024ed51d4d623f49c096bf8d3b6529d",
+    "reward.toml": "354d0dbcbd8b2cb6388a9df1237554d2e33b4813f826b93d983b70b4949a6518"
+  },
+  "limits": {
+    "agent_runtime_seconds": 900,
+    "agent_max_steps": 45,
+    "agent_max_tokens_per_response": 16384,
+    "agent_container_memory_mb": 8192,
+    "agent_container_cpus": 4,
+    "verifier_container_memory_mb": 4096,
+    "verifier_container_cpus": 2,
+    "simultaneous_live_benchmark_trials": 1,
+    "agent_virtual_key_max_budget_usd": 0.01,
+    "judge_virtual_key_max_budget_usd": 0.03
+  },
+  "verification": {
+    "preparation_and_inventory": {
+      "passed": 16,
+      "subtests_passed": 3,
+      "command": "PYTHONPATH=packages/ge-core/src:services/api/src python -m pytest -c pyproject.toml scripts/agents/test_prepare_apex_trial.py scripts/agents/test_inventory.py -q"
+    },
+    "python_quality": {
+      "ruff_check": "passed",
+      "ruff_format": "699 files unchanged",
+      "mypy_project_source_files_passed": 299,
+      "mypy_preparation_script": "passed"
+    },
+    "okf": {
+      "strict_command": "ge-okf validate okf/ --strict --external-root .notes",
+      "documents": 68,
+      "errors": 0,
+      "warnings": 0,
+      "impact_missing_updates": 0,
+      "freshness_introduced_before_commit": 0,
+      "note": "The documented external companion-root flag is required in this isolated checkout; omitting it reports absent legacy .notes links."
+    },
+    "native_runtime_regression": {
+      "passed": 83,
+      "command": "PYTHONPATH=packages/ge-core/src:services/api/src GE_ARCHIPELAGO_TEST_PYTHON=<artifact_root>/native-probe-python GE_ARCHIPELAGO_TEST_SOURCE=/opt/ge-agents/archipelago/source/agents python -m pytest -c pyproject.toml packages/ge-core/tests/test_benchmark_agents_native_probe.py packages/ge-core/tests/test_benchmark_agents_archipelago.py packages/ge-core/tests/test_archipelago_delivery.py packages/ge-core/tests/test_archipelago_recovery.py packages/ge-core/tests/test_agent_catalog.py packages/ge-core/tests/test_benchmark_agents_handbook.py -q",
+      "limit": "Actual frozen upstream runtime with fixture model/MCP transports; not additional live model trials."
+    },
+    "web": {
+      "passed": 40,
+      "command": "pnpm exec vitest run 'src/app/(app)/agents/agents-catalog.test.tsx' src/data/agent-catalog-client.test.ts src/components/agent-selector.test.tsx",
+      "http_route": "/agents",
+      "http_status": 200,
+      "visual_browser_status": "skipped",
+      "visual_browser_reason": "Integrated browser returned No browser is available; approved agent-browser fallback not installed.",
+      "owned_dev_server_stopped": true
+    }
+  },
+  "scope": "Local reproducible task/image/profile pairing and sampled trials; not publication, global API admission, exhaustive benchmark validation, or general judge qualification. Existing Handbook trial evidence remains separate."
+}

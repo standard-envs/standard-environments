@@ -17,8 +17,8 @@ sources:
   - resource: "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T15:36:55Z"
-stale_after: "2026-12-09T15:36:55Z"
+  at: "2026-09-09T16:04:46Z"
+stale_after: "2026-12-09T16:04:46Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -47,8 +47,8 @@ Integration wave 1 must preserve the pinned runner models, configured prompts, M
 
 ## Sampled trials and explicit recovery mode
 
-Sampled Harbor runs now cover Loop on Handbook and APEX-Accounting, and
-Truncated Tools on Handbook. Their results and limitations are maintained in
+Sampled Harbor runs now cover Loop and Truncated Tools on both Handbook and
+APEX-Accounting. Their results and limitations are maintained in
 the [implementation checkpoint](implementation-status.md); a completed trial
 is not necessarily a benchmark pass or broad API launch approval.
 
@@ -88,6 +88,16 @@ task, patch and agent-configuration hashes. Its rebuilt image passed native
 stdio discovery for all six MCP servers and exposed all 15 tools through the
 loopback HTTP proxy. This is transport/packaging evidence, not model or grading
 proof; the workflow rejects task shapes outside the sampled prose contract.
+
+The prepared v2 pairing also completed actual Harbor controls: no-op returned
+zero without a judge call, while the collected reference answer returned one.
+A fresh free Ling run delivered 6,717 verified bytes and reached grading with
+no exception, receiving zero. The answer deferred the required adjusting entry;
+the judge's separate count of already-posted entries is a literal rubric
+interpretation, not a claim that two new entries were proposed. The
+[retained receipt](../../docs/spike/benchmark-native-free-20260908/prebuilt-followup.json)
+distinguishes this integration result from benchmark capability and general
+judge qualification. All admission blocks remain in place.
 
 ## Reviewed source entrypoints
 

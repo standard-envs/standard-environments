@@ -30,10 +30,11 @@ sources:
   - resource: "scripts/agents/recipes/Dockerfile.apex"
   - resource: "scripts/agents/recipes/apex-mcp.json"
   - resource: "docs/spike/benchmark-native-free-20260908/preparation-followup.json"
+  - resource: "docs/spike/benchmark-native-free-20260908/prebuilt-followup.json"
 generated:
   by: "process:benchmark-native-harness-implementation"
-  at: "2026-09-09T15:36:55Z"
-stale_after: "2026-12-09T15:36:55Z"
+  at: "2026-09-09T16:04:46Z"
+stale_after: "2026-12-09T16:04:46Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -134,6 +135,60 @@ Its real Harbor no-op control (`apex-accounting-prebuilt-nop`) returned
 `mean_score=0.0`, `reward=0.0` with no exception and no model credentials.
 Preparation plus inventory verification now passes 16 tests and 3 subtests;
 script typing, full Python lint and formatting also pass.
+
+### Fresh prepared end-to-end controls and model trial
+
+The same v2 task/image pair now has three completed Harbor trials with no
+exceptions. The no-op control returned zero without invoking a judge. The
+oracle control returned one on both criteria; its collected 338-byte answer
+exactly matched the task's reference. These controls exercise the actual
+separate verifier, not a mocked grading function.
+
+The fresh `apex-accounting-prebuilt-ling-free` trial completed in 332.82 seconds:
+11 accepted native assistant messages, 20 tool calls and two rejected responses
+retained by the opt-in regeneration policy. Its 6,717-byte terminal answer
+matched the native delivery receipt, ATIF metadata and collected archive by
+SHA-256 (`0dbc3e9591754d625028fec116c78f8024de1949cd2751ddae06955d8ef28153`).
+No world files changed or disappeared. Harbor returned `mean_score=0.0` and
+`reward=0.0`: this is a successful integration trial, **not a benchmark pass**.
+
+The answer recognized the $29,700 holdback but deferred its adjusting entry as
+outside scope. The judge also counted two already-posted entries discussed in
+the answer against the rubric's “identifies no more than one journal entry”
+criterion. That second judgment is a literal rubric interpretation, not evidence
+that the agent proposed two new entries. The raw score is retained unchanged;
+these few controls do not certify general judge reliability.
+
+The free agent's 13 gateway requests reported zero spend. The separate DeepSeek
+V3.2 judge reported $0.00172694 for this trial and $0.00058634 for the oracle
+control. These are cleanup-time gateway snapshots, not reconciled billing.
+All scoped keys were revoked. The failed v1 run remains an exception with no
+score; it was not overwritten by these fresh runs. A
+[portable follow-up receipt](../../docs/spike/benchmark-native-free-20260908/prebuilt-followup.json)
+records their artifact hashes, usage, controls and preparation identity.
+
+Final focused verification passed 83 adapter/catalog/native-runtime tests and
+40 web catalog/client/selector tests. The `/agents` route returned HTTP 200.
+Visual browser QA was **skipped**: the integrated browser reported none
+available and the approved fallback was not installed. Component tests and
+HTTP success are not a visual pass. The owned development server was stopped.
+
+## Local handoff boundary
+
+The local implementation goal is covered by the maintained source survey,
+Agents & Harnesses catalog, ten isolated Harbor bindings, tested runtime
+boundaries, and sampled Archipelago Loop/Truncated Tools trials across Handbook
+and APEX. The preparation command makes the sampled APEX pairing reproducible
+without editing shared datasets. Test-first and real Harbor checks caught both
+false completion/delivery defects and the local verifier build failure.
+
+This is not a claim that all 26 catalog entries are launchable or all ten
+bindings have live pairing proof. All ten retain their API admission blocks.
+Native Handbook OpenHands, Atlas and EnterpriseOps live pairings, desktop/game
+environment work, Atlas dependency findings, registry publication and scoped
+admission remain follow-up gates documented below. Nothing was pushed, deployed,
+or globally enabled. Before promotion, rerun the named pairing controls on the
+published images and inspect retained traces, usage and verifier artifacts.
 
 ## Review of the preparation tooling
 
