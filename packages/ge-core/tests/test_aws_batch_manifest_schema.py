@@ -554,3 +554,65 @@ async def test_the_info_and_warning_lines_log_once_across_regions_sharing_a_dige
     ]
     assert len(info_lines) == 1
     assert len(warning_lines) == 1
+
+
+async def test_ensure_ready_refuses_a_non_home_region_stale_image(
+    tmp_path, monkeypatch
+):
+    """233b review (Macroscope, PR 291): admission may place a job in any
+    enabled region, not only home, so a non-home region still pinned to a
+    pre-233b image must refuse readiness too, naming that region's image --
+    before the fix, only the home region was checked and this passed."""
+    stale_image = (
+        "111111111111.dkr.ecr.us-west-2.amazonaws.com/ge-runner@sha256:" + "d" * 64
+    )
+    runner = _runner(
+        tmp_path,
+        [
+            _region("us-east-2", IMAGE),
+            _region("us-west-2", stale_image),
+        ],
+    )
+
+    async def fake_check(check_clients, check_region, image):
+        if image == stale_image:
+            raise ValueError(
+                f"runner image {image} was built for a different manifest schema"
+            )
+
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema", fake_check
+    )
+    with pytest.raises(ValueError, match=r"different manifest schema") as excinfo:
+        await runner.ensure_ready()
+    assert "us-west-2" in str(excinfo.value)
+
+
+async def test_ensure_ready_checks_regions_sharing_a_digest_once(tmp_path, monkeypatch):
+    """Two regions pinned to the same image digest cost one ECR fetch, not
+    one per region (233b review)."""
+    shared_digest = "e" * 64
+    east_image = (
+        f"111111111111.dkr.ecr.us-east-2.amazonaws.com/ge-runner@sha256:{shared_digest}"
+    )
+    west_image = (
+        f"111111111111.dkr.ecr.us-west-2.amazonaws.com/ge-runner@sha256:{shared_digest}"
+    )
+    runner = _runner(
+        tmp_path,
+        [
+            _region("us-east-2", east_image),
+            _region("us-west-2", west_image),
+        ],
+    )
+
+    checked = []
+
+    async def fake_check(check_clients, check_region, image):
+        checked.append((check_region, image))
+
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema", fake_check
+    )
+    await runner.ensure_ready()
+    assert checked == [("us-east-2", east_image)]

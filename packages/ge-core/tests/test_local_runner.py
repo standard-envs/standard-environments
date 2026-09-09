@@ -3392,6 +3392,68 @@ def test_gateway_run_refuses_mismatched_delivery(
         runner._credential_channels(spec, runner.job_dir(spec.job_id))
 
 
+def test_gateway_run_uses_the_frozen_channel_when_this_runners_registry_lacks_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """233b origin: three GCP Batch jobs failed on the VM with "terminus-2 has
+    no source-proven gateway route" because the runner image's own
+    PINNED_HARNESS_PROVIDER_SUPPORT predated the route the API had already
+    proved at submit. `services.jobs.task_job_config` (services/api/src/
+    ge_api/services/jobs.py) now freezes `gateway_channel_for` into
+    `harbor_job_config["gateway_channel"]`; a runner must use that frozen
+    decision instead of re-deriving it from its own possibly-stale registry."""
+    from ge_core.harbor import provider_support
+
+    frozen = provider_support.gateway_channel_for("codex").as_mapping()
+    stale_registry = {
+        name: row
+        for name, row in provider_support.PINNED_HARNESS_PROVIDER_SUPPORT.items()
+        if name != "codex"
+    }
+    monkeypatch.setattr(
+        provider_support, "PINNED_HARNESS_PROVIDER_SUPPORT", stale_registry
+    )
+    # Confirms this runner's own registry genuinely no longer knows the route.
+    with pytest.raises(ValueError, match="no source-proven gateway route"):
+        provider_support.gateway_channel_for("codex")
+
+    spec = _gateway_spec([{"name": "codex", "model_name": f"openai/{_LING}"}])
+    spec.harbor_job_config["gateway_channel"] = frozen
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    agent, _verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+    assert agent.env == {
+        "OPENAI_API_KEY": "sk-gw-runtime",
+        "OPENAI_BASE_URL": "https://gw.test/v1",
+    }
+
+
+def test_gateway_run_falls_back_to_the_registry_for_a_legacy_manifest_and_warns(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A manifest frozen before 233b (or built by hand) carries no
+    `gateway_channel` key. The runner still resolves the route from its own
+    registry, exactly as before, but says so loudly rather than silently."""
+    spec = _gateway_spec([{"name": "codex", "model_name": f"openai/{_LING}"}])
+    assert "gateway_channel" not in spec.harbor_job_config
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    with caplog.at_level("WARNING", logger="ge_core.adapters.local_runner"):
+        agent, _verifier = runner._credential_channels(
+            spec, runner.job_dir(spec.job_id)
+        )
+
+    assert agent.env == {
+        "OPENAI_API_KEY": "sk-gw-runtime",
+        "OPENAI_BASE_URL": "https://gw.test/v1",
+    }
+    assert any(
+        "codex" in record.message and "not frozen" in record.message
+        for record in caplog.records
+    )
+
+
 def test_inject_channels_merges_gateway_kwargs_into_agent_entries() -> None:
     from ge_core.harbor_process import _inject_channels
 

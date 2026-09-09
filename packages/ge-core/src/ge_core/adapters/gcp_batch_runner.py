@@ -1698,6 +1698,7 @@ class GcpBatchRunner:
                 # The regrade runs Harbor's NopAgent; the admitted route is the
                 # agent phase's to enforce and would refuse a config without it.
                 model_route=route if phase is BatchPhase.AGENT else None,
+                gateway_channel=config.get("gateway_channel"),
                 submitted_by=spec.submitted_by,
                 n_concurrent_trials=self._n_concurrent_trials,
             )
@@ -1806,6 +1807,7 @@ class GcpBatchRunner:
             extra_env=dict(spec.extra_env),
             images=images,
             model_route=None,
+            gateway_channel=config.get("gateway_channel"),
             submitted_by=spec.submitted_by,
             n_concurrent_trials=self._n_concurrent_trials,
         )

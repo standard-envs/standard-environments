@@ -7,7 +7,7 @@ import copy
 import json
 import logging
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -31,6 +31,7 @@ from ge_core.aws_batch.models import (
     MANUAL_RETRY_REASONS,
     AllocationIntent,
     AwsBatchSettings,
+    RegionConfig,
     Resources,
 )
 from ge_core.aws_batch.objects import S3NamedObjectStore
@@ -79,6 +80,21 @@ def _digest_of(image: str) -> str:
     """233a review #4: the `sha256:...` half of `repo@digest` -- the same
     digest replicated to two regions' ECRs must dedupe by this, not the URL."""
     return image.rpartition("@")[2] or image
+
+
+def _unique_runner_images(
+    regions: Mapping[str, RegionConfig],
+) -> Iterator[tuple[str, str, str]]:
+    """One `(region, runner_image, digest)` per distinct image digest (233b
+    review): admission can place a job in any enabled region, not only home,
+    so every region's image needs the schema check -- but regions sharing one
+    digest cost a single ECR fetch rather than one per region."""
+    seen: set[str] = set()
+    for region in sorted(regions):
+        digest = regions[region].runner_image.rpartition("@")[2]
+        if digest and digest not in seen:
+            seen.add(digest)
+            yield region, regions[region].runner_image, digest
 
 
 class AwsBatchRunner:
@@ -222,26 +238,22 @@ class AwsBatchRunner:
                 await self.registry_credentials.ensure(
                     region.region, region.registry_secret_arn
                 )
-        if not self._schema_checked and self.home is not None:
-            # 229a #7: refuse a runner image whose baked schema disagrees,
-            # the way the GCP lane does before launch.
-            home_labels = await check_manifest_schema(
-                self.clients, self.home.region, self.home.runner_image
-            )
-            await self._surface_runner_image_provenance(home_labels)
+        if not self._schema_checked:
+            # 229a #7 / 233b: every enabled region's image is checked once per
+            # digest; 233a: those labels feed provenance with no second read.
+            labels_by_digest: dict[str, dict[str, str] | None] = {}
+            for name, runner_image, digest in _unique_runner_images(self.regions):
+                labels_by_digest[digest] = await check_manifest_schema(
+                    self.clients, name, runner_image
+                )
+            await self._surface_runner_image_provenance(labels_by_digest)
             self._schema_checked = True
 
     async def _surface_runner_image_provenance(
-        self, home_labels: dict[str, str] | None
+        self, by_digest: dict[str, dict[str, str] | None]
     ) -> None:
-        """233a review #4: one entry per enabled region, keyed by digest so
-        regions pinning the same digest reuse one fetch (review #1). A
-        `None` home result IS recorded as a failed-read sentinel -- an ECR
-        outage must not pay for a second failing read in this same call."""
-        assert self.home is not None
-        by_digest: dict[str, dict[str, str] | None] = {
-            _digest_of(self.home.runner_image): home_labels
-        }
+        """233a: one entry per enabled region, keyed by digest; `by_digest` holds the
+        schema check's labels (None = failed read sentinel) so nothing is read twice."""
         info: dict[str, dict[str, str | None]] = {}
         for region_name, config in self.regions.items():
             image = config.runner_image
@@ -624,6 +636,7 @@ class AwsBatchRunner:
                 )
                 if spec.model_route is not None and phase is BatchPhase.AGENT
                 else None,
+                gateway_channel=config.get("gateway_channel"),
             )
             await self._named(region).write(
                 manifest_object(spec.job_id, phase), manifest.model_dump_json().encode()
