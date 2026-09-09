@@ -74,11 +74,38 @@ def test_the_control_plane_proxy_identity_is_used_when_its_socket_is_live(tmp_pa
 
 
 def test_a_dead_or_foreign_control_plane_proxy_is_ignored(tmp_path):
+    """Codex/Macroscope (PR 279): a file-discovered proxy must match the .env target."""
     migrate = _load()
     dev, _ = _control_plane(tmp_path, live_socket=False)
-    assert migrate.migrator_url_from_control_plane(dev, "ge") is None
+    assert migrate.migrator_url_from_control_plane(dev, "ge", INSTANCE) is None
     dev, _ = _control_plane(tmp_path / "b", live_socket=True, instance="x:y:z")
-    assert migrate.migrator_url_from_control_plane(dev, "ge") is None
+    assert migrate.migrator_url_from_control_plane(dev, "ge", INSTANCE) is None
+    dev, _ = _control_plane(tmp_path / "c", live_socket=True)
+    assert migrate.migrator_url_from_control_plane(dev, "ge", "x:y:z") is None
+
+
+def test_a_plain_host_env_url_is_never_redirected_to_a_proxy(tmp_path):
+    """Greptile (PR 279): localhost in .env means localhost, whatever proxies run."""
+    migrate = _load()
+    dev, _ = _control_plane(tmp_path, live_socket=True)
+    local = "postgresql+asyncpg://ge:ge@localhost:5432/ge"
+    assert migrate.choose_database_url({}, PS_LINES, local, dev_dir=dev) == (
+        local,
+        "GE_API_DATABASE_URL",
+    )
+
+
+def test_urls_are_normalized_for_alembic_and_the_preflight_keeps_the_driver():
+    """Codex/Greptile (PR 279): bare postgresql:// and libpq options survive."""
+    migrate = _load()
+    sync = "postgresql://m:pw@h/ge?sslmode=require"
+    assert migrate.alembic_url(sync) == "postgresql+psycopg://m:pw@h/ge?sslmode=require"
+    assert migrate.preflight_is_async(sync) is False
+    assert migrate.preflight_is_async("postgresql+asyncpg://m@/ge") is True
+    assert (
+        migrate.alembic_url("postgresql+asyncpg://m@/ge")
+        == "postgresql+asyncpg://m@/ge"
+    )
 
 
 def test_process_discovery_is_pinned_to_the_env_instance(tmp_path):
@@ -94,14 +121,6 @@ def test_process_discovery_is_pinned_to_the_env_instance(tmp_path):
     assert migrate.choose_database_url({}, only_foreign, RUNTIME, dev_dir=tmp_path) == (
         RUNTIME,
         "GE_API_DATABASE_URL",
-    )
-
-
-def test_the_preflight_accepts_a_synchronous_url():
-    """Greptile (PR 279): GE_MIGRATE_DATABASE_URL may name the psycopg driver."""
-    migrate = _load()
-    assert migrate.preflight_url("postgresql+psycopg://m:pw@h/ge").startswith(
-        "postgresql+asyncpg://m:pw@h/ge"
     )
 
 

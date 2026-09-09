@@ -3,12 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-09T13:05:00Z"
+timestamp: "2026-09-09T13:40:00Z"
 tags: [workos, identity, sessions, security]
 verified:
   by: "claude/fix-migrate-task"
-  at: "2026-09-09T13:05:00Z"
-  method: "source-inspection and focused pytest runs (services/api/tests/test_api_keys.py, test_cli_users.py, packages/ge-core/tests/test_config.py); PR 275 review round -- corrected the collaborator onboarding section to name the real database variable (GE_API_DATABASE_URL, services/api/src/ge_api/settings.py), split its .env table across the repo-root .env (API/CLI, pydantic-settings) and web/.env.local (the separate Next.js process), and documented exactly how GE_IDENTITY__BACKEND in web/.env.local becomes NEXT_PUBLIC_GE_AUTH_BACKEND (web/next.config.ts) which web/src/lib/api-base.ts branches on to route browser data calls through /api/ge, while web/src/lib/auth-config.ts reads GE_IDENTITY__BACKEND directly at request time -- traced both call sites in source rather than guessing. Also updated the revoke and --expires-in-days steps for their now-idempotent/validated CLI behavior. No .env.example exists at the repo root or in web/ to update. The rest of this runbook's evidence predates this section; re-attested for the 402 post-merge hardening pass -- updated steps 5 and 6 for three new CLI behaviors read from source and covered by the cited focused suites plus test_identity_lifecycle.py and packages/ge-core/tests/test_config_factory.py: set-role/api-key issue now refuse a user_id whose sole WorkOS identity has been tombstoned (checked via the same principal lookup request authentication uses, since reconciliation never clears is_active), set-role to contributor now provisions a missing contributors row exactly like first login, and api-key issue now refuses outright unless GE_IDENTITY__BACKEND=oidc, since build_identity_provider (packages/ge-core/src/ge_core/adapters/factory.py) never wires the key authenticator onto dev_header ticket 403: dev identity now travels via the ge-dev-user cookie through the /api/ge bridge in both identity modes -- the browser never sends X-Dev-User directly, and every web/src/data/*.ts client dropped the dead devUserId argument this runbook's resource list already covered. Local-dev correction (2026-09-09): GE_API_INTERNAL_URL documents and defaults to http://localhost:8001, the `mise run api` port (web/src/lib/auth-config.ts), after the bridge's 8000 default returned 502 on a fresh machine; verified by curling /api/ge through the running bridge before and after. PR 279 review: the runbook's uvicorn and curl examples now use :8001 as well, matching mise run api."
+  at: "2026-09-09T13:40:00Z"
+  method: "source-inspection and focused pytest runs (services/api/tests/test_api_keys.py, test_cli_users.py, packages/ge-core/tests/test_config.py); PR 275 review round -- corrected the collaborator onboarding section to name the real database variable (GE_API_DATABASE_URL, services/api/src/ge_api/settings.py), split its .env table across the repo-root .env (API/CLI, pydantic-settings) and web/.env.local (the separate Next.js process), and documented exactly how GE_IDENTITY__BACKEND in web/.env.local becomes NEXT_PUBLIC_GE_AUTH_BACKEND (web/next.config.ts) which web/src/lib/api-base.ts branches on to route browser data calls through /api/ge, while web/src/lib/auth-config.ts reads GE_IDENTITY__BACKEND directly at request time -- traced both call sites in source rather than guessing. Also updated the revoke and --expires-in-days steps for their now-idempotent/validated CLI behavior. No .env.example exists at the repo root or in web/ to update. The rest of this runbook's evidence predates this section; re-attested for the 402 post-merge hardening pass -- updated steps 5 and 6 for three new CLI behaviors read from source and covered by the cited focused suites plus test_identity_lifecycle.py and packages/ge-core/tests/test_config_factory.py: set-role/api-key issue now refuse a user_id whose sole WorkOS identity has been tombstoned (checked via the same principal lookup request authentication uses, since reconciliation never clears is_active), set-role to contributor now provisions a missing contributors row exactly like first login, and api-key issue now refuses outright unless GE_IDENTITY__BACKEND=oidc, since build_identity_provider (packages/ge-core/src/ge_core/adapters/factory.py) never wires the key authenticator onto dev_header ticket 403: dev identity now travels via the ge-dev-user cookie through the /api/ge bridge in both identity modes -- the browser never sends X-Dev-User directly, and every web/src/data/*.ts client dropped the dead devUserId argument this runbook's resource list already covered. Local-dev correction (2026-09-09): GE_API_INTERNAL_URL documents and defaults to http://localhost:8001, the `mise run dev` port (web/src/lib/auth-config.ts), after the bridge's 8000 default returned 502 on a fresh machine; verified by curling /api/ge through the running bridge before and after. PR 279 review: the runbook's uvicorn and curl examples now use :8001 as well, matching mise run dev; round two pins proxy discovery to the .env instance and names the real `dev` task."
   status: pass
 sources:
   - resource: "services/api/src/ge_api/cli.py"
@@ -207,7 +207,7 @@ sign in through that local web app with their own WorkOS account.
    | `WORKOS_COOKIE_PASSWORD` | Dedicated randomly generated secret, at least 32 characters |
    | `NEXT_PUBLIC_WORKOS_REDIRECT_URI` | `http://localhost:3000/auth/callback` |
    | `GE_WEB_ORIGIN` | `http://localhost:3000` |
-   | `GE_API_INTERNAL_URL` | `http://localhost:8001` (the `mise run api` port; also the default) |
+   | `GE_API_INTERNAL_URL` | `http://localhost:8001` (the `mise run dev` port; also the default) |
 
    The callback (`http://localhost:3000/auth/callback`) and sign-out
    (`http://localhost:3000/auth/signed-out`) URIs must already be registered on
@@ -218,7 +218,7 @@ sign in through that local web app with their own WorkOS account.
 3. **Start the API and web dev servers.** From the repo root, with the `.env`
    values above in place:
    ```
-   uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8001 --reload   # or: mise run api
+   uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8001 --reload   # or: mise run dev
    ```
    and, in `web/`:
    ```
