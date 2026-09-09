@@ -184,20 +184,44 @@ async def run_phase(
     bundle_root = work / "bundles"
     source_root = work / "source"
     task_cas = task_cas_for(manifest.task_cas)
-    from ge_core.harbor.image_sources import inspect_image_sources
-    from ge_core.harbor.source_approval import approved_mirrors, approved_source_images
+    from ge_core.gcp_batch.egress import sidecar_local_name
+    from ge_core.harbor.image_sources import ImageSourceError, inspect_image_sources
+    from ge_core.harbor.source_approval import (
+        approved_mirrors,
+        approved_source_images,
+        image_digest,
+    )
+    from ge_core.harbor.source_network import read_build_network_policy
 
     approvals = []
+    shared_tasks = False
     for digest in manifest.task_archive_digests:
         task_root = await materialise_bundle(task_cas, digest, bundle_root)
         sources = inspect_image_sources(task_root)
         if sources is not None:
             if manifest.source_build_protocol != 2:
                 raise PhaseSetupError("source task requires source-build protocol 2")
+            read_build_network_policy(task_root)
             images = approved_mirrors(
                 approved_source_images(task_root, sources), manifest.images
             )
             approvals.append({"task_archive_digest": digest, "images": images})
+        else:
+            shared_tasks = True
+    staged_images = manifest.images
+    if approvals:
+        if shared_tasks:
+            raise PhaseSetupError(
+                "source and shared-image tasks require separate phase manifests"
+            )
+        sidecar = manifest.images.get(sidecar_local_name(), "")
+        try:
+            image_digest(sidecar)
+        except ImageSourceError as exc:
+            raise PhaseSetupError(
+                "source builds require a pinned trusted egress sidecar in the manifest"
+            ) from exc
+        staged_images = {sidecar_local_name(): sidecar}
     if phase is BatchPhase.GRADER:
         if manifest.source_output_digest is None:
             raise PhaseSetupError("grader manifest names no source output digest")
@@ -212,8 +236,8 @@ async def run_phase(
         manifest, bundle_root=bundle_root, source_root=source_root
     )
     spec = _build_spec(manifest, config, secret)
-    # Local-only image names the task uses resolve to registry digests first.
-    await asyncio.to_thread(stage, manifest.images)
+    # Task source dependencies are fetched only inside the isolated builder.
+    await asyncio.to_thread(stage, staged_images)
 
     runner = LocalHarborRunner(
         work / "runner",
@@ -258,7 +282,7 @@ async def run_phase(
         (job_dir / "source-image-approvals.json").write_text(
             json.dumps(approvals), encoding="utf-8"
         )
-    digests = collect_image_digests(job_dir, manifest.images)
+    digests = collect_image_digests(job_dir, staged_images)
     stored = await batch_cas.put_dir_layered(job_dir)
     code = _read_exit_code(job_dir / "exit_code")
     done = PhaseDone(

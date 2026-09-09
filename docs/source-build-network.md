@@ -59,6 +59,12 @@ and produce disposable local tags. Both agent and grader need the trusted helper
 regardless of runtime network settings; each phase builds independently on its VM.
 No task image is pushed, shared between VMs, or exported to a cloud cache.
 
+A phase manifest must contain either source tasks or shared-image tasks. Mixed
+manifests fail before staging so shared-task aliases cannot accidentally reintroduce
+unrestricted source pulls. API run groups retain their separate per-task manifests.
+GCP admission requires a configured helper; AWS estate readiness already requires
+its pinned regional helper. The runner checks that source manifests include it.
+
 Cleanup removes the builder before its network resources. The private build
 journal records network ownership before allocation so cancellation and partial
 startup can be recovered using the same exact resource names. Failed cleanup

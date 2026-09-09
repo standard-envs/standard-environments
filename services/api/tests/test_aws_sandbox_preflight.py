@@ -299,7 +299,9 @@ async def test_source_bases_contribute_once_to_aws_disk_reservation(
     storage, task = await task_bundle(tmp_path)
     root = tmp_path / "task"
     with (root / "task.toml").open("a") as stream:
-        stream.write('\n[metadata.ge]\nimage_policy="on_demand"\n')
+        stream.write(
+            '\n[metadata.ge]\nimage_policy="on_demand"\n[metadata.ge.build_network]\nmode="none"\n'
+        )
         stream.write(
             '\n[metadata.ge.source_images]\n"large-base:1"="registry.example/base@sha256:'
             + "a" * 64
