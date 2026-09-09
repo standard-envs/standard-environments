@@ -9,7 +9,7 @@ status: stable
 verified:
   by: "codex/ge-265b"
   at: "2026-09-10T00:17:07Z"
-  method: "GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Prior merged evidence: 233b round one: PhaseManifest.gateway_channel is a typed field feeding manifest_schema_hash (0aaf70d6b85b8355 -> 75363181e3f864ba) so pre-233b runner images are refused by the existing schema label check; legacy active jobs dedupe with the derived channel excluded from intent comparison; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  method: "GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Prior merged evidence: 233b round one: PhaseManifest.gateway_channel is a typed field feeding manifest_schema_hash (0aaf70d6b85b8355 -> 75363181e3f864ba) so pre-233b runner images are refused by the existing schema label check; legacy active jobs dedupe with the derived channel excluded from intent comparison; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 covers:
   - "services/api/openapi.json"
@@ -190,3 +190,12 @@ Missing, foreign, mutable, or unavailable digests produce named admission
 refusals; source dependency failures never trigger per-task image publishing.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
+
+
+## Isolated source-build networking (GE-265A)
+
+On-demand admission now requires metadata.ge.build_network and a pinned trusted egress helper independently of runtime networking. Runtime phases validate policy again before staging, reject mixed source/shared manifests, and stage only trusted bootstrap images. Task-controlled dependency pulls run inside the build boundary.
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.

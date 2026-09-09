@@ -102,12 +102,14 @@ class DockerCommand(Protocol):
 class BuildNetwork:
     def __init__(self, name: str, root: Path, policy: BuildNetworkPolicy) -> None:
         self.name, self.root, self.policy = name, root, policy
+        self.policy_root = root / "network-policy"
         self.proxy = name + "-proxy"
         self.owner = name + "-netns"
         self.network = name + "-network"
         self.proxy_url: str | None = None
 
     async def start(self, command: DockerCommand) -> None:
+        self.policy_root.mkdir(mode=0o700, exist_ok=True)
         image = (
             await command(
                 "image", "inspect", "--format", "{{.Id}}", sidecar_local_name()
@@ -138,8 +140,8 @@ class BuildNetwork:
                 ],
                 "log": {"level": "fatal"},
             }
-            (self.root / "build-proxy.json").write_text(json.dumps(config))
-            (self.root / "build-proxy.nft").write_text(_proxy_rules())
+            (self.policy_root / "build-proxy.json").write_text(json.dumps(config))
+            (self.policy_root / "build-proxy.nft").write_text(_proxy_rules())
             await self._container(command, image, self.proxy)
             await command("exec", self.proxy, "nft", "-f", "/policy/build-proxy.nft")
             await command("network", "disconnect", "none", self.proxy)
@@ -175,7 +177,7 @@ class BuildNetwork:
             )
         else:
             proxy_ip = None
-        (self.root / "build-client.nft").write_text(_builder_rules(proxy_ip))
+        (self.policy_root / "build-client.nft").write_text(_builder_rules(proxy_ip))
         await self._container(command, image, self.owner)
         await command("exec", self.owner, "nft", "-f", "/policy/build-client.nft")
         await command("network", "disconnect", "none", self.owner)
@@ -191,7 +193,7 @@ class BuildNetwork:
             )[self.network]["IPAddress"]
             ipaddress.IPv4Address(client_ip)
             (
-                self.root / "build-proxy-input.nft"
+                self.policy_root / "build-proxy-input.nft"
             ).write_text(f"""table inet ge_build_proxy_input {{
  chain input {{
   type filter hook input priority filter; policy drop;
@@ -231,7 +233,7 @@ class BuildNetwork:
             "--security-opt",
             "no-new-privileges",
             "--mount",
-            f"type=bind,src={self.root},dst=/policy,readonly",
+            f"type=bind,src={self.policy_root},dst=/policy,readonly",
             "--entrypoint",
             "/bin/sh",
             image,

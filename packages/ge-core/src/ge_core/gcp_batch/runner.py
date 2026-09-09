@@ -195,6 +195,7 @@ async def run_phase(
 
     approvals = []
     shared_tasks = False
+    source_registry_hosts: list[str] = []
     for digest in manifest.task_archive_digests:
         task_root = await materialise_bundle(task_cas, digest, bundle_root)
         sources = inspect_image_sources(task_root)
@@ -222,6 +223,7 @@ async def run_phase(
                 "source builds require a pinned trusted egress sidecar in the manifest"
             ) from exc
         staged_images = {sidecar_local_name(): sidecar}
+        source_registry_hosts = [sidecar.split("/", 1)[0]]
     if phase is BatchPhase.GRADER:
         if manifest.source_output_digest is None:
             raise PhaseSetupError("grader manifest names no source output digest")
@@ -248,6 +250,7 @@ async def run_phase(
         assume_egress_kernel_support=True,
         source_image_builds=True,
         source_build_images=manifest.images,
+        source_build_registry_hosts=source_registry_hosts,
     )
     if before_submit is not None:
         await before_submit()

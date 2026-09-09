@@ -24,10 +24,12 @@ class SourceDockerEnvironment(DockerEnvironment):
         *args,
         source_build_state: str | None = None,
         source_build_images: dict[str, str] | None = None,
+        source_build_registry_hosts: list[str] | None = None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
         self._source_state = Path(source_build_state) if source_build_state else None
+        self._source_registry_hosts = tuple(source_build_registry_hosts or ())
         self._source_images = source_build_images
 
     @property
@@ -56,6 +58,7 @@ class SourceDockerEnvironment(DockerEnvironment):
             registry_images=self._source_images,
             cpus=self._effective_cpus,
             memory_mb=self._effective_memory_mb,
+            registry_hosts=self._source_registry_hosts,
         )
         try:
             images = await builder.build(self.task_env_config.build_timeout_sec)

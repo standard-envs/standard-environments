@@ -65,6 +65,16 @@ unrestricted source pulls. API run groups retain their separate per-task manifes
 GCP admission requires a configured helper; AWS estate readiness already requires
 its pinned regional helper. The runner checks that source manifests include it.
 
+Registry authentication follows the same boundary. The private buildx client
+configuration forces `BUILDKIT_NO_CLIENT_TOKEN=true`, so registry token realms are
+fetched by the isolated daemon. It retains credentials only for approved dependency
+hosts that also match the trusted platform bootstrap registry origin. Global
+credential stores become host-specific helpers; unrelated credentials and proxy
+settings are excluded. Authenticated third-party registries outside that platform
+origin have no source-build credential grant. The trusted Docker endpoint and TLS
+transport are preserved, and client credentials are never mounted into the proxy,
+network owner, or task build context.
+
 Cleanup removes the builder before its network resources. The private build
 journal records network ownership before allocation so cancellation and partial
 startup can be recovered using the same exact resource names. Failed cleanup
@@ -77,6 +87,11 @@ proxy bypass attempts, metadata/private IPv4 and IPv6, authority mismatch,
 redirects, DNS answer changes, disallowed ports, and cancelled startup. Controlled
 endpoints use an isolated synthetic public subnet and real private network routes;
 firewall counters and endpoint logs establish denial independently of HTTP errors.
+An additional controlled registry redirects authentication to a host loopback token
+server: the unsafe positive control reaches it, while the enforced client setting
+produces no host request. This was verified with buildx v0.36.1-desktop.1 (the runner
+pins v0.36.1) and the pinned BuildKit image. BuildKit documents this client token
+switch in its [security boundary](https://github.com/moby/buildkit/blob/master/PROJECT.md).
 
 ```sh
 uv run python scripts/build_egress_sidecar_image.py \

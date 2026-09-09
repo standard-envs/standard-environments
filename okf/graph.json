@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T00:17:11.267423+00:00",
+    "extracted_at": "2026-09-10T00:22:19.532427+00:00",
     "root_path": ".",
-    "node_count": 323,
-    "edge_count": 805,
-    "density": 0.00774,
+    "node_count": 324,
+    "edge_count": 807,
+    "density": 0.007711,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -247,8 +247,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "eaf42df37522b019040e9f28018e58026ee02ad6db7527bd8b660a8bf4b0c952",
-        "word_count": 967,
+        "sha256": "97a0ebdca2439e70c9fdd4124447471366371dde8463483d1a75fb735b43910f",
+        "word_count": 1050,
         "verified_count": 1
       }
     },
@@ -409,8 +409,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d7538340ceff625622ecb062b6268ee3589bc9f1b167b2cad17ba0afca159c17",
-        "word_count": 1059,
+        "sha256": "6c26087e378cb32cdf3ca794af0daa247fcc1114b8b3e3f011faec527e09b676",
+        "word_count": 1145,
         "verified_count": 1
       }
     },
@@ -637,8 +637,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "29726f0b396d386ec3a6bac1ef73a9be07a9044376831e28f33633415c555363",
-        "word_count": 954,
+        "sha256": "433d218a552699743bd201fb4184ec302e169eb01ab10649c462d481e34fb357",
+        "word_count": 1031,
         "verified_count": 1
       }
     },
@@ -689,8 +689,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "15d3d190041f7734163dd87608ec8edbfaac27227ac40532cbe265fd7a8c0e52",
-        "word_count": 1129,
+        "sha256": "ac68393ea416befcffef7c29510d6e84944bfeadde5012f31ae47733dc12674f",
+        "word_count": 1207,
         "verified_count": 1
       }
     },
@@ -808,8 +808,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "047f9bd1fd6f72e69a29c3927ae632587d370bfc34203f548705567e1c7003af",
-        "word_count": 1392,
+        "sha256": "08c2c96b3851c9e3466acd310cf30e889f2456c9a24be90cbf260f19c6ee50be",
+        "word_count": 1482,
         "verified_count": 1
       }
     },
@@ -1444,8 +1444,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "aa8b056b8eb9a393715f83668665d1dac399465088ed84874fe499f09d282ce7",
-        "word_count": 1022,
+        "sha256": "cede8269c74d2fdc3b873fbfa716e2e3564baf7f9bd1bb04a9905eb7511d0d14",
+        "word_count": 1106,
         "verified_count": 1
       }
     },
@@ -1557,8 +1557,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "db0bd172dbfb16d4b7d04f2e8b70126c78da382baa40db971756dc7b80cc8f2a",
-        "word_count": 1421,
+        "sha256": "8187f45c77af41f978538e8057a43fa9738f7c77e86d4a2101b87b4f4d27c192",
+        "word_count": 1507,
         "verified_count": 1
       }
     },
@@ -2409,6 +2409,25 @@
         "legacy"
       ],
       "description": "Referenced target: docs/source-image-approval.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "docs/source-build-network.md",
+      "label": "Source Build Network",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/source-build-network.md",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: docs/source-build-network.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -8786,6 +8805,20 @@
         "text": "source image approval",
         "line_number": 156,
         "raw_target": "../../docs/source-image-approval.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "docs/source-build-network.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source build networking",
+        "line_number": 165,
+        "raw_target": "../../docs/source-build-network.md"
       }
     },
     {
@@ -15397,6 +15430,20 @@
         "text": "source image approval",
         "line_number": 137,
         "raw_target": "../../docs/source-image-approval.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": "docs/source-build-network.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source build networking",
+        "line_number": 162,
+        "raw_target": "../../docs/source-build-network.md"
       }
     },
     {

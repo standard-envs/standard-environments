@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -63,7 +64,7 @@ async def test_source_images_never_use_host_daemon_staging(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mixed: bool
 ):
     original = fixtures._task_bundle
-    base = "registry.example/base@sha256:" + "a" * 64
+    base = "source.example/base@sha256:" + "a" * 64
     sidecar = "registry.example/egress@sha256:" + "e" * 64
 
     def source_bundle(path):
@@ -73,7 +74,7 @@ async def test_source_images_never_use_host_daemon_staging(
                 '\n[metadata.ge]\nimage_policy="on_demand"\n'
                 f'[metadata.ge.source_images]\n"base:1"="{base}"\n'
                 '[metadata.ge.build_network]\nmode="allowlist"\n'
-                'allowed_hosts=["registry.example"]\n'
+                'allowed_hosts=["source.example"]\n'
             )
         (root / "environment/Dockerfile").write_text("FROM base:1\n")
         return root
@@ -126,3 +127,11 @@ async def test_source_images_never_use_host_daemon_staging(
         assert done.status is RunStatus.SUCCEEDED
         assert staged == [{sidecar_local_name(): sidecar}]
         assert inspected == [sidecar_local_name()]
+        restored = tmp_path / "receipt"
+        await batch_cas.materialise_dir(done.output_digest, restored)
+        result = json.loads(
+            (restored / "jobs" / str(manifest.job_id) / "result.json").read_text()
+        )
+        assert result["config"]["environment"]["kwargs"][
+            "source_build_registry_hosts"
+        ] == ["registry.example"]

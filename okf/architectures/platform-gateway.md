@@ -24,7 +24,7 @@ sources:
 verified:
   by: "codex/ge-265b"
   at: "2026-09-10T00:17:07Z"
-  method: "GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: 233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b: governed dependency re-attested after the frozen-channel concepts were refreshed; no content change to this concept; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  method: "GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: 233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b: governed dependency re-attested after the frozen-channel concepts were refreshed; no content change to this concept; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -170,7 +170,7 @@ and private Ticket 177.
 
 ## Per-task source builds (GE-265)
 
-`PhaseManifest.source_build_protocol = 2` participates in the runner compatibility
+`PhaseManifest.source_build_protocol = 3` participates in the runner compatibility
 hash; deploy rebuilt agent and grader runner images with source-build admission.
 Task Dockerfiles build before agent/judge execution. Build subprocesses receive only
 the frozen Docker client environment, not model or judge environment credentials.
@@ -185,3 +185,12 @@ See [source image approval](../../docs/source-image-approval.md) for the metadat
 contract, supported dependency forms, receipts, and rollout limits.
 
 Protocol 2 remains the default for new phase manifests; readers also accept protocol 1 for shared-image jobs already in flight. This preserves the frozen protocol when workers attach agent output instead of breaking durable grader transitions.
+
+
+## Isolated source-build networking (GE-265A)
+
+Source-build protocol 3 adds mandatory build-network enforcement to the immutable dependency contract. The compatibility hash refuses older runners. Runtime gateway authorization remains separate: build permissions admit exact public HTTP/HTTPS destinations through the owned proxy, never model or judge credentials.
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.

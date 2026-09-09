@@ -241,6 +241,7 @@ class LocalHarborRunner:
         assume_egress_kernel_support: bool = False,
         source_image_builds: bool = False,
         source_build_images: dict[str, str] | None = None,
+        source_build_registry_hosts: list[str] | None = None,
     ) -> None:
         # The launch supervisor changes cwd to the job directory. Pin the
         # configured root once so handoff/output paths cannot be reinterpreted
@@ -257,6 +258,7 @@ class LocalHarborRunner:
         self._assume_egress_kernel_support = assume_egress_kernel_support
         self._source_image_builds = source_image_builds
         self._source_build_images = source_build_images
+        self._source_build_registry_hosts = list(source_build_registry_hosts or [])
         self._bootstrap_env: dict[str, str] | None = None
         self._runtime_lock = threading.Lock()
         self._environment = environment
@@ -438,6 +440,7 @@ class LocalHarborRunner:
                 **(environment.get("kwargs") or {}),
                 "source_build_state": str(build_state),
                 "source_build_images": self._source_build_images,
+                "source_build_registry_hosts": self._source_build_registry_hosts,
             }
         config["environment"] = environment
         if self._n_concurrent_trials is not None:

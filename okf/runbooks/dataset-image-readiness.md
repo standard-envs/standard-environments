@@ -23,7 +23,7 @@ sources:
 verified:
   by: "codex/ge-265b"
   at: "2026-09-09T23:28:37Z"
-  method: "PR297 inactive-source regression: 99 focused CLI, readiness and source admission tests passed; inactive source aliases cannot suppress portfolio shared dependencies, and indexed inactive bundles are not materialized. PR297 CLI follow-through: 97 focused CLI, readiness and source admission tests passed; plan and verify share one inventory and exact-digest probes. PR297 compatibility follow-through: 17 focused protocol and phase-transition tests passed; scoped source readiness regression tests passed. PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  method: "GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. PR297 inactive-source regression: 99 focused CLI, readiness and source admission tests passed; inactive source aliases cannot suppress portfolio shared dependencies, and indexed inactive bundles are not materialized. PR297 CLI follow-through: 97 focused CLI, readiness and source admission tests passed; plan and verify share one inventory and exact-digest probes. PR297 compatibility follow-through: 17 focused protocol and phase-transition tests passed; scoped source readiness regression tests passed. PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -156,3 +156,11 @@ A missing source dependency appears as `unavailable` with its exact target in
 exits nonzero. Planning retains shared-image `--force` and unplannable-image
 error behavior. The publication workflow receives only publishable shared
 references, so it never pushes task-local recipes or approved source inputs.
+
+## Isolated source-build networking (GE-265A)
+
+Add [metadata.ge.build_network] with mode="allowlist" and exact lowercase allowed_hosts for registry/auth/CDN and package destinations, or mode="none" for builds requiring no fetches. Missing/invalid build permissions fail readiness and cloud admission. Immutable source_images approval remains independently required; do not derive build hosts from runtime allowlists. See [source build networking](../../docs/source-build-network.md).
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.
