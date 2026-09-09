@@ -221,3 +221,32 @@ checks integration, not general benchmark quality or every model's capability.
 No database migration is introduced. Deployment requires the updated Python
 lockfile, API/worker services, and a rebuilt Batch runner image. A local image
 build does not constitute a cloud rollout.
+
+
+## Reviewed fork wheel candidate (2026-09-09)
+
+The candidate uses Harbor and RewardKit from private fork commit
+`fcb798ea14f5dfdb97144dbf9b7398d3a968831f`, independently of upstream merge timing.
+Both `ge-core` and `ge-criteria` declare that same revision. The existing image
+builders package its wheels; no new package registry or database migration is
+required. The API/worker environment and runner/verifier images must advance
+together when this candidate is released.
+
+Copilot BYOK uses the OpenAI-compatible gateway channel with
+`COPILOT_PROVIDER_API_KEY`, `COPILOT_PROVIDER_BASE_URL`,
+`COPILOT_PROVIDER_TYPE=openai`, and `COPILOT_OFFLINE=true`. It removes only the
+first Harbor routing segment, preserving the complete endpoint model ID.
+This channel does not advertise a native OpenAI credential or GitHub subscription.
+Native vendor-account authentication remains a separate acceptance path.
+
+Terminus, Computer 1, and DSPy now resolve LiteLLM SDK keyword arguments through
+Harbor's scoped helper. GE's source checks recognize that helper and still reject
+a missing scoped resolver or endpoint handoff. Empty credentials/endpoints that
+LiteLLM would reinterpret as host fallbacks fail before inference; nonempty
+explicit overrides retain precedence.
+
+Release acceptance remains pending until independent review and fresh canaries
+cover this exact commit. Historical `72b1ef55` and intermediate `7a0a1b0d` proofs
+must not be relabeled or reused to enable the candidate's routes. The local
+candidate image has been checked against the declared revision and source hashes;
+a local build does not publish or deploy it.

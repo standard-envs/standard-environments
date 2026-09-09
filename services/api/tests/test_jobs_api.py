@@ -469,7 +469,7 @@ async def test_explicit_litellm_gateway_refuses_source_blocked_harness(
         json={
             "task_id": str(task.task_id),
             "targets": [
-                {"harness": "copilot-cli", "provider_model_id": "openai/gpt-4.1"}
+                {"harness": "cursor-cli", "provider_model_id": "openai/gpt-4.1"}
             ],
             "gateway": "litellm",
         },
@@ -478,9 +478,9 @@ async def test_explicit_litellm_gateway_refuses_source_blocked_harness(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "copilot-cli authenticates with COPILOT_GITHUB_TOKEN from the "
-        "scoped agent environment and exposes no base-URL seam; the gateway "
-        "cannot replace GitHub Copilot's control plane."
+        "cursor-cli requires CURSOR_API_KEY from the scoped agent environment "
+        "and exposes no base-URL seam; the gateway cannot replace Cursor's "
+        "control plane."
     )
 
 

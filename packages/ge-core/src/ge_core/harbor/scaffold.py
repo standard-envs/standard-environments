@@ -27,7 +27,7 @@ SUPPORTED_HARBOR_VERSION = "0.22.0"
 
 #: Reviewed against the agent-only Harbor patch; task contracts are unchanged.
 #: Review evidence: okf/datasets/harbor-task-shape.md.
-SUPPORTED_HARBOR_PIN = "git+72b1ef55bd6b"
+SUPPORTED_HARBOR_PIN = "git+fcb798ea14f5"
 HARBOR_SCHEMA_VERSION = "1.4"
 DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.0"

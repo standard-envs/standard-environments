@@ -309,6 +309,19 @@ def _derive_key_resolution(row: HarnessProviderSupport, source: str) -> KeyResol
     for node in ast.walk(function):
         if (
             isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "resolve_litellm_kwargs"
+            and any(
+                isinstance(arg, ast.Attribute)
+                and isinstance(arg.value, ast.Name)
+                and arg.value.id == "self"
+                and arg.attr == "_resolve_env"
+                for arg in node.args
+            )
+        ):
+            found.add(KeyResolution.MODEL_CONNECTION)
+        if (
+            isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
             and node.func.attr in {"_get_env", "_resolve_env"}
         ):
@@ -629,13 +642,16 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.terminus_2.terminus_2",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "ac892e496b348761de974a34e7df402108352153645fd0b934b733dc26627210",
+            "6a6c368643a5bb2e3c048c8949abc1fb6b6e16b09e42a0ea0aed971b4c0c1bb6",
             "Scoped model connection reaches the host-side model client.",
             branch=frozenset({"openai"}),
             evidence=(
                 "MODEL_CONNECTION = ModelConnectionSpec()",
-                'llm_kwargs.setdefault("api_key", access.api_key)',
-                "api_base = access.configured_base_url",
+                "connection_kwargs = resolve_litellm_kwargs(",
+                "self._resolve_env,",
+                'configured_base_url = connection_kwargs.pop("api_base", None)',
+                "llm_kwargs.setdefault(name, value)",
+                "api_base = configured_base_url",
             ),
             key_symbol="Terminus2.__init__",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -644,8 +660,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
                 "MODEL_CONNECTION = ModelConnectionSpec()",
-                'llm_kwargs.setdefault("api_key", access.api_key)',
-                "api_base = access.configured_base_url",
+                "connection_kwargs = resolve_litellm_kwargs(",
+                "self._resolve_env,",
+                'configured_base_url = connection_kwargs.pop("api_base", None)',
+                "llm_kwargs.setdefault(name, value)",
+                "api_base = configured_base_url",
             ),
         ),
         _row(
@@ -674,18 +693,35 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
         _row(
             "copilot-cli",
             "harbor.agents.installed.copilot_cli",
-            GateKind.UNDETERMINED,
-            frozenset(),
-            "6d2b3a1bd351065bc08f9c58ab49c5765514cef913a59ae31f534322cdef3c85",
-            _UNDETERMINED_NOTE,
-            gateway_evidence=(
-                'self._get_env("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")',
-                'model = self.model_name.rsplit("/", 1)[-1]',
+            GateKind.EXPLICIT_ENDPOINT_HANDOFF,
+            frozenset({"openai"}),
+            "8878ca9461fc3882a7a025d1b1a61f76b2986533cd81797099540b02af021f5f",
+            "Scoped BYOK delivers the gateway endpoint, key, and full model ID.",
+            branch=frozenset({"openai"}),
+            evidence=(
+                'byok = self._get_env("COPILOT_PROVIDER_BASE_URL")',
+                '"COPILOT_PROVIDER_API_KEY",',
+                "if (value := self._get_env(name)) is not None:",
+                'self.model_name.split("/", 1)[-1]',
             ),
-            gateway_blocker=(
-                "copilot-cli authenticates with COPILOT_GITHUB_TOKEN from the "
-                "scoped agent environment and exposes no base-URL seam; the gateway "
-                "cannot replace GitHub Copilot's control plane."
+            key_symbol="run",
+            key_resolution=KeyResolution.HARBOR_ENV,
+            routing_class=HarnessRoutingClass.ADAPTER_ROUTING,
+            routing_mechanism=HarnessRoutingMechanism.AGENT_ENV,
+            gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+            gateway_evidence=(
+                'env["COPILOT_PROVIDER_BASE_URL"] = byok',
+                '"COPILOT_PROVIDER_API_KEY",',
+                'self.model_name.split("/", 1)[-1]',
+                'model_flag = f"--model={shlex.quote(model)}"',
+            ),
+            gateway_channel=_openai_channel(
+                api_key_env="COPILOT_PROVIDER_API_KEY",
+                base_url_env="COPILOT_PROVIDER_BASE_URL",
+                extra_env={
+                    "COPILOT_PROVIDER_TYPE": "openai",
+                    "COPILOT_OFFLINE": "true",
+                },
             ),
         ),
         _row(
@@ -729,7 +765,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
                     "xai",
                 }
             ),
-            "10cc1d5ff732e7c468d5c8ae92a13168d585ba76494cf677e62b8728dc1bcc8e",
+            "e9c6273da85b46d55ed7b7a7d3cecd2315212d46b8b2e348ad2cc7ab6676a2d0",
             (
                 "Cline accepts Harbor provider/model and legacy provider:model "
                 "routes, preserving model suffixes such as :free."
@@ -1161,7 +1197,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.nemo_agent",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "c0a1ecf03b7274b393e1417c1a3901d6fbaab0259a7e323fa081049bca7c7cce",
+            "bc22c87a5b0cb88420eef564c79f9b1f229b79f0cc91d48982a59a2f5dfac4a3",
             (
                 "llm_type=litellm hands LITELLM_API_KEY, LITELLM_BASE_URL, and the "
                 "model after Harbor's leading provider segment to the toolkit."
@@ -1195,7 +1231,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.swe_agent",
             GateKind.EXPLICIT_OPENAI_HANDOFF,
             frozenset({"openai"}),
-            "2f8f169a9172aef04673e1d84ba2f03c1c5c29970140ad30964225a1e8c630c7",
+            "9ff08ea8faa3739a10c35919599337bb6da36dde99055fedc48db38f1784a848",
             "The resolved connection supplies an OpenAI model, key, and API base.",
             evidence=(
                 "MODEL_CONNECTION = ModelConnectionSpec(passthrough=True)",
@@ -1289,7 +1325,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.installed.openclaw",
             GateKind.CLASS_PROVIDER_SET,
             frozenset({"anthropic", "nvidia", "openai"}),
-            "68769c4cf35494df04c56cc448951bc8b6ab523baf4126dbe50d7e24b743a64f",
+            "8758484ad42db3a18c036995b7f158c144cb2072113685bfe43f356d8e54f737",
             ("_validate_provider() raises for anything outside the class set."),
             gate_symbol="_SUPPORTED_PROVIDERS",
             evidence=("if provider not in cls._SUPPORTED_PROVIDERS:",),
@@ -1460,13 +1496,16 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.computer_1.computer_1",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "f67aa60ed74e4c8d84d0b98ab5e4f0510826a559bcb5e7cb531d2e10958ca78a",
+            "cb75d9d2760c35751545f7b16e09f9097e841da32d92bf01aadee362b7dfccda",
             "Scoped model connection reaches the host-side model client.",
             branch=frozenset({"openai"}),
             evidence=(
                 "MODEL_CONNECTION = ModelConnectionSpec()",
-                'llm_kwargs.setdefault("api_key", access.api_key)',
-                "api_base = access.configured_base_url",
+                "connection_kwargs = resolve_litellm_kwargs(",
+                "self._resolve_env,",
+                'configured_base_url = connection_kwargs.pop("api_base", None)',
+                "llm_kwargs.setdefault(name, value)",
+                "api_base = configured_base_url",
             ),
             key_symbol="Computer1.__init__",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1475,8 +1514,11 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
                 "MODEL_CONNECTION = ModelConnectionSpec()",
-                'llm_kwargs.setdefault("api_key", access.api_key)',
-                "api_base = access.configured_base_url",
+                "connection_kwargs = resolve_litellm_kwargs(",
+                "self._resolve_env,",
+                'configured_base_url = connection_kwargs.pop("api_base", None)',
+                "llm_kwargs.setdefault(name, value)",
+                "api_base = configured_base_url",
             ),
         ),
         _row(
@@ -1521,13 +1563,14 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             "harbor.agents.dspy_rlm",
             GateKind.EXPLICIT_ENDPOINT_HANDOFF,
             frozenset({"openai"}),
-            "fc7272e430b4af29aa33ac66893715f7ba9fac9f9aae05f421d15a4060a933dc",
+            "d6e87b52dc0c510c4c79a3d02c2c9aacb24e57a7dde7af424d30d95a67a71be4",
             "Scoped model connection reaches the host-side model client.",
             branch=frozenset({"openai"}),
             evidence=(
                 "MODEL_CONNECTION = ModelConnectionSpec()",
-                'kwargs["api_key"] = access.api_key',
-                'kwargs["api_base"] = access.configured_base_url',
+                "kwargs = resolve_litellm_kwargs(",
+                "self._resolve_env,",
+                "return dspy.LM(model_name, max_tokens=max_tokens, **kwargs)",
             ),
             key_symbol="DspyRlmAgent._build_lm",
             key_resolution=KeyResolution.MODEL_CONNECTION,
@@ -1536,8 +1579,9 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
             gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
             gateway_evidence=(
                 "MODEL_CONNECTION = ModelConnectionSpec()",
-                'kwargs["api_key"] = access.api_key',
-                'kwargs["api_base"] = access.configured_base_url',
+                "kwargs = resolve_litellm_kwargs(",
+                "self._resolve_env,",
+                "return dspy.LM(model_name, max_tokens=max_tokens, **kwargs)",
             ),
         ),
         _row(

@@ -89,10 +89,8 @@ def test_refresh_rebuilds_v3_snapshot_before_gateway_preflight_reuses_it(
         "codex", "openrouter/inclusionai/ling-3.0-flash-fin:free"
     )
     assert plan.harbor_model == "openai/openrouter/inclusionai/ling-3.0-flash-fin:free"
-    with pytest.raises(ValueError, match="no base-URL seam"):
-        result.view().gateway_smoke_plan(
-            "copilot-cli", "openrouter/inclusionai/ling-3.0-flash-fin:free"
-        )
+    copilot = result.view().gateway_smoke_plan("copilot-cli", _LING)
+    assert copilot.delivery().api_key_env == "COPILOT_PROVIDER_API_KEY"
 
 
 @pytest.mark.parametrize("retained_payload", [[], "not-a-snapshot", 1])
@@ -414,20 +412,18 @@ def test_gateway_blockers_are_dropped_when_their_source_evidence_moves(
 
     def moved(module: str) -> str:
         source = original(module)
-        if module == "harbor.agents.installed.copilot_cli":
-            return source.replace(
-                'self._get_env("COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")',
-                "None",
-            )
+        if module == "harbor.agents.installed.cursor_cli":
+            return ""
+
         return source
 
     monkeypatch.setattr(provider_support, "_module_source", moved)
     with local_litellm_model_cost_map():
         rederived = provider_support.rederive_harness_provider_support()
 
-    assert PINNED_HARNESS_PROVIDER_SUPPORT["copilot-cli"].gateway_blocker is not None
-    assert rederived["copilot-cli"].gateway_blocker is None
-    assert rederived["copilot-cli"] != PINNED_HARNESS_PROVIDER_SUPPORT["copilot-cli"]
+    assert PINNED_HARNESS_PROVIDER_SUPPORT["cursor-cli"].gateway_blocker is not None
+    assert rederived["cursor-cli"].gateway_blocker is None
+    assert rederived["cursor-cli"] != PINNED_HARNESS_PROVIDER_SUPPORT["cursor-cli"]
 
 
 def test_codex_enters_the_gateway_workflow_on_the_forked_pin(
@@ -844,7 +840,7 @@ def test_host_client_credential_handoff_drift_rejects_route(name, monkeypatch):
     def moved(module):
         source = original(module)
         if module == row.module:
-            return source.replace('"api_key"', '"wrong_key"')
+            return source.replace("resolve_litellm_kwargs(", "unscoped_kwargs(")
         return source
 
     monkeypatch.setattr(provider_support, "_module_source", moved)
@@ -882,3 +878,37 @@ def test_historical_model_mapping_does_not_poison_new_proofs(tmp_path: Path):
     assert rows["nemo-agent"]["gateway_smoke_proven"] is False
     with pytest.raises(ValueError, match="model mapping is incoherent"):
         replace(historical, harbor_source=goose.harbor_source)
+
+
+@pytest.mark.parametrize("harness", ["terminus-2", "computer-1", "dspy-rlm"])
+def test_litellm_scoped_resolver_is_required(harness: str) -> None:
+    row = PINNED_HARNESS_PROVIDER_SUPPORT[harness]
+    source = provider_support._module_source(row.module)
+    assert (
+        provider_support._derive_key_resolution(row, source)
+        is provider_support.KeyResolution.MODEL_CONNECTION
+    )
+    altered = source.replace("self._resolve_env,", "os.getenv,")
+    assert (
+        provider_support._derive_key_resolution(row, altered)
+        is provider_support.KeyResolution.UNDETERMINED
+    )
+
+
+def test_copilot_gateway_preserves_namespaced_model_and_scoped_credentials() -> None:
+    view = HarnessRegistryView.from_snapshot(discover_harness_registry())
+    plan = view.gateway_smoke_plan("copilot-cli", _LING)
+    assert plan.harbor_model == f"openai/{_LING}"
+    delivery = plan.delivery()
+    assert delivery.api_key_env == "COPILOT_PROVIDER_API_KEY"
+    assert delivery.base_url_env == "COPILOT_PROVIDER_BASE_URL"
+    assert delivery.runtime_env(
+        key="trial-key", base_url="https://gateway.example"
+    ) == {
+        "COPILOT_PROVIDER_API_KEY": "trial-key",
+        "COPILOT_PROVIDER_BASE_URL": "https://gateway.example/v1",
+        "COPILOT_PROVIDER_TYPE": "openai",
+        "COPILOT_OFFLINE": "true",
+    }
+    with pytest.raises(ValueError, match="smoke"):
+        view.platform_litellm_plan(("copilot-cli",), _LING)

@@ -92,3 +92,14 @@ with the same separate/shared verifier layout, artifact declarations, canary,
 identity rules, and file modes. The existing scaffold tests validate its TOML
 against the installed Harbor TaskConfig and preserve the fail-closed check for
 a subsequent unreviewed pin change.
+
+
+## Scaffold review for the reviewed fork wheel (2026-09-09)
+
+The candidate advances from `git+72b1ef55bd6b` to `git+fcb798ea14f5`.
+Harbor task models, CLI templates, utilities, verifier code, and RewardKit have
+no diff between these commits. The changes are agent/LLM credential handling,
+Copilot BYOK, their regression tests, and the changelog. The scaffold therefore
+keeps schema 1.4 and its existing artifact, identity, and verifier contracts.
+The scaffold tests exercise the installed candidate's `TaskConfig`; changing
+the pin again still requires another explicit review.
