@@ -22,7 +22,7 @@ implements: []
 supersedes: []
 ---
 
-# Reviewed Harbor wheel acceptance — 104d81c8
+# Reviewed Harbor wheel acceptance at 104d81c8
 
 This receipt accompanies the GE dependency/registry update after PR280. Harbor
 and RewardKit come from private fork commit
