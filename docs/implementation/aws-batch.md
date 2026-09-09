@@ -5,6 +5,11 @@ runs in AWS account `076463784618`, home region `us-east-2`, and passed a live
 single-job acceptance on 2026-09-08. The application switch (`GE_AWSBATCH__ENABLED`)
 stays off by default; the estate CLI exports a disabled configuration.
 
+**Before enabling:** apply and verify worker policy v6 (`uv run python
+scripts/aws_batch_estate.py global`, expected plan: one in-place update of
+`aws_iam_policy.worker`, then confirm the `PhaseSecrets` statement carries the
+`aws:RequestedRegion` condition). The deployed estate ran v5 when this was written.
+
 ## Standing rules for this account
 
 The first account (`304104589301`) was suspended after automated capacity and
