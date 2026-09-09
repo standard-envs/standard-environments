@@ -104,3 +104,7 @@ drops link-local traffic from Harbor bridges in raw `PREROUTING`, before DNAT.
 `infra/awsbatch/tests/registry_metadata_isolation.sh` reproduces this path in
 independent Linux network namespaces: the former rule fails; the new rule blocks
 the task bridge while preserving the trusted runner's `docker0` access.
+
+Job-definition updates retain earlier revisions (`deregister_on_new_revision =
+false`) because other workers can still hold their exact ARNs. Retirement must
+wait for those consumers to move; an idle estate alone does not prove cutover.

@@ -216,10 +216,12 @@ resource "aws_launch_template" "phase" {
   }
 }
 resource "aws_batch_job_definition" "phase" {
-  for_each              = var.runner_image == null ? toset([]) : local.phases
-  name                  = "${local.prefix}-${each.key}"
-  type                  = "container"
-  platform_capabilities = ["EC2"]
+  for_each = var.runner_image == null ? toset([]) : local.phases
+  name     = "${local.prefix}-${each.key}"
+  type     = "container"
+  # Frozen configurations in other workers still reference earlier revisions.
+  deregister_on_new_revision = false
+  platform_capabilities      = ["EC2"]
   retry_strategy { attempts = 1 }
   timeout { attempt_duration_seconds = 14400 }
   container_properties = jsonencode({
