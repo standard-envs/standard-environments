@@ -42,7 +42,7 @@ it("retains loopback defaults for local development", () => {
   vi.stubEnv("GE_ENVIRONMENT_NAME", "local");
   vi.stubEnv("GE_WEB_ORIGIN", undefined);
   vi.stubEnv("GE_API_INTERNAL_URL", undefined);
-  expect(authConfiguration()).toEqual({ origin: "http://localhost:3000", upstream: "http://localhost:8000" });
+  expect(authConfiguration()).toEqual({ origin: "http://localhost:3000", upstream: "http://localhost:8001" });
 });
 
 it("accepts explicit deployment origins", () => {
