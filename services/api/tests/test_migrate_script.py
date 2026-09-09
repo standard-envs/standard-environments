@@ -1,6 +1,9 @@
 """`mise run migrate` picks the migrator identity instead of failing as the runtime."""
 
 import importlib.util
+import os
+import socket
+import tempfile
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "migrate.py"
@@ -32,23 +35,35 @@ def _load():
     return module
 
 
-def _control_plane(tmp_path: Path, *, live_socket: bool, instance: str = INSTANCE):
+_OPEN_SOCKETS: list[socket.socket] = []
+
+
+def _control_plane(
+    tmp_path: Path,
+    *,
+    live_socket: bool,
+    instance: str = INSTANCE,
+    pid: int | None = None,
+):
+    pid = os.getpid() if pid is None else pid
     """The files the prepare and proxy control-plane tasks write (%q-quoted)."""
     dev = tmp_path / "dev"
     (dev / ".terraform").mkdir(parents=True)
-    root = tmp_path / "ge-cloud-sql-501"
+    root = Path(tempfile.mkdtemp(prefix="ge-sock-", dir="/tmp"))  # AF_UNIX path limit
     (dev / ".terraform" / "ge-cloud-sql-target.env").write_text(
         f"GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME={INSTANCE}\n"
         "GE_DB_RUNTIME_USER=ge-dev-runtime@proj.iam\n"
         "GE_DB_MIGRATOR_USER=ge-dev-migrator@proj.iam\n"
     )
     (dev / ".terraform" / "ge-cloud-sql-proxy.identity").write_text(
-        f"GE_CLOUD_SQL_PROXY_PID=81848\nGE_CLOUD_SQL_PROXY_INSTANCE={instance}\n"
+        f"GE_CLOUD_SQL_PROXY_PID={pid}\nGE_CLOUD_SQL_PROXY_INSTANCE={instance}\n"
         f"GE_CLOUD_SQL_PROXY_SOCKET_ROOT={root}\n"
     )
     if live_socket:
         (root / instance).mkdir(parents=True)
-        (root / instance / ".s.PGSQL.5432").touch()
+        sock = socket.socket(socket.AF_UNIX)
+        sock.bind(str(root / instance / ".s.PGSQL.5432"))
+        _OPEN_SOCKETS.append(sock)
     return dev, root
 
 
@@ -82,6 +97,17 @@ def test_a_dead_or_foreign_control_plane_proxy_is_ignored(tmp_path):
     assert migrate.migrator_url_from_control_plane(dev, "ge", INSTANCE) is None
     dev, _ = _control_plane(tmp_path / "c", live_socket=True)
     assert migrate.migrator_url_from_control_plane(dev, "ge", "x:y:z") is None
+
+
+def test_a_stale_proxy_record_is_rejected(tmp_path):
+    """Codex (PR 279): a dead PID or a leftover plain file is not a live proxy."""
+    migrate = _load()
+    dev, root = _control_plane(tmp_path, live_socket=True, pid=2**22 + 7)
+    assert migrate.migrator_url_from_control_plane(dev, "ge", INSTANCE) is None
+    dev, root = _control_plane(tmp_path / "b", live_socket=False)
+    (root / INSTANCE).mkdir(parents=True)
+    (root / INSTANCE / ".s.PGSQL.5432").touch()  # plain file left behind
+    assert migrate.migrator_url_from_control_plane(dev, "ge", INSTANCE) is None
 
 
 def test_a_plain_host_env_url_is_never_redirected_to_a_proxy(tmp_path):

@@ -8,6 +8,7 @@ import asyncio
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 from collections.abc import Iterable, Mapping
@@ -69,9 +70,19 @@ def migrator_url_from_control_plane(
         return None
     if instance != target.get("GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME"):
         return None
-    if not (Path(root) / instance / ".s.PGSQL.5432").exists():
+    if not proxy_is_live(identity.get("GE_CLOUD_SQL_PROXY_PID"), Path(root) / instance):
         return None
     return socket_url(user, f"{root}/{instance}", database)
+
+
+def proxy_is_live(pid: str | None, socket_dir: Path) -> bool:
+    """The recorded PID still runs and the socket path is a real Unix socket."""
+    try:
+        os.kill(int(pid or ""), 0)
+    except (ValueError, ProcessLookupError, PermissionError):
+        return False
+    path = socket_dir / ".s.PGSQL.5432"
+    return path.exists() and stat.S_ISSOCK(path.stat().st_mode)
 
 
 def migrator_url_from_processes(

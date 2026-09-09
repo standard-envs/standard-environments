@@ -66,8 +66,8 @@ async function forwardIdentifiedRequest(
     return new Response(upstream.body, { status: upstream.status, headers: outgoing });
   } catch (cause) {
     if (exceeded) return error(413, "Request body is too large");
-    // The upstream origin is internal: log it always, name it only when it is loopback.
-    console.error(`GE API bridge could not reach ${configuration.upstream}`, cause);
+    // A client that walked away is not an outage; only log when the upstream failed us.
+    if (!request.signal.aborted) console.error(`GE API bridge could not reach ${configuration.upstream}`, cause);
     const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(new URL(configuration.upstream).hostname);
     return error(502, loopback ? `GE API is unavailable at ${configuration.upstream}` : "GE API is unavailable");
   } finally {
