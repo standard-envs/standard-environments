@@ -18,7 +18,7 @@ export function authConfiguration() {
     }
   }
   const origin = new URL(process.env.GE_WEB_ORIGIN ?? "http://localhost:3000");
-  const upstream = new URL(process.env.GE_API_INTERNAL_URL ?? "http://localhost:8000");
+  const upstream = new URL(process.env.GE_API_INTERNAL_URL ?? "http://localhost:8001");
   for (const url of [origin, upstream]) {
     if (url.username || url.password || url.search || url.hash || url.pathname !== "/") {
       throw new Error("Authentication URLs must be origins without credentials");
