@@ -151,7 +151,7 @@ async def test_real_policy_checks_hidden_inherited_onbuild_image(tmp_path, appro
         TaskImageBuilder,
         TaskImageBuildError,
     )
-    from ge_core.harbor.provider_liveness import docker_client_environment
+    from ge_core.harbor.source_client import build_client_environment
 
     root = source_task(tmp_path / "task")
     builder = TaskImageBuilder(
@@ -186,7 +186,7 @@ async def test_real_policy_checks_hidden_inherited_onbuild_image(tmp_path, appro
             "--output",
             f"type=oci,dest={layout},tar=false",
             str(fixture),
-            env=docker_client_environment(),
+            env=await build_client_environment(builder.root),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
