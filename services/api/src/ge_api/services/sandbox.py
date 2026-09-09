@@ -29,6 +29,7 @@ from ge_core.aws_batch.resources import task_resources
 from ge_core.bundle import materialise_bundle
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
+from ge_core.harbor.image_sources import inspect_image_sources
 from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
@@ -172,6 +173,11 @@ async def resolve_sandbox(
             reasons.append("task bundle has no task.toml")
         else:
             reasons.extend(task_regrade_reasons(toml_path.read_text()))
+        sources = inspect_image_sources(root) if toml_path.is_file() else None
+        if sources is not None and session is not None:
+            optional, _ = await registry_image_map(session, list(sources.base_images))
+            if optional:
+                kwargs["images"] = optional
         local_refs = local_image_references(root)
         if local_refs and session is None:
             reasons.append("image mapping needs a database session")
@@ -185,7 +191,7 @@ async def resolve_sandbox(
                     await _unmapped_reasons(unmapped, task.org, image_publisher)
                 )
             if mapping:
-                kwargs["images"] = mapping
+                kwargs["images"] = {**kwargs.get("images", {}), **mapping}
     if reasons:
         raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
     return GCPBATCH, kwargs
@@ -214,6 +220,7 @@ async def _index_runtime_now(
         ("runtime_verifier_environment_mode", requirements.verifier_environment_mode),
         ("runtime_has_explicit_steps", requirements.has_explicit_steps),
         ("runtime_image_references", refs),
+        ("runtime_image_policy", requirements.image_policy),
     ):
         if hasattr(task, attribute):
             setattr(task, attribute, value)
@@ -274,6 +281,7 @@ async def resolve_run_group_sandboxes(
         raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
 
     task_refs: list[list[str]] = []
+    task_bases: dict[str, list[str]] = {}
     for task in tasks:
         mode = getattr(task, "runtime_verifier_environment_mode", None)
         has_steps = getattr(task, "runtime_has_explicit_steps", None)
@@ -310,11 +318,29 @@ async def resolve_run_group_sandboxes(
             raise JobSubmissionRefused(
                 "gcpbatch refused at submit: " + "; ".join(task_reasons)
             )
+        if (
+            getattr(task, "runtime_image_policy", None) == "on_demand"
+            and storage is not None
+            and task.archive_digest is not None
+        ):
+            root = await materialise_bundle(
+                storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
+            )
+            refs = local_image_references(root)
+            sources = inspect_image_sources(root)
+            if sources is not None:
+                task_bases[task.archive_digest] = list(sources.base_images)
         task_refs.append(list(refs))
 
     all_refs = list(dict.fromkeys(ref for refs in task_refs for ref in refs))
     mapping, _unmapped = await registry_image_map(session, all_refs)
     mapping, _stale = await _demote_stale(mapping, image_liveness)
+    optional: dict[str, str] = {}
+    if task_bases:
+        optional, _ = await registry_image_map(
+            session,
+            list(dict.fromkeys(ref for bases in task_bases.values() for ref in bases)),
+        )
     resolved: list[tuple[str, dict[str, Any]]] = []
     for task, refs in zip(tasks, task_refs, strict=True):
         unmapped = [ref for ref in refs if ref not in mapping]
@@ -324,7 +350,12 @@ async def resolve_run_group_sandboxes(
                 "gcpbatch refused at submit: " + "; ".join(refusal)
             )
         child_kwargs = dict(kwargs)
-        child_images = {ref: mapping[ref] for ref in refs}
+        child_images = {
+            ref: optional[ref]
+            for ref in task_bases.get(task.archive_digest or "", [])
+            if ref in optional
+        }
+        child_images.update({ref: mapping[ref] for ref in refs})
         if child_images:
             child_kwargs["images"] = child_images
         resolved.append((GCPBATCH, child_kwargs))
@@ -442,7 +473,11 @@ async def resolve_aws_sandbox(
             reasons.append(f"image {ref!r} has no published AWS registry digest")
     if reasons:
         raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
+    sources = inspect_image_sources(root)
+    base_images = sources.base_images if sources else ()
     return "awsbatch", {
         "resources": resources.model_dump(),
-        "images": {ref: home.images[ref] for ref in refs},
+        "images": {
+            ref: home.images[ref] for ref in [*refs, *base_images] if ref in home.images
+        },
     }

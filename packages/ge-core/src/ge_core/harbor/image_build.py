@@ -1,0 +1,260 @@
+"""Disposable, task-scoped BuildKit builds without a registry export."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import os
+import shutil
+import signal
+import tempfile
+import time
+from pathlib import Path
+from uuid import uuid4
+
+from ge_core.harbor.image_sources import ImageRecipe, ImageSources
+from ge_core.harbor.provider_liveness import docker_client_environment
+from ge_core.scrubber import scrub
+
+BUILDKIT_IMAGE = (
+    "moby/buildkit@sha256:"
+    "28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8"
+)
+
+
+class TaskImageBuildError(RuntimeError):
+    """An individual task's source image failed to build."""
+
+
+class TaskImageBuilder:
+    def __init__(
+        self,
+        sources: ImageSources,
+        role: str,
+        evidence: Path,
+        state: Path | None = None,
+        registry_images: dict[str, str] | None = None,
+        cpus: int | None = None,
+        memory_mb: int | None = None,
+    ) -> None:
+        self.sources, self.role = sources, role
+        self.registry_images = registry_images or {}
+        self.cpus, self.memory_mb = cpus, memory_mb
+        self.name = "ge-task-build-" + uuid4().hex
+        self.root = (
+            state / self.name
+            if state
+            else Path(tempfile.mkdtemp(prefix=self.name + "-"))
+        )
+        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.evidence = evidence
+        self.images: dict[str, str] = {}
+        self.layouts: dict[str, Path] = {}
+        self.created = False
+        self.journal = self.root / "state.json"
+        self.save()
+
+    def save(self) -> None:
+        pending = self.journal.with_suffix(".tmp")
+        pending.write_text(
+            json.dumps(
+                {
+                    "name": self.name,
+                    "role": self.role,
+                    "evidence": str(self.evidence),
+                    "images": self.images,
+                    "created": self.created,
+                }
+            )
+        )
+
+        pending.replace(self.journal)
+
+    def record(self, **event: object) -> None:
+        self.evidence.parent.mkdir(parents=True, exist_ok=True)
+        with self.evidence.open("a") as stream:
+            stream.write(scrub(json.dumps({"role": self.role, **event})) + "\n")
+
+    async def command(self, *args: str, timeout: float = 120) -> str:
+        process = await asyncio.create_subprocess_exec(
+            "docker",
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            stdin=asyncio.subprocess.DEVNULL,
+            env=docker_client_environment(),
+            start_new_session=True,
+        )
+        output = bytearray()
+
+        async def drain() -> None:
+            assert process.stdout is not None
+            while chunk := await process.stdout.read(65536):
+                output.extend(chunk)
+                if len(output) > 1024 * 1024:
+                    del output[: len(output) - 1024 * 1024]
+            await process.wait()
+
+        try:
+            await asyncio.wait_for(drain(), timeout=timeout)
+        except BaseException:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            await process.wait()
+            raise
+        finally:
+            self.record(command=args[:3], output=output.decode(errors="replace"))
+        if process.returncode:
+            raise TaskImageBuildError(
+                f"{self.role}: docker {args[0]} failed (exit {process.returncode}); "
+                f"see {self.evidence.name}"
+            )
+        return output.decode(errors="replace")
+
+    async def build(self, timeout: float) -> dict[str, str]:
+        async with asyncio.timeout(timeout):
+            self.created = True
+            self.save()
+            limits = []
+            if self.cpus:
+                limits.extend(
+                    [
+                        "--driver-opt",
+                        f"cpu-period=100000,cpu-quota={self.cpus * 100000}",
+                    ]
+                )
+            if self.memory_mb:
+                limits.extend(["--driver-opt", f"memory={self.memory_mb}m"])
+            await self.command(
+                "buildx",
+                "create",
+                "--name",
+                self.name,
+                "--driver",
+                "docker-container",
+                "--driver-opt",
+                f"image={BUILDKIT_IMAGE}",
+                *limits,
+            )
+            for recipe in self.sources.ordered(self.role):
+                await self.build_recipe(recipe, timeout)
+        return {
+            r.service: self.images[r.key]
+            for r in self.sources.recipes
+            if r.role == self.role
+        }
+
+    async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
+        tag = f"{self.name}:{recipe.key.replace('/', '-')}"
+        layout = self.root / recipe.key.replace("/", "-")
+        self.images[recipe.key] = tag
+        self.save()
+        started = time.monotonic()
+        self.record(recipe=recipe.key, status="building", image=tag)
+        args = [
+            "buildx",
+            "build",
+            "--builder",
+            self.name,
+            "--progress",
+            "plain",
+            "--file",
+            str(recipe.dockerfile),
+            "--tag",
+            tag,
+            "--output",
+            "type=docker",
+            "--output",
+            f"type=oci,dest={layout},tar=false",
+            "--provenance=false",
+            "--label",
+            f"ge.task-build={self.name}",
+        ]
+        for dep in recipe.dependencies:
+            dependency = self.sources.aliases.get(dep)
+            if dependency:
+                source = self.layouts[dependency.key]
+                index = json.loads((source / "index.json").read_text())
+                digest = index["manifests"][0]["digest"]
+                args.extend(
+                    ["--build-context", f"{dep}=oci-layout://{source}@{digest}"]
+                )
+            elif dep in self.registry_images:
+                args.extend(
+                    [
+                        "--build-context",
+                        f"{dep}=docker-image://{self.registry_images[dep]}",
+                    ]
+                )
+        for key, value in sorted(recipe.args.items()):
+            args.extend(["--build-arg", f"{key}={value}"])
+        if recipe.target:
+            args.extend(["--target", recipe.target])
+        if recipe.platform:
+            args.extend(["--platform", recipe.platform])
+        args.append(str(recipe.context))
+        try:
+            await self.command(*args, timeout=timeout)
+        except BaseException as exc:
+            self.record(
+                recipe=recipe.key,
+                status="failed",
+                error=type(exc).__name__,
+                duration_seconds=time.monotonic() - started,
+            )
+            raise
+        self.layouts[recipe.key] = layout
+        image_id = (
+            await self.command("image", "inspect", "--format", "{{.Id}}", tag)
+        ).strip()
+        self.record(
+            recipe=recipe.key,
+            status="built",
+            image=tag,
+            image_id=image_id,
+            duration_seconds=time.monotonic() - started,
+        )
+
+    async def close(self) -> None:
+        errors = []
+        if self.created:
+            try:
+                await self.command("buildx", "rm", "--force", self.name)
+            except Exception as exc:
+                errors.append(str(exc))
+        for image in self.images.values():
+            try:
+                found = await self.command("image", "ls", "--quiet", image)
+                if found.strip():
+                    containers = await self.command(
+                        "ps", "--all", "--quiet", "--filter", f"ancestor={image}"
+                    )
+                    if containers.strip():
+                        await self.command("rm", "--force", *containers.split())
+                    await self.command("image", "rm", image)
+            except Exception as exc:
+                errors.append(str(exc))
+        self.record(status="cleanup_failed" if errors else "cleaned", errors=errors)
+        if errors:
+            raise TaskImageBuildError("task image cleanup failed: " + "; ".join(errors))
+        self.created = False
+        self.images.clear()
+        shutil.rmtree(self.root)
+
+
+async def cleanup_image_builds(state: Path) -> None:
+    errors = []
+    for journal in state.glob("ge-task-build-*/state.json"):
+        try:
+            record = json.loads(journal.read_text())
+            builder = object.__new__(TaskImageBuilder)
+            builder.root, builder.journal = journal.parent, journal
+            builder.name, builder.role = record["name"], record["role"]
+            builder.evidence = Path(record["evidence"])
+            builder.images, builder.created = record["images"], record["created"]
+            await builder.close()
+        except Exception as exc:
+            errors.append(f"{journal.parent.name}: {exc}")
+    if errors:
+        raise TaskImageBuildError("; ".join(errors))

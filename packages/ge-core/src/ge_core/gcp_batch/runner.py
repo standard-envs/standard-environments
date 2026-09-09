@@ -45,6 +45,7 @@ from ge_core.gcp_batch.manifest import (
 )
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
+from ge_core.harbor.image_build import cleanup_image_builds
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.ports.storage import ObjectStorage
@@ -205,10 +206,13 @@ async def run_phase(
         n_concurrent_trials=manifest.n_concurrent_trials,
         # The VM is ours: no Docker Hub probe of a kernel we already know.
         assume_egress_kernel_support=True,
+        source_image_builds=True,
+        source_build_images=manifest.images,
     )
     if before_submit is not None:
         await before_submit()
     handle: RunHandle = await runner.submit(spec)
+    cleanup_error: str | None = None
     try:
         if on_started is not None:
             try:
@@ -226,6 +230,11 @@ async def run_phase(
     finally:
         # Only the role-credential material goes; the evidence state dir is
         # part of the receipt and must ship (`discard_secrets` would GC it).
+        try:
+            await cleanup_image_builds(work / "runner" / ".image-builds" / str(job_id))
+        except Exception as exc:
+            cleanup_error = f"task image cleanup failed: {exc}"
+            logger.exception("task image cleanup failed")
         shutil.rmtree(runner.job_dir(job_id) / "secrets", ignore_errors=True)
 
     job_dir = runner.job_dir(job_id)
@@ -235,9 +244,9 @@ async def run_phase(
     done = PhaseDone(
         job_id=job_id,
         phase=phase,
-        status=handle.status,
+        status=RunStatus.FAILED if cleanup_error else handle.status,
         harbor_exit_code=code,
-        error=handle.error,
+        error=cleanup_error or handle.error,
         output_digest=stored.digest,
         started_at=started_at,
         finished_at=datetime.now(UTC),

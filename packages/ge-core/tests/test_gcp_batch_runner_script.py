@@ -486,3 +486,33 @@ def test_stage_images_pulls_then_tags_under_the_local_name(tmp_path: Path) -> No
         f"pull --quiet {remote}",
         f"tag {remote} ge-minimal:0.1.0",
     ]
+
+
+async def test_source_cleanup_failure_retains_evidence_and_fails_phase(
+    tmp_path, monkeypatch
+):
+    named, batch_cas, task_cas, manifest = await _stage(
+        tmp_path, phase=BatchPhase.AGENT
+    )
+
+    async def broken_cleanup(state):
+        raise RuntimeError("builder is still live")
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner.cleanup_image_builds", broken_cleanup)
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        batch_cas=batch_cas,
+        task_cas_for=lambda _loc: task_cas,
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(_fake_harbor(tmp_path)),
+        poll_seconds=0.05,
+        collect_image_digests=lambda *_: {},
+        stage=lambda _: None,
+    )
+    assert done.status is RunStatus.FAILED
+    assert "builder is still live" in done.error
+    assert done.output_digest.startswith("sha256:")
+    assert await named.exists(done_object(manifest.job_id, BatchPhase.AGENT))

@@ -1,0 +1,85 @@
+"""Harbor Docker environment with opt-in, task-scoped source image preparation."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+from harbor.environments.docker.docker import DockerEnvironment
+from harbor.models.task.config import EnvironmentConfig
+
+from ge_core.harbor.image_build import TaskImageBuilder
+from ge_core.harbor.image_sources import inspect_image_sources
+
+
+class SourceDockerEnvironment(DockerEnvironment):
+    task_env_config: EnvironmentConfig
+    _source_builder: TaskImageBuilder | None = None
+    _source_overlay: Path | None = None
+
+    def __init__(
+        self,
+        *args,
+        source_build_state: str | None = None,
+        source_build_images: dict[str, str] | None = None,
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+        self._source_state = Path(source_build_state) if source_build_state else None
+        self._source_images = source_build_images or {}
+
+    @property
+    def _docker_compose_paths(self) -> list[Path]:
+        paths = super()._docker_compose_paths
+        return [*paths, self._source_overlay] if self._source_overlay else paths
+
+    async def start(self, force_build: bool) -> None:
+        root = self.environment_dir.parent
+        if not (root / "task.toml").is_file():
+            await super().start(force_build)
+            return
+        sources = inspect_image_sources(root)
+        role = self.environment_dir.name
+        if sources is None or not any(r.role == role for r in sources.recipes):
+            await super().start(force_build)
+            return
+        self._source_builder = builder = TaskImageBuilder(
+            sources,
+            role,
+            self.trial_paths.trial_dir / f"image-build-{role}.jsonl",
+            state=self._source_state,
+            registry_images=self._source_images,
+            cpus=self._effective_cpus,
+            memory_mb=self._effective_memory_mb,
+        )
+        try:
+            images = await builder.build(self.task_env_config.build_timeout_sec)
+            overlay = builder.root / "compose-images.yaml"
+            overlay.write_text(
+                "services:\n"
+                + "".join(
+                    f"  {json.dumps(service)}:\n    image: {json.dumps(image)}\n"
+                    "    build: !reset null\n    pull_policy: never\n"
+                    for service, image in images.items()
+                )
+            )
+            self._source_overlay = overlay
+            if "main" in images:
+                self.task_env_config = self.task_env_config.model_copy(
+                    update={"docker_image": images["main"]}
+                )
+                self._env_vars.prebuilt_image_name = images["main"]
+            await super().start(force_build=False)
+        except BaseException:
+            await asyncio.shield(self.stop(delete=True))
+            raise
+
+    async def stop(self, delete: bool) -> None:
+        try:
+            await super().stop(delete=True if self._source_builder else delete)
+        finally:
+            if self._source_builder:
+                await asyncio.shield(self._source_builder.close())
+                self._source_builder = None
+                self._source_overlay = None

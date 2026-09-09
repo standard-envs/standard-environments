@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ge_core.harbor.image_sources import image_policy, inspect_image_sources
+
 _FROM = re.compile(
     r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?",
     re.IGNORECASE | re.MULTILINE,
@@ -20,6 +22,7 @@ class TaskRuntimeRequirements:
     verifier_environment_mode: str
     has_explicit_steps: bool
     image_references: tuple[str, ...]
+    image_policy: str | None = None
 
 
 def _registry_digest_reference(reference: str) -> bool:
@@ -36,6 +39,13 @@ def inspect_image_references(
             raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
         except (OSError, tomllib.TOMLDecodeError):
             raw = {}
+    sources = inspect_image_sources(root) if (root / "task.toml").is_file() else None
+    if sources is not None:
+        return tuple(
+            ref
+            for ref in sources.external_images
+            if include_pinned or not _registry_digest_reference(ref)
+        )
     dockerfiles = (
         path.read_text(encoding="utf-8")
         for path in (root / "tests" / "Dockerfile", root / "environment" / "Dockerfile")
@@ -128,7 +138,15 @@ def inspect_task_runtime(root: Path) -> TaskRuntimeRequirements:
         for path in (root / "tests" / "Dockerfile", root / "environment" / "Dockerfile")
         if path.is_file()
     ]
-    return inspect_task_runtime_files(task_toml, dockerfiles, _compose_texts(root))
+    requirements = inspect_task_runtime_files(
+        task_toml, dockerfiles, _compose_texts(root)
+    )
+    return TaskRuntimeRequirements(
+        requirements.verifier_environment_mode,
+        requirements.has_explicit_steps,
+        inspect_image_references(root),
+        requirements.image_policy,
+    )
 
 
 def inspect_task_runtime_files(
@@ -144,4 +162,5 @@ def inspect_task_runtime_files(
         verifier_environment_mode="separate" if mode == "separate" else "shared",
         has_explicit_steps=bool(raw.get("steps")),
         image_references=image_references(raw, dockerfiles, compose_files),
+        image_policy=image_policy(raw),
     )
