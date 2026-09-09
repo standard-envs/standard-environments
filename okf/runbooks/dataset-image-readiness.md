@@ -10,7 +10,7 @@ tags:
   - registry
   - pre-publish
   - verification
-timestamp: "2026-09-09T19:20:49Z"
+timestamp: "2026-09-09T22:36:42Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/sandbox.py"
@@ -22,8 +22,8 @@ sources:
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
   by: "codex/ge-265b"
-  at: "2026-09-09T19:20:49Z"
-  method: "GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  at: "2026-09-09T22:36:42Z"
+  method: "PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -134,8 +134,15 @@ Compose subset, dependency handling, cleanup, and remaining live acceptance.
 
 ## Immutable source dependencies (GE-265B)
 
-Readiness refuses missing or malformed task-owned image approvals. It never
-looks up a newer global catalog alias to approve a source base. Runtime backfill
+Readiness refuses missing or malformed task-owned image approvals, and probes
+each unique approved digest directly. Missing or mismatched digests are reported
+against the task archive and source alias; local recipes keep `build_on_run`.
+This uses the same single bundle inventory as shared-image discovery and never
+looks up a newer global catalog alias to approve a source base. Source-policy
+alias conversion permits inherited references only when that literal alias is
+already approved in the task's parsed closure; internal stage names stay local.
+Group admission checks immutable source approval before legacy metadata fallback;
+source tasks fail closed if runtime indexing still fails. Runtime backfill
 refreshes discovery only; legacy tasks need a new reviewed version.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.

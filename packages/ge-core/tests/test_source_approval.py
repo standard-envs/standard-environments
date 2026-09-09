@@ -8,6 +8,7 @@ from ge_core.harbor.source_approval import (
     approved_mirrors,
     approved_source_images,
     build_source_policy,
+    normalized_image,
 )
 
 BASE = "docker.io/library/alpine@sha256:" + "a" * 64
@@ -65,8 +66,13 @@ def test_policy_defaults_to_denial_and_only_allows_approved_sources():
     policy = build_source_policy(
         {"alpine:3.22": BASE}, ["oci-layout://owned@sha256:abc"]
     )
-    assert policy["rules"][0] == {"action": "DENY", "selector": {"identifier": "*"}}
-    assert {rule["selector"]["identifier"] for rule in policy["rules"][1:]} == {
+    assert policy["rules"][0] == {
+        "action": "CONVERT",
+        "selector": {"identifier": "docker-image://docker.io/library/alpine:3.22"},
+        "updates": {"identifier": f"docker-image://{BASE}"},
+    }
+    assert policy["rules"][1] == {"action": "DENY", "selector": {"identifier": "*"}}
+    assert {rule["selector"]["identifier"] for rule in policy["rules"][2:]} == {
         "local://*",
         f"docker-image://{BASE}",
         "oci-layout://owned@sha256:abc",
@@ -128,7 +134,8 @@ async def test_image_only_role_uses_approved_digest(tmp_path, monkeypatch):
 
 
 @pytest.mark.docker
-async def test_real_policy_denies_hidden_inherited_onbuild_image(tmp_path):
+@pytest.mark.parametrize("approved", [False, True])
+async def test_real_policy_checks_hidden_inherited_onbuild_image(tmp_path, approved):
     import asyncio
 
     from ge_core.harbor.image_build import (
@@ -144,9 +151,9 @@ async def test_real_policy_denies_hidden_inherited_onbuild_image(tmp_path):
     )
     fixture = tmp_path / "fixture"
     fixture.mkdir()
+    alias = "alpine:3.22" if approved else "unapproved.invalid/hidden:latest"
     (fixture / "Dockerfile").write_text(
-        "FROM scratch\n"
-        "ONBUILD COPY --from=unapproved.invalid/hidden:latest /hidden /hidden\n"
+        f"FROM scratch\nONBUILD COPY --from={alias} /etc/alpine-release /release\n"
     )
     layout = tmp_path / "inherited"
     try:
@@ -186,21 +193,140 @@ async def test_real_policy_denies_hidden_inherited_onbuild_image(tmp_path):
             "digest"
         ]
         (builder.root / "source-policy.json").write_text(
-            json.dumps(build_source_policy({}, [f"oci-layout://*@{digest}"]))
+            json.dumps(
+                build_source_policy(
+                    builder.registry_images if approved else {},
+                    [f"oci-layout://*@{digest}"],
+                )
+            )
         )
         (fixture / "Dockerfile").write_text("FROM inherited:1\n")
-        with pytest.raises(TaskImageBuildError):
+        arguments = (
+            "buildx",
+            "build",
+            "--builder",
+            builder.name,
+            "--build-context",
+            f"inherited:1=oci-layout://{layout}@{digest}",
+        )
+        if approved:
+            output_layout = tmp_path / "approved-output"
             await builder.command(
-                "buildx",
-                "build",
-                "--builder",
-                builder.name,
-                "--build-context",
-                f"inherited:1=oci-layout://{layout}@{digest}",
+                *arguments,
+                "--output",
+                f"type=oci,dest={output_layout},tar=false",
                 str(fixture),
             )
-        receipt = builder.evidence.read_text()
-        assert "unapproved.invalid/hidden:latest" in receipt
-        assert "denied by policy" in receipt
+            # Inspect the exported filesystem, not only the build command flags.
+            import io
+            import tarfile
+
+            found = []
+            for blob in (output_layout / "blobs/sha256").iterdir():
+                try:
+                    with tarfile.open(fileobj=io.BytesIO(blob.read_bytes())) as archive:
+                        for member in archive:
+                            if member.name == "release":
+                                found.append(archive.extractfile(member).read())
+                except tarfile.ReadError:
+                    pass
+            assert len(found) == 1 and found[0].startswith(b"3.22.")
+        else:
+            with pytest.raises(TaskImageBuildError):
+                await builder.command(*arguments, str(fixture))
+            receipt = builder.evidence.read_text()
+            assert "unapproved.invalid/hidden:latest" in receipt
+            assert "denied by policy" in receipt
     finally:
         await builder.close()
+
+
+@pytest.mark.parametrize(
+    ("alias", "expected"),
+    [
+        ("alpine", "docker.io/library/alpine:latest"),
+        ("library/alpine:3.22", "docker.io/library/alpine:3.22"),
+        ("docker.io/alpine:3.22", "docker.io/library/alpine:3.22"),
+        ("index.docker.io/alpine", "docker.io/library/alpine:latest"),
+        ("org/repo:Upper_Tag", "docker.io/org/repo:Upper_Tag"),
+        ("localhost:5000/repo", "localhost:5000/repo:latest"),
+        (
+            "registry.example/org/repo@sha256:" + "a" * 64,
+            "registry.example/org/repo@sha256:" + "a" * 64,
+        ),
+    ],
+)
+def test_policy_normalizes_literal_docker_names(alias, expected):
+    assert normalized_image(alias) == expected
+
+
+@pytest.mark.parametrize(
+    "alias",
+    [
+        "alpine*",
+        "a?pine",
+        "[ab]lpine",
+        "../base",
+        "a//b",
+        "UPPER",
+        "alpine:",
+        "alpine@sha256:abc",
+    ],
+)
+def test_policy_rejects_nonliteral_or_invalid_names(alias):
+    with pytest.raises(ImageSourceError):
+        build_source_policy({alias: BASE}, [])
+
+
+def test_equivalent_aliases_cannot_have_conflicting_approvals():
+    with pytest.raises(ImageSourceError, match="conflicting approvals"):
+        build_source_policy(
+            {
+                "alpine": BASE,
+                "docker.io/library/alpine:latest": BASE.replace("a" * 64, "b" * 64),
+            },
+            [],
+        )
+
+
+@pytest.mark.docker
+async def test_approved_external_alias_does_not_replace_another_recipes_stage(tmp_path):
+    from test_source_registry_identity import docker
+
+    from ge_core.harbor.image_build import TaskImageBuilder
+
+    root = source_task(tmp_path / "task", approved=False)
+    (root / "environment/Dockerfile").write_text(
+        'FROM scratch AS compile\nLABEL origin="local-stage"\nFROM compile\n'
+    )
+    (root / "tests/Dockerfile").write_text("FROM compile\n")
+    approve(root, {"compile": BASE})
+    builder = TaskImageBuilder(
+        inspect_image_sources(root), "environment", tmp_path / "receipt.jsonl"
+    )
+    try:
+        images = await builder.build(120)
+        value = await docker(
+            "image",
+            "inspect",
+            "--format",
+            '{{index .Config.Labels "origin"}}',
+            images["main"],
+        )
+        assert value.strip() == "local-stage"
+    finally:
+        await builder.close()
+
+
+def test_conversion_cannot_redirect_another_approved_digest():
+    with pytest.raises(ImageSourceError, match="approved digest cannot be remapped"):
+        build_source_policy(
+            {"base:latest": BASE, BASE: BASE.replace("a" * 64, "b" * 64)}, []
+        )
+
+
+def test_selected_mirror_must_still_be_a_literal_valid_image():
+    with pytest.raises(ImageSourceError, match="invalid literal"):
+        approved_mirrors(
+            {"alpine": BASE}, {"alpine": BASE.replace("library/", "library//")}
+        )

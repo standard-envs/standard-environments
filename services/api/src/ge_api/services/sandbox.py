@@ -345,6 +345,22 @@ async def resolve_run_group_sandboxes(
     task_refs: list[list[str]] = []
     task_images: dict[str, dict[str, str]] = {}
     for task in tasks:
+        # Source review and approval must precede the legacy metadata fallback.
+        root = None
+        sources = None
+        if storage is not None and task.archive_digest is not None:
+            root = await materialise_bundle(
+                storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
+            )
+            sources = _admission_sources(root, GCPBATCH)
+            if sources is not None:
+                task_images[task.archive_digest] = await _live_source_images(
+                    _approved_sources(root, sources, task, GCPBATCH), image_liveness
+                )
+        elif getattr(task, "runtime_image_policy", None) == "on_demand":
+            raise JobSubmissionRefused(
+                "source image approval requires the immutable stored bundle"
+            )
         mode = getattr(task, "runtime_verifier_environment_mode", None)
         has_steps = getattr(task, "runtime_has_explicit_steps", None)
         refs = getattr(task, "runtime_image_references", None)
@@ -353,7 +369,7 @@ async def resolve_run_group_sandboxes(
                 task, storage=storage, bundle_root=bundle_root
             )
         if mode is None or has_steps is None or refs is None:
-            if settings.gcpbatch.require_task_runtime_metadata:
+            if settings.gcpbatch.require_task_runtime_metadata or sources is not None:
                 raise JobSubmissionRefused(
                     "gcpbatch refused at submit: task runtime metadata is not indexed"
                 )
@@ -380,21 +396,8 @@ async def resolve_run_group_sandboxes(
             raise JobSubmissionRefused(
                 "gcpbatch refused at submit: " + "; ".join(task_reasons)
             )
-        if storage is not None and task.archive_digest is not None:
-            root = await materialise_bundle(
-                storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
-            )
-            sources = _admission_sources(root, GCPBATCH)
-            refs = local_image_references(root)
-            if sources is not None:
-                task_images[task.archive_digest] = await _live_source_images(
-                    _approved_sources(root, sources, task, GCPBATCH), image_liveness
-                )
-                refs = []
-        elif getattr(task, "runtime_image_policy", None) == "on_demand":
-            raise JobSubmissionRefused(
-                "source image approval requires the immutable stored bundle"
-            )
+        if root is not None:
+            refs = [] if sources is not None else local_image_references(root)
         task_refs.append(list(refs))
 
     all_refs = list(dict.fromkeys(ref for refs in task_refs for ref in refs))

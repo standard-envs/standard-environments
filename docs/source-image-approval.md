@@ -38,8 +38,16 @@ BuildKit image. External `# syntax=` frontends, `BUILDKIT_SYNTAX` overrides,
 recipe `ONBUILD` declarations, and remote HTTP/Git `ADD` sources are unsupported.
 BuildKit's source policy denies all sources except local context, approved image
 digests, and task-generated OCI layout digests. Hidden dependencies inherited
-from a base are denied unless already included in the approved set. Such a
-runtime refusal is a task build error, not a scored zero.
+from a base are denied unless their alias is already a parsed dependency of
+another recipe or image-only service in this task. Those approved aliases are
+converted to the frozen digest at the source-policy boundary, without replacing
+internal build stages with the same name. Additional mappings solely for hidden
+inherited dependencies are not supported. A runtime refusal is a task build
+error, not a scored zero.
+
+Dataset readiness probes each unique approved digest directly and reports a
+missing digest against its task archive and alias. Source aliases never select
+a global catalog mapping or trigger publication during readiness checks.
 
 This pins OCI inputs, not packages fetched by `RUN`. Build-time network policy
 and provider isolation belong to GE-265A. The code does not publish task images

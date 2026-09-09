@@ -20,7 +20,7 @@ APPROVED = "registry.example/base/alpine@sha256:" + "a" * 64
 class PortfolioOnly:
     async def run(self, command, **kwargs):
         assert "portfolio.toml" in command
-        return ShellResult(0, 'images = ["terminal-local:1"]', "")
+        return ShellResult(0, 'images = ["terminal-local:1", "alpine:3.22"]', "")
 
 
 class NoRegistryCommands:
@@ -51,7 +51,7 @@ async def ingest_source_task(session, storage, root, approved=APPROVED):
 
 
 @pytest.mark.parametrize("unindexed", [False, True])
-async def test_publishing_source_inventory_never_pushes_or_probes_images(
+async def test_source_inventory_probes_only_approved_digest_without_publishing(
     session, users, bundle_storage, tmp_path, monkeypatch, unindexed
 ):
     task = await ingest_source_task(session, bundle_storage, tmp_path / "task")
@@ -71,6 +71,17 @@ async def test_publishing_source_inventory_never_pushes_or_probes_images(
         return await original(*args, **kwargs)
 
     monkeypatch.setattr(di, "materialise_bundle", materialize)
+
+    class ApprovedRegistry:
+        async def run(self, command, **kwargs):
+            assert (
+                command
+                == "docker buildx imagetools inspect "
+                + APPROVED
+                + " --format '{{.Manifest.Digest}}'"
+            )
+            return ShellResult(0, APPROVED.rsplit("@", 1)[1], "")
+
     readiness = await dataset_images_ready(
         session,
         bundle_storage,
@@ -78,7 +89,7 @@ async def test_publishing_source_inventory_never_pushes_or_probes_images(
             registry="registry.example/test",
             catalog_root=PurePosixPath("/catalog"),
             build_shell=NoRegistryCommands(),
-            registry_shell=NoRegistryCommands(),
+            registry_shell=ApprovedRegistry(),
         ),
         dataset="terminal-fixture",
         dataset_dir="terminal-fixture",
@@ -87,12 +98,17 @@ async def test_publishing_source_inventory_never_pushes_or_probes_images(
         bundle_root=tmp_path / "materialized",
     )
     assert [i.reference for i in readiness.images] == [
+        f"{task.archive_digest}/source/alpine:3.22",
         f"{task.archive_digest}/environment/main",
         f"{task.archive_digest}/tests/main",
     ]
     assert reads == [task.archive_digest]
     assert readiness.ready
-    assert [i.action for i in readiness.images] == ["build_on_run", "build_on_run"]
+    assert [i.action for i in readiness.images] == [
+        "mapped",
+        "build_on_run",
+        "build_on_run",
+    ]
 
 
 async def test_individual_and_group_admission_ignore_stale_source_alias_index(
@@ -359,3 +375,71 @@ async def test_aws_foreign_mirror_cannot_replace_task_approval(
             await resolve_run_group_sandboxes(selection, tasks=[task], **kwargs)
         else:
             await resolve_sandbox(selection, task=task, **kwargs)
+
+
+@pytest.mark.parametrize("accepted", [False, True])
+async def test_group_index_failure_cannot_skip_scratch_source_approval(
+    session, users, bundle_storage, tmp_path, monkeypatch, accepted
+):
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_core.models.review import ReviewState
+
+    root = write_bundle(tmp_path / "scratch", name="scratch-source/task")
+    toml = root / "task.toml"
+    toml.write_text(
+        toml.read_text()
+        + '\n[metadata.ge]\nimage_policy="on_demand"\n[metadata.ge.source_images]\n'
+    )
+    for role in ("environment", "tests"):
+        (root / role / "Dockerfile").write_text("FROM scratch\n")
+    result = await ingest_bundle(
+        session,
+        bundle_storage,
+        Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR),
+        root,
+    )
+    task = result.task
+    if accepted:
+        task.state = ReviewState.ACCEPTED
+    task.runtime_image_policy = None
+    task.runtime_image_references = None
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
+    )
+    monkeypatch.setattr(
+        "ge_api.services.sandbox._index_runtime_now",
+        AsyncMock(return_value=(None, None, None)),
+    )
+    with pytest.raises(
+        JobSubmissionRefused,
+        match="runtime metadata is not indexed" if accepted else "published, accepted",
+    ):
+        await resolve_run_group_sandboxes(
+            SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+            settings=Settings(),
+            tasks=[task],
+            session=session,
+            storage=bundle_storage,
+            bundle_root=tmp_path / "materialized",
+        )
+
+
+async def test_group_missing_metadata_cannot_skip_missing_source_bundle(
+    session, users, bundle_storage, tmp_path, monkeypatch
+):
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    task = await ingest_source_task(session, bundle_storage, tmp_path / "task")
+    task.runtime_image_references = None
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
+    )
+    with pytest.raises(JobSubmissionRefused, match="immutable stored bundle"):
+        await resolve_run_group_sandboxes(
+            SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
+            settings=Settings(),
+            tasks=[task],
+            session=session,
+        )

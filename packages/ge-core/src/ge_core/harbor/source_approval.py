@@ -28,6 +28,38 @@ def image_digest(reference: str) -> str:
     return match["digest"]
 
 
+def normalized_image(reference: str) -> str:
+    """Docker's familiar-name expansion, restricted to literal image references."""
+    name, separator, digest = reference.partition("@")
+    if separator and not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ImageSourceError("invalid source image digest")
+    tag = ""
+    if name.rfind(":") > name.rfind("/"):
+        name, tag = name.rsplit(":", 1)
+        if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}", tag):
+            raise ImageSourceError("invalid source image tag")
+    first, slash, rest = name.partition("/")
+    if slash and ("." in first or ":" in first or first == "localhost"):
+        host, repository = first, rest
+    else:
+        host, repository = "docker.io", name
+    if host == "index.docker.io":
+        host = "docker.io"
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?", host) or not re.fullmatch(
+        r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*",
+        repository,
+    ):
+        raise ImageSourceError("invalid literal source image reference")
+    if host == "docker.io" and "/" not in repository:
+        repository = "library/" + repository
+    result = f"{host}/{repository}"
+    if tag:
+        result += ":" + tag
+    if separator:
+        return result + "@" + digest
+    return result if tag else result + ":latest"
+
+
 def approved_source_images(root: Path, sources: ImageSources) -> dict[str, str]:
     for recipe in sources.recipes:
         if "BUILDKIT_SYNTAX" in recipe.args:
@@ -65,6 +97,7 @@ def approved_source_images(root: Path, sources: ImageSources) -> dict[str, str]:
         if not isinstance(target, str):
             raise ImageSourceError(f"invalid source image approval for {reference!r}")
         image_digest(target)
+    build_source_policy(dict(declared), [])
     return dict(declared)
 
 
@@ -80,16 +113,36 @@ def approved_mirrors(
                 "from its task approval"
             )
         result[reference] = mirror
+    build_source_policy(result, [])
     return result
 
 
 def build_source_policy(images: dict[str, str], layouts: list[str]) -> dict:
     allowed = ["local://*", *layouts]
-    for target in images.values():
+    conversions: dict[str, str] = {}
+    for alias, target in images.items():
         image_digest(target)
-        allowed.append(f"docker-image://{target}")
+        source = f"docker-image://{normalized_image(alias)}"
+        destination = f"docker-image://{normalized_image(target)}"
+        if source in conversions and conversions[source] != destination:
+            raise ImageSourceError("conflicting approvals for equivalent image aliases")
+        conversions[source] = destination
+        allowed.append(destination)
+    if any(
+        conversions.get(target, target) != target for target in conversions.values()
+    ):
+        raise ImageSourceError("an approved digest cannot be remapped by another alias")
     return {
         "rules": [
+            *[
+                {
+                    "action": "CONVERT",
+                    "selector": {"identifier": source},
+                    "updates": {"identifier": destination},
+                }
+                for source, destination in sorted(conversions.items())
+                if source != destination
+            ],
             {"action": "DENY", "selector": {"identifier": "*"}},
             *[
                 {"action": "ALLOW", "selector": {"identifier": value}}

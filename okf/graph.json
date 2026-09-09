@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T00:13:25.925187+00:00",
+    "extracted_at": "2026-09-10T00:13:50.982155+00:00",
     "root_path": ".",
     "node_count": 323,
     "edge_count": 805,
@@ -1439,13 +1439,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-09T19:20:49Z",
+      "timestamp": "2026-09-09T22:36:42Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f02964ba6892be3a783b6b98bc63da025e6a654699b0fb8c66eabf2016424382",
-        "word_count": 815,
+        "sha256": "5abcaa6e9da27d9b8219c71d431432da632ba7c7f72b33b426c5c3786fd9ae00",
+        "word_count": 892,
         "verified_count": 1
       }
     },

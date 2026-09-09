@@ -434,7 +434,7 @@ async def dataset_image_references(
     bundle_root: Path,
     heartbeat: Heartbeat | None = None,
 ) -> list[str]:
-    references, _builds = await _dataset_image_inventory(
+    references, _builds, _approved = await _dataset_image_inventory(
         session,
         storage,
         dataset=dataset,
@@ -457,7 +457,7 @@ async def _dataset_image_inventory(
     build_shell: Shell,
     bundle_root: Path,
     heartbeat: Heartbeat | None = None,
-) -> tuple[list[str], list[str]]:
+) -> tuple[list[str], list[str], dict[str, str]]:
     """`portfolio.toml` images plus every image the dataset's stored bundles name."""
     tick = heartbeat or (lambda _: None)
     refs: list[str] = []
@@ -492,12 +492,18 @@ async def _dataset_image_inventory(
             "portfolio_unreadable",
             f"{portfolio_path}: {portfolio.stderr.strip()[:200]}",
         )
-    required, source_aliases, builds = await _stored_image_inventory(
+    required, source_aliases, builds, approved = await _stored_image_inventory(
         session, storage, dataset=dataset, bundle_root=bundle_root, heartbeat=tick
     )
-    return list(
-        dict.fromkeys([*(ref for ref in refs if ref not in source_aliases), *required])
-    ), builds
+    return (
+        list(
+            dict.fromkeys(
+                [*(ref for ref in refs if ref not in source_aliases), *required]
+            )
+        ),
+        builds,
+        approved,
+    )
 
 
 async def _stored_image_inventory(
@@ -507,7 +513,7 @@ async def _stored_image_inventory(
     dataset: str,
     bundle_root: Path,
     heartbeat: Heartbeat | None = None,
-) -> tuple[list[str], set[str], list[str]]:
+) -> tuple[list[str], set[str], list[str], dict[str, str]]:
     rows = (
         await session.execute(
             sa.select(
@@ -522,6 +528,7 @@ async def _stored_image_inventory(
     required: list[str] = []
     source_aliases: set[str] = set()
     builds: list[str] = []
+    approved: dict[str, str] = {}
     for index, (digest, refs, policy) in enumerate(rows, start=1):
         if policy != "on_demand" and refs is not None:
             required.extend(refs)
@@ -530,24 +537,29 @@ async def _stored_image_inventory(
         sources = inspect_image_sources(root)
         if sources is not None:
             try:
-                approved_source_images(root, sources)
+                dependencies = approved_source_images(root, sources)
             except ImageSourceError as exc:
                 raise ImagePublishError(
                     "source_image_approval", f"{digest}: {exc}"
                 ) from exc
+            approved.update(
+                (f"{digest}/source/{alias}", target)
+                for alias, target in dependencies.items()
+            )
+            source_aliases.update(dependencies)
             source_aliases.update(sources.aliases)
             builds.extend(f"{digest}/{recipe.key}" for recipe in sources.recipes)
         else:
             required.extend(local_image_references(root))
         if heartbeat and index % 25 == 0:
             heartbeat(f"{dataset}: {index}/{len(rows)} bundles inventoried")
-    return list(dict.fromkeys(required)), source_aliases, builds
+    return list(dict.fromkeys(required)), source_aliases, builds, approved
 
 
 async def dataset_source_builds(
     session: AsyncSession, storage: ObjectStorage, *, dataset: str, bundle_root: Path
 ) -> list[str]:
-    _refs, _aliases, builds = await _stored_image_inventory(
+    _refs, _aliases, builds, _approved = await _stored_image_inventory(
         session, storage, dataset=dataset, bundle_root=bundle_root
     )
     return builds
@@ -606,7 +618,7 @@ async def dataset_images_ready(
 ) -> DatasetReadiness:
     """Every referenced image is live in the registry (its `plan` is `mapped`);
     the not-ready set names each image and how it would be published (179)."""
-    references, builds = await _dataset_image_inventory(
+    references, builds, approved = await _dataset_image_inventory(
         session,
         storage,
         dataset=dataset,
@@ -635,6 +647,14 @@ async def dataset_images_ready(
             if exc.code in _CONNECTIVITY_ERRORS:
                 raise  # a registry outage aborts the sweep, not 120s per image
             images.append(ImageReadiness(reference, False, None, exc.code))
+    probed: dict[str, str | None] = {}
+    for reference, target in approved.items():
+        if target not in probed:
+            probed[target] = await publisher.registry_digest(target)
+        ready = probed[target] == target.rsplit("@", 1)[1]
+        images.append(
+            ImageReadiness(reference, ready, "mapped" if ready else None, target)
+        )
     images.extend(ImageReadiness(build, True, "build_on_run") for build in builds)
     return DatasetReadiness(dataset, tuple(images))
 
