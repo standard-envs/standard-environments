@@ -67,10 +67,8 @@ class AwsAllocationSlot(Base):
         ),
         sa.UniqueConstraint("allocation_id", "ordinal"),
         sa.CheckConstraint("ordinal >= 0", name="ordinal_nonnegative"),
-        # A region-fallback retry deliberately leaves the superseded row in
-        # place for audit and reconciliation (PostgresAllocationJournal), so
-        # the invariant is "one *active* intent per job and phase", not a
-        # plain UNIQUE(job_id, phase) -- that would reject every retry.
+        # One *active* intent per job and phase; a region-fallback retry keeps
+        # the superseded row for audit, so plain UNIQUE(job_id, phase) is wrong.
         sa.Index(
             "ix_aws_allocation_slots_active_job_phase",
             "job_id",

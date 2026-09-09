@@ -56,9 +56,8 @@ class PostgresAllocationJournal:
                     )
                 )
             )
-            # (job_id, allocation_id) pairs this create() supersedes -- their
-            # slot row is demoted to inactive so the partial unique index
-            # keeps admitting exactly one live intent per job and phase.
+            # Superseded (job_id, allocation_id) pairs: demoted to inactive so
+            # the partial unique index admits one live intent per job+phase.
             superseded: set[tuple[UUID, UUID]] = set()
             for prior in previous:
                 prior_intent = self._intent(prior)
@@ -68,9 +67,8 @@ class PostgresAllocationJournal:
                         raise ValueError("execution already has an acquisition intent")
                 superseded.update((job_id, prior.allocation_id) for job_id in shared)
             if superseded:
-                # Demote the row(s) this create() supersedes *before* staging
-                # the new active row -- the partial unique index sees both
-                # writes at flush time, so the old row must go inactive first.
+                # Demote superseded rows before staging the new active one; the
+                # unique index sees both writes at flush time.
                 await session.execute(
                     sa.update(AwsAllocationSlot)
                     .where(

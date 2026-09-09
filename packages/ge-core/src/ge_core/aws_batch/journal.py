@@ -22,9 +22,8 @@ class S3AllocationJournal:
         ):
             raise ValueError("allocation identity already exists")
         semaphore = asyncio.Semaphore(32)
-        # slot -> bytes this call overwrote (None if the marker was new), so a
-        # losing sibling can be rolled back without poisoning permits_fallback
-        # for slots this call actually won.
+        # slot -> prior bytes (None if new), so a losing sibling rolls back
+        # only the markers this call wrote (229b).
         written: dict[UUID, bytes | None] = {}
 
         async def mark(slot: UUID) -> bool:
