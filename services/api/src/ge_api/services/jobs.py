@@ -110,6 +110,7 @@ from ge_core.models.model_shapes import (
     is_self_hosted_alias,
     is_self_hosted_judge_route,
 )
+from ge_core.models.review import ReviewState
 from ge_core.ports.gateway_route import (
     GatewayRouteLifecycle,
     GatewayRoutePlan,
@@ -289,6 +290,7 @@ class DraftRunSubject:
     archive_digest: str
     digest: str
     org: str
+    state: ReviewState = ReviewState.DRAFT
 
 
 async def _lock_current_draft_revision(

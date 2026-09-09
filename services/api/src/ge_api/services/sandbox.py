@@ -30,6 +30,7 @@ from ge_core.bundle import materialise_bundle
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.models.catalog import ImageDigestSource
+from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,9 @@ class StoredRunSubject(Protocol):
     #: reviewed. Only a persisted `Task` row carries a real id here.
     @property
     def task_id(self) -> UUID | None: ...
+
+    @property
+    def state(self) -> ReviewState: ...
 
 
 def local_image_references(root: Path) -> list[str]:
@@ -363,10 +367,12 @@ async def resolve_aws_sandbox(
     gateway: str | None,
 ) -> tuple[str, dict[str, Any]]:
     reasons = settings.awsbatch.missing()
-    if task.task_id is None:
-        # PR 248r7 PRRT_...tNK2: an unpublished draft never satisfies the
-        # "private until published AND reviewed" rule; refuse before AWS.
-        reasons.append("AWS Batch refuses draft tasks; publish and pass review first")
+    if task.task_id is None or task.state is not ReviewState.ACCEPTED:
+        # "Private until published AND reviewed": an uploaded bundle is a Task
+        # row in DRAFT review state, so the id alone proves nothing (PR 248).
+        reasons.append(
+            "AWS Batch runs accepted tasks only; publish and pass review first"
+        )
     if gateway == "litellm":
         host = settings.meter.cloud_unreachable_host("awsbatch")
         if host:

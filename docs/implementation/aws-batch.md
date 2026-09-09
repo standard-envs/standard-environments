@@ -329,3 +329,11 @@ service that binds the host Docker socket and inspects the shared phase
 role; this is the narrow safe default from the "private until published AND
 reviewed" intuition, not the deferred per-job IAM scoping (needs a role
 quota, ticket 229).
+
+Round eight (Codex): worker policy **v7** grants `secretsmanager:PutSecretValue`,
+which round seven's secret refresh needs (applied and verified the same hour:
+plan `{"update": 1, "no-op": 8}`); the AWS lane requires `ReviewState.ACCEPTED`,
+not merely a persisted task id, since an uploaded bundle is a DRAFT-state task
+row. Deferred to ticket 229: mirrored image bytes in the disk reservation, a
+bound on concurrent regional inspections, and starting the startup deadline
+after input staging.

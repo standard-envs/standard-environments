@@ -10,6 +10,7 @@ from ge_api.services.sandbox import resolve_aws_sandbox
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.aws_batch.models import AwsBatchSettings, RegionConfig
 from ge_core.config import Settings
+from ge_core.models.review import ReviewState
 
 
 def configured():
@@ -61,7 +62,10 @@ docker_image = "verifier:test"
     storage = LocalFileStorage(tmp_path / "cas")
     receipt = await storage.put_dir_layered(root)
     return storage, SimpleNamespace(
-        archive_digest=receipt.digest, org="test", task_id=uuid4()
+        archive_digest=receipt.digest,
+        org="test",
+        task_id=uuid4(),
+        state=ReviewState.ACCEPTED,
     )
 
 
@@ -92,7 +96,11 @@ async def test_aws_preflight_refuses_unpublished_sidecar_before_materialising(tm
         await resolve_aws_sandbox(
             settings=settings,
             storage=None,
-            task=SimpleNamespace(archive_digest="sha256:" + "a" * 64, task_id=uuid4()),
+            task=SimpleNamespace(
+                archive_digest="sha256:" + "a" * 64,
+                task_id=uuid4(),
+                state=ReviewState.ACCEPTED,
+            ),
             bundle_root=tmp_path / "bundles",
             gateway=None,
         )
@@ -104,11 +112,34 @@ async def test_aws_preflight_refuses_a_draft_task(tmp_path):
     never satisfies "private until published AND reviewed" -- AWS Batch
     must refuse it before touching storage or provider APIs."""
     settings = configured()
-    with pytest.raises(JobSubmissionRefused, match="draft"):
+    with pytest.raises(JobSubmissionRefused, match="accepted tasks only"):
         await resolve_aws_sandbox(
             settings=settings,
             storage=None,
-            task=SimpleNamespace(archive_digest="sha256:" + "a" * 64, task_id=None),
+            task=SimpleNamespace(
+                archive_digest="sha256:" + "a" * 64,
+                task_id=None,
+                state=ReviewState.DRAFT,
+            ),
+            bundle_root=tmp_path / "bundles",
+            gateway=None,
+        )
+    assert not (tmp_path / "bundles").exists()
+
+
+async def test_aws_preflight_refuses_an_unreviewed_uploaded_bundle(tmp_path):
+    """Codex (PR 248 round 8): POST /bundles yields a Task row in DRAFT review
+    state, so a real task_id alone must not open the AWS lane."""
+    settings = configured()
+    with pytest.raises(JobSubmissionRefused, match="accepted tasks only"):
+        await resolve_aws_sandbox(
+            settings=settings,
+            storage=None,
+            task=SimpleNamespace(
+                archive_digest="sha256:" + "a" * 64,
+                task_id=uuid4(),
+                state=ReviewState.DRAFT,
+            ),
             bundle_root=tmp_path / "bundles",
             gateway=None,
         )
