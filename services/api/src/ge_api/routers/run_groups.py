@@ -157,9 +157,8 @@ async def create_run_group(
         prepared = await prepare_run_group(session, principal, body)
         if prepared.replayed:
             return await read_run_group(session, prepared.group_id, principal)
-        # Count the physical fan-out and refuse an oversized request against the
-        # lane ceiling before building the target matrix or resolving sandboxes
-        # (229d): a matrix that will be refused should never be expanded first.
+        # Refuse an oversized fan-out against the lane ceiling before the matrix
+        # is expanded or any sandbox resolved (229d).
         is_aws = body.run.sandbox.provider == "awsbatch"
         model_choices: list[str | None] = list(body.run.models or ()) or [None]
         if is_aws:

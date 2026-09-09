@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T15:36:00.802606+00:00",
+    "extracted_at": "2026-09-09T17:24:15.006776+00:00",
     "root_path": ".",
     "node_count": 286,
     "edge_count": 747,
@@ -242,12 +242,12 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-08T16:37:01Z",
+      "timestamp": "2026-09-09T17:24:13Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4c56315d39669452e971b24166e7ba500e38e099340a0df281211083b6213a49",
+        "sha256": "bed31d56ca88c35c8a3bdc0d521fb449d5368a07eefa9484b313bd3ac72b1dde",
         "word_count": 873,
         "verified_count": 1
       }
@@ -271,12 +271,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-08T00:38:51Z",
+      "timestamp": "2026-09-09T17:24:13Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a8c4e7c6cdc23ea1dafdcbd3b2d9bf8e74698d430fc27daa8457f15b7f24b395",
+        "sha256": "d655ded3d3bf5668567edd50638a70e0cbd57336908ca5421d2f921c5e2f3611",
         "word_count": 690,
         "verified_count": 1
       }
@@ -297,12 +297,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-08T22:34:41Z",
+      "timestamp": "2026-09-09T17:24:13Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "33a88c4c996eeca8ebd8a5df48273578803c7ddb72e118dc95b10daf0a1d2768",
+        "sha256": "2a9a4f32eb8a78c440e52a2834d451d819e48ca28bd2292b6e5bf3378df44e41",
         "word_count": 687,
         "verified_count": 1
       }
@@ -325,12 +325,12 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-08T20:15:00Z",
+      "timestamp": "2026-09-09T17:24:14Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cdc91a84f8db69f3c8bdcaadcfd4ffb2387066cd3071ec355dabe8d9e1bc6589",
+        "sha256": "86176838794670b9b02d6a54f6018bb81810c67d2a1ac71dc74acd18c356a2f9",
         "word_count": 4890,
         "verified_count": 1
       }
@@ -404,12 +404,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T00:26:00Z",
+      "timestamp": "2026-09-09T17:24:14Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bc25da04f248c51bec193e710034e901c1387eea8fa88fcb5ce0bd71ba5b617d",
+        "sha256": "402ae7681366efdd570ea4ba6a86c39611a45b5b8d9b6f075dc1841cbb027831",
         "word_count": 828,
         "verified_count": 1
       }
@@ -489,17 +489,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-07T22:26:58Z",
+      "timestamp": "2026-09-09T17:24:14Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3eff9d4315873f8067a2614df8ef46f67864ff11c1b48581463394b03ce0d8d4",
+        "sha256": "921de341b2a6d54c726d77702664971d26e6eac61d430e5bb8ab744ac0ce4c4c",
         "word_count": 3688,
         "verified_count": 1,
         "generated": {
-          "by": "claude/lane-191",
-          "at": "2026-09-07T22:26:58Z",
+          "by": "claude/lane-229d-admission",
+          "at": "2026-09-09T17:24:14Z",
           "tool": null,
           "metadata": {}
         }
@@ -555,8 +555,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "739ebe3edfbec12fc7782b1d37ab499608f3386154df247a913e764712a29fb8",
-        "word_count": 1486,
+        "sha256": "fe4b1c665ddd686075d88b356fdf1426312a2120c61bb85f7fc229d51fa5e75b",
+        "word_count": 1695,
         "verified_count": 1
       }
     },
@@ -632,12 +632,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-08T19:17:38Z",
+      "timestamp": "2026-09-09T17:24:14Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "97d04c55948dca08ed79beae9fdb63e77622f91524dab5843f608a9e0c916e7a",
+        "sha256": "959baca155e24f9592e1279149789f72c674b64bb85380098cafe5d68de9c33a",
         "word_count": 817,
         "verified_count": 1
       }
@@ -659,12 +659,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-09T00:35:00Z",
+      "timestamp": "2026-09-09T17:24:14Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "09acb0814a521641beb5672b7c58caac8ea26b7bcabd976ab4829cfe80fbb71a",
+        "sha256": "3bfdddd46bd65a30bf443a7793101706a4426959375a423d7dc2468f743d6336",
         "word_count": 2206,
         "verified_count": 1
       }
@@ -684,12 +684,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-09T00:35:00Z",
+      "timestamp": "2026-09-09T17:24:14Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c844738e23e7b078debb4acbf9131fb55805f6982b65e8cab9b043350656e58d",
+        "sha256": "509fabbddb94c80cd606d2638f3032504fff06efb388ec98c7e76412b57e6637",
         "word_count": 957,
         "verified_count": 1
       }
@@ -803,12 +803,12 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-07T17:05:19Z",
+      "timestamp": "2026-09-09T17:24:14Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "59fb6f03cd9aa18be99e7088943970c6abb20d1ea5dd3cce4eb4b4cb87906ced",
+        "sha256": "2512d4772d840547f6df4b2d6affdec9d80948911799e3d8c33a3a66bb3bcc98",
         "word_count": 1205,
         "verified_count": 1
       }
@@ -913,12 +913,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-09T00:35:00Z",
+      "timestamp": "2026-09-09T17:24:14Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5d4fb9d3e901ce259d67174c07c0f765bd77c47b00c17ed0d48feb60432797d8",
+        "sha256": "effea199194dd059887c4a2f096cce60b5dbdddc2fecf473fbb2675e9be9c519",
         "word_count": 580,
         "verified_count": 1
       }
@@ -946,8 +946,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "25414ff572230695245f671a91f176f1d9654931be0348faa20df1818a3f341d",
-        "word_count": 420,
+        "sha256": "60ba3365c97eb04e0bd2d85d3ff9c320b6eebce96fa384df3e4db1b42925733f",
+        "word_count": 497,
         "verified_count": 1
       }
     },
@@ -1413,12 +1413,12 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-08T22:34:41Z",
+      "timestamp": "2026-09-09T17:24:14Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "af3109ac31134880e1c510dfe6825e5263787bd9926d24bcb31301121af316e3",
+        "sha256": "69ea5b28b9af4502b3874f3bb9ebc96a56a09675d5d972aa5cc124777fd373c6",
         "word_count": 595,
         "verified_count": 1
       }
@@ -1526,12 +1526,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-09T00:10:00Z",
+      "timestamp": "2026-09-09T17:24:14Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c9c76cb112102b9aabdec2c290ea25f27cf1608ca90e41f82ae05b3bf60bfa1b",
+        "sha256": "cc21d6c882fe72e3724769370072abfa84a83ea0f64190d6a08263aba6e3c1b1",
         "word_count": 1013,
         "verified_count": 1
       }
@@ -1552,12 +1552,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-09T15:40:00Z",
+      "timestamp": "2026-09-09T17:24:14Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cd173d458c70e774f076531792fe387f2373d661bb56fc47cc81a8dcad7673f1",
+        "sha256": "bea6be5e3fb1de66a4f5fdc43138384c00b1b2fcbb1423c564e709a52b4e3a61",
         "word_count": 2090,
         "verified_count": 1
       }
@@ -1605,12 +1605,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-08T20:25:26Z",
+      "timestamp": "2026-09-09T17:24:14Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e5192cfffb3ea5325ecdae76d367037b53fc08a274634e7eac3075df91f9e284",
+        "sha256": "6b592f94d9cd025cbc89b2087ed2a51e0ab71ed4a66f5d365b5f8bb290c3efd3",
         "word_count": 802,
         "verified_count": 1
       }
