@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-09T21:46:50Z"
+timestamp: "2026-09-09T22:54:37Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -22,9 +22,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
-  by: "claude/lane-233b-gateway"
-  at: "2026-09-09T21:46:50Z"
-  method: "233b: governed dependency re-attested after the frozen-channel concepts were refreshed; no content change to this concept; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "claude/lane-233a-provenance"
+  at: "2026-09-09T22:54:37Z"
+  method: "233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b: governed dependency re-attested after the frozen-channel concepts were refreshed; no content change to this concept; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:

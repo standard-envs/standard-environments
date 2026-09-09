@@ -24,6 +24,9 @@ ARG REWARDKIT_WHEEL
 ARG HARBOR_COMMIT
 ARG GE_MANIFEST_SCHEMA
 ARG GE_CORE_VERSION
+ARG GE_SOURCE_COMMIT
+ARG GE_SOURCE_BRANCH
+ARG GE_BUILT_AT
 
 RUN apt-get update \
     && apt-get install --no-install-recommends -y ca-certificates curl git unzip \
@@ -67,7 +70,10 @@ RUN set -eux; \
 LABEL org.opencontainers.image.title="ge-batch-runner" \
       ge.harbor.commit="${HARBOR_COMMIT}" \
       ge.manifest_schema="${GE_MANIFEST_SCHEMA}" \
-      ge.core_version="${GE_CORE_VERSION}"
+      ge.ge_core_version="${GE_CORE_VERSION}" \
+      ge.source_commit="${GE_SOURCE_COMMIT}" \
+      ge.source_branch="${GE_SOURCE_BRANCH}" \
+      ge.built_at="${GE_BUILT_AT}"
 
 RUN mkdir -p /work
 WORKDIR /work
