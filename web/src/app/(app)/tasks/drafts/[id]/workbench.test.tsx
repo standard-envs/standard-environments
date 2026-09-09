@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as api from "@/data/client";
+import * as runGroupsApi from "@/data/run-groups-client";
 import { apiUrl } from "@/data/test-support";
 
 import { DraftWorkbench } from "./workbench";
@@ -112,6 +113,44 @@ afterEach(() => {
 });
 
 describe("DraftWorkbench", () => {
+  it("hides a lane that refuses draft subjects from the run-on select (229d)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+    vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
+      lanes: [
+        {
+          provider: "docker",
+          label: "Local Docker",
+          description: "this worker (docker or gke)",
+          supportsParallelism: false,
+          acceptsDrafts: true,
+          ready: true,
+          reason: null,
+        },
+        {
+          provider: "awsbatch",
+          label: "AWS Batch",
+          description: "AWS Batch (private host pair)",
+          supportsParallelism: true,
+          acceptsDrafts: false,
+          ready: true,
+          reason: null,
+        },
+      ],
+    });
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    const select = await screen.findByLabelText("run on");
+    await waitFor(() => {
+      expect(
+        within(select).getByText("this worker (docker or gke)"),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(select).queryByText(/AWS Batch/),
+    ).not.toBeInTheDocument();
+  });
+
   it("treats a cloned draft as authored and blocks submission until its exact revision runs", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
 

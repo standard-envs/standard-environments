@@ -219,6 +219,7 @@ function laneReadiness(
         label,
         description,
         supportsParallelism,
+        acceptsDrafts: provider !== "awsbatch",
         ready: reason === null,
         reason,
       };

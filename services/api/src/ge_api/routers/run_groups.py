@@ -126,6 +126,7 @@ async def read_run_group_lane_readiness(
                 label=status.lane.label,
                 description=status.lane.description,
                 supports_parallelism=status.lane.supports_parallelism,
+                accepts_drafts=status.lane.accepts_drafts,
                 ready=status.ready,
                 reason="; ".join(status.reasons) or None,
             )
