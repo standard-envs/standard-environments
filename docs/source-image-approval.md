@@ -1,0 +1,54 @@
+# Source image approval
+
+An `on_demand` task names every external image dependency in its immutable
+`task.toml`. Publishing and accepting that task version approves those exact
+digest references. Source builds on either cloud provider require an accepted
+task. An environment-image catalog row cannot approve or replace a dependency.
+
+```toml
+[metadata.ge]
+image_policy = "on_demand"
+
+[metadata.ge.source_images]
+"alpine:3.22" = "docker.io/library/alpine@sha256:14358309a308569c32bdc37e2e0e9694be33a9d99e68afb0f5ff33cc1f695dce"
+```
+
+The example digest is an example of the required format; dataset owners must
+inspect and review their chosen base. Keys must exactly match the selected
+recipe closures (`FROM`, `COPY/ADD --from`, `RUN --mount=from`) and external
+image-only services. Task-local recipe aliases do not belong in this table.
+Scratch-only tasks declare an empty table. Missing, additional, mutable, and
+invalid references are refused. Explicit shared bases are approved separately
+in every consuming task version; matching alias strings do not confer trust.
+
+Use a fully qualified registry/repository and an OCI digest. An approved OCI
+index binds all its architecture manifests; a recipe's platform still selects
+the platform from that index. A regional mirror may change repository and host
+only when it preserves the approved digest. AWS admission checks the home
+mirror, and placement and grader relocation preserve that digest. A missing
+mirror is a refusal, never permission to pull the current value of a tag.
+
+The phase manifest freezes task archive digests and selected image references.
+The VM validates those mappings against each materialized task before staging
+images. Its output includes `source-image-approvals.json`; build JSONL receipts
+include approved dependency images and resulting local image identities.
+
+The builder uses the Dockerfile frontend bundled in the platform's pinned
+BuildKit image. External `# syntax=` frontends, `BUILDKIT_SYNTAX` overrides,
+recipe `ONBUILD` declarations, and remote HTTP/Git `ADD` sources are unsupported.
+BuildKit's source policy denies all sources except local context, approved image
+digests, and task-generated OCI layout digests. Hidden dependencies inherited
+from a base are denied unless already included in the approved set. Such a
+runtime refusal is a task build error, not a scored zero.
+
+This pins OCI inputs, not packages fetched by `RUN`. Build-time network policy
+and provider isolation belong to GE-265A. The code does not publish task images
+or use a persistent cloud build cache; the grader rebuilds its own closure.
+
+For older bundles, run the existing runtime metadata backfill to refresh the
+discovery index, then publish a new task version containing reviewed approvals.
+Backfill cannot turn a mutable alias into an approval, and it never rewrites an
+accepted bundle. Plain Harbor/shared-image behavior remains unchanged; explicitly
+using `SourceDockerEnvironment` locally enforces the same immutable-image
+contract. Terminal Bench 2, then Terminal Bench 4, remains pending dataset
+packaging and separately authorized cloud acceptance for both security layers.

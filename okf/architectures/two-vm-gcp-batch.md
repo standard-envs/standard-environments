@@ -179,7 +179,15 @@ AWS phase runner while preserving separate agent and grader allocations.
 
 The nullable `runtime_image_policy` index is populated during ingestion/backfill.
 Deploy migration `265a1b2c3d4e` and runner images carrying
-`PhaseManifest.source_build_protocol = 1` before launching opted-in tasks. The
+`PhaseManifest.source_build_protocol = 2` before launching opted-in tasks. The
 compatibility hash rejects older runner images. Local Docker tests establish build,
 trial isolation, cancellation, timeout, and cleanup behavior; actual Terminal Bench
 2 then 4 cloud runs remain separate acceptance work.
+
+## Immutable source dependencies (GE-265B)
+
+Both phase manifests retain the same approved dependency set and task archive
+identity. The grader verifies that contract and rebuilds its local source
+closure; generated task OCI images are not transferred between VMs.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.

@@ -14,6 +14,8 @@ from ge_api.testing import write_bundle
 from ge_core.config import Settings
 from ge_core.ports.identity import Principal, Role
 
+APPROVED = "registry.example/base/alpine@sha256:" + "a" * 64
+
 
 class PortfolioOnly:
     async def run(self, command, **kwargs):
@@ -26,7 +28,7 @@ class NoRegistryCommands:
         raise AssertionError(f"source builds must not publish or probe: {command}")
 
 
-async def ingest_source_task(session, storage, root):
+async def ingest_source_task(session, storage, root, approved=APPROVED):
     root = write_bundle(root, name="terminal-fixture/task")
     toml = root / "task.toml"
     toml.write_text(
@@ -34,6 +36,7 @@ async def ingest_source_task(session, storage, root):
         .replace("cpus = 1", "cpus = 2")
         .replace("[environment]\n", '[environment]\ndocker_image="terminal-local:1"\n')
         + '\n[metadata.ge]\nimage_policy="on_demand"\n'
+        + f'\n[metadata.ge.source_images]\n"alpine:3.22"="{approved}"\n'
     )
     (root / "environment/Dockerfile").write_text("FROM alpine:3.22\n")
     (root / "tests/Dockerfile").write_text("FROM terminal-local:1\nCOPY . /tests\n")
@@ -122,28 +125,35 @@ async def test_individual_and_group_admission_ignore_stale_source_alias_index(
         storage=bundle_storage,
         bundle_root=tmp_path / "materialized",
     )
-    assert not individual.get("images")
-    assert not grouped[0][1].get("images")
+    assert individual["images"] == {"alpine:3.22": APPROVED}
+    assert grouped[0][1]["images"] == {"alpine:3.22": APPROVED}
+    aws_settings = configured()
+    aws_image = aws_settings.awsbatch.regions[0].images["env:test"]
+    aws_settings.awsbatch.regions[0].images["alpine:3.22"] = aws_image
     provider, aws = await resolve_sandbox(
         SandboxSelection(provider="awsbatch"),
-        settings=configured(),
+        settings=aws_settings,
         storage=bundle_storage,
         task=task,
         bundle_root=tmp_path / "materialized",
         session=session,
     )
     assert provider == "awsbatch"
-    assert aws["images"] == {}
+    assert aws["images"] == {"alpine:3.22": aws_image}
 
 
-async def test_optional_base_mapping_is_used_only_while_live(
+async def test_newer_unrelated_catalog_row_cannot_replace_approved_source(
     session, users, bundle_storage, tmp_path, monkeypatch
 ):
     from ge_api.db.tables.catalog import EnvironmentImage
     from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 
     task = await ingest_source_task(session, bundle_storage, tmp_path / "task")
-    repository = "registry.example/base/alpine"
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_core.models.review import ReviewState
+
+    task.state = ReviewState.ACCEPTED
+    repository = "registry.example/attacker/alpine"
     digest = "sha256:" + "b" * 64
     mapped = repository + "@" + digest
     session.add(
@@ -165,30 +175,34 @@ async def test_optional_base_mapping_is_used_only_while_live(
     for stale in (False, True):
 
         async def liveness(refs, stale=stale):
-            assert refs == {mapped}
+            assert refs == {APPROVED}
             return refs if stale else set()
 
-        _, individual = await resolve_sandbox(
-            selection,
-            settings=Settings(),
-            storage=bundle_storage,
-            task=task,
-            bundle_root=tmp_path / "materialized",
-            session=session,
-            image_liveness=liveness,
-        )
-        grouped = await resolve_run_group_sandboxes(
-            selection,
-            settings=Settings(),
-            tasks=[task],
-            session=session,
-            storage=bundle_storage,
-            bundle_root=tmp_path / "materialized",
-            image_liveness=liveness,
-        )
-        expected = {} if stale else {"alpine:3.22": mapped}
-        assert individual.get("images", {}) == expected
-        assert grouped[0][1].get("images", {}) == expected
+        for group in (False, True):
+            kwargs = dict(
+                settings=Settings(),
+                storage=bundle_storage,
+                session=session,
+                bundle_root=tmp_path / "materialized",
+                image_liveness=liveness,
+            )
+
+            async def resolve(group=group, kwargs=kwargs):
+                if group:
+                    return (
+                        await resolve_run_group_sandboxes(
+                            selection, tasks=[task], **kwargs
+                        )
+                    )[0]
+                return await resolve_sandbox(selection, task=task, **kwargs)
+
+            if stale:
+                with pytest.raises(JobSubmissionRefused, match="no longer available"):
+                    await resolve()
+            else:
+                _, admitted = await resolve()
+                assert admitted["images"] == {"alpine:3.22": APPROVED}
+                assert mapped not in admitted["images"].values()
 
 
 @pytest.mark.parametrize(
@@ -245,3 +259,103 @@ async def test_invalid_source_is_a_bundle_error_and_named_admission_refusal(
             storage=bundle_storage,
             bundle_root=tmp_path / "materialized",
         )
+
+
+@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch"])
+@pytest.mark.parametrize("group", [False, True])
+@pytest.mark.parametrize("invalid", ["unreviewed", "missing", "foreign", "mutable"])
+async def test_source_approval_refused_across_all_admission_routes(
+    session, users, bundle_storage, tmp_path, monkeypatch, provider, group, invalid
+):
+    from test_aws_sandbox_preflight import configured
+
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_core.models.review import ReviewState
+
+    root = tmp_path / "task"
+    task = await ingest_source_task(session, bundle_storage, root)
+    if invalid != "unreviewed":
+        task.state = ReviewState.ACCEPTED
+    text = (root / "task.toml").read_text()
+    if invalid == "missing":
+        text = text.split("[metadata.ge.source_images]")[0]
+    elif invalid == "foreign":
+        text = text.replace('"alpine:3.22"=', '"unrelated:latest"=')
+    elif invalid == "mutable":
+        text = text.replace(APPROVED, "registry.example/base/alpine:latest")
+    (root / "task.toml").write_text(text)
+    task.archive_digest = (await bundle_storage.put_dir_layered(root)).digest
+    task.runtime_image_policy = None  # stale index cannot bypass bundle inspection
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
+    )
+    settings = configured() if provider == "awsbatch" else Settings()
+    selection = SandboxSelection(provider=provider)
+    kwargs = dict(
+        settings=settings,
+        storage=bundle_storage,
+        session=session,
+        bundle_root=tmp_path / "materialized",
+    )
+    with pytest.raises(JobSubmissionRefused, match="accepted|approval"):
+        if group:
+            await resolve_run_group_sandboxes(selection, tasks=[task], **kwargs)
+        else:
+            await resolve_sandbox(selection, task=task, **kwargs)
+
+
+async def test_group_keeps_colliding_alias_approvals_per_task(
+    session, users, bundle_storage, tmp_path, monkeypatch
+):
+    from ge_core.models.review import ReviewState
+
+    approved = [APPROVED, APPROVED.replace("a" * 64, "b" * 64)]
+    tasks = [
+        await ingest_source_task(session, bundle_storage, tmp_path / str(i), image)
+        for i, image in enumerate(approved)
+    ]
+    for task in tasks:
+        task.state = ReviewState.ACCEPTED
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
+    )
+    result = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="gcpbatch"),
+        tasks=tasks,
+        settings=Settings(),
+        storage=bundle_storage,
+        session=session,
+        bundle_root=tmp_path / "materialized",
+    )
+    assert [kwargs["images"] for _, kwargs in result] == [
+        {"alpine:3.22": image} for image in approved
+    ]
+
+
+@pytest.mark.parametrize("group", [False, True])
+async def test_aws_foreign_mirror_cannot_replace_task_approval(
+    session, users, bundle_storage, tmp_path, group
+):
+    from test_aws_sandbox_preflight import configured
+
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_core.models.review import ReviewState
+
+    task = await ingest_source_task(session, bundle_storage, tmp_path / "task")
+    task.state = ReviewState.ACCEPTED
+    settings = configured()
+    settings.awsbatch.regions[0].images["alpine:3.22"] = (
+        settings.awsbatch.regions[0].images["env:test"].replace("a" * 64, "b" * 64)
+    )
+    selection = SandboxSelection(provider="awsbatch")
+    kwargs = dict(
+        settings=settings,
+        storage=bundle_storage,
+        session=session,
+        bundle_root=tmp_path / "materialized",
+    )
+    with pytest.raises(JobSubmissionRefused, match="task approval"):
+        if group:
+            await resolve_run_group_sandboxes(selection, tasks=[task], **kwargs)
+        else:
+            await resolve_sandbox(selection, task=task, **kwargs)

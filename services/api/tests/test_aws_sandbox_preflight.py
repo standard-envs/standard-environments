@@ -300,12 +300,20 @@ async def test_source_bases_contribute_once_to_aws_disk_reservation(
     root = tmp_path / "task"
     with (root / "task.toml").open("a") as stream:
         stream.write('\n[metadata.ge]\nimage_policy="on_demand"\n')
+        stream.write(
+            '\n[metadata.ge.source_images]\n"large-base:1"="registry.example/base@sha256:'
+            + "a" * 64
+            + '"\n'
+        )
     for role in ("environment", "tests"):
         (root / role).mkdir()
         (root / role / "Dockerfile").write_text("FROM large-base:1\n")
     task.archive_digest = (await storage.put_dir_layered(root)).digest
     settings = configured()
     settings.awsbatch.regions[0].disk_gib = host_disk
+    settings.awsbatch.regions[0].images["large-base:1"] = settings.awsbatch.regions[
+        0
+    ].images["env:test"]
     session.add(
         EnvironmentImage(
             reference="large-base:1",

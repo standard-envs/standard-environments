@@ -256,7 +256,7 @@ class LocalHarborRunner:
         #: Platform-owned hosts skip Harbor's Docker Hub nftables probe (shim).
         self._assume_egress_kernel_support = assume_egress_kernel_support
         self._source_image_builds = source_image_builds
-        self._source_build_images = source_build_images or {}
+        self._source_build_images = source_build_images
         self._bootstrap_env: dict[str, str] | None = None
         self._runtime_lock = threading.Lock()
         self._environment = environment

@@ -184,8 +184,18 @@ async def run_phase(
     bundle_root = work / "bundles"
     source_root = work / "source"
     task_cas = task_cas_for(manifest.task_cas)
+    from ge_core.harbor.image_sources import inspect_image_sources
+    from ge_core.harbor.source_approval import approved_mirrors, approved_source_images
+
+    approvals = []
     for digest in manifest.task_archive_digests:
-        await materialise_bundle(task_cas, digest, bundle_root)
+        task_root = await materialise_bundle(task_cas, digest, bundle_root)
+        sources = inspect_image_sources(task_root)
+        if sources is not None:
+            images = approved_mirrors(
+                approved_source_images(task_root, sources), manifest.images
+            )
+            approvals.append({"task_archive_digest": digest, "images": images})
     if phase is BatchPhase.GRADER:
         if manifest.source_output_digest is None:
             raise PhaseSetupError("grader manifest names no source output digest")
@@ -242,6 +252,10 @@ async def run_phase(
         shutil.rmtree(runner.job_dir(job_id) / "secrets", ignore_errors=True)
 
     job_dir = runner.job_dir(job_id)
+    if approvals:
+        (job_dir / "source-image-approvals.json").write_text(
+            json.dumps(approvals), encoding="utf-8"
+        )
     digests = collect_image_digests(job_dir, manifest.images)
     stored = await batch_cas.put_dir_layered(job_dir)
     code = _read_exit_code(job_dir / "exit_code")

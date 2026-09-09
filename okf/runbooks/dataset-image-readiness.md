@@ -15,11 +15,15 @@ status: stable
 sources:
   - "services/api/src/ge_api/services/sandbox.py"
   - "services/api/src/ge_api/cli.py"
+  - "packages/ge-core/src/ge_core/harbor/source_approval.py"
+  - "packages/ge-core/src/ge_core/harbor/image_build.py"
+  - "packages/ge-core/src/ge_core/harbor/image_sources.py"
+  - "packages/ge-core/src/ge_core/harbor/source_environment.py"
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
-  by: "codex/ge-265"
+  by: "codex/ge-265b"
   at: "2026-09-09T19:20:49Z"
-  method: "GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  method: "GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -115,9 +119,9 @@ A bundle explicitly opts in with `[metadata.ge] image_policy = "on_demand"`.
 For these tasks, readiness validates packaged recipes and reports `build_on_run`
 in `plan` and `verify`; a successful source check does not prove the Dockerfile will
 build. Publishing excludes source outputs. Image-only services retain registry
-requirements, and external Dockerfile bases are pulled as declared or bound to an
-existing published digest mapping. When registry liveness is available, stale
-optional base mappings are dropped so the declared base can be pulled directly.
+requirements through immutable task approvals, as do external Dockerfile bases.
+When registry liveness is available, a missing approved digest refuses admission;
+there is no mutable-tag fallback.
 The readiness sweep inspects each bundle once and retains discovered source builds
 even when its runtime index has not yet been populated. Build failures remain
 per-task errors.
@@ -127,3 +131,11 @@ evidence, then import Terminal Bench 2 verified before Terminal Bench 4. Apply t
 task-policy migration and deploy compatible cloud runner images before a scored
 cloud smoke run. See `docs/implementation/per-task-image-builds.md` for the supported
 Compose subset, dependency handling, cleanup, and remaining live acceptance.
+
+## Immutable source dependencies (GE-265B)
+
+Readiness refuses missing or malformed task-owned image approvals. It never
+looks up a newer global catalog alias to approve a source base. Runtime backfill
+refreshes discovery only; legacy tasks need a new reviewed version.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.

@@ -35,6 +35,7 @@ from ge_core.harbor.image_sources import (
     ImageSources,
     inspect_image_sources,
 )
+from ge_core.harbor.source_approval import approved_mirrors, approved_source_images
 from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
@@ -92,6 +93,35 @@ def _admission_sources(root: Path, provider: str) -> ImageSources | None:
         raise JobSubmissionRefused(
             f"{provider} refused at submit: invalid task image source: {exc}"
         ) from exc
+
+
+def _approved_sources(
+    root: Path,
+    sources: ImageSources,
+    task: StoredRunSubject,
+    provider: str,
+    selected: dict[str, str] | None = None,
+) -> dict[str, str]:
+    if task.task_id is None or task.state is not ReviewState.ACCEPTED:
+        raise JobSubmissionRefused(
+            f"{provider} source builds require a published, accepted task version"
+        )
+    try:
+        approved = approved_source_images(root, sources)
+        return approved if selected is None else approved_mirrors(approved, selected)
+    except ImageSourceError as exc:
+        raise JobSubmissionRefused(f"{provider} source image approval: {exc}") from exc
+
+
+async def _live_source_images(
+    mapping: dict[str, str], liveness: ImageLiveness | None
+) -> dict[str, str]:
+    live, stale = await _demote_stale(mapping, liveness)
+    if stale:
+        raise JobSubmissionRefused(
+            f"source image approval is no longer available: {', '.join(stale)}"
+        )
+    return live
 
 
 async def registry_image_map(
@@ -205,12 +235,11 @@ async def resolve_sandbox(
         else:
             reasons.extend(task_regrade_reasons(toml_path.read_text()))
         sources = _admission_sources(root, GCPBATCH) if toml_path.is_file() else None
-        if sources is not None and session is not None:
-            optional, _ = await registry_image_map(session, list(sources.base_images))
-            optional, _ = await _demote_stale(optional, image_liveness)
-            if optional:
-                kwargs["images"] = optional
-        local_refs = local_image_references(root)
+        if sources is not None:
+            kwargs["images"] = await _live_source_images(
+                _approved_sources(root, sources, task, GCPBATCH), image_liveness
+            )
+        local_refs = [] if sources is not None else local_image_references(root)
         if local_refs and session is None:
             reasons.append("image mapping needs a database session")
         elif local_refs:
@@ -314,7 +343,7 @@ async def resolve_run_group_sandboxes(
         raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
 
     task_refs: list[list[str]] = []
-    task_bases: dict[str, list[str]] = {}
+    task_images: dict[str, dict[str, str]] = {}
     for task in tasks:
         mode = getattr(task, "runtime_verifier_environment_mode", None)
         has_steps = getattr(task, "runtime_has_explicit_steps", None)
@@ -351,30 +380,26 @@ async def resolve_run_group_sandboxes(
             raise JobSubmissionRefused(
                 "gcpbatch refused at submit: " + "; ".join(task_reasons)
             )
-        if (
-            getattr(task, "runtime_image_policy", None) == "on_demand"
-            and storage is not None
-            and task.archive_digest is not None
-        ):
+        if storage is not None and task.archive_digest is not None:
             root = await materialise_bundle(
                 storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
             )
             sources = _admission_sources(root, GCPBATCH)
             refs = local_image_references(root)
             if sources is not None:
-                task_bases[task.archive_digest] = list(sources.base_images)
+                task_images[task.archive_digest] = await _live_source_images(
+                    _approved_sources(root, sources, task, GCPBATCH), image_liveness
+                )
+                refs = []
+        elif getattr(task, "runtime_image_policy", None) == "on_demand":
+            raise JobSubmissionRefused(
+                "source image approval requires the immutable stored bundle"
+            )
         task_refs.append(list(refs))
 
     all_refs = list(dict.fromkeys(ref for refs in task_refs for ref in refs))
     mapping, _unmapped = await registry_image_map(session, all_refs)
     mapping, _stale = await _demote_stale(mapping, image_liveness)
-    optional: dict[str, str] = {}
-    if task_bases:
-        optional, _ = await registry_image_map(
-            session,
-            list(dict.fromkeys(ref for bases in task_bases.values() for ref in bases)),
-        )
-    optional, _ = await _demote_stale(optional, image_liveness)
     resolved: list[tuple[str, dict[str, Any]]] = []
     for task, refs in zip(tasks, task_refs, strict=True):
         unmapped = [ref for ref in refs if ref not in mapping]
@@ -384,11 +409,7 @@ async def resolve_run_group_sandboxes(
                 "gcpbatch refused at submit: " + "; ".join(refusal)
             )
         child_kwargs = dict(kwargs)
-        child_images = {
-            ref: optional[ref]
-            for ref in task_bases.get(task.archive_digest or "", [])
-            if ref in optional
-        }
+        child_images = dict(task_images.get(task.archive_digest or "", {}))
         child_images.update({ref: mapping[ref] for ref in refs})
         if child_images:
             child_kwargs["images"] = child_images
@@ -504,32 +525,32 @@ async def resolve_aws_sandbox(
     assert task.task_id is not None
     refs = local_image_references(root)
     images: dict[str, str]
-    if refs and session is None:
-        reasons.append("central registry image resolution requires the catalog")
-        images = {}
+    if sources is not None:
+        home = next(
+            r
+            for r in settings.awsbatch.regions
+            if r.region == settings.awsbatch.home_region
+        )
+        images = _approved_sources(root, sources, task, "awsbatch", home.images)
     else:
-        images, missing = (
-            await registry_image_map(session, refs, task_id=task.task_id)
-            if session is not None
-            else ({}, [])
-        )
-        reasons.extend(
-            f"image {ref!r} has no recorded central registry digest "
-            "for this task version; "
-            "publish and review a version with a pinned registry digest"
-            for ref in missing
-        )
-    if sources and session is not None:
-        optional, _ = await registry_image_map(
-            session, list(sources.base_images), task_id=task.task_id
-        )
-        images = {**optional, **images}
-    assert settings.awsbatch.registry is not None
-    for ref in sources.base_images if sources else ():
-        if ref.startswith(settings.awsbatch.registry.repository.rstrip("/") + "/"):
+        if refs and session is None:
+            reasons.append("central registry image resolution requires the catalog")
+            images = {}
+        else:
+            images, missing = (
+                await registry_image_map(session, refs, task_id=task.task_id)
+                if session is not None
+                else ({}, [])
+            )
+            reasons.extend(
+                f"image {ref!r} has no recorded central registry digest "
+                "for this task version; "
+                "publish and review a version with a pinned registry digest"
+                for ref in missing
+            )
+        for ref in set(all_refs) - set(refs):
             images[ref] = ref
-    for ref in set(all_refs) - set(refs):
-        images[ref] = ref
+    assert settings.awsbatch.registry is not None
     for image in images.values():
         try:
             require_registry_digest(image, settings.awsbatch.registry.repository)

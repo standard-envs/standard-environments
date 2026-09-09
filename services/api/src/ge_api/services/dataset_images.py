@@ -30,7 +30,8 @@ from ge_api.services.sandbox import (
 from ge_api.settings import ApiSettings
 from ge_core.bundle import materialise_bundle
 from ge_core.config import Settings
-from ge_core.harbor.image_sources import inspect_image_sources
+from ge_core.harbor.image_sources import ImageSourceError, inspect_image_sources
+from ge_core.harbor.source_approval import approved_source_images
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.ports.storage import ObjectStorage
 
@@ -527,10 +528,17 @@ async def _stored_image_inventory(
             continue
         root = await materialise_bundle(storage, digest, bundle_root)
         sources = inspect_image_sources(root)
-        required.extend(local_image_references(root))
         if sources is not None:
+            try:
+                approved_source_images(root, sources)
+            except ImageSourceError as exc:
+                raise ImagePublishError(
+                    "source_image_approval", f"{digest}: {exc}"
+                ) from exc
             source_aliases.update(sources.aliases)
             builds.extend(f"{digest}/{recipe.key}" for recipe in sources.recipes)
+        else:
+            required.extend(local_image_references(root))
         if heartbeat and index % 25 == 0:
             heartbeat(f"{dataset}: {index}/{len(rows)} bundles inventoried")
     return list(dict.fromkeys(required)), source_aliases, builds

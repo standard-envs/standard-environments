@@ -157,3 +157,12 @@ regions, freezes aliases through the accepted task version's image bindings, and
 checks digest liveness for single and grouped submissions. Missing or ambiguous
 bindings refuse admission; publish and review a version with an explicit central
 digest instead of changing a previously accepted task's image identity.
+
+## Immutable source dependencies (GE-265B)
+
+Source tasks use their reviewed dependency digests without catalog alias lookup.
+Admission permits an explicitly configured mirror only for that approved content
+and requires the selected target to be in the configured central registry before
+allocation. Placement and grader relocation preserve the frozen reference.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.

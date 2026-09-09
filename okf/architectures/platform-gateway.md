@@ -170,8 +170,16 @@ and private Ticket 177.
 
 ## Per-task source builds (GE-265)
 
-`PhaseManifest.source_build_protocol = 1` participates in the runner compatibility
+`PhaseManifest.source_build_protocol = 2` participates in the runner compatibility
 hash; deploy rebuilt agent and grader runner images with source-build admission.
 Task Dockerfiles build before agent/judge execution. Build subprocesses receive only
 the frozen Docker client environment, not model or judge environment credentials.
 Gateway routing and virtual-key allocation continue through the existing phase flow.
+
+## Immutable source dependencies (GE-265B)
+
+Source protocol version 2 participates in the compatibility hash. Task-image
+approvals are non-secret manifest data, validated before image staging; gateway
+credentials remain outside dependency evidence.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.
