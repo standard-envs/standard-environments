@@ -11,6 +11,7 @@ const ENTRY = {
   upstream_revision: "reviewed-commit", source_paths: ["agents/runner/agents/loop.py"],
   benchmark_ids: ["apex-agents"], blockers: ["Runtime proof pending"],
   runtime_requirements: ["MCP endpoints"], docs_path: "okf/agents/archipelago.md", evidence: [],
+  variants: ["loop", "react"],
 };
 
 describe("fetchAgentCatalog", () => {
@@ -27,6 +28,7 @@ describe("fetchAgentCatalog", () => {
     expect(catalog.items[0]).toMatchObject({
       id: ENTRY.id, status: "adapting", upstreamRevision: "reviewed-commit",
       sourcePaths: ENTRY.source_paths, blockers: ENTRY.blockers, benchmarkIds: ENTRY.benchmark_ids,
+      variants: ENTRY.variants,
     });
     expect(catalog.items[0]).not.toHaveProperty("state");
   });

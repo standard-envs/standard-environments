@@ -27,13 +27,8 @@ def predict_and_step(
     sleep_after_execution: float,
     record_action: Callable[..., None],
 ) -> PredictionResult:
-    """Execute a native prediction's action batch, recording every outcome.
-
-    The caller supplies upstream's configured post-action delay. WAIT, DONE,
-    FAIL and structured actions pass through unchanged to DesktopEnv.step,
-    which owns their semantics and timing. No actions means the native user
-    simulation branch is required; it does not mean successful termination.
-    """
+    """Execute and record one native prediction/action batch.
+    The task owns timing; no actions requests native user simulation."""
     response, actions = agent.predict(instruction, observation)
     done = False
     executed = 0

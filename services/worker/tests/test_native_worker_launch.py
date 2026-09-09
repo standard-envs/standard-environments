@@ -244,7 +244,7 @@ async def test_builtin_execution_does_not_load_or_rewrite_native_state():
 
 
 @pytest.mark.anyio
-async def test_claim_refuses_unqualified_native_before_credentials_or_gateway(
+async def test_claim_refuses_unqualified_native_and_discards_grading_retry_wrapper(
     launch, monkeypatch
 ):
     from types import SimpleNamespace
@@ -268,7 +268,7 @@ async def test_claim_refuses_unqualified_native_before_credentials_or_gateway(
         gateway_route=None,
         credentials=[SimpleNamespace(role=CredentialRole.AGENT, credential_id=uuid4())],
         submitted_by="fixture-user",
-        retry_of_trial_id=None,
+        retry_of_trial_id=uuid4(),
         litellm_key=None,
         attempts=1,
         max_attempts=3,
@@ -284,6 +284,8 @@ async def test_claim_refuses_unqualified_native_before_credentials_or_gateway(
         secrets=object(),
     )
     worker = JobService(None, services, WorkerSettings())
+    wrapper = root.parent.parent / "regrade-sources" / str(job.job_id)
+    wrapper.mkdir(parents=True)
     session = SimpleNamespace(
         scalar=AsyncMock(return_value=job),
         get=AsyncMock(return_value=SimpleNamespace(is_active=True)),
@@ -314,3 +316,4 @@ async def test_claim_refuses_unqualified_native_before_credentials_or_gateway(
     assert job.failure_retryable is False
     assert job.attempts == 0
     assert job.lease_token is None
+    assert not wrapper.exists()

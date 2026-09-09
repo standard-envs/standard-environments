@@ -1,9 +1,5 @@
-"""Opt-in actual upstream-loop tests using an isolated frozen runtime.
-
-Set GE_ARCHIPELAGO_TEST_PYTHON and GE_ARCHIPELAGO_TEST_SOURCE after syncing
-upstream's frozen lock into a temporary directory. Only transports are mocked;
-the runner, loops, finalization, truncation and error handling are native.
-"""
+"""Run opt-in upstream loops from frozen sources with transports mocked.
+Set GE_ARCHIPELAGO_TEST_PYTHON and GE_ARCHIPELAGO_TEST_SOURCE to enable."""
 
 import json
 import os

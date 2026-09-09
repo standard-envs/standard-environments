@@ -1342,6 +1342,7 @@ class JobService:
         try:
             execution_config = await self._native_execution_config(job)
         except Exception as exc:  # noqa: BLE001 -- never allocate on invalid native evidence
+            await self._discard_grading_retry_wrapper(job)
             await store.fail_unstarted_launch(
                 session,
                 job,

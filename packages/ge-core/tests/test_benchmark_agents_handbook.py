@@ -40,13 +40,14 @@ async def test_handbook_scoped_credentials_override_host_without_mutation():
 
 
 @pytest.mark.asyncio
-async def test_handbook_records_runtime_identity_before_native_execution(
+async def test_handbook_preserves_runtime_identity_when_native_replaces_metadata(
     tmp_path, monkeypatch
 ):
     observed = {}
 
     async def native_run(self, instruction, environment, context):
         observed.update(context.metadata or {})
+        context.metadata = {"agent_id": "native-agent"}
 
     monkeypatch.setattr(handbook_openhands_agent.OpenHandsAgent, "run", native_run)
     agent = HandbookOpenHandsAgent(logs_dir=tmp_path, model_name="openai/test-model")
@@ -57,3 +58,5 @@ async def test_handbook_records_runtime_identity_before_native_execution(
         custom_agent_binding(agent.name())
     )
     assert context.metadata["native_source_sha256"] == observed["native_source_sha256"]
+    assert context.metadata["model_api_operation"] == "chat_completions"
+    assert context.metadata["agent_id"] == "native-agent"

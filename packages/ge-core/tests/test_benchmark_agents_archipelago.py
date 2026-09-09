@@ -1,13 +1,15 @@
 import asyncio
 import json
+import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from harbor.models.agent.context import AgentContext
 from harbor.models.task.config import MCPServerConfig
 from harbor.models.trajectories.trajectory import Trajectory
 
+from ge_core.benchmark_agents import archipelago_runner
 from ge_core.benchmark_agents.archipelago import (
     ArchipelagoLoopAgent,
     ArchipelagoResponsesAgent,
@@ -17,6 +19,65 @@ from ge_core.harbor.custom_agents import (
     custom_agent_binding,
     custom_agent_source_sha256,
 )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "messages",
+    [
+        [],
+        [{"role": "user", "content": "task"}],
+        [{"role": "system", "content": "instructions"}],
+    ],
+)
+async def test_completed_loop_without_terminal_assistant_answer_is_incomplete(
+    tmp_path, monkeypatch, messages
+):
+    class Output:
+        def model_dump_json(self):
+            return json.dumps(
+                {"status": "completed", "messages": messages, "usage": {}}
+            )
+
+    async def run(_payload):
+        return Output()
+
+    models = ModuleType("runner.agents.models")
+    models.AgentRunInput = SimpleNamespace(model_validate=lambda payload: payload)
+    loguru = ModuleType("loguru")
+    loguru.logger = SimpleNamespace(
+        remove=lambda: None, add=lambda *_args, **_kwargs: None
+    )
+    implementation = ModuleType("runner.agents.loop_agent.main")
+    implementation.run = run
+    implementation.generate_response = object()
+    monkeypatch.setitem(sys.modules, "runner.agents.models", models)
+    monkeypatch.setitem(sys.modules, "loguru", loguru)
+    monkeypatch.setitem(sys.modules, "runner.agents.loop_agent.main", implementation)
+    monkeypatch.setattr(archipelago_runner.os, "getpgrp", lambda: 1)
+    monkeypatch.setattr(archipelago_runner.os, "getpid", lambda: 1)
+    input_path = tmp_path / "input.json"
+    input_path.write_text(
+        json.dumps(
+            {
+                "initial_messages": [{"role": "user", "content": "task"}],
+                "orchestrator_model": "openai/model",
+            }
+        )
+    )
+
+    exit_code = await archipelago_runner.execute(
+        SimpleNamespace(
+            output_dir=str(tmp_path),
+            input=str(input_path),
+            timeout=5,
+            variant="loop_agent",
+        )
+    )
+
+    native = json.loads((tmp_path / "native.json").read_text())
+    assert exit_code == 1
+    assert native["runtime_status"] == "incomplete", native
 
 
 def test_conversion_keeps_tool_results_with_their_calls():

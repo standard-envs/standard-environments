@@ -1,3 +1,6 @@
+import subprocess
+import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -31,6 +34,61 @@ def test_duplicate_catalog_identity_is_rejected():
     item = load_agent_catalog().items[0]
     with pytest.raises(ValueError, match="duplicate"):
         AgentCatalog(items=[item, item])
+
+
+def test_source_distribution_contains_packaged_agent_catalog(tmp_path):
+    package_root = Path(__file__).resolve().parents[1]
+    subprocess.run(
+        [
+            "uv",
+            "build",
+            "--sdist",
+            str(package_root),
+            "--out-dir",
+            str(tmp_path),
+            "--no-create-gitignore",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    archive = next(tmp_path.glob("ge_core-*.tar.gz"))
+    with tarfile.open(archive) as source_distribution:
+        assert any(
+            name.endswith("/src/ge_core/data/agent_catalog.json")
+            for name in source_distribution.getnames()
+        )
+    subprocess.run(
+        [
+            "uv",
+            "build",
+            "--wheel",
+            str(archive),
+            "--out-dir",
+            str(tmp_path),
+            "--no-create-gitignore",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    wheel = next(tmp_path.glob("ge_core-*.whl"))
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            (
+                "import sys; sys.path.insert(0, sys.argv[1]); "
+                "from ge_core.agent_catalog import load_agent_catalog; "
+                "assert len(load_agent_catalog().items) == 26"
+            ),
+            str(wheel),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
 
 
 def test_binding_preserves_identity_model_and_input():

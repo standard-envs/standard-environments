@@ -102,12 +102,15 @@ async def execute(args: argparse.Namespace) -> int:
             args.variant in ("loop_agent", "loop_truncated_tools_agent")
             and native.get("status") == "completed"
         ):
-            terminal = (native.get("messages") or [{}])[-1]
-            content = terminal.get("content")
-            if (
-                terminal.get("role") == "assistant"
+            messages = native.get("messages")
+            terminal = messages[-1] if isinstance(messages, list) and messages else {}
+            content = terminal.get("content") if isinstance(terminal, dict) else None
+            if not (
+                isinstance(terminal, dict)
+                and terminal.get("role") == "assistant"
                 and not terminal.get("tool_calls")
-                and (not content or isinstance(content, str) and not content.strip())
+                and isinstance(content, str)
+                and content.strip()
             ):
                 # Preserve upstream status; classify the empty terminal turn
                 # separately instead of accepting its "No content" placeholder.

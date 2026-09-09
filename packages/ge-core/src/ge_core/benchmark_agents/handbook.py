@@ -97,9 +97,10 @@ class HandbookOpenHandsAgent(OpenHandsAgent):
     ) -> None:
         from ge_core.harbor.custom_agents import custom_agent_runtime_identity
 
+        runtime_identity = custom_agent_runtime_identity(self.name())
         context.metadata = {
             **(context.metadata or {}),
-            **custom_agent_runtime_identity(self.name()),
+            **runtime_identity,
         }
         credentials = {
             key: value
@@ -122,6 +123,7 @@ class HandbookOpenHandsAgent(OpenHandsAgent):
         finally:
             context.metadata = {
                 **(context.metadata or {}),
+                **runtime_identity,
                 "upstream_revision": UPSTREAM_REVISION,
                 "native_trajectory_format": "handbook-summary",
             }

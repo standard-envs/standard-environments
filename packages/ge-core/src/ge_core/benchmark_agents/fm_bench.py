@@ -24,12 +24,8 @@ def play_task(
     packet: dict[str, Any] | None = None,
     adapter: Any = None,
 ) -> dict[str, Any]:
-    """Play the supplied task state with its recorded native harness settings.
-
-    Must run inside the pinned isolated FM-Bench interpreter. ``packet`` is the
-    native replay cursor when resuming; its absence means the supplied game has
-    not started. The task provider owns that distinction and recorder persistence.
-    """
+    """Play the pinned native task; ``packet`` selects resume rather than start.
+    The task owns replay state and recorder persistence; see fm_bench_README.md."""
     config = recorder.manifest["config"]
     required = {"model", "seed", "years", "club", "param_overrides"}
     missing = (required | set(RECORDED_OPTIONS)) - config.keys()

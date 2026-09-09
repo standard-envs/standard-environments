@@ -13,12 +13,13 @@ const ARCHIPELAGO: api.AgentCatalogEntry = {
   upstreamUrl: "https://github.com/Mercor-Intelligence/archipelago", upstreamRevision: "reviewed-commit",
   sourcePaths: ["agents/runner/agents/loop.py"], license: "MIT", benchmarkIds: ["apex-agents"],
   status: "adapting", blockers: ["Runtime proof pending"], runtimeRequirements: ["MCP endpoints"],
-  docsPath: "okf/agents/archipelago.md", evidence: [],
+  docsPath: "okf/agents/archipelago.md", evidence: [], variants: [],
 };
 const CODEX: api.AgentCatalogEntry = {
   ...ARCHIPELAGO, id: "codex", name: "Codex", family: "Harbor", origin: "harbor_native",
   status: "discovered", blockers: [], benchmarkIds: [],
 };
+const MULTI_VARIANT = { ...ARCHIPELAGO, variants: ["DeepResearch", "Reflexion", "PDT"] };
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
@@ -27,7 +28,7 @@ function renderPage() {
 
 describe("AgentsCatalog", () => {
   it("renders provenance and blockers without offering unvalidated harnesses for launch", async () => {
-    vi.spyOn(api, "fetchAgentCatalog").mockResolvedValue({ schemaVersion: 1, items: [ARCHIPELAGO, CODEX] });
+    vi.spyOn(api, "fetchAgentCatalog").mockResolvedValue({ schemaVersion: 1, items: [MULTI_VARIANT, CODEX] });
     renderPage();
 
     expect(await screen.findByRole("heading", { name: "Archipelago Loop" })).toBeInTheDocument();
@@ -36,6 +37,9 @@ describe("AgentsCatalog", () => {
     expect(screen.queryByRole("button", { name: /launch/i })).not.toBeInTheDocument();
     await userEvent.click(screen.getAllByText("Source and integration details", { selector: "summary", exact: false })[0]);
     expect(screen.getAllByText("reviewed-commit")[0]).toBeVisible();
+    expect(screen.getByText("DeepResearch")).toBeVisible();
+    expect(screen.getByText("Reflexion")).toBeVisible();
+    expect(screen.getByText("PDT")).toBeVisible();
     expect(screen.getByRole("link", { name: /Upstream repository for Archipelago Loop/ })).toHaveAttribute("href", ARCHIPELAGO.upstreamUrl);
   });
 

@@ -23,6 +23,7 @@ const catalogWireSchema = z.object({
     runtime_requirements: z.array(z.string()).nullish(),
     docs_path: z.string().nullish(),
     evidence: z.array(z.string()).nullish(),
+    variants: z.array(z.string()).nullish(),
   })),
 });
 
@@ -57,6 +58,7 @@ export async function fetchAgentCatalog(signal?: AbortSignal) {
       runtimeRequirements: item.runtime_requirements ?? [],
       docsPath: item.docs_path ?? null,
       evidence: item.evidence ?? [],
+      variants: item.variants ?? [],
     })),
   };
 }
