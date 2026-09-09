@@ -15,6 +15,8 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from harbor.models.trajectories.trajectory import Trajectory
 
+from ge_core.harbor.custom_agents import custom_agent_runtime_identity
+
 
 def messages_to_atif(messages, *, name, model, revision, session, extra=None):
     """Preserve recorded messages and tool IDs without manufacturing usage."""
@@ -182,6 +184,10 @@ class NativeProcessAgent(BaseAgent):
     async def run(
         self, instruction: str, environment: BaseEnvironment, context: AgentContext
     ) -> None:
+        context.metadata = {
+            **(context.metadata or {}),
+            **custom_agent_runtime_identity(self.name()),
+        }
         payload = self.build_input(instruction)
         runtime_env = self.runtime_env()  # Validate credentials before uploading input.
         self.logs_dir.mkdir(parents=True, exist_ok=True)

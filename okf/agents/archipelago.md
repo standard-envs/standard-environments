@@ -17,8 +17,8 @@ sources:
   - resource: "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T17:48:38Z"
-stale_after: "2026-12-09T17:48:38Z"
+  at: "2026-09-09T18:04:03Z"
+stale_after: "2026-12-09T18:04:03Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -104,6 +104,9 @@ The approved GUI milestone now has a tested
 Archipelago variant to its own task, images, model operation and explicit kwargs;
 fixture evidence is not a live launch approval. API/worker and GUI integration
 remain open in the [implementation checkpoint](implementation-status.md).
+The wrapper now also captures its source fingerprint and declared API operation
+before execution. New gateway proof requires those recorded facts; historical
+trial artifacts remain unchanged and do not automatically acquire new proof.
 
 ## Reviewed source entrypoints
 

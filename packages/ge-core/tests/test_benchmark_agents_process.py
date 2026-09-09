@@ -13,6 +13,10 @@ from harbor.models.trajectories.trajectory import Trajectory
 
 from ge_core.benchmark_agents.atlas import MCPAtlasAgent
 from ge_core.benchmark_agents.process import messages_to_atif
+from ge_core.harbor.custom_agents import (
+    custom_agent_binding,
+    custom_agent_source_sha256,
+)
 
 
 class Environment:
@@ -54,8 +58,13 @@ def make_agent(tmp_path):
 @pytest.mark.asyncio
 async def test_transport_cancellation_stops_group_and_preserves_credentials(tmp_path):
     environment = Environment(cancel=True)
+    context = AgentContext()
     with pytest.raises(asyncio.CancelledError):
-        await make_agent(tmp_path).run("task", environment, AgentContext())
+        await make_agent(tmp_path).run("task", environment, context)
+    assert context.metadata["model_api_operation"] == "chat_completions"
+    assert context.metadata["native_source_sha256"] == custom_agent_source_sha256(
+        custom_agent_binding("mcp-atlas-reference")
+    )
     assert any(" --cancel " in command for command, _ in environment.commands)
     assert all(
         "private-trial-key" not in value for value in environment.uploads.values()

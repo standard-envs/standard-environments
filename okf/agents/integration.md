@@ -13,10 +13,11 @@ sources:
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_recovery.py"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/archipelago_delivery.py"
   - resource: "packages/ge-core/src/ge_core/harbor/native_launch.py"
+  - resource: "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T17:48:38Z"
-stale_after: "2026-12-09T17:48:38Z"
+  at: "2026-09-09T18:04:03Z"
+stale_after: "2026-12-09T18:04:03Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/survey.md"
@@ -29,6 +30,7 @@ covers:
   - "packages/ge-core/src/ge_core/harbor/custom_agents.py"
   - "packages/ge-core/src/ge_core/harbor/native_launch.py"
   - "packages/ge-core/tests/test_native_launch.py"
+  - "packages/ge-core/tests/test_native_gateway.py"
   - "packages/ge-core/src/ge_core/harbor_process.py"
 ---
 
@@ -107,6 +109,28 @@ artifacts; later consumers must independently derive actual task/source/image
 identities, resolve caller visibility and validate live routing and credentials.
 The current API and worker do not yet consume these profiles, and all ten native
 bindings remain unavailable. Fixture records in tests grant no launch permission.
+
+### Source-bound gateway routing
+
+The existing harness registry now projects all ten custom bindings after the
+unchanged Harbor factory inventory. Each binding declares its `GatewayChannel`
+and package-owned source inputs. The source fingerprint covers wrapper, runner,
+shared helpers, installer/dependency inputs and the routing declaration. Reads
+use the installed package, not the survey HDD or process working directory.
+
+Snapshot cache reuse and native route planning compare those current inputs.
+Missing custom source refuses that family without removing Harbor-native routes.
+Bootstrap smoke plans only establish how to deliver scoped credentials; ordinary
+plans additionally require retained evidence. Native evidence binds an exact model
+and explicit Chat Completions/Responses operation; it does not inherit Harbor's
+more general transport-proof model expansion. Old Harbor proof records still load.
+
+Adapters capture source identity, upstream revision and declared operation before
+execution, including cancelled runs. The native trial-result proof builder checks
+these facts and the approved import against current bindings. These recorded
+declarations do not independently prove what went over the wire: retained request
+artifacts, gateway usage and task-specific integration qualification remain required.
+Historical results without these facts are not rewritten or silently promoted.
 
 ### Qualifying runtime evidence
 

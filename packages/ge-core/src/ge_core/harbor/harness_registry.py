@@ -12,8 +12,16 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
+from ge_core.harbor.custom_agents import (
+    CUSTOM_AGENT_BINDINGS,
+    CustomAgentBinding,
+    ModelAPIOperation,
+    custom_agent_binding,
+    custom_agent_runtime_identity,
+    custom_agent_source_sha256,
+)
 from ge_core.harbor.import_environment import (
     local_litellm_model_cost_map,
     serialized_harbor_imports,
@@ -87,8 +95,16 @@ class GatewaySmokeProof:
     harbor_source: Mapping[str, str | None]
     trial_id: str
     trial_result_sha256: str
+    model_api_operation: ModelAPIOperation | None = None
 
     def __post_init__(self) -> None:
+        custom = custom_agent_binding(self.harness)
+        if self.model_api_operation not in {None, "chat_completions", "responses"}:
+            raise ValueError("gateway smoke model API operation is invalid")
+        if custom is not None and self.model_api_operation is None:
+            raise ValueError(
+                "native gateway smoke requires an explicit model API operation"
+            )
         if self.recorded_at.tzinfo is None or self.recorded_at.utcoffset() is None:
             raise ValueError("gateway smoke timestamp must be timezone-aware")
         if self.provider not in GATEWAY_SMOKE_PROVIDERS:
@@ -129,6 +145,7 @@ class GatewaySmokeProof:
             "harbor_source": dict(self.harbor_source),
             "trial_id": self.trial_id,
             "trial_result_sha256": self.trial_result_sha256,
+            "model_api_operation": self.model_api_operation,
         }
 
     @classmethod
@@ -149,6 +166,9 @@ class GatewaySmokeProof:
             harbor_source={str(key): item for key, item in source.items()},
             trial_id=str(value["trial_id"]),
             trial_result_sha256=str(value["trial_result_sha256"]),
+            model_api_operation=cast(
+                ModelAPIOperation | None, value.get("model_api_operation")
+            ),
         )
 
 
@@ -172,6 +192,7 @@ class HarnessRegistryRow:
     self_hosted_smoke_model: str | None = None
     external_cli: bool = False
     gateway_channel: GatewayChannel | None = None
+    model_api_operation: ModelAPIOperation | None = None
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> HarnessRegistryRow:
@@ -218,6 +239,9 @@ class HarnessRegistryRow:
                 else None
             ),
             external_cli=value.get("external_cli") is True,
+            model_api_operation=cast(
+                ModelAPIOperation | None, value.get("model_api_operation")
+            ),
             gateway_channel=(
                 GatewayChannel.from_mapping(channel)
                 if isinstance(channel, Mapping)
@@ -363,6 +387,20 @@ class HarnessRegistryView:
             row = rows.get(harness)
             if row is None:
                 raise ValueError(f"{harness} has no retained Harbor routing evidence")
+            binding = custom_agent_binding(harness)
+            if binding is not None:
+                current = HarnessRegistryRow.from_mapping(_custom_harness_row(binding))
+                if current.source_sha256 is None or (
+                    row.source_sha256 != current.source_sha256
+                    or row.gateway_channel != current.gateway_channel
+                    or row.gateway_protocol != current.gateway_protocol
+                    or row.accepted_providers != current.accepted_providers
+                    or row.credential_channel != current.credential_channel
+                    or row.model_api_operation != current.model_api_operation
+                ):
+                    raise ValueError(
+                        f"{harness} native routing source is unavailable or changed"
+                    )
             if row.gateway_blocker is not None:
                 raise ValueError(row.gateway_blocker)
             if row.gateway_protocol is GatewayProtocol.UNPROVEN and (
@@ -399,6 +437,14 @@ class HarnessRegistryView:
                 raise ValueError(
                     f"{harness} transport is awaiting a retained LiteLLM smoke run"
                 )
+            if (
+                binding is not None
+                and require_smoke
+                and row.gateway_smoke_model != gateway_model
+            ):
+                raise ValueError(
+                    f"{harness} native gateway proof requires its exact retained model"
+                )
             plans.add(
                 GatewayRoutePlan(
                     gateway_model=gateway_model,
@@ -418,10 +464,53 @@ class HarnessRegistryView:
 def _routing_profile(
     harness: str,
 ) -> tuple[HarnessRoutingClass, HarnessRoutingMechanism]:
+    if custom_agent_binding(harness) is not None:
+        return HarnessRoutingClass.ADAPTER_ROUTING, HarnessRoutingMechanism.AGENT_ENV
     support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
     if support is None:
         return HarnessRoutingClass.UNPROVEN, HarnessRoutingMechanism.UNDETERMINED
     return support.routing_class, support.routing_mechanism
+
+
+def _custom_harness_row(binding: CustomAgentBinding) -> dict[str, Any]:
+    source_sha256 = None
+    blocker = None
+    try:
+        source_sha256 = custom_agent_source_sha256(binding)
+    except OSError:
+        blocker = f"{binding.name} packaged native routing source is unavailable"
+    return {
+        "name": binding.name,
+        "classification": HarnessRoutingClass.ADAPTER_ROUTING.value,
+        "routing_mechanism": HarnessRoutingMechanism.AGENT_ENV.value,
+        "load_error": blocker,
+        "default_provider": binding.gateway_channel.harbor_provider,
+        "accepted_providers": [binding.gateway_channel.harbor_provider],
+        "model_name_separator": "/",
+        "credential_channel": KeyResolution.HARBOR_ENV.value,
+        "source_sha256": source_sha256,
+        "gateway_protocol": GatewayProtocol.OPENAI_COMPATIBLE.value,
+        "gateway_blocker": blocker,
+        "gateway_channel": binding.gateway_channel.as_mapping(),
+        "model_api_operation": binding.model_api_operation,
+        "gateway_smoke_proven": False,
+        "self_hosted_smoke_proven": False,
+        "external_cli": False,
+    }
+
+
+def _custom_snapshot_is_current(snapshot: Mapping[str, Any]) -> bool:
+    rows = {row["name"]: row for row in snapshot["harnesses"]}
+    for binding in CUSTOM_AGENT_BINDINGS:
+        expected = _custom_harness_row(binding)
+        retained = rows.get(binding.name, {})
+        if any(
+            retained.get(key) != value
+            for key, value in expected.items()
+            if key not in {"gateway_smoke_proven", "self_hosted_smoke_proven"}
+        ):
+            return False
+    return True
 
 
 def _current_source() -> dict[str, str | None]:
@@ -492,6 +581,7 @@ def _proof_identity(proof: GatewaySmokeProof) -> tuple[object, ...]:
         proof.provider,
         proof.gateway_model,
         proof.protocol,
+        proof.model_api_operation,
         proof.harness_source_sha256,
         tuple(sorted(proof.harbor_source.items())),
     )
@@ -568,9 +658,7 @@ def gateway_smoke_proof_from_trial_result(
     configured = config.get("agent") if isinstance(config, dict) else None
     if not isinstance(agent_info, dict) or agent_info.get("name") != harness:
         raise ValueError("gateway smoke trial harness identity does not match")
-    support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
-    if support is None or support.gateway_protocol is not protocol:
-        raise ValueError("gateway smoke harness has no matching source protocol")
+    source_sha256, operation = _trial_source_identity(trial, harness, protocol)
     channel = gateway_channel_for(harness)
     expected_harbor_model = channel.harbor_model(gateway_model)
     model_info = agent_info.get("model_info")
@@ -589,7 +677,7 @@ def gateway_smoke_proof_from_trial_result(
     return GatewaySmokeProof(
         recorded_at=_utcnow(),
         harness=harness,
-        harness_source_sha256=support.source_sha256,
+        harness_source_sha256=source_sha256,
         provider=smoke_provider_for(gateway_model),
         gateway_model=gateway_model,
         harbor_model=expected_harbor_model,
@@ -597,7 +685,32 @@ def gateway_smoke_proof_from_trial_result(
         harbor_source=_current_source(),
         trial_id=trial_id,
         trial_result_sha256=f"sha256:{hashlib.sha256(payload).hexdigest()}",
+        model_api_operation=operation,
     )
+
+
+def _trial_source_identity(
+    trial: Mapping[str, Any], harness: str, protocol: GatewayProtocol
+) -> tuple[str, ModelAPIOperation | None]:
+    binding = custom_agent_binding(harness)
+    if binding is None:
+        support = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
+        if support is None or support.gateway_protocol is not protocol:
+            raise ValueError("gateway smoke harness has no matching source protocol")
+        return support.source_sha256, None
+    if protocol is not GatewayProtocol.OPENAI_COMPATIBLE:
+        raise ValueError("native runtime has no matching source protocol")
+    config = trial.get("config")
+    agent = config.get("agent") if isinstance(config, dict) else None
+    if not isinstance(agent, dict) or agent.get("import_path") != binding.import_path:
+        raise ValueError("native runtime import differs from approved binding")
+    metadata = trial["agent_result"].get("metadata")
+    expected = custom_agent_runtime_identity(harness)
+    if not isinstance(metadata, dict) or any(
+        metadata.get(key) != value for key, value in expected.items()
+    ):
+        raise ValueError("native runtime identity is missing or changed")
+    return expected["native_source_sha256"], binding.model_api_operation
 
 
 def _apply_gateway_smoke_proofs(
@@ -612,6 +725,10 @@ def _apply_gateway_smoke_proofs(
             and proof.harbor_source == current_source
             and proof.harness_source_sha256 == row["source_sha256"]
             and proof.protocol.value == row["gateway_protocol"]
+            and (
+                custom_agent_binding(proof.harness) is None
+                or proof.model_api_operation == row.get("model_api_operation")
+            )
         ]
         matches = [
             proof
@@ -697,6 +814,7 @@ def discover_harness_registry(
                     "external_cli": external_cli,
                 }
             )
+    rows.extend(_custom_harness_row(binding) for binding in CUSTOM_AGENT_BINDINGS)
     source = _current_source()
     snapshot = {
         "schema_version": SCHEMA_VERSION,
@@ -739,6 +857,14 @@ def _read_valid_snapshot(path: Path) -> dict[str, Any] | None:
         return None
     if not isinstance(snapshot.get("harnesses"), list):
         return None
+    names = set()
+    for row in snapshot["harnesses"]:
+        if not isinstance(row, dict):
+            return None
+        name = row.get("name")
+        if not isinstance(name, str) or not name or name in names:
+            return None
+        names.add(name)
     if snapshot.get("digest") != _snapshot_digest(snapshot):
         return None
     return snapshot
@@ -759,6 +885,8 @@ def _read_current_snapshot(
     if snapshot.get("source") != _current_source():
         return None
     if snapshot.get("smoke_proofs_digest") != smoke_proofs_digest:
+        return None
+    if not _custom_snapshot_is_current(snapshot):
         return None
     return snapshot
 

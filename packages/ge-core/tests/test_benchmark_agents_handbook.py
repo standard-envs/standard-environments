@@ -2,12 +2,17 @@ import hashlib
 from pathlib import Path
 
 import pytest
+from harbor.models.agent.context import AgentContext
 
 from ge_core.benchmark_agents.handbook import (
     HandbookOpenHandsAgent,
     _CredentialEnvironment,
 )
 from ge_core.benchmark_agents.vendor import handbook_openhands_agent
+from ge_core.harbor.custom_agents import (
+    custom_agent_binding,
+    custom_agent_source_sha256,
+)
 
 
 def test_handbook_wrapper_keeps_verbatim_upstream():
@@ -32,3 +37,23 @@ async def test_handbook_scoped_credentials_override_host_without_mutation():
     assert result["env"]["OPENAI_API_KEY"] == "scoped"
     assert result["env"]["OTHER"] == "keep"
     assert result["env"]["ANTHROPIC_API_KEY"] == ""
+
+
+@pytest.mark.asyncio
+async def test_handbook_records_runtime_identity_before_native_execution(
+    tmp_path, monkeypatch
+):
+    observed = {}
+
+    async def native_run(self, instruction, environment, context):
+        observed.update(context.metadata or {})
+
+    monkeypatch.setattr(handbook_openhands_agent.OpenHandsAgent, "run", native_run)
+    agent = HandbookOpenHandsAgent(logs_dir=tmp_path, model_name="openai/test-model")
+    context = AgentContext()
+    await agent.run("task", None, context)
+    assert observed["model_api_operation"] == "chat_completions"
+    assert observed["native_source_sha256"] == custom_agent_source_sha256(
+        custom_agent_binding(agent.name())
+    )
+    assert context.metadata["native_source_sha256"] == observed["native_source_sha256"]

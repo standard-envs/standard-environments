@@ -191,6 +191,11 @@ class HarnessProviderSupport:
 
 def gateway_channel_for(harness: str) -> GatewayChannel:
     """The delivery channel for one source-proven gateway route. Fails closed."""
+    from ge_core.harbor.custom_agents import custom_agent_binding
+
+    custom = custom_agent_binding(harness)
+    if custom is not None:
+        return custom.gateway_channel
     row = PINNED_HARNESS_PROVIDER_SUPPORT.get(harness)
     if row is None:
         raise ValueError(f"{harness} has no source-proven gateway route")

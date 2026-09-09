@@ -13,10 +13,11 @@ sources:
   - resource: "scripts/agents/README.md"
   - resource: "docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md"
   - resource: "docs/superpowers/plans/2026-09-09-native-launch-contracts.md"
+  - resource: "docs/superpowers/plans/2026-09-09-native-gateway-integration.md"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T17:48:38Z"
-stale_after: "2026-12-09T17:48:38Z"
+  at: "2026-09-09T18:04:03Z"
+stale_after: "2026-12-09T18:04:03Z"
 related:
   - "okf/README.md"
   - "okf/architectures/harbor-harness-matrix.md"
@@ -85,3 +86,6 @@ was approved on 2026-09-09. The first
 [implementation plan](../../docs/superpowers/plans/2026-09-09-native-launch-contracts.md)
 establishes the exact-pairing launch contract; it does not change current
 admission or claim that the GUI launch path is finished.
+The following [gateway integration](../../docs/superpowers/plans/2026-09-09-native-gateway-integration.md)
+projects source-bound native routing through the existing registry while keeping
+all custom API launch blocks in place.

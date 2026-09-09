@@ -274,6 +274,12 @@ class _ArchipelagoAgent(BaseAgent):
     async def run(
         self, instruction: str, environment: BaseEnvironment, context: AgentContext
     ) -> None:
+        from ge_core.harbor.custom_agents import custom_agent_runtime_identity
+
+        context.metadata = {
+            **(context.metadata or {}),
+            **custom_agent_runtime_identity(self.name()),
+        }
         payload = self.build_input(instruction)
         self.logs_dir.mkdir(parents=True, exist_ok=True)
         result = await environment.exec(

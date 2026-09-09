@@ -81,7 +81,10 @@ with pytest.raises(NativeLaunchRefused):
 - [x] Update the integration runbook and implementation checkpoint with the observed counts, typed interface and trust boundary. Record that the API still refuses all ten until it consumes qualifying profiles.
 - [x] Update the OKF index to show the design is approved and link this plan. Regenerate the four graph artifacts.
 - [x] Run strict OKF validation with `--external-root .notes`, impact, freshness and `git diff --check`.
-- [ ] Commit only owned files and record red/green evidence. No push or deployment.
+- [x] Commit only owned files and record red/green evidence. No push or deployment.
+
+Local checkpoint: `7fc39ca3`. Continue with
+[native gateway integration](2026-09-09-native-gateway-integration.md).
 
 ## Verification and review
 

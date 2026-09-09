@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from ge_core.harbor import harness_registry, import_environment, provider_support
+from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.harness_registry import (
     SMOKE_PROOF_SCHEMA_VERSION,
     GatewaySmokeProof,
@@ -404,7 +405,7 @@ def test_every_external_cli_has_exactly_one_gateway_verdict() -> None:
                 "terminus-2",
                 "computer-1",
                 "dspy-rlm",
-            }
+            } | {binding.name for binding in CUSTOM_AGENT_BINDINGS}
 
 
 def test_gateway_blockers_are_dropped_when_their_source_evidence_moves(

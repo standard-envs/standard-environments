@@ -13,6 +13,10 @@ from ge_core.benchmark_agents.archipelago import (
     ArchipelagoResponsesAgent,
     native_to_atif,
 )
+from ge_core.harbor.custom_agents import (
+    custom_agent_binding,
+    custom_agent_source_sha256,
+)
 
 
 def test_conversion_keeps_tool_results_with_their_calls():
@@ -274,8 +278,13 @@ async def test_cancellation_stops_remote_run_and_does_not_swallow_cancel(tmp_pat
         extra_env={"OPENAI_API_KEY": "sk-test-private-credential"},
     )
     environment = Environment(cancel=True)
+    context = AgentContext()
     with pytest.raises(asyncio.CancelledError):
-        await agent.run("task", environment, AgentContext())
+        await agent.run("task", environment, context)
+    assert context.metadata["model_api_operation"] == "responses"
+    assert context.metadata["native_source_sha256"] == custom_agent_source_sha256(
+        custom_agent_binding(agent.name())
+    )
     assert any(" --cancel " in command for command, _ in environment.commands)
     assert all(
         "sk-test-private-credential" not in text

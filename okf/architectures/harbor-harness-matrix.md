@@ -10,10 +10,11 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-08T17:10:13+00:00"
+timestamp: "2026-09-09T18:04:03+00:00"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
+  - "okf/agents/integration.md"
 verified:
   by: "codex/model-selection-harness-readiness"
   at: "2026-09-08T17:10:13+00:00"
@@ -63,11 +64,19 @@ not execution authority. The canonical JSON is packaged into the ge-core wheel.
 
 `ge_core.harbor.custom_agents` owns the approved namespaced import bindings.
 The Harbor process resolves these only after GE's immutable model-route checks,
-retaining the public name in configuration and run identity. The initial six
-bindings (five Archipelago variants and Handbook OpenHands) remain unavailable
+retaining the public name in configuration and run identity. All ten
+bindings (five Archipelago variants, Handbook OpenHands, Atlas and three EnterpriseOps strategies) remain unavailable
 in the roster and are refused by credential admission pending retained trials.
 Changing catalog status cannot enable a run. Runtime recipes, required task
 shapes, and outstanding evidence are described in the integration runbook.
+
+The registry now projects those bindings alongside the unchanged 41-entry factory
+inventory. Custom channels and runtime-package fingerprints come from the binding
+declarations; snapshot reuse and route planning check source drift. Native gateway
+proof additionally binds its exact model and API operation, with runtime identity
+recorded before execution and checked when retaining a trial. The task-profile
+gate and caller credentials remain separate required checks. This routing
+extension does not enable the ten custom rows in the public selector.
 
 ## Implemented contract (source checked 2026-09-05)
 

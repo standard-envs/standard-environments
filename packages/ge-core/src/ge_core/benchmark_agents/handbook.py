@@ -95,6 +95,12 @@ class HandbookOpenHandsAgent(OpenHandsAgent):
     async def run(
         self, instruction: str, environment: BaseEnvironment, context: AgentContext
     ) -> None:
+        from ge_core.harbor.custom_agents import custom_agent_runtime_identity
+
+        context.metadata = {
+            **(context.metadata or {}),
+            **custom_agent_runtime_identity(self.name()),
+        }
         credentials = {
             key: value
             for key, value in self.extra_env.items()

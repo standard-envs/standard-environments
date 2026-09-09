@@ -9,6 +9,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/harbor/custom_agents.py"
   - resource: "packages/ge-core/src/ge_core/harbor/native_launch.py"
   - resource: "packages/ge-core/tests/test_native_launch.py"
+  - resource: "packages/ge-core/tests/test_native_gateway.py"
+  - resource: "packages/ge-core/src/ge_core/harbor/harness_registry.py"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/README.md"
   - resource: "packages/ge-core/tests/test_agent_catalog.py"
   - resource: "services/api/tests/test_agent_catalog_api.py"
@@ -35,8 +37,8 @@ sources:
   - resource: "docs/spike/benchmark-native-free-20260908/prebuilt-followup.json"
 generated:
   by: "process:benchmark-native-harness-implementation"
-  at: "2026-09-09T17:48:38Z"
-stale_after: "2026-12-09T17:48:38Z"
+  at: "2026-09-09T18:04:03Z"
+stale_after: "2026-12-09T18:04:03Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -96,7 +98,31 @@ task-aware API and worker enforcement, then GUI consumption and real retained
 pairings for every variant. Additional feasible dataset-native candidates remain
 part of the broader goal.
 
+## Source-bound native routing checkpoint, 2026-09-09
+
+The [gateway integration plan](../../docs/superpowers/plans/2026-09-09-native-gateway-integration.md)
+adds custom delivery declarations and current package-source fingerprints to the
+existing registry. Its inventory is now 41 Harbor factory entries plus ten custom
+bindings; this is distinct from the discovery catalog's 26 custom candidates.
+Native retained proof binds operation and model exactly. Source drift invalidates
+both cached snapshots and in-memory route planning; missing custom source leaves
+Harbor-native routes intact. No custom public admission blocker was removed.
+
+Runtime wrappers now capture source identity before launching. Native result
+validation requires that recorded identity and the approved import. This is
+declaration/transport infrastructure, not a replacement for actual request,
+gateway-usage, task-service, output and verifier artifact audits.
+
+Verification: **174 focused tests passed**, including native gateway/profile,
+registry integrity, catalog/API catalog, Archipelago, shared process and Handbook
+coverage. New source/proof and pre-execution identity cases were observed failing
+before implementation. All repository Ruff checks passed; mypy passed for six
+changed source files. The existing Starlette/httpx warning remains. Tests used
+local fixtures, not new live model calls or benchmarks. There is still no new GUI
+launch evidence, and task-aware submission/worker/GUI integration remains open.
+
 ## Reproducible local task preparation, 2026-09-09
+
 
 The [local validation tooling](../../scripts/agents/README.md) now prepares
 the sampled APEX prose-task contract from an explicitly checksummed source.

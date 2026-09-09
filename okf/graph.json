@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T17:49:39.219918+00:00",
+    "extracted_at": "2026-09-09T18:05:23.608382+00:00",
     "root_path": ".",
-    "node_count": 288,
-    "edge_count": 825,
-    "density": 0.009981,
+    "node_count": 290,
+    "edge_count": 832,
+    "density": 0.009927,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -296,17 +296,17 @@
       ],
       "description": "Maintained provenance and compatibility catalog for benchmark-native agents alongside Harbor's built-in harnesses.",
       "resource": null,
-      "timestamp": "2026-09-09T17:48:38Z",
-      "stale_after": "2026-12-09T17:48:38Z",
+      "timestamp": "2026-09-09T18:04:03Z",
+      "stale_after": "2026-12-09T18:04:03Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "66b8b06d17e9e586f5c0dd81e3ebb7a7d40551bb31a58508420ee21f746616b0",
-        "word_count": 465,
+        "sha256": "f4ca46de4e7b49f3ef886880b6f7a3bdde121de273233c9b6be94031bbf0b1cd",
+        "word_count": 486,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-09T17:48:38Z",
+          "at": "2026-09-09T18:04:03Z",
           "tool": null,
           "metadata": {}
         }
@@ -358,17 +358,17 @@
       ],
       "description": "Source evidence, compatibility requirements and integration status for Archipelago agents.",
       "resource": null,
-      "timestamp": "2026-09-09T17:48:38Z",
-      "stale_after": "2026-12-09T17:48:38Z",
+      "timestamp": "2026-09-09T18:04:03Z",
+      "stale_after": "2026-12-09T18:04:03Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "c7c72145af20b1f18c762af233ff69f65260816b37751b1f40299c3cfbf19187",
-        "word_count": 790,
+        "sha256": "0a907462042c4c18293064c44dfa352cc94c762031a50682c4c825549b8324d9",
+        "word_count": 823,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-09T17:48:38Z",
+          "at": "2026-09-09T18:04:03Z",
           "tool": null,
           "metadata": {}
         }
@@ -513,17 +513,17 @@
       ],
       "description": "Implemented catalog and adapters, reproducible verification, and remaining integration gates.",
       "resource": null,
-      "timestamp": "2026-09-09T17:48:38Z",
-      "stale_after": "2026-12-09T17:48:38Z",
+      "timestamp": "2026-09-09T18:04:03Z",
+      "stale_after": "2026-12-09T18:04:03Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "f428bb89fb89a14faed54818051344d54f1a3f62ed6bf821b4bb79ead9252c48",
-        "word_count": 5422,
+        "sha256": "e7c6c58d473a7d49baf6bd36dbe0055f888ed654ef5ffbca21f6c529cc22de69",
+        "word_count": 5605,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-implementation",
-          "at": "2026-09-09T17:48:38Z",
+          "at": "2026-09-09T18:04:03Z",
           "tool": null,
           "metadata": {}
         }
@@ -544,17 +544,17 @@
       ],
       "description": "Procedure for preserving upstream agent behavior while adapting and validating it through Harbor.",
       "resource": null,
-      "timestamp": "2026-09-09T17:48:38Z",
-      "stale_after": "2026-12-09T17:48:38Z",
+      "timestamp": "2026-09-09T18:04:03Z",
+      "stale_after": "2026-12-09T18:04:03Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "e1090e9344bc1c931342ace3b2dee89bd69cd05ee97ddb70404be374e445b723",
-        "word_count": 1040,
+        "sha256": "cb07519ca7df21f66a01e5a6ae8dc0bafcae0c086c5ea7e4d7977171da409082",
+        "word_count": 1223,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-09T17:48:38Z",
+          "at": "2026-09-09T18:04:03Z",
           "tool": null,
           "metadata": {}
         }
@@ -820,13 +820,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-08T17:10:13Z",
+      "timestamp": "2026-09-09T18:04:03Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3cc1c5108d7710055083c2961aa1b754d57fbe234d8167cc06bdf336f0e06163",
-        "word_count": 1259,
+        "sha256": "d8f3293645f4592442f5e6164495665ce81c30ada8d133a89870929585222612",
+        "word_count": 1339,
         "verified_count": 1
       }
     },
@@ -2742,6 +2742,25 @@
       "metadata": {}
     },
     {
+      "id": "docs/superpowers/plans/2026-09-09-native-gateway-integration.md",
+      "label": "2026 09 09 Native Gateway Integration",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/superpowers/plans/2026-09-09-native-gateway-integration.md",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: docs/superpowers/plans/2026-09-09-native-gateway-integration.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py",
       "label": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py",
       "concept_type": "ExternalResource",
@@ -3342,6 +3361,44 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/tests/test_native_launch.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/tests/test_native_gateway.py",
+      "label": "Test Native Gateway",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/tests/test_native_gateway.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/tests/test_native_gateway.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
+      "label": "Harness Registry",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/harness_registry.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -4995,25 +5052,6 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/adapters/self_hosted_judge.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
-      "label": "Harness Registry",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/harness_registry.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -8334,6 +8372,18 @@
     },
     {
       "source": "okf/agents/README.md",
+      "target": "docs/superpowers/plans/2026-09-09-native-gateway-integration.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "docs/superpowers/plans/2026-09-09-native-gateway-integration.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
       "target": "okf/README.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
@@ -8522,7 +8572,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "The catalog",
-        "line_number": 50,
+        "line_number": 51,
         "raw_target": "catalog.json"
       }
     },
@@ -8536,7 +8586,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source survey",
-        "line_number": 52,
+        "line_number": 53,
         "raw_target": "survey.md"
       }
     },
@@ -8550,7 +8600,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "additional discoveries",
-        "line_number": 52,
+        "line_number": 53,
         "raw_target": "discoveries.md"
       }
     },
@@ -8564,7 +8614,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "integration runbook",
-        "line_number": 52,
+        "line_number": 53,
         "raw_target": "integration.md"
       }
     },
@@ -8578,7 +8628,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Archipelago",
-        "line_number": 54,
+        "line_number": 55,
         "raw_target": "archipelago.md"
       }
     },
@@ -8592,7 +8642,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Handbook",
-        "line_number": 54,
+        "line_number": 55,
         "raw_target": "handbook.md"
       }
     },
@@ -8606,7 +8656,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MCP Atlas",
-        "line_number": 54,
+        "line_number": 55,
         "raw_target": "mcp-atlas.md"
       }
     },
@@ -8620,7 +8670,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "EnterpriseOps",
-        "line_number": 54,
+        "line_number": 55,
         "raw_target": "enterpriseops.md"
       }
     },
@@ -8634,7 +8684,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "FM-Bench",
-        "line_number": 54,
+        "line_number": 55,
         "raw_target": "fm-bench.md"
       }
     },
@@ -8648,7 +8698,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ALE Claw",
-        "line_number": 54,
+        "line_number": 55,
         "raw_target": "agents-last-exam.md"
       }
     },
@@ -8662,7 +8712,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OSWorld",
-        "line_number": 54,
+        "line_number": 55,
         "raw_target": "osworld.md"
       }
     },
@@ -8676,7 +8726,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "KramaBench",
-        "line_number": 54,
+        "line_number": 55,
         "raw_target": "kramabench.md"
       }
     },
@@ -8690,7 +8740,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "implementation checkpoint",
-        "line_number": 73,
+        "line_number": 74,
         "raw_target": "implementation-status.md"
       }
     },
@@ -8704,7 +8754,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "local validation tools",
-        "line_number": 75,
+        "line_number": 76,
         "raw_target": "../../scripts/agents/README.md"
       }
     },
@@ -8718,7 +8768,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "GUI onboarding design",
-        "line_number": 80,
+        "line_number": 81,
         "raw_target": "../../docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md"
       }
     },
@@ -8732,8 +8782,22 @@
       "weight": 0.6,
       "metadata": {
         "text": "implementation plan",
-        "line_number": 80,
+        "line_number": 81,
         "raw_target": "../../docs/superpowers/plans/2026-09-09-native-launch-contracts.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "docs/superpowers/plans/2026-09-09-native-gateway-integration.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "gateway integration",
+        "line_number": 81,
+        "raw_target": "../../docs/superpowers/plans/2026-09-09-native-gateway-integration.md"
       }
     },
     {
@@ -9042,7 +9106,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "loop_agent/main.py",
-        "line_number": 110,
+        "line_number": 113,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py"
       }
     },
@@ -9056,7 +9120,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "loop_truncated_tools_agent/main.py",
-        "line_number": 111,
+        "line_number": 114,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py"
       }
     },
@@ -9070,7 +9134,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/main.py",
-        "line_number": 112,
+        "line_number": 115,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
       }
     },
@@ -9084,7 +9148,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/tools.py",
-        "line_number": 113,
+        "line_number": 116,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py"
       }
     },
@@ -9098,7 +9162,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/resum.py",
-        "line_number": 114,
+        "line_number": 117,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py"
       }
     },
@@ -9112,7 +9176,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "singleshot_agent/main.py",
-        "line_number": 115,
+        "line_number": 118,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py"
       }
     },
@@ -9126,7 +9190,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "responses_agent/main.py",
-        "line_number": 116,
+        "line_number": 119,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py"
       }
     },
@@ -9140,7 +9204,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "responses_agent/conversion.py",
-        "line_number": 117,
+        "line_number": 120,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py"
       }
     },
@@ -9668,6 +9732,30 @@
     },
     {
       "source": "okf/agents/implementation-status.md",
+      "target": "packages/ge-core/tests/test_native_gateway.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/tests/test_native_gateway.py"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/harness_registry.py"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
       "target": "packages/ge-core/src/ge_core/benchmark_agents/README.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -10000,7 +10088,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "GUI design",
-        "line_number": 79,
+        "line_number": 81,
         "raw_target": "../../docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md"
       }
     },
@@ -10014,7 +10102,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "implementation plan",
-        "line_number": 79,
+        "line_number": 81,
         "raw_target": "../../docs/superpowers/plans/2026-09-09-native-launch-contracts.md"
       }
     },
@@ -10028,9 +10116,23 @@
       "weight": 0.6,
       "metadata": {
         "text": "integration contract",
-        "line_number": 79,
+        "line_number": 81,
         "raw_target": "integration.md#trusted-launch-profiles",
         "anchor": "trusted-launch-profiles"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "docs/superpowers/plans/2026-09-09-native-gateway-integration.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "gateway integration plan",
+        "line_number": 103,
+        "raw_target": "../../docs/superpowers/plans/2026-09-09-native-gateway-integration.md"
       }
     },
     {
@@ -10043,7 +10145,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "local validation tooling",
-        "line_number": 101,
+        "line_number": 127,
         "raw_target": "../../scripts/agents/README.md"
       }
     },
@@ -10057,7 +10159,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "portable receipt",
-        "line_number": 128,
+        "line_number": 154,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/preparation-followup.json"
       }
     },
@@ -10071,7 +10173,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "portable follow-up receipt",
-        "line_number": 186,
+        "line_number": 212,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/prebuilt-followup.json"
       }
     },
@@ -10085,7 +10187,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runtime README",
-        "line_number": 256,
+        "line_number": 282,
         "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/README.md"
       }
     },
@@ -10099,7 +10201,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Machine-readable results",
-        "line_number": 383,
+        "line_number": 409,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/summary.json"
       }
     },
@@ -10113,7 +10215,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Follow-up evidence",
-        "line_number": 443,
+        "line_number": 469,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/debug-followup.json"
       }
     },
@@ -10127,7 +10229,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained recovery evidence",
-        "line_number": 530,
+        "line_number": 556,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/recovery-followup.json"
       }
     },
@@ -10141,7 +10243,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "low-cost receipts and rejected-score audit",
-        "line_number": 598,
+        "line_number": 624,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/cheap-followup.json"
       }
     },
@@ -10155,7 +10257,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "delivery trial receipt",
-        "line_number": 637,
+        "line_number": 663,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/delivery-followup.json"
       }
     },
@@ -10169,7 +10271,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "console-delivery receipt",
-        "line_number": 666,
+        "line_number": 692,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/console-followup.json"
       }
     },
@@ -10235,6 +10337,18 @@
     },
     {
       "source": "okf/agents/integration.md",
+      "target": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/harness_registry.py"
+      }
+    },
+    {
+      "source": "okf/agents/integration.md",
       "target": "okf/agents/README.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
@@ -10279,7 +10393,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "catalog.json",
-        "line_number": 42,
+        "line_number": 44,
         "raw_target": "catalog.json"
       }
     },
@@ -10293,7 +10407,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "preparation tool",
-        "line_number": 121,
+        "line_number": 145,
         "raw_target": "../../scripts/agents/README.md"
       }
     },
@@ -10307,7 +10421,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "survey.json",
-        "line_number": 135,
+        "line_number": 159,
         "raw_target": "survey.json"
       }
     },
@@ -11734,6 +11848,18 @@
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
+      "target": "okf/agents/integration.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/agents/integration.md"
+      }
+    },
+    {
+      "source": "okf/architectures/harbor-harness-matrix.md",
       "target": "packages/ge-core/src/ge_core/harbor/provider_support.py",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
@@ -11802,7 +11928,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "agent catalog",
-        "line_number": 59,
+        "line_number": 60,
         "raw_target": "../agents/README.md"
       }
     },
@@ -11816,7 +11942,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 120,
+        "line_number": 129,
         "raw_target": "../research/harbor-gateway-route-matrix.md"
       }
     },
@@ -11830,7 +11956,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 120,
+        "line_number": 129,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
