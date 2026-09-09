@@ -677,19 +677,41 @@ class LocalHarborRunner:
     @staticmethod
     def _gateway_delivery(spec: JobSpec) -> tuple[GatewayChannel | None, str | None]:
         """Resolve the one delivery channel every gateway agent entry shares.
-        No entries keeps the protocol default; mismatches refuse before staging."""
+        No entries keeps the protocol default; mismatches refuse before staging.
+        A frozen ``gateway_channel`` (233b) wins over this runner's own possibly
+        stale registry; a legacy manifest without one falls back and logs why.
+        """
         entries = spec.harbor_job_config.get("agents") or []
         if not isinstance(entries, list):
             raise UnsafeModelRoute("gateway job agents is not a list")
+        frozen = spec.harbor_job_config.get("gateway_channel")
+        frozen_channel: GatewayChannel | None = None
+        if frozen is not None:
+            if not isinstance(frozen, dict):
+                raise UnsafeModelRoute("frozen gateway channel is not a mapping")
+            try:
+                frozen_channel = GatewayChannel.from_mapping(frozen)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise UnsafeModelRoute(
+                    f"frozen gateway channel is invalid: {exc}"
+                ) from exc
         channels: set[GatewayChannel] = set()
         models: set[str] = set()
         for entry in entries:
             if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
                 raise UnsafeModelRoute("gateway job agent entry has no name")
-            try:
-                channel = gateway_channel_for(entry["name"])
-            except ValueError as exc:
-                raise UnsafeModelRoute(str(exc)) from exc
+            if frozen_channel is not None:
+                channel = frozen_channel
+            else:
+                logger.warning(
+                    "gateway channel for %s not frozen in manifest; re-deriving "
+                    "from this runner's own registry (legacy job)",
+                    entry["name"],
+                )
+                try:
+                    channel = gateway_channel_for(entry["name"])
+                except ValueError as exc:
+                    raise UnsafeModelRoute(str(exc)) from exc
             model = entry.get("model_name")
             if not isinstance(model, str) or not model:
                 raise UnsafeModelRoute(f"{entry['name']} gateway entry has no model")
