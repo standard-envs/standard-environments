@@ -1,0 +1,85 @@
+# Source-build networking (GE-265A)
+
+Source builds need an explicit build policy, separate from Harbor's runtime
+network policy. Package downloads may be permitted during a build while the
+finished task has no runtime network access.
+
+```toml
+[metadata.ge.build_network]
+mode = "allowlist"
+allowed_hosts = [
+  "registry-1.docker.io",
+  "auth.docker.io",
+  "production.cloudfront.docker.com",
+  "dl-cdn.alpinelinux.org",
+]
+```
+
+This example is not a universal registry allowlist. Include each approved base
+registry, its authentication/CDN redirects, and the package hosts the recipe
+actually needs. Entries are exact lowercase DNS names: no wildcards, IP literals,
+URLs, custom ports, or implicit subdomains. Only TCP ports 80 and 443 are allowed.
+Private and special IP destinations remain forbidden even for an approved name.
+An approved package host is trusted to serve content; this is not TLS interception
+or a guarantee that a third-party package server itself has immutable content.
+
+Use `mode = "none"` with omitted or empty `allowed_hosts` for builds that need no
+network at all, including their base/frontend fetches. Missing and unsupported
+policies fail admission and builder startup. Image approval remains independently
+required; see [source image approval](source-image-approval.md).
+
+## Enforcement boundary
+
+Each builder owns an internal Docker network and two containers made from the
+pre-staged trusted Harbor egress image. They begin with `--network none`. Packet
+rules are installed before network attachment; the allowlisted proxy is ready
+before BuildKit starts. The BuildKit daemon shares the restricted network
+namespace. Both its OUTPUT and its nested workers' FORWARD paths permit only the
+owned proxy socket. Proxy variables make supported downloads work; removing or
+replacing those variables does not grant a direct route.
+
+GOST enforces destination hostnames for HTTP and CONNECT. Separate nftables rules
+reject private/special IPv4 ranges and non-public/transition IPv6 destinations at
+the actual socket destination, so changing a hostname's DNS answer cannot bypass
+the IP restriction. Every HTTP redirect is another checked destination. Proxy
+input is limited to the owned client and response traffic. Unsupported raw
+protocols, host-network/insecure build entitlements, and task-supplied Docker
+sockets are not granted. GE-265B separately rejects custom frontend/remote sources
+and constrains BuildKit to approved immutable image identities.
+
+The proxy alone can query Docker's embedded resolver at `127.0.0.11` over UDP53.
+The corresponding loopback INPUT exception accounts for Docker's DNS DNAT; it
+cannot be reached directly from a build. TCP DNS fallback is blocked, so an answer
+that requires it fails closed. IPv6 private-address denial is enforced; public
+IPv6-only download availability is not an acceptance claim.
+
+Only trusted platform bootstrap images are staged with the host Docker daemon.
+Source dependency and image-only service imports run through isolated BuildKit
+and produce disposable local tags. Both agent and grader need the trusted helper,
+regardless of runtime network settings; each phase builds independently on its VM.
+No task image is pushed, shared between VMs, or exported to a cloud cache.
+
+Cleanup removes the builder before its network resources. The private build
+journal records network ownership before allocation so cancellation and partial
+startup can be recovered using the same exact resource names. Failed cleanup
+remains visible and retryable; no global Docker prune is used.
+
+## Validation and rollout
+
+The standalone Docker tests exercise real BuildKit daemon and RUN downloads,
+proxy bypass attempts, metadata/private IPv4 and IPv6, authority mismatch,
+redirects, DNS answer changes, disallowed ports, and cancelled startup. Controlled
+endpoints use an isolated synthetic public subnet and real private network routes;
+firewall counters and endpoint logs establish denial independently of HTTP errors.
+
+```sh
+uv run python scripts/build_egress_sidecar_image.py \
+  --registry ge-local --repository egress-sidecar --image-version ge265a --no-push
+GE_TEST_SOURCE_EGRESS_IMAGE=ge-local/egress-sidecar:ge265a \
+  uv run pytest -c pyproject.toml packages/ge-core/tests/test_source_network.py -m docker
+```
+
+Local Docker proof does not establish GCP/AWS VM acceptance. Keep source-build
+rollout pending provider-specific agent/grader metadata-token and private-service
+probes, exact deployed image/config revisions, cancellation evidence, and the
+TB2/TB4 dataset handoff. This change does not enable or deploy either provider.

@@ -1,0 +1,284 @@
+"""Task-scoped build egress: packet enforcement around an allowlisted proxy."""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from ge_core.gcp_batch.egress import sidecar_local_name
+
+_PORT = 3128
+_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
+_DENY4 = (
+    "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, "
+    "172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.88.99.0/24, "
+    "192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3"
+)
+
+
+@dataclass(frozen=True)
+class BuildNetworkPolicy:
+    mode: str
+    allowed_hosts: tuple[str, ...] = ()
+
+
+def build_network_policy(raw: Any) -> BuildNetworkPolicy:
+    from ge_core.harbor.image_sources import ImageSourceError
+
+    prefix = "metadata.ge.build_network"
+    if not isinstance(raw, dict) or set(raw) - {"mode", "allowed_hosts"}:
+        raise ImageSourceError(f"{prefix}: an explicit supported policy is required")
+    mode, hosts = raw.get("mode"), raw.get("allowed_hosts", [])
+    if mode not in ("none", "allowlist") or not isinstance(hosts, list):
+        raise ImageSourceError(f"{prefix}: invalid mode or allowed_hosts")
+    if any(
+        not isinstance(h, str) or len(h) > 253 or not _HOST.fullmatch(h) for h in hosts
+    ):
+        raise ImageSourceError(f"{prefix}: use exact lowercase public DNS hostnames")
+    if len(hosts) > 128 or len(set(hosts)) != len(hosts):
+        raise ImageSourceError(f"{prefix}: duplicate or excessive allowed_hosts")
+    if (mode == "none" and hosts) or (mode == "allowlist" and not hosts):
+        raise ImageSourceError(f"{prefix}: allowed_hosts must match the selected mode")
+    return BuildNetworkPolicy(mode, tuple(hosts))
+
+
+def read_build_network_policy(root: Path) -> BuildNetworkPolicy:
+    from ge_core.harbor.image_sources import ImageSourceError
+
+    try:
+        raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+        policy = raw.get("metadata", {}).get("ge", {}).get("build_network")
+    except (OSError, ValueError, AttributeError) as exc:
+        raise ImageSourceError(
+            "metadata.ge.build_network: cannot read build policy"
+        ) from exc
+    return build_network_policy(policy)
+
+
+def _proxy_rules() -> str:
+    return f"""table inet ge_build_proxy {{
+ chain output {{
+  type filter hook output priority -150; policy drop;
+  ct state established,related accept
+  ip daddr 127.0.0.11 udp dport 53 accept
+  ip daddr {{ {_DENY4} }} counter reject
+  ip6 daddr != 2000::/3 counter reject
+  ip6 daddr {{ 2001::/23, 2001:db8::/32, 2002::/16 }} counter reject
+  tcp dport {{ 80, 443 }} accept
+ }}
+ chain forward {{ type filter hook forward priority filter; policy drop; }}
+}}
+"""
+
+
+def _builder_rules(proxy_ip: str | None) -> str:
+    allowed = ""
+    if proxy_ip is not None:
+        ipaddress.IPv4Address(proxy_ip)
+        allowed = f"ip daddr {proxy_ip} tcp dport {_PORT} accept"
+    return f"""table inet ge_build_client {{
+ chain output {{
+  type filter hook output priority -150; policy drop;
+  {allowed}
+ }}
+ chain forward {{
+  type filter hook forward priority filter; policy drop;
+  ct state established,related accept
+  {allowed}
+ }}
+}}
+"""
+
+
+class DockerCommand(Protocol):
+    async def __call__(self, *args: str, timeout: float = 120) -> str: ...
+
+
+class BuildNetwork:
+    def __init__(self, name: str, root: Path, policy: BuildNetworkPolicy) -> None:
+        self.name, self.root, self.policy = name, root, policy
+        self.proxy = name + "-proxy"
+        self.owner = name + "-netns"
+        self.network = name + "-network"
+        self.proxy_url: str | None = None
+
+    async def start(self, command: DockerCommand) -> None:
+        image = (
+            await command(
+                "image", "inspect", "--format", "{{.Id}}", sidecar_local_name()
+            )
+        ).strip()
+        if not re.fullmatch(r"sha256:[a-f0-9]{64}", image):
+            raise RuntimeError(
+                "source build requires the pre-staged trusted egress image"
+            )
+        await command("network", "create", "--internal", self.network)
+        if self.policy.mode == "allowlist":
+            config = {
+                "services": [
+                    {
+                        "name": "build",
+                        "addr": f":{_PORT}",
+                        "bypass": "approved",
+                        "handler": {"type": "http"},
+                        "listener": {"type": "tcp"},
+                    }
+                ],
+                "bypasses": [
+                    {
+                        "name": "approved",
+                        "whitelist": True,
+                        "matchers": list(self.policy.allowed_hosts),
+                    }
+                ],
+                "log": {"level": "fatal"},
+            }
+            (self.root / "build-proxy.json").write_text(json.dumps(config))
+            (self.root / "build-proxy.nft").write_text(_proxy_rules())
+            await self._container(command, image, self.proxy)
+            await command("exec", self.proxy, "nft", "-f", "/policy/build-proxy.nft")
+            await command("network", "disconnect", "none", self.proxy)
+            await command("network", "connect", "bridge", self.proxy)
+            await command("network", "connect", self.network, self.proxy)
+            proxy_ip = json.loads(
+                await command(
+                    "inspect",
+                    "--format",
+                    "{{json .NetworkSettings.Networks}}",
+                    self.proxy,
+                )
+            )[self.network]["IPAddress"]
+            ipaddress.IPv4Address(proxy_ip)
+            self.proxy_url = f"http://{proxy_ip}:{_PORT}"
+            await command(
+                "exec",
+                "--detach",
+                self.proxy,
+                "/bin/gost",
+                "-C",
+                "/policy/build-proxy.json",
+            )
+            await command(
+                "exec",
+                self.proxy,
+                "/bin/sh",
+                "-c",
+                'i=0; while [ "$i" -lt 100 ]; do '
+                "grep -q ':0C38 .* 0A ' /proc/net/tcp /proc/net/tcp6 && exit 0; "
+                "i=$((i+1)); sleep 0.1; done; exit 1",
+                timeout=15,
+            )
+        else:
+            proxy_ip = None
+        (self.root / "build-client.nft").write_text(_builder_rules(proxy_ip))
+        await self._container(command, image, self.owner)
+        await command("exec", self.owner, "nft", "-f", "/policy/build-client.nft")
+        await command("network", "disconnect", "none", self.owner)
+        await command("network", "connect", self.network, self.owner)
+        if self.proxy_url:
+            client_ip = json.loads(
+                await command(
+                    "inspect",
+                    "--format",
+                    "{{json .NetworkSettings.Networks}}",
+                    self.owner,
+                )
+            )[self.network]["IPAddress"]
+            ipaddress.IPv4Address(client_ip)
+            (
+                self.root / "build-proxy-input.nft"
+            ).write_text(f"""table inet ge_build_proxy_input {{
+ chain input {{
+  type filter hook input priority filter; policy drop;
+  ct state established,related accept
+  iifname "lo" ip daddr 127.0.0.11 meta l4proto udp accept
+  ip saddr {client_ip} tcp dport {_PORT} accept
+ }}
+}}
+""")
+            await command(
+                "exec", self.proxy, "nft", "-f", "/policy/build-proxy-input.nft"
+            )
+
+    async def _container(self, command: DockerCommand, image: str, name: str) -> None:
+        await command(
+            "run",
+            "--detach",
+            "--name",
+            name,
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "NET_ADMIN",
+            "--env",
+            "GOMAXPROCS=2",
+            "--env",
+            "GOMEMLIMIT=96MiB",
+            "--pids-limit",
+            "64",
+            "--memory",
+            "256m",
+            "--cpus",
+            "0.25",
+            "--read-only",
+            "--security-opt",
+            "no-new-privileges",
+            "--mount",
+            f"type=bind,src={self.root},dst=/policy,readonly",
+            "--entrypoint",
+            "/bin/sh",
+            image,
+            "-c",
+            "exec sleep infinity",
+        )
+
+    def driver_options(self) -> list[str]:
+        args = ["--driver-opt", f"network=container:{self.owner}"]
+        for name, value in self.proxy_environment().items():
+            args.extend(["--driver-opt", f"env.{name}={value}"])
+        return args
+
+    def proxy_environment(self) -> dict[str, str]:
+        return {
+            name: self.proxy_url or ""
+            for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
+        } | {"NO_PROXY": "", "no_proxy": "", "ALL_PROXY": "", "all_proxy": ""}
+
+    def build_args(self) -> list[str]:
+        return [
+            part
+            for name, value in self.proxy_environment().items()
+            for part in ("--build-arg", f"{name}={value}")
+        ]
+
+    async def close(self, command: DockerCommand) -> None:
+        errors = []
+        for name in (self.owner, self.proxy):
+            try:
+                found = await command(
+                    "ps", "--all", "--quiet", "--filter", f"name=^/{name}$"
+                )
+                if found.strip():
+                    await command("rm", "--force", name)
+            except Exception as exc:
+                errors.append(str(exc))
+        try:
+            if (
+                await command(
+                    "network", "ls", "--quiet", "--filter", f"name=^{self.network}$"
+                )
+            ).strip():
+                await command("network", "rm", self.network)
+        except Exception as exc:
+            errors.append(str(exc))
+        if errors:
+            raise RuntimeError(
+                "source build network cleanup failed: " + "; ".join(errors)
+            )
