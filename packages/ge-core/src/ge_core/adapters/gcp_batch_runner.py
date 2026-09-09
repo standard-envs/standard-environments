@@ -288,6 +288,9 @@ class GcpBatchRunner:
         self._schema_warning_logged = False
         #: 233a: digests whose provenance INFO line has already been logged.
         self._provenance_logged: set[str] = set()
+        #: 233a review #3: digests whose non-ancestor WARNING has already
+        #: been logged -- `_runner_image()` runs on every phase, not once.
+        self._provenance_warned: set[str] = set()
         #: 233a: {digest, source_commit, source_branch, built_at} of the last
         #: runner image resolved -- read-only introspection, not a gate.
         self.runner_image_info: dict[str, str | None] | None = None
@@ -361,9 +364,16 @@ class GcpBatchRunner:
                 image_commit or "unknown",
                 labels.get(BUILT_AT_LABEL) or "unknown",
             )
-        worker_commit = build_info.worker_source_commit()
-        warning = build_info.provenance_warning(image_commit, worker_commit)
-        if warning is not None:
+        # 233a review #5: git probes are blocking subprocesses; keep them
+        # off the event loop that every phase's own resolution runs on.
+        worker_commit = await asyncio.to_thread(build_info.worker_source_commit)
+        warning = await asyncio.to_thread(
+            build_info.provenance_warning, image_commit, worker_commit
+        )
+        # 233a review #3: WARN at most once per digest -- `_runner_image()`
+        # is called for every phase, not once per job.
+        if warning is not None and digest not in self._provenance_warned:
+            self._provenance_warned.add(digest)
             logger.warning("%s: %s", digest, warning)
 
     async def _check_manifest_schema(self, reference: str, digest: str) -> None:

@@ -127,3 +127,50 @@ def test_provenance_warning_is_none_when_ancestry_is_inconclusive(
     bare = tmp_path / "no-git"
     bare.mkdir()
     assert build_info.provenance_warning("image-sha", "worker-sha", cwd=bare) is None
+
+
+def _count_subprocess_calls(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    calls: list[object] = []
+    real_run = subprocess.run
+
+    def counting_run(*args, **kwargs):
+        calls.append(args)
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", counting_run)
+    return calls
+
+
+def test_worker_source_commit_is_cached_and_does_not_reinvoke_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """233a review #5: a long-lived process must not re-spawn git for every
+    `_runner_image()` call asking the same question."""
+    monkeypatch.delenv("GE_SOURCE_COMMIT", raising=False)
+    repo, shas = _repo(tmp_path)
+    build_info.clear_caches()
+    calls = _count_subprocess_calls(monkeypatch)
+
+    first = build_info.worker_source_commit(cwd=repo)
+    calls_after_first = len(calls)
+    second = build_info.worker_source_commit(cwd=repo)
+
+    assert first == second == shas[-1]
+    assert calls_after_first > 0
+    assert len(calls) == calls_after_first
+
+
+def test_is_ancestor_is_cached_and_does_not_reinvoke_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, shas = _repo(tmp_path, commits=2)
+    build_info.clear_caches()
+    calls = _count_subprocess_calls(monkeypatch)
+
+    first = build_info.is_ancestor(shas[0], shas[1], cwd=repo)
+    calls_after_first = len(calls)
+    second = build_info.is_ancestor(shas[0], shas[1], cwd=repo)
+
+    assert first is second is True
+    assert calls_after_first > 0
+    assert len(calls) == calls_after_first

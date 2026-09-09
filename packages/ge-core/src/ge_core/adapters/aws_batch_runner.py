@@ -71,6 +71,12 @@ class ReconcileReport:
 logger = logging.getLogger(__name__)
 
 
+def _digest_of(image: str) -> str:
+    """233a review #4: the `sha256:...` half of `repo@digest` -- the same
+    digest replicated to two regions' ECRs must dedupe by this, not the URL."""
+    return image.rpartition("@")[2] or image
+
+
 class AwsBatchRunner:
     materialises_remote_bundles = True
 
@@ -91,9 +97,12 @@ class AwsBatchRunner:
         self._handles: dict[UUID, AwsBatchHandle] = {}
         self._allocation_journal = journal
         self._schema_checked = False
-        #: 233a: {digest, source_commit, source_branch, built_at} of the home
-        #: region's runner image -- read-only introspection, not a gate.
-        self.runner_image_info: dict[str, str | None] | None = None
+        #: 233a review #4: per enabled region -- regions may pin different
+        #: digests. {digest, source_commit, source_branch, built_at} each.
+        self.runner_image_info: dict[str, dict[str, str | None]] = {}
+        #: 233a review #3: gate the INFO/WARNING lines per digest, not per call.
+        self._provenance_logged: set[str] = set()
+        self._provenance_warned: set[str] = set()
 
     @property
     def allocation_journal(self) -> AllocationJournal:
@@ -196,39 +205,65 @@ class AwsBatchRunner:
         if not self._schema_checked and self.home is not None:
             # 229a #7: refuse a runner image whose baked schema disagrees,
             # the way the GCP lane does before launch.
-            await check_manifest_schema(
+            home_labels = await check_manifest_schema(
                 self.clients, self.home.region, self.home.runner_image
             )
-            await self._read_runner_image_provenance()
+            await self._surface_runner_image_provenance(home_labels)
             self._schema_checked = True
 
-    async def _read_runner_image_provenance(self) -> None:
-        """233a: surface `ge.source_commit`/`ge.built_at` and WARN (never
-        refuse) when the image is proven not on this worker's own history."""
+    async def _surface_runner_image_provenance(
+        self, home_labels: dict[str, str] | None
+    ) -> None:
+        """233a review #4: one entry per enabled region, keyed by digest so
+        regions pinning the same digest reuse one fetch (review #1). A
+        `None` home result is not cached -- an unreadable schema fetch does
+        not stop a later, separate provenance fetch from retrying."""
         assert self.home is not None
-        labels = await read_runner_image_labels(
-            self.clients, self.home.region, self.home.runner_image
-        )
-        if labels is None:
-            return
+        by_digest: dict[str, dict[str, str]] = {}
+        if home_labels is not None:
+            by_digest[_digest_of(self.home.runner_image)] = home_labels
+        info: dict[str, dict[str, str | None]] = {}
+        for region_name, config in self.regions.items():
+            image = config.runner_image
+            digest = _digest_of(image)
+            if digest not in by_digest:
+                fetched = await read_runner_image_labels(
+                    self.clients, config.region, image
+                )
+                if fetched is None:
+                    continue
+                by_digest[digest] = fetched
+            info[region_name] = await self._provenance_entry(image, by_digest[digest])
+        self.runner_image_info = info
+
+    async def _provenance_entry(
+        self, image: str, labels: dict[str, str]
+    ) -> dict[str, str | None]:
+        """Log the INFO/WARNING lines at most once per digest (review #3);
+        the git probes run off the event loop (review #5)."""
         image_commit = labels.get(SOURCE_COMMIT_LABEL)
-        self.runner_image_info = {
-            "digest": self.home.runner_image,
+        built_at = labels.get(BUILT_AT_LABEL)
+        if image not in self._provenance_logged:
+            self._provenance_logged.add(image)
+            logger.info(
+                "runner image %s built from %s at %s",
+                image,
+                image_commit or "unknown",
+                built_at or "unknown",
+            )
+        worker_commit = await asyncio.to_thread(build_info.worker_source_commit)
+        warning = await asyncio.to_thread(
+            build_info.provenance_warning, image_commit, worker_commit
+        )
+        if warning is not None and image not in self._provenance_warned:
+            self._provenance_warned.add(image)
+            logger.warning("%s: %s", image, warning)
+        return {
+            "digest": image,
             "source_commit": image_commit,
             "source_branch": labels.get(SOURCE_BRANCH_LABEL),
-            "built_at": labels.get(BUILT_AT_LABEL),
+            "built_at": built_at,
         }
-        logger.info(
-            "runner image %s built from %s at %s",
-            self.home.runner_image,
-            image_commit or "unknown",
-            labels.get(BUILT_AT_LABEL) or "unknown",
-        )
-        warning = build_info.provenance_warning(
-            image_commit, build_info.worker_source_commit()
-        )
-        if warning is not None:
-            logger.warning("%s: %s", self.home.runner_image, warning)
 
     async def admit(
         self,

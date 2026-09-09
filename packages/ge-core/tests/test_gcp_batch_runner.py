@@ -4758,6 +4758,73 @@ async def test_the_provenance_info_line_is_logged_once_per_digest(
     assert len(info_lines) == 1
 
 
+async def test_the_non_ancestor_warning_is_logged_once_per_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """233a review #3: only the INFO line was gated per digest before; the
+    WARNING must be too, or every phase's own resolution floods the log."""
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.build_info.worker_source_commit",
+        lambda: "worker123",
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.build_info.is_ancestor",
+        lambda *a, **k: False,
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages(
+        "sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "image456"}
+    )
+    spec = h.spec()
+
+    with caplog.at_level("WARNING"):
+        await h.launch(spec)  # 1st _runner_image() call: submit preflight + create
+        agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+        h.batch.set_state(agent, SUCCEEDED)
+        await h.ship_done(spec.job_id, BatchPhase.AGENT)  # 2nd: grader's own resolve
+
+    warnings = [
+        r.message
+        for r in caplog.records
+        if r.levelname == "WARNING" and "not an ancestor" in r.message
+    ]
+    assert len(warnings) == 1
+
+
+async def test_provenance_probes_run_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """233a review #5: `subprocess.run` must never execute directly on the
+    event loop thread -- asyncio.to_thread dispatches the git probes."""
+    import subprocess
+    import threading
+
+    from ge_core import build_info
+
+    main_thread = threading.get_ident()
+    off_loop_calls: list[int] = []
+
+    def guarded_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess:
+        if threading.get_ident() == main_thread:
+            raise AssertionError("subprocess.run called on the event loop thread")
+        off_loop_calls.append(threading.get_ident())
+        return subprocess.CompletedProcess(args, 1, "", "")
+
+    monkeypatch.setattr("ge_core.build_info.subprocess.run", guarded_run)
+    monkeypatch.delenv("GE_SOURCE_COMMIT", raising=False)
+    build_info.clear_caches()
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64, labels={SOURCE_COMMIT_LABEL: "abc123"})
+
+    handle = await h.launch(h.spec())
+
+    assert handle.status is RunStatus.RUNNING
+    assert off_loop_calls  # the probe ran, just never on the loop thread
+
+
 async def test_the_egress_sidecar_is_staged_under_harbors_name(tmp_path: Path) -> None:
     """A no-network verifier makes Harbor look for its content-addressed sidecar
     image; the VM stages our registry build under that exact name first."""

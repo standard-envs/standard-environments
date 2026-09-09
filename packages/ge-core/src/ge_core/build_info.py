@@ -4,6 +4,7 @@ provenance -- informational surfacing only, never a launch refusal.
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import subprocess
@@ -13,6 +14,10 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT_SECONDS = 5.0
 _SOURCE_COMMIT_ENV = "GE_SOURCE_COMMIT"
+#: cwd is keyed as a string ("" for None) so the process-lifetime caches
+#: below can use plain functools.lru_cache (Path isn't reliably hashable
+#: the same way across call sites; str is).
+_NO_CWD = ""
 
 
 def _run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
@@ -37,12 +42,19 @@ def checkout_dir(cwd: Path | None = None) -> Path | None:
 
 
 def worker_source_commit(*, cwd: Path | None = None) -> str | None:
-    """`GE_SOURCE_COMMIT` env if set, else `git rev-parse HEAD` of the
-    installed checkout, else `None` (a deployed worker with neither)."""
-    env = os.environ.get(_SOURCE_COMMIT_ENV, "").strip()
+    """233a review #5: cached per (env, cwd) for the process lifetime -- git
+    probes are blocking subprocesses, not a per-launch cost."""
+    return _worker_source_commit_cached(
+        os.environ.get(_SOURCE_COMMIT_ENV, "").strip(),
+        str(cwd) if cwd is not None else _NO_CWD,
+    )
+
+
+@functools.cache
+def _worker_source_commit_cached(env: str, cwd_key: str) -> str | None:
     if env:
         return env.lower()
-    checkout = checkout_dir(cwd)
+    checkout = checkout_dir(Path(cwd_key) if cwd_key else None)
     if checkout is None:
         return None
     result = _run_git(checkout, "rev-parse", "HEAD")
@@ -54,15 +66,28 @@ def worker_source_commit(*, cwd: Path | None = None) -> str | None:
 def is_ancestor(
     candidate: str, descendant: str, *, cwd: Path | None = None
 ) -> bool | None:
-    """Whether `candidate` is an ancestor of `descendant` in the local checkout;
-    `None` when there is none, or either commit is unknown to it."""
-    checkout = checkout_dir(cwd)
+    """233a review #5: cached per (candidate, descendant, cwd) -- the same
+    pair is asked on every `_runner_image()` call for a long-lived process."""
+    return _is_ancestor_cached(
+        candidate, descendant, str(cwd) if cwd is not None else _NO_CWD
+    )
+
+
+@functools.cache
+def _is_ancestor_cached(candidate: str, descendant: str, cwd_key: str) -> bool | None:
+    checkout = checkout_dir(Path(cwd_key) if cwd_key else None)
     if checkout is None:
         return None
     result = _run_git(checkout, "merge-base", "--is-ancestor", candidate, descendant)
     if result is None or result.returncode not in (0, 1):
         return None
     return result.returncode == 0
+
+
+def clear_caches() -> None:
+    """Test-only: reset the process-lifetime caches between test cases."""
+    _worker_source_commit_cached.cache_clear()
+    _is_ancestor_cached.cache_clear()
 
 
 def provenance_warning(
@@ -85,6 +110,7 @@ def provenance_warning(
 
 __all__ = [
     "checkout_dir",
+    "clear_caches",
     "is_ancestor",
     "provenance_warning",
     "worker_source_commit",
