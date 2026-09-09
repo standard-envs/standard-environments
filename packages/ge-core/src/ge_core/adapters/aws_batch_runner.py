@@ -514,6 +514,7 @@ class AwsBatchRunner:
                 )
                 if spec.model_route is not None and phase is BatchPhase.AGENT
                 else None,
+                gateway_channel=config.get("gateway_channel"),
             )
             await self._named(region).write(
                 manifest_object(spec.job_id, phase), manifest.model_dump_json().encode()

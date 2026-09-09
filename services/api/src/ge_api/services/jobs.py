@@ -1235,6 +1235,12 @@ async def _lock_submission_scope(
     )
 
 
+def _fanout_config(config: Mapping[str, Any]) -> dict[str, Any]:
+    """`harbor_job_config` minus the frozen gateway channel (233b): derived
+    from routing evidence, not caller intent, so a replay must ignore it."""
+    return {key: value for key, value in config.items() if key != "gateway_channel"}
+
+
 def _incompatible_active_fields(
     active: JobSubmission,
     *,
@@ -1250,7 +1256,7 @@ def _incompatible_active_fields(
     environment_kwargs: dict[str, Any] | None = None,
 ) -> list[str]:
     fields: list[str] = []
-    if active.harbor_job_config != config:
+    if _fanout_config(active.harbor_job_config) != _fanout_config(config):
         fields.append("agents/models/task fanout")
     if active.environment != environment:
         fields.append("environment")

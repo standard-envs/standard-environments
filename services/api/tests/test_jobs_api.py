@@ -494,6 +494,46 @@ async def test_platform_gateway_freezes_the_resolved_channel_and_still_refuses_u
     )
 
 
+async def test_active_legacy_job_without_a_frozen_channel_still_dedupes(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """233b review round 1: `_incompatible_active_fields` compared the whole
+    `harbor_job_config`, so an active job frozen before this PR (no
+    `gateway_channel` key, the shape `task_job_config` wrote pre-change) made
+    an identical replay look changed and returned 409 instead of the existing
+    job id. `gateway_channel` is derived routing evidence, not caller intent."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="terminus-2")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [{"harness": "terminus-2", "provider_model_id": "openai/gpt-4.1"}],
+        "gateway": "litellm",
+    }
+
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    assert first.status_code == 202, first.text
+    job_id = first.json()["job_id"]
+
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    assert "gateway_channel" in job.harbor_job_config
+    legacy_config = dict(job.harbor_job_config)
+    del legacy_config["gateway_channel"]
+    job.harbor_job_config = legacy_config
+    await session.commit()
+
+    replay = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == job_id
+
+
 async def test_explicit_litellm_gateway_enforces_selection_attempt_limit(
     client, api_app, task, tmp_path
 ) -> None:
