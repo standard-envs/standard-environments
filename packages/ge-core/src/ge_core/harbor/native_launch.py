@@ -129,6 +129,7 @@ def _validate_nonsecret_options(value: Any) -> None:
 
 
 class NativeLaunchProfile(_Pairing):
+    task_tree_digest: Digest
     upstream_revision: str = Field(pattern=r"^[0-9a-f]{40}$")
     agent_kwargs_json: str = "{}"
 

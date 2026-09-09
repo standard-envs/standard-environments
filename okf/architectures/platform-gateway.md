@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-08T14:00:00Z"
+timestamp: "2026-09-09T18:38:07Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -56,6 +56,12 @@ budgeted virtual key per job. This document is about the addresses: who dials
 the gateway, from where, and what happens when a lane cannot.
 
 ## Two addresses, one gateway
+
+Native worker preflight (2026-09-09) checks the frozen profile, actual task tree
+and exact gateway model before the existing lifecycle can mint a virtual key.
+It requires the qualified Docker/OpenAI-protocol LiteLLM route and rejects agent
+key overrides; built-in routing and the address policy below are unchanged.
+No new live gateway proof is established by the worker's fixture tests.
 
 | Address | Who dials it | Setting |
 | --- | --- | --- |

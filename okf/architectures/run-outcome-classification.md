@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-08T13:37:13Z"
+timestamp: "2026-09-09T18:38:07Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -68,6 +68,12 @@ classification, decided once at ingest and read everywhere else, so the run
 list, the run-group panel, the trial page and the persisted rows all agree.
 
 ## The classification (decided at ingest)
+
+Native worker admission can now refuse an unstarted launch with
+`native_launch_invalid`, non-retryable, when its profile/task/route checks fail
+before credential access. This refusal produces no agent answer or verifier
+score and does not change the ingest classification below. The ordering and
+refusal were tested with an isolated worker fixture on 2026-09-09.
 
 `ge_core.harbor.attempt_outcome` reads the trial document and its evidence:
 

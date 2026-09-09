@@ -11,7 +11,7 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-09-08T00:38:51Z"
+timestamp: "2026-09-09T18:38:07Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
@@ -36,6 +36,11 @@ depends_on:
 ## Status
 
 Accepted. Closes SPEC 5.3c's open question (ticket 101 spec gap 3): refresh.
+
+2026-09-09 source checkpoint: native launch validation now runs before the worker
+resolves job credentials. Those adapters require their qualified LiteLLM agent
+route, not a subscription credential. This does not change Codex OAuth refresh,
+the sweep, or judge-role credential resolution. No OAuth endpoint was called.
 
 ## Date
 

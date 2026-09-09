@@ -12,6 +12,7 @@ sources:
   - resource: "packages/ge-core/tests/test_native_gateway.py"
   - resource: "packages/ge-core/tests/test_native_admission.py"
   - resource: "packages/ge-core/tests/test_native_task.py"
+  - resource: "services/worker/tests/test_native_worker_launch.py"
   - resource: "packages/ge-core/src/ge_core/harbor/harness_registry.py"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/README.md"
   - resource: "packages/ge-core/tests/test_agent_catalog.py"
@@ -39,8 +40,8 @@ sources:
   - resource: "docs/spike/benchmark-native-free-20260908/prebuilt-followup.json"
 generated:
   by: "process:benchmark-native-harness-implementation"
-  at: "2026-09-09T18:23:03Z"
-stale_after: "2026-12-09T18:23:03Z"
+  at: "2026-09-09T18:38:07Z"
+stale_after: "2026-12-09T18:38:07Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -144,6 +145,24 @@ implementations. Focused mypy passed for three changed source files. This is not
 API/worker/GUI integration: those consumers, stored-bundle verification, live
 image/model checks and receipt stripping before Harbor remain open. All ten public
 native launch blocks remain, and no fixture proof is deployed.
+
+## Worker enforcement checkpoint, 2026-09-09
+
+The durable worker now validates native profiles after bundle materialization
+and before credential resolution or gateway activation. It reads deployment-owned
+profiles, verifies the actual task-tree digest and image declarations, and checks
+the original profile and exact LiteLLM route. Only the execution copy loses the GE
+receipt; stored configuration remains available for retry validation. Built-in
+jobs return through their existing path without reading native registries.
+
+Verification: **244 focused tests passed**, including 22 worker-native tests and
+the prior catalog, gateway, task and adapter suites. The new claim-order regression
+first failed because credentials were accessed before native validation, then
+passed with the worker connected. A positive worker-method test reads an actual
+temporary operator registry; gateway proof remains fixture-only. No database,
+model, container or browser run occurred. Mypy passed for the three changed source
+modules. API submission, retries, selectors, real qualifying profiles and remote
+execution remain open; no native public admission was enabled.
 
 ## Reproducible local task preparation, 2026-09-09
 

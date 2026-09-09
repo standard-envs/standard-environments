@@ -101,6 +101,11 @@ from ge_core.gcp_batch.placement import (
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
+from ge_core.harbor.harness_registry import refresh_harness_registry
+from ge_core.harbor.native_launch import (
+    NativeLaunchRefused,
+    load_native_launch_registry,
+)
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
@@ -153,6 +158,7 @@ from ge_worker.image_build import (
     recover_terminal_image_build_progress,
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
+from ge_worker.native_launch import needs_native_validation, prepare_native_launch
 from ge_worker.placement_observer import PlacementDecisionObserver
 from ge_worker.schema_gate import (
     WorkerFailFast,
@@ -486,6 +492,49 @@ class JobService:
             token_id=row.token_id,
             secret_ref=row.secret_ref,
         )
+
+    async def _native_execution_config(self, job: JobSubmission) -> dict[str, Any]:
+        config = job.harbor_job_config
+        if not needs_native_validation(config):
+            return config
+        route = job.gateway_route
+        if (
+            route is None
+            or job.environment_kwargs
+            or job.litellm_key
+            or any(binding.role == CredentialRole.AGENT for binding in job.credentials)
+        ):
+            raise NativeLaunchRefused(
+                "native launch requires its platform route without overrides"
+            )
+        settings = self._services.settings
+        directory = settings.data_dir / "registry"
+        # Read ORM attributes on the event-loop thread, then move only file IO
+        # and hashing off-thread. No lazy relationship loads inside the thread.
+        environment, model, protocol = job.environment, route.model, route.protocol
+
+        def validate() -> dict[str, Any]:
+            registry = load_native_launch_registry(directory / "native-launches.json")
+            if not registry.records:
+                raise NativeLaunchRefused(
+                    "native launch registry has no qualified profiles"
+                )
+            gateway = refresh_harness_registry(
+                directory / "harnesses.json",
+                seed_proof_path=settings.registry.smoke_proof_seed,
+            ).view()
+            return prepare_native_launch(
+                config,
+                bundle_root=settings.bundle_root,
+                environment=environment,
+                registry=registry,
+                gateway_registry=gateway,
+                gateway_model=model,
+                gateway_protocol=protocol,
+                now=datetime.now(UTC),
+            )
+
+        return await asyncio.to_thread(validate)
 
     async def _gateway_runtime(
         self, session: AsyncSession, job: JobSubmission
@@ -1230,6 +1279,19 @@ class JobService:
             await self._finish_cancellation(session, job)
             return job
 
+        try:
+            execution_config = await self._native_execution_config(job)
+        except Exception as exc:  # noqa: BLE001 -- never allocate on invalid native evidence
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=f"native launch refused: {type(exc).__name__}: {exc}",
+                failure_reason="native_launch_invalid",
+                failure_retryable=False,
+                failure_stage=_retry_failure_stage(job),
+            )
+            return job
+
         # The credential is resolved *here*, one step before the subprocess --
         # not at enqueue, where the plaintext would sit in a queue row for as
         # long as the job waited. The vault is the only path to it: reading
@@ -1354,7 +1416,7 @@ class JobService:
             return job
         spec = JobSpec(
             job_id=job.job_id,
-            harbor_job_config=job.harbor_job_config,
+            harbor_job_config=execution_config,
             environment=job.environment,
             environment_kwargs=environment_kwargs,
             submitted_by=job.submitted_by,

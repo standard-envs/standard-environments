@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T18:25:16.938014+00:00",
+    "extracted_at": "2026-09-09T18:42:03.929014+00:00",
     "root_path": ".",
-    "node_count": 295,
-    "edge_count": 840,
-    "density": 0.009685,
+    "node_count": 297,
+    "edge_count": 843,
+    "density": 0.009589,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -242,13 +242,13 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-08T16:37:01Z",
+      "timestamp": "2026-09-09T18:38:07Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4c56315d39669452e971b24166e7ba500e38e099340a0df281211083b6213a49",
-        "word_count": 873,
+        "sha256": "93f45cbb8a8a4bb82f2f932e3423a26d3006dea3ca25d29fb82a4ecdd8c80f00",
+        "word_count": 915,
         "verified_count": 1
       }
     },
@@ -271,13 +271,13 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-08T00:38:51Z",
+      "timestamp": "2026-09-09T18:38:07Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "572c1c9a9481ac2a59e1738fbdc3f098420d905e90a77c43cfba45e85bda3e7a",
-        "word_count": 667,
+        "sha256": "1086cce0351306d999cbea4008c748786aa5f0584468bf88398b349ffddc51b8",
+        "word_count": 711,
         "verified_count": 1
       }
     },
@@ -296,17 +296,17 @@
       ],
       "description": "Maintained provenance and compatibility catalog for benchmark-native agents alongside Harbor's built-in harnesses.",
       "resource": null,
-      "timestamp": "2026-09-09T18:23:03Z",
-      "stale_after": "2026-12-09T18:23:03Z",
+      "timestamp": "2026-09-09T18:38:07Z",
+      "stale_after": "2026-12-09T18:38:07Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "0ae8dcead2bb78622081cc44f54187f5cf50306f7a720d8d2ba4bf9f522273c0",
-        "word_count": 504,
+        "sha256": "17b51593fa42811a70f1c14ab1d813cb1299b12c08cace34ec48606807beef33",
+        "word_count": 518,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-09T18:23:03Z",
+          "at": "2026-09-09T18:38:07Z",
           "tool": null,
           "metadata": {}
         }
@@ -358,17 +358,17 @@
       ],
       "description": "Source evidence, compatibility requirements and integration status for Archipelago agents.",
       "resource": null,
-      "timestamp": "2026-09-09T18:23:03Z",
-      "stale_after": "2026-12-09T18:23:03Z",
+      "timestamp": "2026-09-09T18:38:07Z",
+      "stale_after": "2026-12-09T18:38:07Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "de543a49c2ca143e7b6f3afa31937d8c9d31d67d545dbae8edc29f34d36937b0",
-        "word_count": 861,
+        "sha256": "056cc84ecdea16ae3124f8c65fde0b3d992549351713acdac793dc5e9e13bec3",
+        "word_count": 867,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-09T18:23:03Z",
+          "at": "2026-09-09T18:38:07Z",
           "tool": null,
           "metadata": {}
         }
@@ -513,17 +513,17 @@
       ],
       "description": "Implemented catalog and adapters, reproducible verification, and remaining integration gates.",
       "resource": null,
-      "timestamp": "2026-09-09T18:23:03Z",
-      "stale_after": "2026-12-09T18:23:03Z",
+      "timestamp": "2026-09-09T18:38:07Z",
+      "stale_after": "2026-12-09T18:38:07Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "136ad877714cafb4436b75db95e15f893dd25a68164fd8324c0e4618414a242a",
-        "word_count": 5763,
+        "sha256": "341705727a6388c62883bd9679aae2fb5a10dcea2cb4e377baffcf29afae07b9",
+        "word_count": 5917,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-implementation",
-          "at": "2026-09-09T18:23:03Z",
+          "at": "2026-09-09T18:38:07Z",
           "tool": null,
           "metadata": {}
         }
@@ -544,17 +544,17 @@
       ],
       "description": "Procedure for preserving upstream agent behavior while adapting and validating it through Harbor.",
       "resource": null,
-      "timestamp": "2026-09-09T18:23:03Z",
-      "stale_after": "2026-12-09T18:23:03Z",
+      "timestamp": "2026-09-09T18:38:07Z",
+      "stale_after": "2026-12-09T18:38:07Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "44ba0447bc5a7856cc109f7a1b2a378607f5d4895cbda472271385592400c557",
-        "word_count": 1419,
+        "sha256": "674d36ab7a9a853910408511621c8dd2dee803bad2d2d809eb67e9fb0dbff671",
+        "word_count": 1496,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-09T18:23:03Z",
+          "at": "2026-09-09T18:38:07Z",
           "tool": null,
           "metadata": {}
         }
@@ -764,8 +764,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4acde806dc790ed5b55527a8e13b9d166f9c73a63827493078795cce2a34d20e",
-        "word_count": 3596,
+        "sha256": "c7472f9c65a46552a68bee2c882be6c112ee4641b537179a1540b908bae48eef",
+        "word_count": 3649,
         "verified_count": 1,
         "generated": {
           "by": "claude/lane-191",
@@ -820,13 +820,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-09T18:23:03Z",
+      "timestamp": "2026-09-09T18:38:07Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c880b16a4c8ae30ca2ef95f68f5c16f0000caee4e6ed897ed5903ac3b29b7ccf",
-        "word_count": 1385,
+        "sha256": "7fcbcad3001fa0e18679558138d45fb8ddeecda3df0ad1086786cca90ad35098",
+        "word_count": 1418,
         "verified_count": 1
       }
     },
@@ -902,13 +902,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-08T14:00:00Z",
+      "timestamp": "2026-09-09T18:38:07Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "acc3b02ad327a072e8ca3037c7f0ae754e9e838798f4b3e1790c2b2912903a14",
-        "word_count": 817,
+        "sha256": "9ee9b4addf04347fb149f5ebfc21d67e967e91d08c244da5c38d44eca02f0707",
+        "word_count": 874,
         "verified_count": 1
       }
     },
@@ -929,13 +929,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-08T13:37:13Z",
+      "timestamp": "2026-09-09T18:38:07Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "88a1985c5cf41b246e4c1eb51d14663720ae499b48cc8be4ead48a292350c5d0",
-        "word_count": 2206,
+        "sha256": "3937301650c6b5ee0bf8038c62fcfcbfdec4d0591981beeb6b0af5284c4fa57d",
+        "word_count": 2256,
         "verified_count": 1
       }
     },
@@ -1796,13 +1796,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-07T17:05:19Z",
+      "timestamp": "2026-09-09T18:38:07Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "16dd2e7d2d7af1794ce86d45e426394fcd240b9f50a23ffc85cd5488dd27eebd",
-        "word_count": 981,
+        "sha256": "5ab3e0ac59cc6737b1b8349caccd91131e006a3f08c3d5eb19e7f36bfb96a216",
+        "word_count": 1067,
         "verified_count": 1
       }
     },
@@ -3445,6 +3445,25 @@
       "metadata": {}
     },
     {
+      "id": "services/worker/tests/test_native_worker_launch.py",
+      "label": "Test Native Worker Launch",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/worker/tests/test_native_worker_launch.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/worker/tests/test_native_worker_launch.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
       "label": "Harness Registry",
       "concept_type": "SourceCode",
@@ -3855,6 +3874,25 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/harbor/native_task.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/worker/src/ge_worker/native_launch.py",
+      "label": "Native Launch",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/worker/src/ge_worker/native_launch.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/worker/src/ge_worker/native_launch.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -8292,7 +8330,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway runbook",
-        "line_number": 109,
+        "line_number": 114,
         "raw_target": "../runbooks/platform-gateway-cloud-run.md#7-authbyok-hardening-and-recovery-gates",
         "anchor": "7-authbyok-hardening-and-recovery-gates"
       }
@@ -9227,7 +9265,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "loop_agent/main.py",
-        "line_number": 116,
+        "line_number": 117,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py"
       }
     },
@@ -9241,7 +9279,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "loop_truncated_tools_agent/main.py",
-        "line_number": 117,
+        "line_number": 118,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py"
       }
     },
@@ -9255,7 +9293,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/main.py",
-        "line_number": 118,
+        "line_number": 119,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
       }
     },
@@ -9269,7 +9307,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/tools.py",
-        "line_number": 119,
+        "line_number": 120,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py"
       }
     },
@@ -9283,7 +9321,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/resum.py",
-        "line_number": 120,
+        "line_number": 121,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py"
       }
     },
@@ -9297,7 +9335,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "singleshot_agent/main.py",
-        "line_number": 121,
+        "line_number": 122,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py"
       }
     },
@@ -9311,7 +9349,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "responses_agent/main.py",
-        "line_number": 122,
+        "line_number": 123,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py"
       }
     },
@@ -9325,7 +9363,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "responses_agent/conversion.py",
-        "line_number": 123,
+        "line_number": 124,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py"
       }
     },
@@ -9889,6 +9927,18 @@
     },
     {
       "source": "okf/agents/implementation-status.md",
+      "target": "services/worker/tests/test_native_worker_launch.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/worker/tests/test_native_worker_launch.py"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
       "target": "packages/ge-core/src/ge_core/harbor/harness_registry.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -10233,7 +10283,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "GUI design",
-        "line_number": 83,
+        "line_number": 84,
         "raw_target": "../../docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md"
       }
     },
@@ -10247,7 +10297,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "implementation plan",
-        "line_number": 83,
+        "line_number": 84,
         "raw_target": "../../docs/superpowers/plans/2026-09-09-native-launch-contracts.md"
       }
     },
@@ -10261,7 +10311,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "integration contract",
-        "line_number": 83,
+        "line_number": 84,
         "raw_target": "integration.md#trusted-launch-profiles",
         "anchor": "trusted-launch-profiles"
       }
@@ -10276,7 +10326,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway integration plan",
-        "line_number": 105,
+        "line_number": 106,
         "raw_target": "../../docs/superpowers/plans/2026-09-09-native-gateway-integration.md"
       }
     },
@@ -10290,7 +10340,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "task-admission plan",
-        "line_number": 128,
+        "line_number": 129,
         "raw_target": "../../docs/superpowers/plans/2026-09-09-native-task-admission.md"
       }
     },
@@ -10304,7 +10354,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "local validation tooling",
-        "line_number": 152,
+        "line_number": 171,
         "raw_target": "../../scripts/agents/README.md"
       }
     },
@@ -10318,7 +10368,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "portable receipt",
-        "line_number": 179,
+        "line_number": 198,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/preparation-followup.json"
       }
     },
@@ -10332,7 +10382,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "portable follow-up receipt",
-        "line_number": 237,
+        "line_number": 256,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/prebuilt-followup.json"
       }
     },
@@ -10346,7 +10396,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runtime README",
-        "line_number": 307,
+        "line_number": 326,
         "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/README.md"
       }
     },
@@ -10360,7 +10410,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Machine-readable results",
-        "line_number": 434,
+        "line_number": 453,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/summary.json"
       }
     },
@@ -10374,7 +10424,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Follow-up evidence",
-        "line_number": 494,
+        "line_number": 513,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/debug-followup.json"
       }
     },
@@ -10388,7 +10438,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained recovery evidence",
-        "line_number": 581,
+        "line_number": 600,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/recovery-followup.json"
       }
     },
@@ -10402,7 +10452,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "low-cost receipts and rejected-score audit",
-        "line_number": 649,
+        "line_number": 668,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/cheap-followup.json"
       }
     },
@@ -10416,7 +10466,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "delivery trial receipt",
-        "line_number": 688,
+        "line_number": 707,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/delivery-followup.json"
       }
     },
@@ -10430,7 +10480,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "console-delivery receipt",
-        "line_number": 717,
+        "line_number": 736,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/console-followup.json"
       }
     },
@@ -10532,6 +10582,18 @@
     },
     {
       "source": "okf/agents/integration.md",
+      "target": "services/worker/src/ge_worker/native_launch.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/worker/src/ge_worker/native_launch.py"
+      }
+    },
+    {
+      "source": "okf/agents/integration.md",
       "target": "okf/agents/README.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
@@ -10576,7 +10638,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "catalog.json",
-        "line_number": 50,
+        "line_number": 52,
         "raw_target": "catalog.json"
       }
     },
@@ -10590,7 +10652,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "preparation tool",
-        "line_number": 174,
+        "line_number": 184,
         "raw_target": "../../scripts/agents/README.md"
       }
     },
@@ -10604,7 +10666,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "survey.json",
-        "line_number": 188,
+        "line_number": 198,
         "raw_target": "survey.json"
       }
     },
@@ -11801,7 +11863,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "conversion-import-boundary.md",
-        "line_number": 192,
+        "line_number": 199,
         "raw_target": "conversion-import-boundary.md"
       }
     },
@@ -11815,7 +11877,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "temporal-orchestration.md",
-        "line_number": 192,
+        "line_number": 199,
         "raw_target": "temporal-orchestration.md"
       }
     },
@@ -11829,7 +11891,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-vm-gcp-batch.md",
-        "line_number": 207,
+        "line_number": 214,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -11843,7 +11905,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "content-addressed-storage.md",
-        "line_number": 207,
+        "line_number": 214,
         "raw_target": "content-addressed-storage.md"
       }
     },
@@ -11857,7 +11919,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 280,
+        "line_number": 287,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },
@@ -12103,6 +12165,22 @@
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
+      "target": "okf/agents/integration.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "integration contract",
+        "line_number": 60,
+        "raw_target": "../agents/integration.md#source-bound-gateway-routing",
+        "anchor": "source-bound-gateway-routing",
+        "reference_count": 2
+      }
+    },
+    {
+      "source": "okf/architectures/harbor-harness-matrix.md",
       "target": "okf/agents/README.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -12111,22 +12189,8 @@
       "weight": 0.6,
       "metadata": {
         "text": "agent catalog",
-        "line_number": 60,
+        "line_number": 65,
         "raw_target": "../agents/README.md"
-      }
-    },
-    {
-      "source": "okf/architectures/harbor-harness-matrix.md",
-      "target": "okf/agents/integration.md",
-      "relation": "references",
-      "confidence": "EXTRACTED",
-      "confidence_score": 0.8,
-      "provenance": "body:markdown_link",
-      "weight": 0.6,
-      "metadata": {
-        "text": "integration runbook",
-        "line_number": 81,
-        "raw_target": "../agents/integration.md"
       }
     },
     {
@@ -12139,7 +12203,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 135,
+        "line_number": 140,
         "raw_target": "../research/harbor-gateway-route-matrix.md"
       }
     },
@@ -12153,7 +12217,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 135,
+        "line_number": 140,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -12591,7 +12655,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 164,
+        "line_number": 170,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -12605,7 +12669,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 164,
+        "line_number": 170,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -16203,6 +16267,21 @@
     },
     {
       "source": "okf/runbooks/worker-loop.md",
+      "target": "okf/agents/integration.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "native integration",
+        "line_number": 75,
+        "raw_target": "../agents/integration.md#source-bound-gateway-routing",
+        "anchor": "source-bound-gateway-routing"
+      }
+    },
+    {
+      "source": "okf/runbooks/worker-loop.md",
       "target": "okf/runbooks/isolated-worktree-dev-stack.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -16211,7 +16290,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 75,
+        "line_number": 84,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -16225,7 +16304,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 165,
+        "line_number": 174,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },

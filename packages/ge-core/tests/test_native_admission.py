@@ -48,6 +48,7 @@ def profile(harness="archipelago-loop", **changes):
         **{
             "harness": harness,
             "task_digest": TASK,
+            "task_tree_digest": "sha256:" + "e" * 64,
             "images": IMAGES,
             "adapter_sha256": custom_agent_source_sha256(binding),
             "upstream_revision": binding.upstream_revision,

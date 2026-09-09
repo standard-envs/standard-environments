@@ -78,7 +78,7 @@ environment, gateway_registry, now)` verifies the same receipt and exact entries
 - [x] Implement source hashing via `custom_agent_source_sha256`, matching via
   `resolve_native_launch`, and routing via `platform_litellm_plan`. No credentials,
   DB writes or spend allocation in these pure functions.
-- [ ] Add a narrow config-rendering seam to remove the GE receipt only after
+- [x] Add a narrow config-rendering seam to remove the GE receipt only after
   worker validation, so Harbor receives its own schema unchanged. Keep CLI binding
   behavior separate from public API admission; do not grant authority to a boolean.
 
@@ -128,8 +128,8 @@ subsequent shared-selector web work remains its own verified implementation unit
 
 ## Core checkpoint and next actions
 
-Task 1 and Task 2's pure functions are implemented. Task 2 rendering and all
-API/worker/GUI consumers remain open. No public launch path has changed.
+Task 1, Task 2 and the worker enforcement consumer are implemented. API admission,
+retries and GUI consumers remain open. No public native launch was enabled.
 Observed red/green: missing loader/task inspector; four malformed declaration
 cases; missing admission module. After implementation, 216 focused tests passed
 with one existing Starlette/httpx warning; mypy passed for three changed modules.
@@ -150,6 +150,27 @@ intent/model-catalog checks; a pure profile match does not allocate or authorize
 an ambient credential. Freeze `ge_native_launch` only in server-created config.
 
 ## Review
+
+Worker checkpoint: profiles now require a canonical `task_tree_digest` because
+the existing bundle cache returns nonempty directories without rehashing. Worker
+validation checks the tree, exact images/source/profile/route, refuses native
+remote lanes and agent overrides, and removes the receipt only from the execution
+copy. ORM attributes are read on the event loop before file IO/hashing moves to a
+thread. Built-in execution skips native registry access entirely.
+
+Observed red/green: missing task-tree field, missing worker validator and a
+claim-order test that caught credential access before native validation. After
+integration, 244 focused tests passed (one existing Starlette/httpx warning);
+mypy passed for the three changed source modules. The worker path was tested
+with fixture session/gateway boundaries, not a database or live trial. Do not
+claim positive API-to-worker launch evidence yet. API preflight must still move
+ahead of credential probes and sandbox resolution, including all run-group
+children. Native grader-only retries need explicit handling before admission.
+Final source inspection caught that `_nack(..., failure_retryable=False)` still
+requeues until the launch-attempt bound. A strengthened failing test now exercises
+the real `fail_unstarted_launch` transition with a fixture session: invalid native
+evidence immediately reaches FAILED, releases the lease, does not charge an agent
+attempt and never enters the negative-acknowledgement or gateway paths.
 
 Inline only under the repository ruling. Cleanup reused one image-pin validator
 between loaded profiles and actual task inspection; no trust checks were removed.

@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - postgres-lease
-timestamp: "2026-09-07T17:05:19Z"
+timestamp: "2026-09-09T18:38:07Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -71,6 +71,15 @@ reads a separate rollout JSONL tree, while goose folds its own
 whole run into one oversize step (ticket 181).
 
 ## Start and inspect
+
+Native harness checkpoint (2026-09-09): after materialization, the worker validates
+the frozen operator profile and actual task tree before reading job credentials
+or activating its gateway route. Missing or changed evidence refuses with
+non-retryable `native_launch_invalid`; it is not an agent score. The saved receipt
+stays in the queue config but is removed from the Harbor execution copy.
+Built-in jobs do not load this registry. Native API and GUI admission remain open;
+see [native integration](../agents/integration.md#source-bound-gateway-routing).
+This addition was checked with fixture tests, not a new running worker service.
 
 Use the [isolated development stack runbook](isolated-worktree-dev-stack.md)
 for environment, database, and port selection before starting services. The worker

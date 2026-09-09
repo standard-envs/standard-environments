@@ -30,6 +30,7 @@ def make_profile(**changes):
             "upstream_revision": REVISION,
             "adapter_sha256": ADAPTER,
             "task_digest": TASK,
+            "task_tree_digest": "sha256:" + "e" * 64,
             "images": (("main", IMAGE),),
             "model": MODEL,
             "model_api_operation": "chat_completions",
@@ -53,6 +54,16 @@ def make_request(**changes):
             **changes,
         }
     )
+
+
+def test_profile_requires_retained_task_tree_and_binds_it_to_identity():
+    original = make_profile()
+    changed = make_profile(task_tree_digest="sha256:" + "f" * 64)
+    assert original.profile_id != changed.profile_id
+    payload = original.model_dump()
+    del payload["task_tree_digest"]
+    with pytest.raises(ValueError, match="task_tree_digest"):
+        NativeLaunchProfile.model_validate(payload)
 
 
 def make_record(profile=None, **evidence_changes):

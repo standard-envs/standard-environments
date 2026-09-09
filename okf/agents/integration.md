@@ -16,10 +16,11 @@ sources:
   - resource: "packages/ge-core/src/ge_core/harbor/native_admission.py"
   - resource: "packages/ge-core/src/ge_core/harbor/native_task.py"
   - resource: "packages/ge-core/src/ge_core/harbor/harness_registry.py"
+  - resource: "services/worker/src/ge_worker/native_launch.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T18:23:03Z"
-stale_after: "2026-12-09T18:23:03Z"
+  at: "2026-09-09T18:38:07Z"
+stale_after: "2026-12-09T18:38:07Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/survey.md"
@@ -38,6 +39,7 @@ covers:
   - "packages/ge-core/tests/test_native_admission.py"
   - "packages/ge-core/tests/test_native_task.py"
   - "packages/ge-core/src/ge_core/harbor_process.py"
+  - "services/worker/src/ge_worker/native_launch.py"
 ---
 
 # Benchmark-native harness integration
@@ -99,8 +101,8 @@ an exact harness/task archive/model/API-operation/lane/adapter/image pairing.
 It returns a profile whose `agent_entry()` constructs fresh Harbor kwargs and
 the approved import. This pure function performs no credential or job allocation.
 
-Profile identity hashes canonical JSON, including upstream revision and allowed
-non-secret kwargs. Evidence separately binds that identity to a retained trial
+Profile identity hashes canonical JSON, including upstream revision, canonical
+task-tree digest and allowed non-secret kwargs. Evidence binds it to a retained trial
 and result digest with recording/expiry timestamps. The loader rejects duplicate
 records, mismatched evidence, mutable image tags and ambiguous JSON or known
 route/credential override fields. Cloud profiles require registry image refs.
@@ -113,8 +115,9 @@ successful integration, detect secrets hidden in arbitrary prompt prose, check
 live image availability or qualify a gateway. Operators must audit retained
 artifacts; later consumers must independently derive actual task/source/image
 identities, resolve caller visibility and validate live routing and credentials.
-The current API and worker do not yet consume these profiles, and all ten native
-bindings remain unavailable. Fixture records in tests grant no launch permission.
+The worker now consumes these profiles; API admission and GUI selection are not
+yet connected. All ten native bindings remain unavailable through the API.
+Fixture records in tests grant no launch permission.
 
 ### Source-bound gateway routing
 
@@ -122,9 +125,16 @@ The shared admission functions in `native_admission.py` combine exact profile
 resolution with retained gateway proof. `freeze_native_agents` copies approved
 native entries into a config and records ordered profile IDs under
 `ge_native_launch`; `validate_frozen_native_agents` re-resolves those same IDs and
-refuses changed model/import/kwargs/env or replacement profiles. These helpers
-are not yet consumed by API submission or workers. The GE receipt must be checked
-there and removed from the execution copy before Harbor receives its schema.
+refuses changed model/import/kwargs/env or replacement profiles. The worker loads
+`data_dir/registry/native-launches.json` and current gateway evidence after task
+materialization, before resolving credentials or activating a gateway key.
+It hashes the actual canonical task tree, including executable modes, against the
+profile's required `task_tree_digest`; the cache directory name alone proves nothing.
+It checks one owned task path, images, source, frozen entries and exact route model,
+then strips the GE receipt only from the copy passed to Harbor. The saved config
+retains it. Native cloud lanes, environment overrides and alternate agent keys
+remain refused. Invalid profiles produce non-retryable `native_launch_invalid`.
+API submission, retry admission and native grader-only retry handling remain open.
 
 `native_task_images(root)` independently reads the task-owned prebuilt main and
 separate-verifier images, plus explicit Compose service overrides. It recognizes

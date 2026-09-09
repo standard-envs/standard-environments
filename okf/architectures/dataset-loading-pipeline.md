@@ -12,6 +12,7 @@ tags:
   - worker-queue
   - gcp-batch
 status: stable
+timestamp: "2026-09-09T18:38:07Z"
 sources:
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
@@ -62,6 +63,12 @@ supersedes: []
 # Dataset Loading Pipeline Architecture
 
 ## Executive Overview
+
+2026-09-09 worker checkpoint: benchmark-native launches now hash their actual
+materialized task tree against a retained profile before credential access.
+An unchanged cache directory name is insufficient. This is execution admission,
+not dataset publication or catalog qualification; the loading workflow below is
+unchanged. Verification used local fixtures, not a new publish or worker service.
 
 Loading is everything that happens *after* a bundle has been converted and gated on the build box and *before* a trial can run against it on the platform. It spans two repositories: the datasets workspace (`/mnt/HDD14TB/datasets`, remote `davidbzyk/harbor-workspace`, with the bundle tree under `harbor-datasets/`) produces three file-based signals, and `general-environments` consumes exactly one of them, the catalog, through a fail-closed Temporal workflow. The seam is the local filesystem on the build box, not git: the API setting `dataset_catalog_root` points straight at `~/HDD14TB/datasets/harbor-datasets`, and bundles reach GCS from that tree. Git is a replayable structural record only.
 

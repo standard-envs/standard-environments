@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-08T16:37:01Z"
+timestamp: "2026-09-09T18:38:07Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -40,6 +40,11 @@ depends_on:
 ## Status
 
 Accepted, applied to `general-envs-poc-20260824` on 2026-09-03.
+
+2026-09-09 source checkpoint: native harness profile/task validation now precedes
+the worker's existing gateway activation. This changes no Cloud Run deployment,
+address or key lifecycle decision. Native cloud lanes remain refused pending their
+own qualification; no new deployment or live gateway verification occurred.
 
 ## Date
 

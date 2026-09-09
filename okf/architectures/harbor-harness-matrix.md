@@ -10,7 +10,7 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-09T18:23:03+00:00"
+timestamp: "2026-09-09T18:38:07+00:00"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -56,6 +56,11 @@ covers:
 # Harbor Harness and Provider Matrix Architecture
 
 ## Benchmark-native extension
+
+Native worker enforcement now checks the deployment-owned profile, materialized
+task tree and exact model before gateway activation; see the
+[integration contract](../agents/integration.md#source-bound-gateway-routing).
+This does not qualify any new task/model pairing or enable API selection.
 
 The [agent catalog](../agents/README.md) records upstream benchmark implementations
 separately from native Harbor factory entries. `GET /agents/catalog` combines
