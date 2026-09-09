@@ -30,6 +30,8 @@ depends_on:
   - "okf/schemas/task-toml.md"
 implements:
   - "okf/schemas/task-toml.md"
+covers:
+  - "packages/ge-core/src/ge_core/harbor/scaffold.py"
 supersedes:
   - ".notes/planning/131-harbor-task-shape.md"
 ---
@@ -78,3 +80,26 @@ Contains the grading harness executed on Phase 2 (Grader VM). It mounts the arti
 The boundary between `environment/` and `tests/` is governed strictly by the `artifacts` list declared in `task.toml`:
 - Only declared paths (e.g. `/app/output.json`, `/workdir/solution.patch`) are captured upon agent completion.
 - Undeclared changes in the agent environment are discarded, guaranteeing that verifiers depend only on explicit outputs.
+
+
+## Scaffold review for the harness upgrade (2026-09-08)
+
+The reviewed scaffold pin advances from `git+d18be1ce7403` to
+`git+72b1ef55bd6b`. Comparing those Harbor revisions shows changes only under
+agent implementations and their tests: task models, task templates, verifier
+code, and RewardKit are unchanged. GE's generated scaffold remains schema 1.4,
+with the same separate/shared verifier layout, artifact declarations, canary,
+identity rules, and file modes. The existing scaffold tests validate its TOML
+against the installed Harbor TaskConfig and preserve the fail-closed check for
+a subsequent unreviewed pin change.
+
+
+## Scaffold review for the reviewed fork wheel (2026-09-09)
+
+The candidate advances from `git+72b1ef55bd6b` to `git+104d81c8e098`.
+Harbor task models, CLI templates, utilities, verifier code, and RewardKit have
+no diff between these commits. The changes are agent/LLM credential handling,
+Copilot BYOK, their regression tests, and the changelog. The scaffold therefore
+keeps schema 1.4 and its existing artifact, identity, and verifier contracts.
+The scaffold tests exercise the installed candidate's `TaskConfig`; changing
+the pin again still requires another explicit review.

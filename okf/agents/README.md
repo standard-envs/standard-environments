@@ -17,8 +17,8 @@ sources:
   - resource: "docs/superpowers/plans/2026-09-09-native-task-admission.md"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T19:02:45Z"
-stale_after: "2026-12-09T19:02:45Z"
+  at: "2026-09-09T19:24:13Z"
+stale_after: "2026-12-09T19:24:13Z"
 related:
   - "okf/README.md"
   - "okf/architectures/harbor-harness-matrix.md"
@@ -73,6 +73,9 @@ Catalog status is distinct from launch availability. The approved server-side ad
 Ten identities have Harbor adapter bindings: five Archipelago variants, Handbook OpenHands, MCP Atlas Reference and three EnterpriseOps orchestrators. All remain unavailable through API submission. FM-Bench, ALE Claw and OSWorld have narrower tested execution seams and documented environment contracts, not launchable Harbor adapters. The remaining entries are research or blocked candidates.
 
 See the [implementation checkpoint](implementation-status.md) for verification results and remaining gates.
+
+The catalog and every launch-roster page use the site's authenticated same-origin
+API bridge. Browser requests do not supply development identity headers.
 
 The [local validation tools](../../scripts/agents/README.md) include a
 checksummed, non-overwriting preparation command and image recipe for the sampled

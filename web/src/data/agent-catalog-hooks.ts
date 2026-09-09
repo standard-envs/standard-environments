@@ -7,7 +7,7 @@ import { fetchAgentCatalog } from "./agent-catalog-client";
 export function useAgentCatalog(devUserId: string) {
   return useQuery({
     queryKey: ["agent-catalog", devUserId],
-    queryFn: ({ signal }) => fetchAgentCatalog(devUserId, signal),
+    queryFn: ({ signal }) => fetchAgentCatalog(signal),
     staleTime: 60_000,
   });
 }

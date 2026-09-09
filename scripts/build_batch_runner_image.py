@@ -50,6 +50,7 @@ class BuildInputs:
     manifest_schema: str
     ge_core_version: str
     tag: str
+    provider: str = "gcpbatch"
 
     def build_args(self) -> dict[str, str]:
         return {
@@ -77,6 +78,8 @@ class BuildInputs:
         ]
         for name, value in self.build_args().items():
             command += ["--build-arg", f"{name}={value}"]
+        if self.provider == "awsbatch":
+            command += ["--target", "awsbatch"]
         if push and metadata_file is not None:
             command += ["--metadata-file", str(metadata_file)]
         command.append("--push" if push else "--load")
@@ -95,7 +98,7 @@ def declared_harbor_spec() -> str:
 
     data = tomllib.loads((GE_CORE / "pyproject.toml").read_text())
     for spec in data["project"]["dependencies"]:
-        if spec.split("@", 1)[0].strip() == "harbor":
+        if spec.split("@", 1)[0].split("[", 1)[0].strip() == "harbor":
             return spec
     raise PinMismatch("ge-core declares no harbor dependency")
 
@@ -229,6 +232,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--image-version", default=DEFAULT_IMAGE_VERSION)
     parser.add_argument("--print", dest="print_only", action="store_true")
     parser.add_argument("--no-push", action="store_true")
+    parser.add_argument(
+        "--provider", choices=["gcpbatch", "awsbatch"], default="gcpbatch"
+    )
     args = parser.parse_args(argv)
 
     prefix = f"{args.registry}/" if args.registry else ""
@@ -237,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"tag": tag, "dockerfile": str(DOCKERFILE)}, indent=2))
         return 0
     inputs = stage()
-    inputs = BuildInputs(**{**inputs.__dict__, "tag": tag})
+    inputs = BuildInputs(**{**inputs.__dict__, "tag": tag, "provider": args.provider})
     # The context holds only the stage: a symlinked `.ge-data` (worktree stacks)
     # cannot be followed by Docker, and the repo's blobs must never be sent.
     push = not args.no_push
@@ -256,7 +262,8 @@ def main(argv: list[str] | None = None) -> int:
     if not push:
         print(f"loaded {tag} into the local Docker store (not pushed)")
         return 0
-    print(f"GE_GCPBATCH__RUNNER_IMAGE={tag}")
+    if args.provider == "gcpbatch":
+        print(f"GE_GCPBATCH__RUNNER_IMAGE={tag}")
     print(f"pushed {pushed_ref or pushed_digest(tag)}")
     return 0
 

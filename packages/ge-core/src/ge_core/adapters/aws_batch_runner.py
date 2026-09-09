@@ -1,0 +1,1274 @@
+"""AWS Batch orchestration on immediately acquired, single-use EC2 hosts."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import logging
+import shutil
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+from botocore.exceptions import ClientError
+from pydantic import TypeAdapter
+
+from ge_core.adapters.s3_storage import S3Storage, copy_bundle
+from ge_core.aws_batch.capacity import AllocationJournal, CapacityAcquirer
+from ge_core.aws_batch.client import AwsClients, AwsFleetClient, regional_capacity
+from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
+from ge_core.aws_batch.image_schema import check_manifest_schema
+from ge_core.aws_batch.journal import S3AllocationJournal
+from ge_core.aws_batch.models import (
+    MANUAL_RETRY_REASONS,
+    AllocationIntent,
+    AwsBatchSettings,
+    Resources,
+)
+from ge_core.aws_batch.objects import S3NamedObjectStore
+from ge_core.bundle import digest_from_bundle_path
+from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.gcp_batch.manifest import (
+    SOURCE_PATH_PLACEHOLDER,
+    TASK_PATH_SCHEME,
+    BatchPhase,
+    CasLocation,
+    PhaseDone,
+    PhaseManifest,
+    SecretPayload,
+    done_object,
+    manifest_object,
+)
+from ge_core.gcp_batch.objects import NamedObjectMissing
+from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
+from ge_core.ports.model_gateway import ModelRoute
+from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
+from ge_core.ports.storage import ObjectStorage
+
+_TERMINAL = {"SUCCEEDED", "FAILED", "STOPPED"}
+
+
+@dataclass
+class ReconcileReport:
+    deleted_jobs: list[str] = field(default_factory=list)
+    deleted_secrets: list[str] = field(default_factory=list)
+    released_instances: list[str] = field(default_factory=list)
+    #: Allocation and job ids whose sweep raised; the others still ran.
+    failed: list[str] = field(default_factory=list)
+
+
+logger = logging.getLogger(__name__)
+
+
+class AwsBatchRunner:
+    materialises_remote_bundles = True
+
+    def __init__(
+        self,
+        work_dir: Path,
+        *,
+        settings: AwsBatchSettings,
+        storage: ObjectStorage,
+        clients: AwsClients | None = None,
+        journal: AllocationJournal | None = None,
+    ) -> None:
+        self.work_dir, self.settings, self.storage = Path(work_dir), settings, storage
+        self.clients = clients or AwsClients(settings)
+        self.fleet = AwsFleetClient(self.clients)
+        self.regions = {r.region: r for r in settings.regions if r.enabled}
+        self.home = self.regions.get(settings.home_region)
+        self._handles: dict[UUID, AwsBatchHandle] = {}
+        self._allocation_journal = journal
+        self._schema_checked = False
+
+    @property
+    def allocation_journal(self) -> AllocationJournal:
+        if self._allocation_journal is None:
+            self._allocation_journal = S3AllocationJournal(self._control())
+        return self._allocation_journal
+
+    @allocation_journal.setter
+    def allocation_journal(self, journal: AllocationJournal) -> None:
+        self._allocation_journal = journal
+
+    def _named(self, region: str, prefix: str = "control") -> S3NamedObjectStore:
+        return S3NamedObjectStore(
+            self.regions[region].bucket,
+            client=self.clients.get("s3", region),
+            prefix=prefix,
+        )
+
+    def _cas(self, region: str, prefix: str) -> S3Storage:
+        return S3Storage(
+            self.regions[region].bucket,
+            client=self.clients.get("s3", region),
+            prefix=prefix,
+        )
+
+    def _region_images(self, region: str) -> dict[str, str]:
+        config = self.regions[region]
+        return {**config.images, sidecar_local_name(): config.egress_sidecar_image}
+
+    def _control(self) -> S3NamedObjectStore:
+        if self.home is None:
+            raise ValueError("AWS home-region estate is not ready")
+        return self._named(self.home.region)
+
+    def job_dir(self, job_id: UUID) -> Path:
+        return self.work_dir / str(job_id)
+
+    def _output(self, job_id: UUID, phase: BatchPhase = BatchPhase.GRADER) -> Path:
+        return self.job_dir(job_id) / phase.value / LOCAL_JOBS_SUBDIR / str(job_id)
+
+    def _local_save(self, typed: AwsBatchHandle) -> None:
+        root = self.job_dir(typed.job_id)
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path = root / "handle.json"
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(typed.model_dump_json())
+        temporary.chmod(0o600)
+        temporary.replace(path)
+        self._handles[typed.job_id] = typed
+
+    async def _save(self, typed: AwsBatchHandle) -> None:
+        await self._control().write(
+            f"jobs/{typed.job_id}/handle.json", typed.model_dump_json().encode()
+        )
+        self._local_save(typed)
+
+    def _handle(self, typed: AwsBatchHandle) -> RunHandle:
+        return RunHandle(
+            job_id=typed.job_id,
+            status=typed.terminal_status or RunStatus.RUNNING,
+            external_ref=typed.model_dump_json(),
+            output_dir=self._output(
+                typed.job_id,
+                BatchPhase.AGENT
+                if (
+                    typed.agent.harbor_status
+                    and typed.agent.harbor_status != RunStatus.SUCCEEDED.value
+                )
+                else BatchPhase.GRADER,
+            ),
+            started_at=typed.agent.created_at,
+            error=typed.error,
+            failure_stage=typed.failure_stage,
+            failure_reason=typed.failure_reason,
+            failure_retryable=typed.failure_retryable,
+        )
+
+    def read_handle(self, job_id: UUID) -> RunHandle | None:
+        path = self.job_dir(job_id) / "handle.json"
+        if not path.exists():
+            return None
+        return self._handle(AwsBatchHandle.model_validate_json(path.read_text()))
+
+    async def _load(self, job_id: UUID) -> AwsBatchHandle | None:
+        try:
+            raw = await self._control().read(f"jobs/{job_id}/handle.json")
+        except NamedObjectMissing:
+            return None
+        typed = AwsBatchHandle.model_validate_json(raw)
+        if typed.job_id != job_id:
+            raise ValueError("AWS handle belongs to a different job")
+        self._local_save(typed)
+        return typed
+
+    async def ensure_ready(self) -> None:
+        if reasons := self.settings.missing():
+            raise ValueError("; ".join(reasons))
+        await self.clients.check_account()
+        self._control()
+        if not self._schema_checked and self.home is not None:
+            # 229a #7: refuse a runner image whose baked schema disagrees,
+            # the way the GCP lane does before launch.
+            await check_manifest_schema(
+                self.clients, self.home.region, self.home.runner_image
+            )
+            self._schema_checked = True
+
+    async def admit(
+        self,
+        group_id: UUID,
+        jobs: dict[UUID, Resources],
+        *,
+        phase: str = "agent",
+        deadline: datetime | None = None,
+    ) -> dict[UUID, dict]:
+        await self.ensure_ready()
+        latest = datetime.now(UTC) + timedelta(
+            seconds=self.settings.acquisition_seconds
+        )
+        deadline = min(deadline, latest) if deadline is not None else latest
+        groups: dict[str, list[UUID]] = {}
+        known: dict[UUID, dict[str, Any]] = {}
+        semaphore = asyncio.Semaphore(self.settings.api_concurrency)
+
+        async def lookup(job_id: UUID) -> dict | None:
+            async with semaphore:
+                return await self._existing_allocation(job_id, phase)
+
+        existing_records = await asyncio.gather(*(lookup(job_id) for job_id in jobs))
+        for (job_id, resources), existing in zip(
+            jobs.items(), existing_records, strict=True
+        ):
+            if existing is not None:
+                known[job_id] = existing
+                continue
+            groups.setdefault(resources.model_dump_json(), []).append(job_id)
+
+        async def acquire(raw: str, selected: list[UUID]) -> dict[UUID, dict]:
+            resources = Resources.model_validate_json(raw)
+
+            async def inspect(region: str):
+                async with semaphore:
+                    try:
+                        async with asyncio.timeout(
+                            min(5, self.settings.acquisition_seconds)
+                        ):
+                            return await regional_capacity(
+                                self.clients, region, resources
+                            )
+                    except Exception as exc:  # noqa: BLE001 - one region must not sink the rest
+                        logger.error(
+                            "regional inspection of %s failed for group %s: %s: %s",
+                            region,
+                            group_id,
+                            getattr(exc, "response", {}).get("Error", {}).get("Code")
+                            or type(exc).__name__,
+                            exc,
+                        )
+                        return None
+
+            candidates = (
+                await asyncio.gather(*(inspect(r) for r in self.regions))
+                if datetime.now(UTC) < deadline
+                else []
+            )
+            journal = self.allocation_journal
+            acquirer = CapacityAcquirer(
+                self.fleet,
+                journal,
+                seconds=self.settings.acquisition_seconds,
+                home_region=self.settings.home_region,
+            )
+            result = await acquirer.acquire(
+                group_id,
+                selected,
+                resources,
+                [c for c in candidates if c is not None],
+                phase=phase,
+                deadline=deadline,
+            )
+            allocated: dict[UUID, dict[str, Any]] = {}
+            now = datetime.now(UTC).isoformat()
+            for job_id in selected:
+                assignment = result.assignments.get(job_id)
+                allocated[job_id] = (
+                    {
+                        "status": "acquired",
+                        "region": assignment[0],
+                        "instance_id": assignment[1],
+                        "created_at": now,
+                        "resources": resources.model_dump(),
+                    }
+                    if assignment
+                    else {
+                        "status": "unknown" if job_id in result.unknown else "refused",
+                        "reason": result.unknown_reasons.get(
+                            job_id, "capacity_unavailable"
+                        ),
+                    }
+                )
+                allocated[job_id]["allocation_id"] = (
+                    str(result.allocation_ids[job_id])
+                    if job_id in result.allocation_ids
+                    else None
+                )
+
+            async def persist(job_id: UUID) -> None:
+                async with semaphore:
+                    await persist_one(job_id)
+
+            async def persist_one(job_id: UUID) -> None:
+                assignment = result.assignments.get(job_id)
+                if assignment:
+                    await self._control().create(
+                        f"hosts/{assignment[1]}/reservation.json",
+                        json.dumps(
+                            {
+                                "region": assignment[0],
+                                "phase": phase,
+                                "vcpus": resources.vcpus,
+                                "created_at": now,
+                            }
+                        ).encode(),
+                    )
+                await self._control().write(
+                    f"jobs/{job_id}/{phase}/allocation.json",
+                    json.dumps(allocated[job_id]).encode(),
+                )
+
+            await asyncio.gather(*(persist(job_id) for job_id in selected))
+            return allocated
+
+        results = await asyncio.gather(
+            *(acquire(raw, selected) for raw, selected in groups.items())
+        )
+        return known | {
+            job_id: allocation
+            for group in results
+            for job_id, allocation in group.items()
+        }
+
+    async def _existing_allocation(self, job_id: UUID, phase: str) -> dict | None:
+        intent = await self.allocation_journal.lookup(job_id, phase)
+        if intent is not None:
+            ordinal = intent.slot_ids.index(job_id)
+            timely = (
+                intent.settled_at is not None and intent.settled_at <= intent.deadline
+            )
+            known = timely and intent.state in {"acquired", "partial"}
+            acquired = known and ordinal < len(intent.instance_ids)
+            record = {
+                "allocation_id": str(intent.id),
+                "region": intent.region,
+                "created_at": (
+                    intent.settled_at
+                    or intent.deadline
+                    - timedelta(seconds=self.settings.acquisition_seconds)
+                ).isoformat(),
+                "resources": intent.resources.model_dump(),
+                "status": "acquired"
+                if acquired
+                else "refused"
+                if known or intent.state == "released"
+                else "unknown",
+            }
+            if acquired:
+                record["instance_id"] = intent.instance_ids[ordinal]
+            elif record["status"] == "unknown":
+                record["reason"] = await self._recorded_reason(job_id, phase)
+            return record
+        try:
+            return json.loads(
+                await self._control().read(f"jobs/{job_id}/{phase}/allocation.json")
+            )
+        except NamedObjectMissing:
+            try:
+                intent = json.loads(
+                    await self._control().read(
+                        f"jobs/{job_id}/{phase}/acquisition.json"
+                    )
+                )
+            except NamedObjectMissing:
+                intent = None
+            if intent:
+                return {
+                    **intent,
+                    "status": "unknown",
+                    "created_at": (
+                        datetime.fromisoformat(intent["deadline"])
+                        - timedelta(seconds=self.settings.acquisition_seconds)
+                    ).isoformat(),
+                }
+            return None
+
+    async def _recorded_reason(self, job_id: UUID, phase: str) -> str:
+        """The journal row cannot hold the AWS error code; admit's record does."""
+        try:
+            recorded = json.loads(
+                await self._control().read(f"jobs/{job_id}/{phase}/allocation.json")
+            )
+        except NamedObjectMissing:
+            return "capacity_unavailable"
+        return recorded.get("reason", "capacity_unavailable")
+
+    async def _allocation(
+        self, job_id: UUID, resources: Resources, phase: str = "agent"
+    ) -> dict:
+        existing = await self._existing_allocation(job_id, phase)
+        if existing is not None:
+            return existing
+        return (await self.admit(job_id, {job_id: resources}, phase=phase))[job_id]
+
+    async def submit(self, spec: JobSpec) -> RunHandle:
+        await self.ensure_ready()
+        existing = await self._load(spec.job_id)
+        if existing and (existing.staged or existing.terminal_status):
+            return self._handle(existing)
+        resources = Resources.model_validate(spec.environment_kwargs["resources"])
+        allocation = await self._allocation(spec.job_id, resources)
+        region = allocation.get("region", self.settings.home_region)
+        record = AwsPhaseRecord(
+            region=region,
+            bucket=self.regions[region].bucket,
+            instance_id=allocation.get("instance_id", ""),
+            allocation_id=allocation.get("allocation_id") or uuid4(),
+            allocation_status=allocation["status"],
+        )
+        if allocation.get("created_at"):
+            record.created_at = datetime.fromisoformat(allocation["created_at"])
+        if record.instance_id and record.allocation_status == "acquired":
+            # 229a #4: the fleet already granted a host; sandbox_stage() must
+            # see BOOTING, not ACQUIRING_CAPACITY, through PENDING/RUNNABLE.
+            record.granted_at = record.created_at
+        typed = existing or AwsBatchHandle(
+            job_id=spec.job_id, resources=resources, agent=record
+        )
+        record = typed.agent
+        region = record.region
+        if record.instance_id:
+            await self._control().create(
+                f"hosts/{record.instance_id}/reservation.json",
+                json.dumps(
+                    {
+                        "region": region,
+                        "phase": "agent",
+                        "vcpus": resources.vcpus,
+                        "created_at": record.created_at.isoformat(),
+                    }
+                ).encode(),
+            )
+        await self._save(typed)
+        if allocation["status"] != "acquired":
+            reason = allocation.get("reason", "capacity_unavailable")
+            if allocation["status"] == "unknown" and reason == "capacity_unavailable":
+                typed.error = (
+                    "AWS acquisition outcome is unknown; reconciliation required"
+                )
+                await self._save(typed)
+                return self._handle(typed)
+            if allocation["status"] == "unknown":
+                return await self._fail(
+                    typed, reason, error=f"AWS rejected the acquisition: {reason}"
+                )
+            return await self._fail(typed, reason)
+        agent = copy.deepcopy(spec.harbor_job_config)
+        digests = []
+        for task in agent.get("tasks", []):
+            digest = digest_from_bundle_path(task["path"])
+            if digest is None:
+                raise ValueError("AWS tasks require a stored bundle digest")
+            digests.append(digest)
+            task["path"] = TASK_PATH_SCHEME + digest
+            await copy_bundle(self.storage, self._cas(region, "inputs"), digest)
+        if not digests:
+            raise ValueError("AWS job has no task bundles")
+        agent.pop("source_jobs", None)
+        agent["verifier"] = {**agent.get("verifier", {}), "disable": True}
+        grader = copy.deepcopy(agent)
+        grader["verifier"].pop("disable", None)
+        grader.pop("agents", None)
+        grader.pop("n_attempts", None)
+        grader["source_jobs"] = [
+            {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
+        ]
+        frozen_images = dict(spec.environment_kwargs.get("images", {}))
+        regional_images = self._region_images(region)
+        if any(
+            ref not in regional_images
+            or regional_images[ref].rsplit("@", 1)[-1] != image.rsplit("@", 1)[-1]
+            for ref, image in frozen_images.items()
+        ):
+            return await self._fail(typed, "task_images_unavailable")
+        images = {ref: regional_images[ref] for ref in frozen_images}
+        images[sidecar_local_name()] = regional_images[sidecar_local_name()]
+        for phase, config, payload in (
+            (
+                BatchPhase.AGENT,
+                agent,
+                SecretPayload(
+                    credential=spec.credential,
+                    litellm_key=spec.litellm_key,
+                    gateway_runtime=spec.gateway_runtime,
+                ),
+            ),
+            (
+                BatchPhase.GRADER,
+                grader,
+                SecretPayload(
+                    judge_credential=spec.judge_credential,
+                    litellm_key=spec.litellm_key,
+                    gateway_runtime=spec.gateway_runtime,
+                ),
+            ),
+        ):
+            manifest = PhaseManifest(
+                job_id=spec.job_id,
+                phase=phase,
+                harbor_job_config=config,
+                task_archive_digests=digests,
+                task_cas=CasLocation(
+                    bucket=record.bucket, project=self.settings.account_id
+                ),
+                extra_env=spec.extra_env,
+                images=images,
+                submitted_by=spec.submitted_by,
+                model_route=TypeAdapter(ModelRoute).dump_python(
+                    spec.model_route, mode="json"
+                )
+                if spec.model_route is not None and phase is BatchPhase.AGENT
+                else None,
+            )
+            await self._named(region).write(
+                manifest_object(spec.job_id, phase), manifest.model_dump_json().encode()
+            )
+            await self._secret(spec.job_id, phase, region, payload)
+        typed.staged = True
+        # 229a #5: a large first-run bundle can spend most of the startup
+        # budget in copy_bundle above; the deadline starts once this is done.
+        typed.agent.staged_at = datetime.now(UTC)
+        await self._save(typed)
+        return self._handle(typed)
+
+    async def _secret(
+        self, job_id: UUID, phase: BatchPhase, region: str, payload: SecretPayload
+    ) -> str:
+        name = f"ge/awsbatch/{job_id}/{phase.value}"
+        try:
+            response = await self.clients.call(
+                "secretsmanager",
+                region,
+                "create_secret",
+                Name=name,
+                SecretString=payload.model_dump_json(),
+                Tags=[{"Key": "ge:managed", "Value": "awsbatch"}],
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ResourceExistsException":
+                raise
+            # PR 248r7 PRRT_...tEN8: a staging retry must refresh material
+            # that may have rotated since the first attempt, not describe it.
+            response = await self.clients.call(
+                "secretsmanager",
+                region,
+                "put_secret_value",
+                SecretId=name,
+                SecretString=payload.model_dump_json(),
+            )
+        return response["ARN"]
+
+    async def _fail(
+        self, typed: AwsBatchHandle, reason: str, *, error: str | None = None
+    ) -> RunHandle:
+        typed.failure_stage, typed.failure_reason = typed.phase.value, reason
+        typed.failure_retryable = reason in MANUAL_RETRY_REASONS
+        typed.error = error or reason
+        typed.terminal_status = RunStatus.FAILED
+        await self._save(typed)
+        await self._stop(typed, reason)
+        return self._handle(typed)
+
+    async def _stop(self, typed: AwsBatchHandle, reason: str) -> None:
+        for phase, record in (
+            (BatchPhase.AGENT, typed.agent),
+            (BatchPhase.GRADER, typed.grader),
+        ):
+            if record is None:
+                continue
+            await self._named(record.region).delete(
+                f"jobs/{typed.job_id}/{phase.value}/grant.json"
+            )
+            if record.submission_intended:
+                await self._discover_submissions(typed, phase, record)
+            for job_id in [record.job_name, *record.duplicate_job_ids]:
+                if job_id:
+                    await self.clients.call(
+                        "batch",
+                        record.region,
+                        "terminate_job",
+                        jobId=job_id,
+                        reason=reason,
+                    )
+            retired: bool | None = None
+            if record.instance_id:
+                retired = await self._retire_instance(
+                    typed, phase, record, record.instance_id
+                )
+            if (
+                record.reserved_instance_id
+                and record.reserved_instance_id != record.instance_id
+            ):
+                spare = await self._retire_instance(
+                    typed, phase, record, record.reserved_instance_id
+                )
+                retired = spare if retired is None else retired and spare
+            if retired:
+                # 229a #1: persist what retirement proved, or a stop that
+                # outlives AWS's record aging leaves runtime_state UNKNOWN
+                # forever (`terminated` false, `state` never terminal).
+                record.terminated = True
+                if record.state not in _TERMINAL:
+                    record.state = "STOPPED"
+        await self._save(typed)
+
+    async def _retire_instance(
+        self,
+        typed: AwsBatchHandle,
+        phase: BatchPhase,
+        record: AwsPhaseRecord,
+        instance_id: str,
+    ) -> bool:
+        name = f"hosts/{instance_id}/lease.json"
+        try:
+            claim = json.loads(await self._control().read(name))
+        except NamedObjectMissing:
+            pool = self.regions[record.region].pool(typed.resources.vcpus)
+            if pool is None:
+                return False
+            cluster = (
+                pool.agent_cluster if phase is BatchPhase.AGENT else pool.grader_cluster
+            )
+            found = await self.clients.call(
+                "ecs",
+                record.region,
+                "list_container_instances",
+                cluster=cluster,
+                filter=f"ec2InstanceId == {instance_id}",
+            )
+            arns = found.get("containerInstanceArns", [])
+            if arns:
+                view = await self.clients.call(
+                    "ecs",
+                    record.region,
+                    "describe_container_instances",
+                    cluster=cluster,
+                    containerInstances=arns,
+                )
+                if any(
+                    i.get("runningTasksCount", 0) or i.get("pendingTasksCount", 0)
+                    for i in view.get("containerInstances", [])
+                ):
+                    return False
+                await self.clients.call(
+                    "ecs",
+                    record.region,
+                    "update_container_instances_state",
+                    cluster=cluster,
+                    containerInstances=arns,
+                    status="DRAINING",
+                )
+            if not await self._control().create(name, b'{"retired":true}'):
+                return False
+            claim = {"retired": True}
+        if not claim.get("retired") and claim != {
+            "job_id": str(typed.job_id),
+            "phase": phase.value,
+        }:
+            return False
+        await self.fleet.terminate(record.region, [instance_id])
+        return True
+
+    async def _delete_secrets(self, typed: AwsBatchHandle) -> list[str]:
+        deleted = []
+        locations = {(typed.agent.region, "agent"), (typed.agent.region, "grader")}
+        if typed.grader:
+            locations.add((typed.grader.region, "grader"))
+        for region, phase in sorted(locations):
+            name = f"ge/awsbatch/{typed.job_id}/{phase}"
+            try:
+                await self.clients.call(
+                    "secretsmanager",
+                    region,
+                    "delete_secret",
+                    SecretId=name,
+                    ForceDeleteWithoutRecovery=True,
+                )
+                # 229c: already gone from a prior sweep is not a fresh delete.
+                deleted.append(name)
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] != "ResourceNotFoundException":
+                    raise
+        return deleted
+
+    async def status(self, handle: RunHandle) -> RunHandle:
+        typed = await self._load(handle.job_id)
+        if typed is None:
+            raise ValueError("missing AWS durable handle")
+        if typed.cancel_requested:
+            return await self.cancel(handle)
+        if typed.terminal_status:
+            if await self.runtime_state(typed.job_id) is RuntimeState.INACTIVE:
+                await self._delete_secrets(typed)
+            return self._handle(typed)
+        record = typed.live()
+        # 229a #5: staging (copy_bundle) can precede submission by minutes on
+        # a large first run; the startup budget starts once it is done.
+        deadline = (record.staged_at or record.created_at) + timedelta(
+            seconds=self.settings.startup_seconds
+        )
+        if record.running_at is None and record.job_name:
+            try:
+                started = json.loads(
+                    await self._named(record.region, typed.phase.value).read(
+                        f"jobs/{typed.job_id}/{typed.phase.value}/started.json"
+                    )
+                )
+            except NamedObjectMissing:
+                started = None
+            if started and started.get("aws_job_id") == record.job_name:
+                timestamp = datetime.fromisoformat(started["started_at"])
+                if timestamp <= deadline:
+                    record.running_at = timestamp
+        if record.running_at is None and datetime.now(UTC) >= deadline:
+            return await self._fail(typed, "startup_timeout")
+        if not record.instance_id:
+            return self._handle(typed)
+        if not typed.staged:
+            if typed.phase is BatchPhase.GRADER:
+                await self._advance(typed)
+                return self._handle(typed)
+            typed.error = "AWS input staging is incomplete"
+            return self._handle(typed)
+        if record.job_name is None:
+            await self._submit_phase(typed, deadline)
+            return self._handle(typed)
+        response = await self.clients.call(
+            "batch", record.region, "describe_jobs", jobs=[record.job_name]
+        )
+        if not response["jobs"]:
+            typed.error = "AWS job visibility is unknown"
+            return self._handle(typed)
+        job = response["jobs"][0]
+        record.state = job["status"]
+        if record.state == "RUNNING" and record.running_at is None:
+            await self._grant(typed, job, deadline)
+        if record.state in _TERMINAL:
+            record.ended_at = datetime.now(UTC)
+            record.terminated = await self._retire_instance(
+                typed, typed.phase, record, record.instance_id
+            )
+            if record.state != "SUCCEEDED":
+                return await self._fail(typed, "provider_execution_failed")
+            try:
+                done = PhaseDone.model_validate_json(
+                    await self._named(record.region, typed.phase.value).read(
+                        done_object(typed.job_id, typed.phase)
+                    )
+                )
+            except NamedObjectMissing:
+                return await self._fail(typed, "phase_completion_missing")
+            if done.job_id != typed.job_id or done.phase != typed.phase:
+                return await self._fail(typed, "phase_completion_invalid")
+            record.output_digest, record.harbor_status = (
+                done.output_digest,
+                done.status.value,
+            )
+            record.harbor_exit_code, record.image_digests = (
+                done.harbor_exit_code,
+                done.image_digests,
+            )
+            record.error = done.error
+            if done.status is not RunStatus.SUCCEEDED:
+                return await self._fail(typed, f"harbor_{typed.phase.value}_failed")
+            if typed.phase is BatchPhase.AGENT:
+                await self._advance(typed)
+            else:
+                await self._materialise(typed)
+                typed.terminal_status = RunStatus.SUCCEEDED
+        await self._save(typed)
+        return self._handle(typed)
+
+    async def _submit_phase(self, typed: AwsBatchHandle, deadline: datetime) -> None:
+        record = typed.live()
+        config = self.regions[record.region]
+        pool = config.pool(typed.resources.vcpus)
+        if pool is None:
+            raise ValueError("AWS host class has no Batch pool")
+        if record.submission_intended:
+            await self._discover_submissions(typed, typed.phase, record)
+            for duplicate in record.duplicate_job_ids:
+                await self.clients.call(
+                    "batch",
+                    record.region,
+                    "terminate_job",
+                    jobId=duplicate,
+                    reason="duplicate submission",
+                )
+            return
+        record.submission_name = f"ge-{typed.job_id}-{typed.phase.value}"
+        record.submission_intended = True
+        await self._save(typed)
+        response = await self.clients.call(
+            "batch",
+            record.region,
+            "submit_job",
+            jobName=record.submission_name,
+            jobQueue=pool.agent_queue
+            if typed.phase is BatchPhase.AGENT
+            else pool.grader_queue,
+            jobDefinition=config.agent_definition
+            if typed.phase is BatchPhase.AGENT
+            else config.grader_definition,
+            retryStrategy={"attempts": 1},
+            timeout={"attemptDurationSeconds": self.settings.max_run_seconds},
+            containerOverrides={
+                "command": [
+                    "--job-id",
+                    str(typed.job_id),
+                    "--phase",
+                    typed.phase.value,
+                    "--region",
+                    record.region,
+                    "--bucket",
+                    record.bucket,
+                    "--runner-image",
+                    config.runner_image,
+                    "--start-deadline",
+                    deadline.isoformat(),
+                ],
+                "resourceRequirements": [
+                    {"type": "VCPU", "value": str(typed.resources.vcpus)},
+                    {"type": "MEMORY", "value": str(typed.resources.memory_mib - 1024)},
+                ],
+            },
+            tags={
+                "ge:managed": "awsbatch",
+                "ge:job": str(typed.job_id),
+                "ge:phase": typed.phase.value,
+            },
+        )
+        record.job_name = record.uid = response["jobId"]
+        record.scheduled_at = datetime.now(UTC)
+        await self._save(typed)
+
+    async def _discover_submissions(
+        self, typed: AwsBatchHandle, phase: BatchPhase, record: AwsPhaseRecord
+    ) -> None:
+        if not record.submission_name:
+            return
+        pool = self.regions[record.region].pool(typed.resources.vcpus)
+        if pool is None:
+            raise ValueError("AWS host class has no Batch pool")
+        token = None
+        candidates = {}
+        while True:
+            response = await self.clients.call(
+                "batch",
+                record.region,
+                "list_jobs",
+                jobQueue=pool.agent_queue
+                if phase is BatchPhase.AGENT
+                else pool.grader_queue,
+                filters=[{"name": "JOB_NAME", "values": [record.submission_name]}],
+                **({"nextToken": token} if token else {}),
+            )
+            for job in response.get("jobSummaryList", []):
+                if job.get("jobName") == record.submission_name:
+                    candidates[job["jobId"]] = job
+            token = response.get("nextToken")
+            if not token:
+                break
+        ordered = sorted(
+            candidates.values(), key=lambda j: (j["createdAt"], j["jobId"])
+        )
+        if ordered:
+            record.job_name = record.job_name or ordered[0]["jobId"]
+            record.duplicate_job_ids = sorted(
+                set(record.duplicate_job_ids) | (set(candidates) - {record.job_name})
+            )
+            await self._save(typed)
+
+    async def _grant(
+        self, typed: AwsBatchHandle, job: dict, deadline: datetime
+    ) -> None:
+        record = typed.live()
+        config = self.regions[record.region]
+        pool = config.pool(typed.resources.vcpus)
+        if pool is None:
+            raise ValueError("AWS host class has no Batch pool")
+        container = job.get("container", {})
+        arn = container.get("containerInstanceArn")
+        if not arn:
+            return
+        cluster = (
+            pool.agent_cluster
+            if typed.phase is BatchPhase.AGENT
+            else pool.grader_cluster
+        )
+        instances = await self.clients.call(
+            "ecs",
+            record.region,
+            "describe_container_instances",
+            cluster=cluster,
+            containerInstances=[arn],
+        )
+        entries = instances.get("containerInstances", [])
+        if not entries:
+            return
+        actual = entries[0]["ec2InstanceId"]
+        registered = {
+            r["name"]: r.get("integerValue", 0)
+            for r in entries[0].get("registeredResources", [])
+        }
+        if (
+            registered.get("CPU") != typed.resources.vcpus * 1024
+            or registered.get("MEMORY", 0) < typed.resources.memory_mib - 1024
+        ):
+            await self._fail(typed, "host_resources_mismatch")
+            return
+        if actual != record.instance_id:
+            try:
+                reservation = json.loads(
+                    await self._control().read(f"hosts/{actual}/reservation.json")
+                )
+            except NamedObjectMissing:
+                return
+            if (reservation["region"], reservation["phase"], reservation["vcpus"]) != (
+                record.region,
+                typed.phase.value,
+                typed.resources.vcpus,
+            ):
+                await self._fail(typed, "host_assignment_mismatch")
+                return
+        claim = {"job_id": str(typed.job_id), "phase": typed.phase.value}
+        lease_name = f"hosts/{actual}/lease.json"
+        if (
+            not await self._control().create(lease_name, json.dumps(claim).encode())
+            and json.loads(await self._control().read(lease_name)) != claim
+        ):
+            await self._fail(typed, "host_already_used")
+            return
+        record.reserved_instance_id = record.reserved_instance_id or record.instance_id
+        record.instance_id = actual
+        await self._save(typed)
+        if not record.drained:
+            await self.clients.call(
+                "ecs",
+                record.region,
+                "update_container_instances_state",
+                cluster=cluster,
+                containerInstances=[arn],
+                status="DRAINING",
+            )
+        record.container_instance_arn, record.drained = arn, True
+        record.granted_at = record.granted_at or datetime.now(UTC)
+        secret = await self.clients.call(
+            "secretsmanager",
+            record.region,
+            "describe_secret",
+            SecretId=f"ge/awsbatch/{typed.job_id}/{typed.phase.value}",
+        )
+        record.secret_id = secret["ARN"]
+        await self._save(typed)
+        await self._named(record.region).write(
+            f"jobs/{typed.job_id}/{typed.phase.value}/grant.json",
+            json.dumps(
+                {
+                    "aws_job_id": record.job_name,
+                    "secret_arn": record.secret_id,
+                    "expires_at": deadline.isoformat(),
+                }
+            ).encode(),
+        )
+
+    async def _advance(self, typed: AwsBatchHandle) -> None:
+        allocation = await self._allocation(typed.job_id, typed.resources, "grader")
+        agent = typed.agent
+        region = allocation.get("region", agent.region)
+        typed.grader = AwsPhaseRecord(
+            region=region,
+            bucket=self.regions[region].bucket,
+            instance_id=allocation.get("instance_id", ""),
+            allocation_id=allocation.get("allocation_id") or uuid4(),
+            allocation_status=allocation["status"],
+            created_at=datetime.fromisoformat(allocation["created_at"])
+            if allocation.get("created_at")
+            else datetime.now(UTC),
+        )
+        if typed.grader.instance_id and typed.grader.allocation_status == "acquired":
+            # 229a #4: mirrors the agent path -- the fleet already granted a host.
+            typed.grader.granted_at = typed.grader.created_at
+        typed.phase = BatchPhase.GRADER
+        typed.staged = False
+        await self._save(typed)
+        if allocation["status"] != "acquired":
+            reason = allocation.get("reason", "capacity_unavailable")
+            if allocation["status"] == "unknown" and reason == "capacity_unavailable":
+                # 229a #2: the fleet request may still land; a terminal
+                # failure here would double-spend once it does.
+                typed.error = (
+                    "AWS grader acquisition outcome is unknown; reconciliation required"
+                )
+                await self._save(typed)
+                return
+            if reason == "capacity_unavailable":
+                await self._fail(typed, "grader_capacity_unavailable")
+            else:
+                await self._fail(
+                    typed,
+                    reason,
+                    error=f"AWS rejected the grader acquisition: {reason}",
+                )
+            return
+        assert agent.output_digest
+        manifest = PhaseManifest.model_validate_json(
+            await self._named(agent.region).read(
+                manifest_object(typed.job_id, BatchPhase.GRADER)
+            )
+        )
+        if region != agent.region:
+            destination = self.regions[region]
+            regional_images = self._region_images(region)
+            if set(manifest.images) - set(regional_images):
+                await self._fail(typed, "grader_images_unavailable")
+                return
+            manifest.images = {key: regional_images[key] for key in manifest.images}
+            manifest.task_cas = CasLocation(
+                bucket=destination.bucket, project=self.settings.account_id
+            )
+            for digest in manifest.task_archive_digests:
+                await copy_bundle(
+                    self._cas(agent.region, "inputs"),
+                    self._cas(region, "inputs"),
+                    digest,
+                )
+            await copy_bundle(
+                self._cas(agent.region, "agent"),
+                self._cas(region, "agent"),
+                agent.output_digest,
+            )
+            secret = await self.clients.call(
+                "secretsmanager",
+                agent.region,
+                "get_secret_value",
+                SecretId=f"ge/awsbatch/{typed.job_id}/grader",
+            )
+            payload = SecretPayload.model_validate_json(secret["SecretString"])
+            await self._secret(typed.job_id, BatchPhase.GRADER, region, payload)
+        manifest.source_output_digest = agent.output_digest
+        await self._named(region).write(
+            manifest_object(typed.job_id, BatchPhase.GRADER),
+            manifest.model_dump_json().encode(),
+        )
+        typed.phase = BatchPhase.GRADER
+        typed.staged = True
+        typed.grader.staged_at = datetime.now(UTC)
+        await self._save(typed)
+
+    async def _materialise(self, typed: AwsBatchHandle) -> None:
+        for phase, record in (
+            (BatchPhase.AGENT, typed.agent),
+            (BatchPhase.GRADER, typed.grader),
+        ):
+            if record is None or record.output_digest is None:
+                if typed.terminal_status is RunStatus.SUCCEEDED:
+                    raise ValueError("cannot collect incomplete phase evidence")
+                continue
+            target = self.job_dir(typed.job_id) / phase.value
+            if target.exists():
+                shutil.rmtree(target)
+            await self._cas(record.region, phase.value).materialise_dir(
+                record.output_digest, target
+            )
+        typed.materialised = True
+
+    async def cancel(self, handle: RunHandle) -> RunHandle:
+        typed = await self._load(handle.job_id)
+        if typed is None:
+            raise ValueError("missing AWS cancellation handle")
+        typed.cancel_requested = True
+        await self._save(typed)
+        await self._stop(typed, "user cancellation")
+        if await self.runtime_state(typed.job_id) is RuntimeState.INACTIVE:
+            typed.terminal_status = RunStatus.CANCELLED
+            await self._delete_secrets(typed)
+        await self._save(typed)
+        return self._handle(typed)
+
+    async def runtime_state(
+        self, job_id: UUID, *, external_ref: str | None = None
+    ) -> RuntimeState:
+        try:
+            typed = await self._load(job_id)
+            if typed is None:
+                if external_ref:
+                    return RuntimeState.UNKNOWN
+                for phase in ("agent", "grader"):
+                    intent = await self.allocation_journal.lookup(job_id, phase)
+                    if intent is not None and intent.state != "released":
+                        return RuntimeState.UNKNOWN
+                return RuntimeState.INACTIVE
+            for phase, record in (("agent", typed.agent), ("grader", typed.grader)):
+                if record is None:
+                    continue
+                if record.submission_intended and not record.job_name:
+                    # PR 248r7 PRRT_...tEOG: a submit_job that never reached
+                    # AWS must age out of UNKNOWN, not stay stuck in it.
+                    await self._discover_submissions(typed, BatchPhase(phase), record)
+                    if not record.job_name:
+                        deadline = (record.staged_at or record.created_at) + timedelta(
+                            seconds=self.settings.startup_seconds
+                        )
+                        if datetime.now(UTC) < deadline:
+                            return RuntimeState.UNKNOWN
+                        return RuntimeState.INACTIVE
+                if not record.instance_id and record.allocation_status != "refused":
+                    intent = await self.allocation_journal.lookup(typed.job_id, phase)
+                    if intent is None or intent.state != "released":
+                        return RuntimeState.UNKNOWN
+                    instance_ids = intent.instance_ids
+                else:
+                    instance_ids = [record.instance_id] if record.instance_id else []
+                # AWS ages out terminated hosts and finished jobs; the durable
+                # terminated flag and terminal state then stand in as proof.
+                settled = record.terminated and record.state in _TERMINAL
+                for instance_id in instance_ids:
+                    try:
+                        response = await self.clients.call(
+                            "ec2",
+                            record.region,
+                            "describe_instances",
+                            InstanceIds=[instance_id],
+                        )
+                    except ClientError as exc:
+                        if (
+                            exc.response["Error"]["Code"]
+                            != "InvalidInstanceID.NotFound"
+                        ):
+                            raise
+                        response = {"Reservations": []}
+                    instances = [
+                        i for r in response["Reservations"] for i in r["Instances"]
+                    ]
+                    if not instances and not settled:
+                        return RuntimeState.UNKNOWN
+                    if any(i["State"]["Name"] != "terminated" for i in instances):
+                        return RuntimeState.ACTIVE
+                for provider_job_id in [record.job_name, *record.duplicate_job_ids]:
+                    if provider_job_id:
+                        response = await self.clients.call(
+                            "batch",
+                            record.region,
+                            "describe_jobs",
+                            jobs=[provider_job_id],
+                        )
+                        if not response["jobs"] and not settled:
+                            return RuntimeState.UNKNOWN
+                        if response["jobs"] and (
+                            response["jobs"][0]["status"] not in _TERMINAL
+                        ):
+                            return RuntimeState.ACTIVE
+            return RuntimeState.INACTIVE
+        except Exception:
+            return RuntimeState.UNKNOWN
+
+    async def collect(self, handle: RunHandle) -> dict[str, Any]:
+        typed = await self._load(handle.job_id)
+        if typed is None or typed.terminal_status is None:
+            raise FileNotFoundError("AWS results are not complete")
+        output = self._handle(typed).output_dir
+        assert output is not None
+        result = output / "result.json"
+        if not typed.materialised or not result.exists():
+            await self._materialise(typed)
+            await self._save(typed)
+        return json.loads(result.read_text())
+
+    def provider_metadata(self, job_id: UUID) -> dict[str, Any] | None:
+        typed = self._handles.get(job_id)
+        if typed is None:
+            return None
+        return {
+            "provider": "awsbatch",
+            "artifact_ref": f"s3://{typed.agent.bucket}/control/jobs/{job_id}/",
+            "output_digests": {
+                "agent": typed.agent.output_digest,
+                "grader": typed.grader.output_digest if typed.grader else None,
+            },
+            "phases": {
+                name: record.model_dump(mode="json")
+                for name, record in (("agent", typed.agent), ("grader", typed.grader))
+                if record is not None
+            },
+        }
+
+    async def close(self) -> None:
+        await self.clients.close()
+
+    async def reconcile(
+        self, active_job_ids: Iterable[UUID], known_job_ids: Iterable[UUID]
+    ) -> ReconcileReport:
+        active, known = set(active_job_ids), set(known_job_ids)
+        known |= active
+        report = ReconcileReport()
+        async for intent in self.allocation_journal.intents():
+            if not set(intent.slot_ids) <= known:
+                continue
+            if intent.state == "released" or datetime.now(UTC) < intent.deadline:
+                continue
+            try:
+                await self._reconcile_intent(intent, active, report)
+            except Exception:  # noqa: BLE001 -- one allocation must not stop the sweep
+                logger.exception("reconcile: allocation %s failed", intent.id)
+                report.failed.append(str(intent.id))
+        for job_id in known - active:
+            try:
+                await self._reconcile_job(job_id, report)
+            except Exception:  # noqa: BLE001 -- one job must not stop the sweep
+                logger.exception("reconcile: job %s failed", job_id)
+                report.failed.append(str(job_id))
+        return report
+
+    async def _reconcile_intent(
+        self, intent: AllocationIntent, active: set[UUID], report: ReconcileReport
+    ) -> None:
+        if intent.state in {"intended", "unknown"}:
+            found = await self.fleet.recover(intent)
+            instances = sorted(set(intent.instance_ids) | set(found.instance_ids))
+            await self.fleet.terminate(intent.region, instances)
+            report.released_instances.extend(instances)
+            intent.instance_ids = instances
+            intent.state = "released"
+            await self.allocation_journal.settle(intent)
+            return
+        if datetime.now(UTC) < intent.deadline + timedelta(
+            seconds=self.settings.startup_seconds
+        ):
+            return
+        retired = True
+        for index, instance_id in enumerate(intent.instance_ids):
+            job_id = intent.slot_ids[min(index, len(intent.slot_ids) - 1)]
+            typed = await self._load(job_id)
+            if typed is not None and job_id in active and not typed.terminal_status:
+                phase_record = typed.agent if intent.phase == "agent" else typed.grader
+                if phase_record and phase_record.instance_id == instance_id:
+                    retired = False
+                    continue
+            record = AwsPhaseRecord(
+                region=intent.region,
+                bucket=self.regions[intent.region].bucket,
+                instance_id=instance_id,
+                allocation_id=intent.id,
+            )
+            owner = typed or AwsBatchHandle(
+                job_id=job_id,
+                resources=intent.resources,
+                agent=record,
+            )
+            if await self._retire_instance(
+                owner, BatchPhase(intent.phase), record, instance_id
+            ):
+                report.released_instances.append(instance_id)
+            else:
+                retired = False
+        # Settled once, so the next sweep never re-terminates aged-out hosts.
+        if retired:
+            intent.state = "released"
+            await self.allocation_journal.settle(intent)
+
+    async def _reconcile_job(self, job_id: UUID, report: ReconcileReport) -> None:
+        typed = await self._load(job_id)
+        # 229a #3: cleanup already proved settled; skip it every sweep after.
+        if typed is None or typed.reconcile_settled:
+            return
+        await self._stop(typed, "job is no longer active")
+        if await self.runtime_state(typed.job_id) is RuntimeState.INACTIVE:
+            report.deleted_secrets.extend(await self._delete_secrets(typed))
+            typed.reconcile_settled = True
+            await self._save(typed)

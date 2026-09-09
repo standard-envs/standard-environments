@@ -8,7 +8,7 @@
 
 # Base comes from our own registry, published from the beast build host; Docker
 # Hub is never contacted (principal ruling, 2026-09-03).
-FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:cc9dffa47c8294ba9bb795a8dfaeb7b76f2b30acade2c52a461a2999d127eb00
+FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:cc9dffa47c8294ba9bb795a8dfaeb7b76f2b30acade2c52a461a2999d127eb00 AS runtime
 
 ARG DOCKER_CLI_VERSION=29.7.2
 ARG DOCKER_CLI_SHA256=803d433f226db4776e1768fd319fc6c6e4935a456acf84fcc0080818b854bc8f
@@ -16,6 +16,8 @@ ARG COMPOSE_VERSION=v5.5.0
 ARG COMPOSE_SHA256=c57ab918abd5b05ca7e7d0f275875dd1330a695074f309dc9eab1b49efafcd4b
 ARG BUILDX_VERSION=v0.36.1
 ARG BUILDX_SHA256=48af8a397ebd60178778bf63611dbcebe5f5e7a9be90eb9147b24b9587455778
+ARG DENO_VERSION=v2.9.5
+ARG DENO_SHA256=8b010a3b1a4a0188a67cdb8a7a27348b2a501af78aec7fc74f2ace167368d530
 ARG GE_CORE_WHEEL
 ARG HARBOR_WHEEL
 ARG REWARDKIT_WHEEL
@@ -24,7 +26,7 @@ ARG GE_MANIFEST_SCHEMA
 ARG GE_CORE_VERSION
 
 RUN apt-get update \
-    && apt-get install --no-install-recommends -y ca-certificates curl git \
+    && apt-get install --no-install-recommends -y ca-certificates curl git unzip \
     && rm -rf /var/lib/apt/lists/*
 
 RUN set -eux; \
@@ -45,6 +47,14 @@ RUN set -eux; \
     chmod 0755 /usr/local/lib/docker/cli-plugins/docker-buildx; \
     docker --version; docker compose version; docker buildx version
 
+RUN set -eux; \
+    curl -fsSL -o /tmp/deno.zip \
+      "https://github.com/denoland/deno/releases/download/${DENO_VERSION}/deno-x86_64-unknown-linux-gnu.zip"; \
+    echo "${DENO_SHA256}  /tmp/deno.zip" | sha256sum -c -; \
+    unzip /tmp/deno.zip -d /usr/local/bin; \
+    rm /tmp/deno.zip; \
+    deno --version
+
 COPY .ge-data/batch-runner-stage /stage
 RUN set -eux; \
     pip install --no-cache-dir --requirement /stage/requirements.txt; \
@@ -62,3 +72,8 @@ LABEL org.opencontainers.image.title="ge-batch-runner" \
 RUN mkdir -p /work
 WORKDIR /work
 ENTRYPOINT ["python", "-m", "ge_core.gcp_batch.runner"]
+
+FROM runtime AS awsbatch
+ENTRYPOINT ["python", "-m", "ge_core.aws_batch.runner"]
+
+FROM runtime AS gcpbatch

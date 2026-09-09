@@ -2,19 +2,37 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EmptyRun } from "@/components/run-setup";
 import type { AgentRosterEntry, Task } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
 import * as datasetApi from "@/data/dataset-client";
+import * as runGroupsApi from "@/data/run-groups-client";
 
 import { RunDataPending, Workbench } from "./workbench";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
+
+const LANES = [
+  { provider: "docker", description: "this worker (docker or gke)", ready: true },
+  { provider: "gcpbatch", description: "GCP Batch (private VM pair)", ready: true },
+  { provider: "awsbatch", description: "AWS Batch (private host pair)", ready: false, reason: "GE_AWSBATCH__ENABLED is off" },
+] as const;
+
+beforeEach(() => {
+  // Registry rows as the API returns them (RunGroupLaneReadinessRead).
+  vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
+    lanes: [
+      { ...LANES[0], label: "Local Docker", supportsParallelism: false, acceptsDrafts: true, ready: true, reason: null },
+      { ...LANES[1], label: "GCP Batch", supportsParallelism: false, acceptsDrafts: true, ready: true, reason: null },
+      { ...LANES[2], label: "AWS Batch", supportsParallelism: true, acceptsDrafts: false, ready: false, reason: null },
+    ],
+  });
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -92,7 +110,7 @@ describe("workbench run actions", () => {
     const cancelButton = screen.getByRole("button", { name: "Cancel" });
     expect(cancelButton).toBeEnabled();
     await userEvent.click(cancelButton);
-    expect(cancel).toHaveBeenCalledWith(jobId, "dev-contributor");
+    expect(cancel).toHaveBeenCalledWith(jobId);
     expect(active).not.toHaveBeenCalled();
   });
 
@@ -180,6 +198,7 @@ describe("Codex judge effort", () => {
         onPickModel={vi.fn()}
         sandboxProvider="docker"
         onPickSandbox={vi.fn()}
+        lanes={LANES}
         judgeCredentialId=""
         onPickJudgeCredential={vi.fn()}
         judgeBackend="codex"
@@ -222,7 +241,128 @@ describe("Codex judge effort", () => {
 });
 
 describe("execution lane", () => {
-  it("offers this worker by default and GCP Batch as the other lane", () => {
+  it("blocks Run while the selected lane is unavailable and says why (PR 248 review)", () => {
+    render(
+      <EmptyRun
+        agents={[]}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="awsbatch"
+        onPickSandbox={vi.fn()}
+        lanes={LANES}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend=""
+        onPickJudgeBackend={vi.fn()}
+        judgeModel=""
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
+    expect(screen.getByText("GE_AWSBATCH__ENABLED is off")).toBeVisible();
+  });
+
+  it("blocks Run while lane readiness has not loaded, instead of reading empty as ready (PR 248 r7 PRRT_...tEOD)", () => {
+    render(
+      <EmptyRun
+        agents={[]}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="docker"
+        onPickSandbox={vi.fn()}
+        lanes={[]}
+        lanesLoading={true}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend=""
+        onPickJudgeBackend={vi.fn()}
+        judgeModel=""
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
+    expect(
+      screen.getByText("Checking execution lane readiness…"),
+    ).toBeVisible();
+  });
+
+  it("blocks Run and surfaces the query error when lane readiness fails to load", () => {
+    render(
+      <EmptyRun
+        agents={[]}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="docker"
+        onPickSandbox={vi.fn()}
+        lanes={[]}
+        lanesError={new Error("network unreachable")}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend=""
+        onPickJudgeBackend={vi.fn()}
+        judgeModel=""
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
+    expect(screen.getByText("network unreachable")).toBeVisible();
+  });
+
+  it("blocks Run when a readiness refetch fails, even with a cached ready lane (229d)", () => {
+    render(
+      <EmptyRun
+        agents={[]}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="docker"
+        onPickSandbox={vi.fn()}
+        lanes={LANES}
+        lanesError={new Error("network unreachable")}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend=""
+        onPickJudgeBackend={vi.fn()}
+        judgeModel=""
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
+    expect(screen.getByText("network unreachable")).toBeVisible();
+  });
+
+  it("offers every registry lane with this worker selected by default", () => {
     const onPickSandbox = vi.fn();
     render(
       <EmptyRun
@@ -232,6 +372,7 @@ describe("execution lane", () => {
         onPickModel={vi.fn()}
         sandboxProvider="docker"
         onPickSandbox={onPickSandbox}
+        lanes={LANES}
         judgeCredentialId=""
         onPickJudgeCredential={vi.fn()}
         judgeBackend=""
@@ -252,6 +393,11 @@ describe("execution lane", () => {
     expect(
       within(lane).getByRole("option", { name: /GCP Batch/ }),
     ).toHaveValue("gcpbatch");
+    // The API's readiness travels with the option (PR 248 review): an unavailable
+    // lane cannot be picked and says why.
+    const aws = within(lane).getByRole("option", { name: /AWS Batch/ });
+    expect(aws).toBeDisabled();
+    expect(aws).toHaveTextContent("unavailable: GE_AWSBATCH__ENABLED is off");
   });
 });
 
@@ -444,6 +590,7 @@ describe("harness routing", () => {
         onPickModel={vi.fn()}
         sandboxProvider="docker"
         onPickSandbox={vi.fn()}
+        lanes={LANES}
         judgeCredentialId=""
         onPickJudgeCredential={vi.fn()}
         judgeBackend=""
@@ -542,6 +689,7 @@ function renderEmptyRun({
       onPickModel={onPickModel}
       sandboxProvider="docker"
       onPickSandbox={vi.fn()}
+      lanes={LANES}
       judgeCredentialId=""
       onPickJudgeCredential={vi.fn()}
       judgeBackend=""

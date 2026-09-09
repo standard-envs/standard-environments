@@ -1,12 +1,20 @@
-"""Server-owned readiness for benchmark execution lanes (Ticket 161.A)."""
+"""Server-owned readiness for benchmark execution lanes (Ticket 161.A).
+
+EXECUTION_LANES is the one row per provider (rule 13, PR 248); API, CLI, web derive."""
 
 from __future__ import annotations
 
 import asyncio
 import os
 import shutil
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 from ge_api.services.jobs import JobSubmissionRefused
+from ge_core.adapters.factory import Services
+from ge_core.adapters.gcp_batch_runner import preflight_reasons
+from ge_core.config import RunnerEnvironment, Settings, StorageBackend
+from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 
 _DOCKER_TIMEOUT_SECONDS = 5.0
@@ -52,3 +60,113 @@ async def require_local_docker() -> None:
             "Local Docker is unavailable: Docker daemon is not running or reachable; "
             f"start Docker{suffix}"
         )
+
+
+async def require_docker_lane(services: Services) -> None:
+    """The docker lane needs a worker serving it and a reachable daemon."""
+    if services.runner_for(RunnerEnvironment.DOCKER.value) is None:
+        raise JobSubmissionRefused(
+            "Local Docker is unavailable: no worker serves Docker jobs"
+        )
+    await require_local_docker()
+
+
+async def _docker_reasons(services: Services) -> list[str]:
+    try:
+        await require_docker_lane(services)
+    except JobSubmissionRefused as exc:
+        return [str(exc)]
+    return []
+
+
+async def _gcpbatch_reasons(services: Services) -> list[str]:
+    settings = services.settings
+    task_cas = (
+        CasLocation(bucket=settings.storage.bucket, project=settings.storage.project)
+        if settings.storage.backend is StorageBackend.GCS
+        and settings.storage.bucket
+        and settings.storage.project
+        else None
+    )
+    return preflight_reasons(
+        settings.gcpbatch,
+        task_cas=task_cas,
+        environment_kwargs={
+            "project_id": settings.gcpbatch.project,
+            "region": settings.gcpbatch.region,
+        },
+    )
+
+
+async def _awsbatch_reasons(services: Services) -> list[str]:
+    return services.settings.awsbatch.missing()
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionLane:
+    provider: str
+    label: str
+    description: str
+    #: `run.parallelism` (explicit waves) is an AWS run-group control (229).
+    supports_parallelism: bool
+    readiness: Callable[[Services], Awaitable[list[str]]]
+    #: Most physical executions one group may create; None leaves it to the worker caps.
+    slot_ceiling: Callable[[Settings], int | None] = lambda settings: None
+    #: False when the lane structurally refuses an unreviewed draft subject
+    #: (229d) -- AWS Batch runs `ReviewState.ACCEPTED` tasks only.
+    accepts_drafts: bool = True
+
+
+EXECUTION_LANES: tuple[ExecutionLane, ...] = (
+    ExecutionLane(
+        RunnerEnvironment.DOCKER.value,
+        "Local Docker",
+        "this worker (docker or gke)",
+        supports_parallelism=False,
+        readiness=_docker_reasons,
+    ),
+    ExecutionLane(
+        RunnerEnvironment.GCPBATCH.value,
+        "GCP Batch",
+        "GCP Batch (private VM pair)",
+        supports_parallelism=False,
+        readiness=_gcpbatch_reasons,
+    ),
+    ExecutionLane(
+        RunnerEnvironment.AWSBATCH.value,
+        "AWS Batch",
+        "AWS Batch (private host pair)",
+        supports_parallelism=True,
+        readiness=_awsbatch_reasons,
+        slot_ceiling=lambda settings: settings.awsbatch.max_group_slots,
+        accepts_drafts=False,
+    ),
+)
+
+
+def lane_providers() -> tuple[str, ...]:
+    return tuple(lane.provider for lane in EXECUTION_LANES)
+
+
+def lane_for(provider: str) -> ExecutionLane:
+    for lane in EXECUTION_LANES:
+        if lane.provider == provider:
+            return lane
+    raise KeyError(provider)
+
+
+@dataclass(frozen=True, slots=True)
+class LaneStatus:
+    lane: ExecutionLane
+    reasons: list[str]
+
+    @property
+    def ready(self) -> bool:
+        return not self.reasons
+
+
+async def lane_readiness(services: Services) -> list[LaneStatus]:
+    """Every registered lane with the reasons it cannot run right now."""
+    return [
+        LaneStatus(lane, await lane.readiness(services)) for lane in EXECUTION_LANES
+    ]

@@ -19,6 +19,7 @@ async function freshStore(): Promise<Store> {
 
 beforeEach(() => {
   window.localStorage.clear();
+  document.cookie = "ge-dev-user=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
 });
 
 describe("server snapshot", () => {
@@ -168,6 +169,21 @@ describe("setIdentity", () => {
     expect(store.getSnapshot()).toBe(store.PRESETS.admin);
     expect(listener).toHaveBeenCalledTimes(1);
     spy.mockRestore();
+  });
+});
+
+describe("dev-header bridge cookie (ticket 403)", () => {
+  it("writes the selected fixture id to the cookie the /api/ge bridge reads", async () => {
+    const store = await freshStore();
+    store.setIdentity(store.PRESETS.lab);
+    expect(document.cookie).toContain(`${store.DEV_USER_COOKIE}=dev-lab`);
+  });
+
+  it("backfills the cookie when hydration adopts a stored identity", async () => {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify((await freshStore()).PRESETS.admin));
+    const store = await freshStore();
+    store.subscribe(vi.fn());
+    expect(document.cookie).toContain(`${store.DEV_USER_COOKIE}=dev-admin`);
   });
 });
 

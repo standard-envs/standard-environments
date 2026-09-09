@@ -60,11 +60,25 @@ _ROUTING_CLASS_CASES = [
         "credentialless/credentialless",
     ),
     (
-        "hermes",
-        HarnessRoutingClass.UNPROVEN,
+        "copilot-cli",
+        HarnessRoutingClass.ADAPTER_ROUTING,
         HarnessRoutingMechanism.AGENT_ENV,
         False,
-        "process environment, which the platform credential channel never",
+        None,
+    ),
+    (
+        "cursor-cli",
+        HarnessRoutingClass.UNPROVEN,
+        HarnessRoutingMechanism.UNDETERMINED,
+        False,
+        "no base-URL seam",
+    ),
+    (
+        "hermes",
+        HarnessRoutingClass.ADAPTER_ROUTING,
+        HarnessRoutingMechanism.AGENT_ENV,
+        True,
+        None,
     ),
 ]
 
@@ -171,3 +185,16 @@ def test_pi_custom_endpoint_route_carries_its_model_api_kwarg() -> None:
 
     assert plan.harbor_model == f"openai/{_LING}"
     assert plan.delivery().agent_kwargs == {"model_api": "openai-completions"}
+
+
+def test_copilot_byok_does_not_advertise_native_openai_credentials() -> None:
+    definitions = {item.name: item for item in load_native_agent_definitions()}
+    copilot = definitions["copilot-cli"]
+    assert copilot.credential_provider is None
+    assert copilot.credential_kinds == ()
+    assert not routes_openrouter_model(copilot, _LING)
+    view = HarnessRegistryView.from_snapshot(discover_harness_registry())
+    assert (
+        view.gateway_smoke_plan("copilot-cli", _LING).protocol
+        is GatewayProtocol.OPENAI_COMPATIBLE
+    )

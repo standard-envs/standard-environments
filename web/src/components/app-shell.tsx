@@ -12,12 +12,13 @@ import type { Role } from "@/contracts";
 import { useIdentity } from "@/lib/identity";
 import { visibleNav } from "@/lib/nav";
 import { cn } from "@/lib/utils";
+import { signOutAccount } from "@/app/auth/actions";
 
 const ROLES: readonly Role[] = ["contributor", "lab", "admin"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { identity, capabilities, setRole } = useIdentity();
+  const { identity, capabilities, setRole, isDevelopment } = useIdentity();
   const nav = visibleNav(identity, capabilities);
   const nextRole = ROLES[(ROLES.indexOf(identity.role) + 1) % ROLES.length]!;
 
@@ -56,7 +57,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         {/* Dev identity switcher (SPEC D2). Flips capabilities live so the
             host's write-stripping is observable without an auth provider. */}
-        <div className="hidden items-center gap-0.5 rounded-[var(--radius)] border border-border bg-elev/80 p-0.5 lg:flex">
+        {isDevelopment !== false && <div className="hidden items-center gap-0.5 rounded-[var(--radius)] border border-border bg-elev/80 p-0.5 lg:flex">
           <Sparkles size={12} className="ml-1.5 text-accent" />
           {ROLES.map((role) => (
             <button
@@ -74,9 +75,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               {role}
             </button>
           ))}
-        </div>
+        </div>}
 
-        <Button
+        {isDevelopment !== false && <Button
           variant="ghost"
           size="icon"
           onClick={() => setRole(nextRole)}
@@ -85,7 +86,12 @@ export function AppShell({ children }: { children: ReactNode }) {
           className="shrink-0 lg:hidden"
         >
           <Sparkles size={13} />
-        </Button>
+        </Button>}
+
+        {isDevelopment === false && <div className="flex items-center gap-3 text-sm">
+          <Link href="/settings">{identity.displayName}</Link>
+          <form action={signOutAccount}><button type="submit" className="text-muted">Sign out</button></form>
+        </div>}
 
         <Button
           variant="ghost"

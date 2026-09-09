@@ -36,12 +36,12 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/inventory/COMPLETED-FEED.md"
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
-  by: "claude/lane-191"
-  at: "2026-09-07T22:26:58Z"
+  by: "claude/lane-229d-admission"
+  at: "2026-09-09T17:24:14Z"
 verified:
-  by: "claude/lane-192"
-  at: "2026-09-08T03:28:18Z"
-  method: "re-attested for ticket 192 (settings.py gained a catalog_keys validator dropping empty-string GE_API_CATALOG_KEYS__* values; dataset-loading subject matter unchanged); then as before: re-attested for ticket 191 (cli.py's job-submission call site passes a secret store and refresh interval into build_model_catalog_service(); dataset-loading subject matter unchanged); then as before: source-inspection; runtime not re-executed; re-attested for PR 259 (curate row: a persisted pass report without product metadata is revalidated, not reused), then as before: re-attested for ticket 187 (submit-time runner-image schema preflight in gcp_batch_runner.py/registry.py, dataset-loading subject matter unchanged) and for PR 255 (254-F), which updated the prepare/curate/publish rows of the Stage 5 activity table to describe the run's admission report being validated once and persisted for reuse instead of re-validated per activity -- new documented behaviour, not a re-attestation of unchanged prose; and for PR 257 (254-D), which added the task-tree verification by declared metadata (offset-indexed sidecar, bounded rows, streaming spot checks)."
+  by: "claude/lane-248-aws"
+  at: "2026-09-08T22:34:41Z"
+  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: PR 248: cli.py's job-submit --sandbox choices now come from the execution-lane registry (run_group_lanes.EXECUTION_LANES); dataset loading unchanged; then as before: re-attested for ticket 192 (settings.py gained a catalog_keys validator dropping empty-string GE_API_CATALOG_KEYS__* values; dataset-loading subject matter unchanged); then as before: re-attested for ticket 191 (cli.py's job-submission call site passes a secret store and refresh interval into build_model_catalog_service(); dataset-loading subject matter unchanged); then as before: source-inspection; runtime not re-executed; re-attested for PR 259 (curate row: a persisted pass report without product metadata is revalidated, not reused), then as before: re-attested for ticket 187 (submit-time runner-image schema preflight in gcp_batch_runner.py/registry.py, dataset-loading subject matter unchanged) and for PR 255 (254-F), which updated the prepare/curate/publish rows of the Stage 5 activity table to describe the run's admission report being validated once and persisted for reuse instead of re-validated per activity -- new documented behaviour, not a re-attestation of unchanged prose; and for PR 257 (254-D), which added the task-tree verification by declared metadata (offset-indexed sidecar, bounded rows, streaming spot checks)."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -132,8 +132,8 @@ The receipt's `decision` block is `{"status": "pass" | "blocked", "blockers": [.
 
 | Blocker | Condition |
 |---|---|
-| `execution_evidence:nop_incomplete` | Full-corpus nop coverage not proven |
-| `execution_evidence:oracle_incomplete` | Full-corpus oracle coverage not proven |
+| `execution_evidence:nop_incomplete` | Passing nop coverage of the real-agent tasks not proven |
+| `execution_evidence:oracle_incomplete` | Passing oracle coverage of the real-agent tasks not proven |
 | `execution_evidence:real_agent_incomplete` | Fewer than three real-agent trial summaries, **or** the set of `environment_subtype` values covered by those trials differs from the set present across the bundle's tasks |
 
 The remaining receipt sections (`identity`, `source_inventory`, `conversion_contract`, `conversion_index`, `output_inventory`, `product_metadata`) carry digests over the manifest, task index, generator script, and every intermediate above. The platform re-derives each digest during sync and again inside the workflow; any mismatch is a distinct blocker code (see Stage 4).
@@ -259,7 +259,7 @@ uv run ge job-submit <task> --agent <agent> --model <model> --sandbox docker|gcp
 Rules that fall out of the code:
 
 1. Never run a bare `harbor-catalog build` while other builders are active; it rewrites every `task-index.json` in the tree.
-2. A bundle is admissible only with full-corpus nop and oracle coverage **and** three to ten real-agent trials whose `environment_subtype` coverage matches the bundle's. Add trials to `verification.json` `runs[]` (kind `real_agent`, `trajectory_present: true`) and rebuild the receipt; the platform will not accept the receipt until `decision.status == "pass"`, except through `force_add` for execution-evidence blockers alone.
+2. A bundle is admissible only with passing, non-empty, unique nop and oracle task sets inside the admitted inventory that each cover all real-agent tasks **and** three to ten real-agent trials whose `environment_subtype` coverage matches the bundle's. Add trials to `verification.json` `runs[]` (kind `real_agent`, `trajectory_present: true`) and rebuild the receipt; the platform will not accept the receipt until `decision.status == "pass"`, except through `force_add` for execution-evidence blockers alone.
 3. Any edit to the bundle after the receipt is built (manifest, task index, generator, task files) invalidates it: rebuild the receipt, then re-run the scoped catalog build so the catalog carries the new `admission.digest`, then re-sync.
 4. `dataset_catalog_root` must contain the dataset path; anything resolving outside it is `catalog_path_forbidden`.
 
@@ -291,3 +291,12 @@ gate. Publication success alone does not establish image readiness. The separate
 [image readiness runbook](../runbooks/dataset-image-readiness.md) owns that check.
 The 2026-09-02 inventory and listening-port observations above remain historical;
 this follow-up did not contact beast or recount the catalog.
+
+## Admission evidence follow-up — 2026-09-07
+
+Main commit `132cc378` (PR #246) accepts sampled nop/oracle evidence when each
+passed evidence document names a non-empty, unique subset of admitted task IDs
+covering every real-agent evidence task. Full-inventory coverage is not required.
+Evidence digests and the separate real-agent admission checks still apply. This
+updates the platform validator contract; the Stage 2 external receipt-builder
+observations above remain the historical inspection, not a new builder audit.

@@ -2,7 +2,7 @@
  * The runs seam — `GET /runs` and `GET /runs/active`, and nothing else.
  *
  * Same conventions as `client.ts` and `dataset-client.ts`: zod at the wire,
- * snake→camel at the boundary, `X-Dev-User`, an `AbortSignal` on every read.
+ * snake→camel at the boundary, an `AbortSignal` on every read.
  *
  * **This file is deliberately the only thing that knows the runs wire.** The
  * endpoints are being written by the API lane (139-A) in parallel with this
@@ -32,9 +32,7 @@
 
 import { z } from "zod";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
+import { API_BASE_URL } from "@/lib/api-base";
 
 /**
  * Every query-parameter name the server owns, in one place.
@@ -231,12 +229,10 @@ function errorDetail(payload: unknown, status: number): string {
 
 async function runsJson(
   path: string,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -252,12 +248,11 @@ async function runsJson(
 /** `undefined` means "this route is not deployed"; everything else throws. */
 async function runsPage(
   path: string,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<RunPage | undefined> {
   let payload: unknown;
   try {
-    payload = await runsJson(path, devUserId, signal);
+    payload = await runsJson(path, signal);
   } catch (error) {
     if (error instanceof RunRequestError && ROUTE_ABSENT.has(error.status)) {
       return undefined;
@@ -334,11 +329,10 @@ export function runQueryString(query: RunQuery): string {
  * screen.
  */
 export function fetchRuns(
-  devUserId: string,
   query: RunQuery = {},
   signal?: AbortSignal,
 ): Promise<RunPage | undefined> {
-  return runsPage(`/runs?${runQueryString(query)}`, devUserId, signal);
+  return runsPage(`/runs?${runQueryString(query)}`, signal);
 }
 
 /**
@@ -351,7 +345,6 @@ export function fetchRuns(
  * never widens either rule.
  */
 export function fetchActiveRuns(
-  devUserId: string,
   query: RunQuery = {},
   signal?: AbortSignal,
 ): Promise<RunPage | undefined> {
@@ -366,5 +359,5 @@ export function fetchActiveRuns(
     limit: query.limit,
     offset: query.offset,
   };
-  return runsPage(`/runs/active?${runQueryString(active)}`, devUserId, signal);
+  return runsPage(`/runs/active?${runQueryString(active)}`, signal);
 }

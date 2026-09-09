@@ -74,6 +74,22 @@ class Principal(BaseModel):
 
 
 @runtime_checkable
+class PrincipalRepository(Protocol):
+    """Resolve verified external identities and durable GE permissions."""
+
+    async def resolve(self, provider: str, subject: str) -> Principal | None: ...
+
+    async def principal_for(self, user_id: str) -> Principal | None: ...
+
+
+@runtime_checkable
+class ApiKeyAuthenticator(Protocol):
+    """Resolves a presented API key string to its owning Principal (SPEC 402)."""
+
+    async def authenticate(self, key: str) -> Principal | None: ...
+
+
+@runtime_checkable
 class IdentityProvider(Protocol):
     """Resolves a caller into a Principal.
 

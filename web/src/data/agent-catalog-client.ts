@@ -1,8 +1,6 @@
 import { z } from "zod";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
+import { API_BASE_URL } from "@/lib/api-base";
 
 export const AGENT_ORIGINS = ["benchmark_native", "harbor_native"] as const;
 export const AGENT_STATUSES = ["discovered", "adapting", "validated", "blocked"] as const;
@@ -29,10 +27,9 @@ const catalogWireSchema = z.object({
 });
 
 /** Discovery is independent of the caller's runnable roster and credentials. */
-export async function fetchAgentCatalog(devUserId: string, signal?: AbortSignal) {
+export async function fetchAgentCatalog(signal?: AbortSignal) {
   const response = await fetch(`${API_BASE_URL}/agents/catalog`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);

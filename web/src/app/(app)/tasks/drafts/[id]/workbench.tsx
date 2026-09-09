@@ -18,6 +18,7 @@ import {
   writeDraftInstruction,
 } from "@/data/authoring-client";
 import { queryKeys } from "@/data/hooks";
+import { useExecutionLanes } from "@/data/run-groups-hooks";
 import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
 import type { LayoutConfig } from "@/modules/types";
@@ -51,12 +52,12 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
   const workspace = useQuery({
     queryKey,
     queryFn: ({ signal }) =>
-      loadDraftAuthoringWorkspace(draftId, identity.userId, signal),
+      loadDraftAuthoringWorkspace(draftId, signal),
     retry: false,
   });
   const catalog = useQuery({
     queryKey: queryKeys.appSelectionCatalog(identity.userId),
-    queryFn: ({ signal }) => loadAppSelectionCatalog(identity.userId, signal),
+    queryFn: ({ signal }) => loadAppSelectionCatalog(signal),
     retry: false,
   });
   const selectApps = useMutation({
@@ -78,7 +79,6 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
         baseImageId,
         appIds,
         wireStateDumps,
-        identity.userId,
         controller.signal,
       );
     },
@@ -92,7 +92,6 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
       return writeDraftInstruction(
         workspace.data,
         instruction,
-        identity.userId,
         controller.signal,
       );
     },
@@ -235,6 +234,7 @@ function DraftRunControls({
   workspace: import("@/data/authoring-client").DraftAuthoringWorkspace;
 }) {
   const { identity, capabilities } = useIdentity();
+  const executionLanes = useExecutionLanes(identity.userId);
   const queryClient = useQueryClient();
   const refreshedJobState = useRef<string | null>(null);
   const setup = useRunSetupController(
@@ -270,7 +270,7 @@ function DraftRunControls({
     start,
   } = setup;
   const submit = useMutation({
-    mutationFn: () => submitDraftForReview(workspace, identity.userId),
+    mutationFn: () => submitDraftForReview(workspace),
     onSuccess: () =>
       queryClient.invalidateQueries({
         queryKey: queryKeys.draftAuthoring(workspace.draftId, identity.userId),
@@ -338,6 +338,11 @@ function DraftRunControls({
         onPickModel={pickModel}
         sandboxProvider={sandboxProvider}
         onPickSandbox={setSandboxProvider}
+        // A draft subject is never ReviewState.ACCEPTED, so a lane that
+        // refuses drafts (229d, derived from the registry) is not offered.
+        lanes={(executionLanes.data?.lanes ?? []).filter(
+          (lane) => lane.acceptsDrafts,
+        )}
         judgeCredentialId={judgeCredentialId}
         onPickJudgeCredential={setJudgeCredentialId}
         judgeBackend={judgeBackend}

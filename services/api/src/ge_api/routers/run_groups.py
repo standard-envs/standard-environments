@@ -26,8 +26,8 @@ from ge_api.schemas import (
     Page,
     RunGroupAttemptExecutionRead,
     RunGroupCohortRead,
+    RunGroupLaneRead,
     RunGroupLaneReadinessRead,
-    RunGroupLaneStatusRead,
     RunGroupLineagePage,
     RunGroupOperatorRetryRead,
     RunGroupOperatorRetryRequest,
@@ -43,7 +43,11 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
-from ge_api.services.run_group_lanes import require_local_docker
+from ge_api.services.run_group_lanes import (
+    lane_for,
+    lane_readiness,
+    require_docker_lane,
+)
 from ge_api.services.run_group_retries import (
     list_run_group_attempt_execution_history,
     read_run_group_operator_retry_state,
@@ -61,9 +65,7 @@ from ge_api.services.run_groups import (
     read_run_group_cohort,
 )
 from ge_api.services.sandbox import resolve_run_group_sandboxes
-from ge_core.adapters.gcp_batch_runner import preflight_reasons
-from ge_core.config import StorageBackend
-from ge_core.gcp_batch.manifest import CasLocation
+from ge_core.config import RunnerEnvironment
 from ge_core.harbor.native_launch import NativeLaunchRefused
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import ModelTarget
@@ -71,14 +73,6 @@ from ge_core.retry_policy import SystemErrorKind
 
 router = APIRouter(prefix="/run-groups", tags=["run-groups"])
 _LINEAGE_CURSOR = struct.Struct("!IIII")
-
-
-async def _require_local_docker_lane(services: CoreServices) -> None:
-    if services.runner_for("docker") is None:
-        raise JobSubmissionRefused(
-            "Local Docker is unavailable: no worker serves Docker jobs"
-        )
-    await require_local_docker()
 
 
 def _encode_lineage_cursor(cursor: tuple[int, int, int, int] | None) -> str | None:
@@ -127,39 +121,19 @@ async def read_run_group_lane_readiness(
     principal: CurrentUser, services: CoreServices
 ) -> RunGroupLaneReadinessRead:
     del principal
-    docker_reason: str | None = None
-    try:
-        await _require_local_docker_lane(services)
-    except JobSubmissionRefused as exc:
-        docker_reason = str(exc)
-
-    settings = services.settings
-    task_cas = (
-        CasLocation(
-            bucket=settings.storage.bucket,
-            project=settings.storage.project,
-        )
-        if settings.storage.backend is StorageBackend.GCS
-        and settings.storage.bucket
-        and settings.storage.project
-        else None
-    )
-    gcp_reasons = preflight_reasons(
-        settings.gcpbatch,
-        task_cas=task_cas,
-        environment_kwargs={
-            "project_id": settings.gcpbatch.project,
-            "region": settings.gcpbatch.region,
-        },
-    )
     return RunGroupLaneReadinessRead(
-        docker=RunGroupLaneStatusRead(
-            ready=docker_reason is None, reason=docker_reason
-        ),
-        gcpbatch=RunGroupLaneStatusRead(
-            ready=not gcp_reasons,
-            reason="; ".join(gcp_reasons) if gcp_reasons else None,
-        ),
+        lanes=[
+            RunGroupLaneRead(
+                provider=status.lane.provider,
+                label=status.lane.label,
+                description=status.lane.description,
+                supports_parallelism=status.lane.supports_parallelism,
+                accepts_drafts=status.lane.accepts_drafts,
+                ready=status.ready,
+                reason="; ".join(status.reasons) or None,
+            )
+            for status in await lane_readiness(services)
+        ]
     )
 
 
@@ -186,6 +160,29 @@ async def create_run_group(
         prepared = await prepare_run_group(session, principal, body)
         if prepared.replayed:
             return await read_run_group(session, prepared.group_id, principal)
+        # Refuse an oversized fan-out against the lane ceiling before the matrix
+        # is expanded or any sandbox resolved (229d).
+        is_aws = body.run.sandbox.provider == "awsbatch"
+        model_choices: list[str | None] = list(body.run.models or ()) or [None]
+        if is_aws:
+            num_launches = (
+                len(body.run.targets)
+                if body.run.targets
+                else len(body.run.agents) * len(model_choices)
+            )
+        else:
+            num_launches = 1
+        samples = body.run.n_attempts if is_aws else 1
+        slots_per_task = num_launches * samples
+        lane = lane_for(body.run.sandbox.provider)
+        ceiling = lane.slot_ceiling(services.settings)
+        slots = len(prepared.tasks) * slots_per_task
+        if ceiling is not None and slots > ceiling:
+            raise RunGroupRefused(
+                f"{slots} physical executions exceed the {lane.provider} lane "
+                f"ceiling of {ceiling} (max_group_slots); lower n_attempts, agents, "
+                "models or the task selection"
+            )
         if body.run.gateway == "litellm" and services.gateway_route_lifecycle is None:
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
         for selected in prepared.tasks:
@@ -203,8 +200,8 @@ async def create_run_group(
                 else None,
                 credential_id=body.run.credential_id,
             )
-        if body.run.sandbox.provider == "docker":
-            await _require_local_docker_lane(services)
+        if body.run.sandbox.provider == RunnerEnvironment.DOCKER.value:
+            await require_docker_lane(services)
         credential_preflight = CredentialPreflight(
             session,
             services.secrets,
@@ -232,7 +229,7 @@ async def create_run_group(
                     sorted(
                         (key, repr(value))
                         for key, value in kwargs.items()
-                        if key != "images"
+                        if key not in {"images", "resources"}
                     )
                 ),
             )
@@ -242,51 +239,86 @@ async def create_run_group(
             raise RunGroupRefused("child jobs resolved to different execution plans")
 
         jobs = []
+        job_slots: list[tuple[int, int]] = []
+        launches = [body.run]
+        if is_aws:
+            if body.run.targets:
+                launches = [
+                    body.run.model_copy(update={"targets": [target], "n_attempts": 1})
+                    for target in body.run.targets
+                ]
+            else:
+                launches = [
+                    body.run.model_copy(
+                        update={
+                            "agents": [agent],
+                            "models": [model] if model else None,
+                            "n_attempts": 1,
+                        }
+                    )
+                    for agent in body.run.agents
+                    for model in model_choices
+                ]
         for selected, (child_environment, child_kwargs) in zip(
             prepared.tasks, resolved_sandboxes, strict=True
         ):
-            job = await submit_task_job(
-                session,
-                selected.task,
-                meter=services.meter,
-                bundle_root=services.settings.bundle_root,
-                agents=body.run.agents,
-                targets=(
-                    [
-                        ModelTarget(target.harness, target.provider_model_id)
-                        for target in body.run.targets
-                    ]
-                    if body.run.targets
-                    else None
-                ),
-                model_gateway=services.model_gateway,
-                platform_gateway=(
-                    services.gateway_route_lifecycle
-                    if body.run.gateway == "litellm"
-                    else None
-                ),
-                harness_registry=harness_registry,
-                native_admission=native_admission,
-                catalogs=catalogs,
-                credential_id=body.run.credential_id,
-                judge_credential_id=body.run.judge_credential_id,
-                credential_preflight=credential_preflight,
-                env=body.run.env.as_mapping(),
-                models=body.run.models,
-                model_catalogs=settings.credential_model_catalogs,
-                n_attempts=body.run.n_attempts,
-                submitted_by=principal.user_id,
-                estimated_usd=body.run.estimated_usd,
-                estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
-                blended_usd_per_million_tokens=(
-                    settings.job_blended_usd_per_million_tokens
-                ),
-                environment=child_environment,
-                environment_kwargs=child_kwargs,
-                run_group_id=prepared.group_id,
-            )
-            jobs.append(job)
-        group = await finalize_run_group(session, principal, body, prepared, jobs)
+            for target_ordinal, launch in enumerate(launches):
+                for sample_ordinal in range(samples):
+                    job = await submit_task_job(
+                        session,
+                        selected.task,
+                        meter=services.meter,
+                        bundle_root=services.settings.bundle_root,
+                        agents=launch.agents,
+                        targets=(
+                            [
+                                ModelTarget(target.harness, target.provider_model_id)
+                                for target in launch.targets
+                            ]
+                            if launch.targets
+                            else None
+                        ),
+                        model_gateway=services.model_gateway,
+                        platform_gateway=(
+                            services.gateway_route_lifecycle
+                            if launch.gateway == "litellm"
+                            else None
+                        ),
+                        harness_registry=harness_registry,
+                        native_admission=native_admission,
+                        catalogs=catalogs,
+                        credential_id=launch.credential_id,
+                        judge_credential_id=launch.judge_credential_id,
+                        credential_preflight=credential_preflight,
+                        env=launch.env.as_mapping(),
+                        models=launch.models,
+                        model_catalogs=settings.credential_model_catalogs,
+                        n_attempts=launch.n_attempts,
+                        submitted_by=principal.user_id,
+                        # One logical per-task estimate, shared by its physical slots.
+                        estimated_usd=(
+                            launch.estimated_usd / slots_per_task
+                            if launch.estimated_usd is not None
+                            else None
+                        ),
+                        estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
+                        blended_usd_per_million_tokens=(
+                            settings.job_blended_usd_per_million_tokens
+                        ),
+                        environment=child_environment,
+                        environment_kwargs=child_kwargs,
+                        run_group_id=prepared.group_id,
+                    )
+                    jobs.append(job)
+                    job_slots.append((target_ordinal, sample_ordinal))
+        group = await finalize_run_group(
+            session,
+            principal,
+            body,
+            prepared,
+            jobs,
+            job_slots=job_slots if is_aws else None,
+        )
         await enforce_ceiling(
             services.meter,
             user_id=principal.user_id,

@@ -26,6 +26,9 @@ class RunGroup(Base):
         digest_check("request_digest"),
         sa.CheckConstraint("length(btrim(idempotency_key)) > 0", name="key_nonempty"),
         sa.CheckConstraint("n_attempts >= 1", name="attempts_positive"),
+        sa.CheckConstraint(
+            "parallelism IS NULL OR parallelism >= 1", name="parallelism_positive"
+        ),
         sa.CheckConstraint("selected_task_count >= 1", name="tasks_positive"),
         sa.CheckConstraint(
             "total_task_count IS NULL OR total_task_count >= selected_task_count",
@@ -78,6 +81,10 @@ class RunGroup(Base):
     comparison_fingerprint_version: Mapped[str | None] = mapped_column(sa.Text)
     comparison_fingerprint_digest: Mapped[str | None] = mapped_column(sa.Text)
     n_attempts: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    parallelism: Mapped[int | None] = mapped_column(sa.Integer)
+    aws_admission_deadline: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
     selected_task_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
     total_task_count: Mapped[int | None] = mapped_column(sa.Integer)
     target_count: Mapped[int] = mapped_column(sa.Integer, nullable=False)
@@ -213,7 +220,6 @@ class RunGroupJob(Base):
 
     __tablename__ = "run_group_jobs"
     __table_args__ = (
-        sa.UniqueConstraint("group_id", "task_id"),
         sa.UniqueConstraint("group_id", "task_id", "job_id"),
         sa.ForeignKeyConstraint(
             ("group_id", "task_id"),

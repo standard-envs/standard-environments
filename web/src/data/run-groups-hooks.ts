@@ -3,9 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import {
   fetchRunGroup,
   fetchRunGroupCohort,
+  fetchRunGroupLaneReadiness,
   fetchRunGroupLineage,
   fetchRunGroupRetryState,
   fetchRunGroups,
+  type RunGroupLane,
 } from "./run-groups-client";
 import { isActiveRunStatus, type RunStatus } from "./runs-client";
 
@@ -67,7 +69,7 @@ export function useRunGroups(
 ) {
   return useQuery({
     queryKey: ["run-groups", devUserId, datasetId, page.limit, page.offset],
-    queryFn: ({ signal }) => fetchRunGroups(devUserId, datasetId, page, signal),
+    queryFn: ({ signal }) => fetchRunGroups(datasetId, page, signal),
     refetchInterval: (query) =>
       runGroupsPollingInterval(query.state.data?.items),
   });
@@ -78,7 +80,7 @@ export function useRunGroup(devUserId: string, groupId?: string) {
     queryKey: ["run-group", devUserId, groupId],
     queryFn: ({ signal }) => {
       if (!groupId) throw new Error("run group ID is required");
-      return fetchRunGroup(devUserId, groupId, signal);
+      return fetchRunGroup(groupId, signal);
     },
     enabled: Boolean(groupId),
     refetchInterval: (query) =>
@@ -98,7 +100,7 @@ export function useRunGroupCohort(
   return useQuery({
     queryKey: ["run-group-cohort", devUserId, groupId],
     queryFn: ({ signal }) =>
-      fetchRunGroupCohort(devUserId, groupId, {}, signal),
+      fetchRunGroupCohort(groupId, {}, signal),
     enabled,
     staleTime: 30_000,
     refetchInterval: enabled ? IDLE_POLL_INTERVAL_MS : false,
@@ -114,7 +116,7 @@ export function useRunGroupLineage(
   return useQuery({
     queryKey: ["run-group-lineage", devUserId, groupId, page.limit, page.cursor],
     queryFn: ({ signal }) =>
-      fetchRunGroupLineage(devUserId, groupId, page, signal),
+      fetchRunGroupLineage(groupId, page, signal),
     enabled,
     refetchInterval: (query) =>
       runGroupLineagePollingInterval(query.state.data?.items, enabled),
@@ -128,9 +130,25 @@ export function useRunGroupRetryState(
 ) {
   return useQuery({
     queryKey: ["run-group-retry-state", devUserId, groupId],
-    queryFn: ({ signal }) => fetchRunGroupRetryState(devUserId, groupId, signal),
+    queryFn: ({ signal }) => fetchRunGroupRetryState(groupId, signal),
     enabled,
     refetchInterval: (query) =>
       runGroupRetryStatePollingInterval(query.state.data, enabled),
   });
+}
+
+/** The server's execution-lane registry with live readiness (one query per user). */
+export function useExecutionLanes(devUserId: string) {
+  return useQuery({
+    queryKey: ["run-group-lane-readiness", devUserId],
+    queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
+  });
+}
+
+/** A lane's display name, or the raw provider for one the registry no longer lists. */
+export function laneLabel(
+  lanes: readonly Pick<RunGroupLane, "provider" | "label">[] | undefined,
+  provider: string,
+): string {
+  return lanes?.find((lane) => lane.provider === provider)?.label ?? provider;
 }

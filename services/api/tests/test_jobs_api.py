@@ -468,7 +468,9 @@ async def test_explicit_litellm_gateway_refuses_source_blocked_harness(
         "/jobs",
         json={
             "task_id": str(task.task_id),
-            "targets": [{"harness": "hermes", "provider_model_id": "openai/gpt-4.1"}],
+            "targets": [
+                {"harness": "cursor-cli", "provider_model_id": "openai/gpt-4.1"}
+            ],
             "gateway": "litellm",
         },
         headers=as_user("dev-contributor"),
@@ -476,8 +478,9 @@ async def test_explicit_litellm_gateway_refuses_source_blocked_harness(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "hermes reads OPENROUTER_API_KEY and OPENAI_BASE_URL from the process "
-        "environment, which the platform credential channel never populates."
+        "cursor-cli requires CURSOR_API_KEY from the scoped agent environment "
+        "and exposes no base-URL seam; the gateway cannot replace Cursor's "
+        "control plane."
     )
 
 

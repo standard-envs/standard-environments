@@ -452,9 +452,7 @@ async def test_group_checks_every_selected_task_before_allocating_children(
     dataset_id, tasks = await _benchmark(session, count=2)
     tasks[0].archive_digest = profile.task_digest
     await session.flush()
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups._require_local_docker_lane", AsyncMock()
-    )
+    monkeypatch.setattr("ge_api.routers.run_groups.require_docker_lane", AsyncMock())
     payload = _request(dataset_id, tasks, key=f"native-{mode}")
     if mode == "all":
         payload["selection"] = {"mode": "all"}

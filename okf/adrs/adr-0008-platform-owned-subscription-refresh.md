@@ -20,9 +20,9 @@ sources:
   - "services/worker/src/ge_worker/service.py"
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
-  by: "claude/controller-191"
-  at: "2026-09-08T00:38:51Z"
-  method: "PR 262 round six: credentials.py touched only to make credential_requirements_for_agents public (rename); refresh behaviour unchanged; then as before: automated-schema-check plus the ticket-166 refresh, sweep, preflight and retry tests; re-attested after ticket 170 added read-only candidate-credential listing helpers, which touch no refresh, sweep, preflight, or retry path; re-attested again for ticket 182's grader-only regrade replacement, which narrows the replacement's credential set to JUDGE without changing reresolve_for_retry itself"
+  by: "claude/lane-229d-admission"
+  at: "2026-09-09T17:24:13Z"
+  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: PR 262 round six: credentials.py touched only to make credential_requirements_for_agents public (rename); refresh behaviour unchanged; then as before: automated-schema-check plus the ticket-166 refresh, sweep, preflight and retry tests; re-attested after ticket 170 added read-only candidate-credential listing helpers, which touch no refresh, sweep, preflight, or retry path; re-attested again for ticket 182's grader-only regrade replacement, which narrows the replacement's credential set to JUDGE without changing reresolve_for_retry itself"
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -41,6 +41,10 @@ Accepted. Closes SPEC 5.3c's open question (ticket 101 spec gap 3): refresh.
 resolves job credentials. Those adapters require their qualified LiteLLM agent
 route, not a subscription credential. This does not change Codex OAuth refresh,
 the sweep, or judge-role credential resolution. No OAuth endpoint was called.
+
+Decision 4 (automatic retry credential substitution) is superseded by
+[ADR-0009](adr-0009-explicit-credential-retry.md). The historical decision below
+is preserved; platform-owned same-identity refresh remains a separate decision.
 
 ## Date
 

@@ -27,9 +27,10 @@ test("model selection stays explicit while browsing other results", async ({ pag
       currency: "USD", token_unit: "token", request_unit: "request", image_unit: "image",
       observed_at: "2026-09-08T16:00:00Z" }, efforts: [], is_free: true, available: true,
   }));
-  await page.route("http://localhost:8000/**", async (route) => {
+  await page.route("**/api/ge/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    const path = url.pathname.startsWith("/api/ge") ? url.pathname.slice("/api/ge".length) : url.pathname;
     const headers = {
       "access-control-allow-origin": request.headers().origin ?? "*",
       "access-control-allow-headers": "content-type,x-dev-user",
@@ -41,7 +42,7 @@ test("model selection stays explicit while browsing other results", async ({ pag
       return;
     }
     let body: unknown;
-    if (url.pathname === `/datasets/${DATASET_ID}`) {
+    if (path === `/datasets/${DATASET_ID}`) {
       body = {
         dataset_id: DATASET_ID, org: "fixtures", name: "Grade examples", version: "1",
         task_count: 1, scored_run_count: 2, description: null,
@@ -50,13 +51,13 @@ test("model selection stays explicit while browsing other results", async ({ pag
         source_digest: null, converter_name: "fixture", converter_version: "1",
         harbor_version: "1", license_source: null, notices: [], created_at: "2026-09-07T10:00:00Z",
       };
-    } else if (url.pathname === "/tasks/facets") {
+    } else if (path === "/tasks/facets") {
       body = { field: url.searchParams.get("field"), values: [], total: 1 };
-    } else if (url.pathname === "/tasks") {
+    } else if (path === "/tasks") {
       body = { items: [task], total: 1, limit: 50, offset: 0 };
-    } else if (url.pathname === `/datasets/${DATASET_ID}/tasks`) {
+    } else if (path === `/datasets/${DATASET_ID}/tasks`) {
       body = { items: [{ task, run_count: 2 }], total: 1, limit: 200, offset: 0 };
-    } else if (url.pathname === "/agents") {
+    } else if (path === "/agents") {
       body = { items: [{ name: "pi", state: "available", credential_provider: "openrouter",
         credential_kinds: ["api_key"], satisfying_credential_id: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
         satisfying_credential_source: "byo_api_key", reason: null,
@@ -69,7 +70,7 @@ test("model selection stays explicit while browsing other results", async ({ pag
           freshness: "fresh", models: [models[1]], reason: null, provider_total: 2, truncated: true,
           observed_at: "2026-09-08T16:00:00Z", fresh_until: "2026-09-15T16:00:00Z", stale_until: "2026-09-16T16:00:00Z" },
       }], total: 1, limit: 50, offset: 0 };
-    } else if (url.pathname === "/agents/openrouter/models") {
+    } else if (path === "/agents/openrouter/models") {
       const needle = (url.searchParams.get("q") ?? "").toLowerCase();
       const matches = models.filter((model) => `${model.display_name} ${model.provider_model_id}`.toLowerCase().includes(needle));
       body = { items: matches, total: matches.length, provider_total: 2, limit: 20, offset: 0, freshness: "fresh" };

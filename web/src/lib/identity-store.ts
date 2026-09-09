@@ -18,6 +18,20 @@ import type { Identity, Role } from "@/contracts";
  */
 export const STORAGE_KEY = "ge.dev-identity";
 
+/**
+ * Read by the `/api/ge` dev bridge (403), which attaches `X-Dev-User` server-side.
+ * Not a secret: dev_header identity is local-only and names a fixture principal.
+ */
+export const DEV_USER_COOKIE = "ge-dev-user";
+
+function writeDevUserCookie(userId: string) {
+  try {
+    document.cookie = `${DEV_USER_COOKIE}=${encodeURIComponent(userId)}; path=/; samesite=lax`;
+  } catch {
+    /* private mode — the bridge falls back to its own default fixture */
+  }
+}
+
 export const PRESETS: Record<Role, Identity> = {
   contributor: {
     userId: "dev-contributor",
@@ -61,6 +75,7 @@ function hydrate() {
       if (stored.userId !== preset.userId) {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(preset));
       }
+      writeDevUserCookie(preset.userId);
       emit();
     }
   } catch {
@@ -91,5 +106,6 @@ export function setIdentity(next: Identity) {
   } catch {
     /* private mode — the switch still applies for this session */
   }
+  writeDevUserCookie(next.userId);
   emit();
 }

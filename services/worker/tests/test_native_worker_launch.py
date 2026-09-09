@@ -207,7 +207,9 @@ async def test_worker_loads_operator_registry_and_strips_only_execution_receipt(
         data_dir=root.parent,
         registry=SimpleNamespace(smoke_proof_seed=None),
     )
-    worker = JobService(None, SimpleNamespace(settings=settings), WorkerSettings())
+    worker = JobService(
+        None, SimpleNamespace(settings=settings, runners={}), WorkerSettings()
+    )
     job = SimpleNamespace(
         harbor_job_config=config,
         environment="docker",
@@ -233,7 +235,7 @@ async def test_builtin_execution_does_not_load_or_rewrite_native_state():
     from ge_worker.settings import WorkerSettings
 
     # No settings, gateway or credential attributes are needed on this path.
-    worker = JobService(None, SimpleNamespace(), WorkerSettings())
+    worker = JobService(None, SimpleNamespace(runners={}), WorkerSettings())
     config = {"agents": [{"name": "codex"}]}
     assert (
         await worker._native_execution_config(SimpleNamespace(harbor_job_config=config))
@@ -277,12 +279,16 @@ async def test_claim_refuses_unqualified_native_before_credentials_or_gateway(
             bundle_root=root.parent,
             data_dir=root.parent,
         ),
+        runners={},
         storage=object(),
         secrets=object(),
     )
     worker = JobService(None, services, WorkerSettings())
     session = SimpleNamespace(
-        scalar=AsyncMock(return_value=job), refresh=AsyncMock(), flush=AsyncMock()
+        scalar=AsyncMock(return_value=job),
+        get=AsyncMock(return_value=SimpleNamespace(is_active=True)),
+        refresh=AsyncMock(),
+        flush=AsyncMock(),
     )
     monkeypatch.setattr(module, "prepare_task_job", AsyncMock())
     monkeypatch.setattr(module, "prepare_grading_retry", AsyncMock())

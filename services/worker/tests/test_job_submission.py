@@ -2423,3 +2423,163 @@ async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(
     assert job.status is RunStatus.FAILED
     assert job.terminal_status is RunStatus.FAILED
     assert job.failure_reason == "agent_no_model_calls"
+
+
+async def test_a_suspended_owner_has_queued_jobs_refused_at_claim(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Codex (PR 239): `users.is_active = false` must stop queued execution and
+    spend, not only new API requests; the worker checks the owner before launch."""
+    data_dir = tmp_path / "suspended-data"
+    runner = FakeRunner(
+        job_result([rung_trial("nop", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    await session.execute(
+        sa.update(User).where(User.user_id == "dev-contributor").values(is_active=False)
+    )
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "owner_inactive"
+    assert job.failure_retryable is False
+    assert job.attempts == 0  # terminal on the first claim, no attempt charged
+    assert runner.submissions == []
+
+
+async def test_a_suspension_committed_during_submit_cancels_the_launched_run(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Macroscope (PR 239): a suspension that lands while runner.submit is in
+    flight is observed after launch and routed through the cancellation path."""
+
+    class SuspendingRunner(FakeRunner):
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            await session.execute(
+                sa.update(User)
+                .where(User.user_id == "dev-contributor")
+                .values(is_active=False)
+            )
+            return await super().submit(spec)
+
+    data_dir = tmp_path / "suspended-in-flight"
+    runner = SuspendingRunner(
+        job_result([rung_trial("nop", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert len(runner.submissions) == 1
+    assert job.cancel_requested_at is not None
+    assert job.status is RunStatus.CANCELLED
+
+
+async def test_a_suspension_committed_after_claim_and_before_submit_is_refused(
+    engine, session, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """CodeRabbit (PR 239): a suspension committed by another session after the
+    claim-time check but before `runner.submit` refuses the launch, not spends it."""
+    import ge_worker.service as service_module
+    from ge_worker.service import _OWNER_INACTIVE_ERROR
+
+    # The owner row is committed outside the test transaction so an "admin"
+    # session can suspend it mid-launch, the way the API would (Codex, PR 273).
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"suspended-prelaunch-{uuid4()}"
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+
+    real_prepare_task_job = service_module.prepare_task_job
+
+    async def suspending_prepare_task_job(job, *, storage, bundle_root):
+        await real_prepare_task_job(job, storage=storage, bundle_root=bundle_root)
+        async with factory() as admin:
+            await admin.execute(
+                sa.update(User).where(User.user_id == user_id).values(is_active=False)
+            )
+            await admin.commit()
+
+    monkeypatch.setattr(service_module, "prepare_task_job", suspending_prepare_task_job)
+
+    data_dir = tmp_path / "suspended-prelaunch"
+    runner = FakeRunner(
+        job_result([rung_trial("nop", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by=user_id,
+        estimated_usd=0.0,
+    )
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.last_error == _OWNER_INACTIVE_ERROR
+    assert job.failure_reason == "owner_inactive"
+    assert job.failure_retryable is False
+    assert job.attempts == 0  # no launch attempt charged
+    assert runner.submissions == []
+
+
+async def test_a_suspended_regrade_job_is_failed_at_the_grader_stage(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Macroscope (PR 273): the owner refusal classifies a regrade job at the
+    grader stage, like every other retry failure path."""
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "regrade-suspended", storage=bundle_storage
+    )
+    job = await _harbor_job_with_trials(
+        session, ingested_task, service, [JUDGE_FAILURE]
+    )
+    job.retry_of_trial_id = await session.scalar(
+        sa.select(Trial.trial_id).where(Trial.job_id == job.job_id)
+    )
+    await session.execute(
+        sa.update(User).where(User.user_id == "dev-contributor").values(is_active=False)
+    )
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "owner_inactive"
+    assert job.failure_stage == "grader"
+    assert runner.submissions == []

@@ -176,15 +176,31 @@ PostgreSQL 16 image `cf78e76683b9`, 512 MiB RAM/1 CPU, tmpfs data, bound only to
 Stopped after verification. Its tmpfs test data is disposable; restart/recreate
 and repeat the staged migration before reusing it. No shared database was changed.
 
-Before GUI work or live profiles, reconcile this branch with fetched main
-`344b89ba`; the canonical main checkout was fast-forwarded, not this feature
-branch. New main changes authentication, workers and schema, so qualify the code
-intended to ship. Then finish native group replacement/grader-only retry handling,
+The approved local sync incorporates fetched main `394477e2`, including its
+Harbor pin, authentication bridge, owner-suspension checks and AWS slot expansion.
+Then finish native group replacement/grader-only retry handling,
 positive group/draft admission coverage, execution-side image availability,
 the authenticated compatibility endpoint and both selectors. Retain all ten
 variant live trials and additional candidate onboarding in the active goal.
 
 ## Review
+
+Sync review, 2026-09-09: retained group-wide native admission before credentials
+and sandbox resolution while preserving AWS ceiling checks and physical slots.
+The catalog and every roster page now use the same-origin authenticated bridge;
+regression tests failed on the old direct URL/header and undefined identity first.
+Worker fixtures now supply the runner registry and active-owner database response
+required by main, without disabling production owner checks. Regenerated OpenAPI
+removes the obsolete development header from the catalog operation.
+
+Fresh sync checks: 287 focused Python tests passed (one existing Starlette/httpx
+warning), 111 web tests passed, mypy passed for 284 source files, and web typecheck,
+web lint and repository Ruff passed. The isolated environment uses the merged
+frozen lockfile; shared Python and JavaScript installations were not changed.
+No live model call or GUI browser acceptance occurred. The full pre-push gate
+must still pass before publication. Only a draft PR is authorized; PR merge and
+auto-merge remain prohibited without explicit user approval. Local branch rebases
+and main-to-feature syncs are approved as normal work.
 
 API inline review: admission reads deployment profiles only, does no credential
 allocation, and uses the same image parser for filesystem and bounded CAS controls.

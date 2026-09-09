@@ -266,7 +266,7 @@ describe("BenchmarkDetail", () => {
   it("keeps explicit task selection across pages and taxonomy filters", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_user, query) => ({
+      async (query) => ({
         items: [
           query?.domain === "Investment Banking"
             ? task(101)
@@ -302,7 +302,7 @@ describe("BenchmarkDetail", () => {
   it("does not carry task selection into a different benchmark", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_user, query) =>
+      async (query) =>
         query?.datasetId === AGENCY_BENCH_ID
           ? { items: [task(9)], total: 14, limit: 50, offset: 0 }
           : { items: [task(1)], total: 480, limit: 50, offset: 0 },
@@ -389,7 +389,7 @@ describe("BenchmarkDetail", () => {
   it("marks the header checkbox indeterminate for a partial page but not for an unrelated page", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_user, query) => manyTasksPage(query?.offset ?? 0, 50, 200),
+      async (query) => manyTasksPage(query?.offset ?? 0, 50, 200),
     );
     const user = userEvent.setup();
 
@@ -414,7 +414,7 @@ describe("BenchmarkDetail", () => {
   it("accumulates deliberate header selections across pages and preserves the other page on uncheck", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_user, query) => manyTasksPage(query?.offset ?? 0, 50, 200),
+      async (query) => manyTasksPage(query?.offset ?? 0, 50, 200),
     );
     const user = userEvent.setup();
 
@@ -450,7 +450,7 @@ describe("BenchmarkDetail", () => {
   it("keeps the selection when the page size changes and scopes the next header click to the new page", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_user, query) => {
+      async (query) => {
         const limit = query?.limit ?? 50;
         return manyTasksPage(query?.offset ?? 0, limit, 200, limit);
       },
@@ -487,7 +487,7 @@ describe("BenchmarkDetail", () => {
   it("selects only the visible filtered page from the header, not all filtered matches", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_user, query) =>
+      async (query) =>
         query?.domain === "Investment Banking"
           ? manyTasksPage(500, 50, 120)
           : manyTasksPage(0, 50, 480),
@@ -532,7 +532,7 @@ describe("BenchmarkDetail", () => {
   it("clears every explicit selection across pages with the Clear selection action", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_user, query) => manyTasksPage(query?.offset ?? 0, 50, 200),
+      async (query) => manyTasksPage(query?.offset ?? 0, 50, 200),
     );
     const user = userEvent.setup();
 
@@ -563,7 +563,7 @@ describe("BenchmarkDetail", () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     let resolveSecondPage: ((value: CorpusTaskPage) => void) | undefined;
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      (_user, query) => {
+      (query) => {
         const offset = query?.offset ?? 0;
         if (offset === 0) return Promise.resolve(manyTasksPage(0, 50, 200));
         return new Promise<CorpusTaskPage>((resolve) => {
@@ -689,7 +689,7 @@ describe("BenchmarkDetail", () => {
       truncated: false,
     });
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_user, query) => {
+      async (query) => {
         const offset = query?.offset ?? 0;
         if (offset === 0) return manyTasksPage(0, 460, 600, 500);
         return manyTasksPage(460, 50, 600, 500);
@@ -728,7 +728,7 @@ describe("BenchmarkDetail", () => {
       truncated: false,
     });
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_user, query) => {
+      async (query) => {
         const offset = query?.offset ?? 0;
         return offset === 0
           ? manyTasksPage(0, 499, 600, 500)
@@ -794,7 +794,7 @@ describe("BenchmarkDetail", () => {
       truncated: false,
     });
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_user, query) => {
+      async (query) => {
         const offset = query?.offset ?? 0;
         if (offset === 0) return manyTasksPage(0, 50, 600);
         return manyTasksPage(50, 455, 600, 455);
@@ -875,7 +875,7 @@ describe("BenchmarkDetail", () => {
       runCounts: new Map([["apex-agents/world131-ib-05", 2]]),
       truncated: false,
     });
-    vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (_user, query) =>
+    vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) =>
       query?.taskId
         ? {
             items: [
@@ -915,7 +915,6 @@ describe("BenchmarkDetail", () => {
     expect(screen.queryByText("leaderboard")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Next graded runs" })).toBeDisabled();
     expect(runsApi.fetchRuns).toHaveBeenCalledWith(
-      "dev-contributor",
       expect.objectContaining({
         taskId: "00000001-ccea-4887-b7f7-d8e53cd0d2f3",
         gradedOnly: true,
@@ -972,7 +971,7 @@ describe("BenchmarkDetail", () => {
       ids: new Set<string>(), names: new Set([qualifiedTaskName(task(1))]),
       runCounts: new Map([[qualifiedTaskName(task(1)), 21]]), truncated: false,
     });
-    const load = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (_user, query) => ({
+    const load = vi.spyOn(runsApi, "fetchRuns").mockImplementation(async (query) => ({
       items: query?.offset ? [] : [run()], total: query?.offset ? 20 : 21,
       limit: 20, offset: query?.offset ?? 0,
     }));
@@ -982,7 +981,7 @@ describe("BenchmarkDetail", () => {
     await screen.findByRole("table", { name: "Completed graded runs" });
     await user.click(screen.getByRole("button", { name: "Next graded runs" }));
     expect(await screen.findByText("No completed graded runs on this page.")).toBeInTheDocument();
-    expect(load).toHaveBeenCalledWith("dev-contributor", expect.objectContaining({
+    expect(load).toHaveBeenCalledWith(expect.objectContaining({
       offset: 20, limit: 20, gradedOnly: true,
     }), expect.anything());
     await user.click(screen.getByRole("button", { name: "Previous graded runs" }));
@@ -992,7 +991,7 @@ describe("BenchmarkDetail", () => {
   it("pages through the corpus and keeps the window honest", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_devUserId, query) =>
+      async (query) =>
         (query?.offset ?? 0) === 0 ? corpusPage(0, 1) : corpusPage(50, 2),
     );
     const user = userEvent.setup();
@@ -1013,7 +1012,7 @@ describe("BenchmarkDetail", () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const load = vi
       .spyOn(datasetApi, "fetchCorpusTaskPage")
-      .mockImplementation(async (_devUserId, query) => ({
+      .mockImplementation(async (query) => ({
         ...corpusPage(query?.offset ?? 0, 1),
         limit: query?.limit ?? 50,
       }));
@@ -1024,7 +1023,7 @@ describe("BenchmarkDetail", () => {
     await user.selectOptions(screen.getByLabelText("per page"), "500");
 
     await waitFor(() => {
-      expect(load.mock.calls.at(-1)?.[1]).toMatchObject({ limit: 500, offset: 0 });
+      expect(load.mock.calls.at(-1)?.[0]).toMatchObject({ limit: 500, offset: 0 });
     });
   });
 
@@ -1032,7 +1031,7 @@ describe("BenchmarkDetail", () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const load = vi
       .spyOn(datasetApi, "fetchCorpusTaskPage")
-      .mockImplementation(async (_devUserId, query) =>
+      .mockImplementation(async (query) =>
         corpusPage(query?.offset ?? 0, 1),
       );
     const user = userEvent.setup();
@@ -1045,7 +1044,7 @@ describe("BenchmarkDetail", () => {
     await user.type(screen.getByLabelText("Search"), "led");
 
     await waitFor(() => {
-      const last = load.mock.calls.at(-1)?.[1] as CorpusQuery | undefined;
+      const last = load.mock.calls.at(-1)?.[0] as CorpusQuery | undefined;
       expect(last).toMatchObject({ q: "led", offset: 0 });
     });
   });
@@ -1147,7 +1146,7 @@ describe("BenchmarkDetail scoping", () => {
     renderDetail(APEX_AGENTS_ID);
     await screen.findByText("Task 1");
 
-    expect(load.mock.calls[0]?.[1]).toMatchObject({ datasetId: APEX_AGENTS_ID });
+    expect(load.mock.calls[0]?.[0]).toMatchObject({ datasetId: APEX_AGENTS_ID });
   });
 
   it("leaves the derived corpus row unscoped — it already is the whole corpus", async () => {
@@ -1159,7 +1158,7 @@ describe("BenchmarkDetail scoping", () => {
     renderDetail(datasetApi.DERIVED_CORPUS_ID);
     await screen.findByText("Task 1");
 
-    expect(load.mock.calls[0]?.[1]).not.toHaveProperty("datasetId");
+    expect(load.mock.calls[0]?.[0]).not.toHaveProperty("datasetId");
   });
 
   it("asks for this benchmark's own sector tally, not the global one", async () => {
@@ -1175,7 +1174,6 @@ describe("BenchmarkDetail scoping", () => {
     expect(facets).toHaveBeenCalledWith(
       APEX_AGENTS_ID,
       "domain",
-      expect.any(String),
       expect.anything(),
     );
   });
@@ -1255,7 +1253,7 @@ describe("BenchmarkDetail sectors", () => {
     );
     const load = vi
       .spyOn(datasetApi, "fetchCorpusTaskPage")
-      .mockImplementation(async (_devUserId, query) =>
+      .mockImplementation(async (query) =>
         corpusPage(query?.offset ?? 0, 1),
       );
     const user = userEvent.setup();
@@ -1269,7 +1267,7 @@ describe("BenchmarkDetail sectors", () => {
     expect(screen.getByRole("group", { name: "Domains" })).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Categories" })).toBeInTheDocument();
     await waitFor(() => {
-      expect(load.mock.calls.at(-1)?.[1]).toMatchObject({
+      expect(load.mock.calls.at(-1)?.[0]).toMatchObject({
         domain: "Investment Banking",
         category: "Research",
       });
@@ -1295,7 +1293,7 @@ describe("BenchmarkDetail sectors", () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const load = vi
       .spyOn(datasetApi, "fetchCorpusTaskPage")
-      .mockImplementation(async (_devUserId, query) =>
+      .mockImplementation(async (query) =>
         corpusPage(query?.offset ?? 0, 1),
       );
     const user = userEvent.setup();
@@ -1305,7 +1303,7 @@ describe("BenchmarkDetail sectors", () => {
     await user.click(screen.getByRole("button", { name: "Investment Banking · 37" }));
 
     await waitFor(() => {
-      const last = load.mock.calls.at(-1)?.[1] as CorpusQuery | undefined;
+      const last = load.mock.calls.at(-1)?.[0] as CorpusQuery | undefined;
       expect(last).toMatchObject({ domain: "Investment Banking", offset: 0 });
     });
   });
@@ -1319,7 +1317,7 @@ describe("BenchmarkDetail sectors", () => {
     renderDetail(datasetApi.DERIVED_CORPUS_ID, "Management Consulting");
 
     await screen.findByText("Task 1");
-    expect(load.mock.calls[0]?.[1]).toMatchObject({
+    expect(load.mock.calls[0]?.[0]).toMatchObject({
       domain: "Management Consulting",
     });
     expect(
@@ -1331,7 +1329,7 @@ describe("BenchmarkDetail sectors", () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     const load = vi
       .spyOn(datasetApi, "fetchCorpusTaskPage")
-      .mockImplementation(async (_devUserId, query) =>
+      .mockImplementation(async (query) =>
         corpusPage(query?.offset ?? 0, 1),
       );
     const user = userEvent.setup();
@@ -1342,7 +1340,7 @@ describe("BenchmarkDetail sectors", () => {
     await user.click(screen.getByRole("button", { name: "Investment Banking · 37" }));
 
     await waitFor(() => {
-      const last = load.mock.calls.at(-1)?.[1] as CorpusQuery | undefined;
+      const last = load.mock.calls.at(-1)?.[0] as CorpusQuery | undefined;
       expect(last?.domain).toBeUndefined();
     });
   });
@@ -1519,17 +1517,14 @@ describe("BenchmarkDetail runs tab", () => {
 
     await waitFor(() => expect(runsApi.fetchRuns).toHaveBeenCalled());
     expect(runsApi.fetchRuns).toHaveBeenCalledWith(
-      "dev-contributor",
       expect.objectContaining({ dataset: APEX_AGENTS_ID, grouped: false }),
       expect.anything(),
     );
     expect(runsApi.fetchActiveRuns).toHaveBeenCalledWith(
-      "dev-contributor",
       expect.objectContaining({ dataset: APEX_AGENTS_ID, grouped: false }),
       expect.anything(),
     );
     expect(runGroupsApi.fetchRunGroups).toHaveBeenCalledWith(
-      "dev-contributor",
       APEX_AGENTS_ID,
       { limit: 50, offset: 0 },
       expect.anything(),

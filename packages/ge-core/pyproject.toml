@@ -62,15 +62,17 @@ requires-python = ">=3.12"
 # had never heard of `agy` (job 3990fc52). The Dockerfile now names no version
 # at all, so there is nothing left to drift from.
 dependencies = [
+    "boto3==1.43.78",
     "google-cloud-batch==0.22.2",
     "google-cloud-compute==1.51.0",
     "google-cloud-secret-manager==2.30.0",
     "google-cloud-storage==3.13.1",
-    "harbor @ git+https://github.com/davidbzyk/harbor-patches@d18be1ce740308cb3a6dbd6098b78ecef029988c",
-    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@d18be1ce740308cb3a6dbd6098b78ecef029988c#subdirectory=packages/rewardkit",
+    "harbor[dspy] @ git+https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516",
+    "harbor-rewardkit @ git+https://github.com/davidbzyk/harbor-patches@104d81c8e098c5604a10f609503c6536d19f7516#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "pydantic==2.13.4",
     "pydantic-settings==2.15.0",
+    "pyjwt[crypto]==2.13.0",
     "pyyaml==6.0.3",
     "tomlkit==0.13.3",
 ]

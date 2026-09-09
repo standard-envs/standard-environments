@@ -41,8 +41,8 @@ sources:
   - resource: "docs/spike/benchmark-native-free-20260908/prebuilt-followup.json"
 generated:
   by: "process:benchmark-native-harness-implementation"
-  at: "2026-09-09T19:02:45Z"
-stale_after: "2026-12-09T19:02:45Z"
+  at: "2026-09-09T19:24:13Z"
+stale_after: "2026-12-09T19:24:13Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -56,7 +56,14 @@ supersedes: []
 
 This is a local implementation and sampled live-trial checkpoint, not complete
 benchmark validation or a deployment approval. Work is isolated on
-`feat/benchmark-native-harnesses`, based on `4c470ab9`.
+`feat/benchmark-native-harnesses`, synchronized with main `394477e2`.
+
+The sync preserves main's owner checks and AWS execution splitting alongside
+native preflight. Catalog and paginated roster requests use the authenticated
+same-origin bridge. Fresh checks passed 287 focused Python tests and 111 web
+tests, Python/web type checks and lint; one existing Starlette/httpx warning
+remains. No new live trial or browser acceptance was performed. The requested
+draft PR is a review checkpoint, not approval to merge or enable the ten adapters.
 
 ## Implemented
 
@@ -66,8 +73,8 @@ benchmark validation or a deployment approval. Work is isolated on
 - Site: `/agents` combines those records with the installed Harbor factory,
   with search, filters, source/license details and explicit compatibility status.
 - API: separate discovery endpoint and caller-specific paginated launch roster.
-  The web selector consumes all pages; the ten new bindings take the pinned
-  41-agent native roster beyond its default 50-item page.
+  The web selector consumes all pages, including when custom bindings take the
+  installed Harbor roster beyond its default 50-item page.
 - Ten Harbor bindings: Archipelago's five variants, Handbook OpenHands,
   MCP Atlas Reference and EnterpriseOps's three orchestrators. Isolated runtime
   recipes retain immutable upstream sources/dependency inputs. Task services

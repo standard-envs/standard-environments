@@ -136,8 +136,8 @@ export function RunsTable({
     limit: PAGE_SIZE,
     ...scope,
   });
-  const cancellation = useCancelRun(devUserId);
-  const agentRetry = useRetryAgentRun(devUserId);
+  const cancellation = useCancelRun();
+  const agentRetry = useRetryAgentRun();
 
   const page = runs.data;
   const shown = page ? page.items.length : 0;

@@ -1,0 +1,579 @@
+---
+type: architecture
+title: "Draft Specification: Identity, BYOK, and Run Credential Security"
+description: "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation."
+status: draft
+timestamp: "2026-09-09T17:24:14Z"
+tags:
+  - specification
+  - security
+  - identity
+  - byok
+  - credentials
+  - consent
+verified:
+  by: "claude/lane-229d-admission"
+  at: "2026-09-09T17:24:14Z"
+  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: source-inspection; re-attested for ticket 402, which added an ApiKeyAuthenticator protocol to ports/identity.py for durable, hashed API-key auth (services/api/src/ge_api/services/api_keys.py) -- the rest of this draft spec's identity/BYOK/credential content is unchanged"
+  status: pass
+sources:
+  - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
+  - resource: "packages/ge-core/src/ge_core/ports/identity.py"
+  - resource: "packages/ge-core/src/ge_core/ports/secrets.py"
+  - resource: "services/api/src/ge_api/services/credentials.py"
+  - resource: "services/api/src/ge_api/services/run_group_retries.py"
+  - resource: "services/api/src/ge_api/db/tables/credentials.py"
+  - resource: "services/api/src/ge_api/db/tables/jobs.py"
+  - resource: "services/worker/src/ge_worker/service.py"
+  - resource: "infra/litellm/gcp/main.tf"
+  - resource: "https://workos.com/docs/vault"
+  - resource: "https://workos.com/docs/pipes"
+stale_after: "2026-10-05T00:00:00Z"
+related:
+  - "okf/architectures/auth-byok-user-flows.md"
+  - "okf/architectures/auth-byok-spec-review.md"
+  - "okf/architectures/oidc-byok-vaulting.md"
+  - "okf/architectures/security-threat-model.md"
+  - "okf/architectures/platform-gateway.md"
+  - "okf/architectures/gcp-control-plane.md"
+depends_on:
+  - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+implements: []
+supersedes: []
+---
+
+# Draft Specification: Identity, BYOK, and Run Credential Security
+
+## 1. Status and review contract
+
+The [multi-PR implementation plan](../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md)
+documents WorkOS-first delivery, dependencies, acceptance and rollout for the complete
+initial scope. It is documentation only; advanced replacement flows remain deferred.
+
+**Design baseline v0.1. Staged implementation subsequently authorized by the user;
+public deployment remains gated by acceptance evidence and open decisions.**
+Start with the [user flows](auth-byok-user-flows.md). The 2026-09-05 follow-up defers
+multiple-credential fallback and asks for flows before implementation. The replacement
+preview/receipt design below is retained for future review, not initial delivery scope.
+The initial proposal refuses silent substitution and uses explicit new-run setup when
+a different key is needed. Implementation proceeds in the separate
+`.worktrees/auth-workos-foundation` lane; this lane contains the design documents.
+The user requested a comprehensive specification and two reviews before execution.
+Existing accepted ADRs continue to govern until the conflicting changes proposed
+here are explicitly approved. This draft does not silently supersede them.
+
+Confirmed user direction:
+
+- WorkOS is acceptable for application authentication; enterprise SSO is not required.
+- Each user supplies credentials for that user's specific task/benchmark runs.
+- Replacing a selected credential requires explicit confirmation surfaced in Settings.
+- Review the complete design twice before application/infrastructure implementation.
+
+All numeric defaults, exact UI behavior, schema additions, and rollout choices below
+are proposals for those reviews. Open decisions and review evidence are in the
+[review ledger](auth-byok-spec-review.md). In particular, per-run-group replacement
+consent remains a future proposal. The user's subsequent decision to defer multiple-
+credential handling supersedes the earlier question about remembered fallback rules.
+
+Success means a user can add a supported credential, select it for a run, understand
+which account pays for agent and judge calls, and revoke its future use. No other user,
+run, or role can obtain access by supplying an identifier or changing a default.
+
+## 2. Current baseline and required changes
+
+Code baseline inspected: `09b9b264cdcf318b1ebda2ec6a3e2adebb2492f1`, which matched
+remote main at inspection. These are source observations, not runtime acceptance.
+
+| Existing behavior | Required production behavior |
+|---|---|
+| Identity factory implements development-header authentication; OIDC remains unbuilt. | WorkOS adapter validates identity and resolves GE's internal active user. Shared deployments fail closed without production identity. |
+| Credentials carry `user_id`, provider, kind, metadata, and opaque `secret_ref`. | Preserve ownership and reference separation; add version/use/consent evidence. |
+| `job_credentials` binds one credential per job and agent/judge role. | Preserve role bindings; include child/attempt/payer/version provenance. |
+| Worker resolves ownership and secret material immediately before execution. | Preserve late resolution; add durable run authority, suspension/revocation checks, and narrowly scoped delivery. |
+| Retry can select another saved compatible credential automatically. | A different credential identity requires an approved replacement receipt. |
+| SecretStore supports local files; cloud backend is unbuilt. | Managed production secret storage, narrow workload access, tested lifecycle. |
+| Gateway has a hosted independent database. | Prove private administration, encrypted credential recovery, scoped user-funded routes, and distributed revocation. |
+
+### The exact existing retry rule
+
+`reresolve_for_retry` retains the original credential while its health is runnable.
+Otherwise it lists **already registered**, non-revoked, runnable credentials with
+the **same user, provider, and kind**. `preferred_credential` chooses exactly one
+designated default, or the sole candidate when no default exists. If no candidate
+exists, or multiple candidates have no unique default, retry is refused.
+
+Therefore an unusable OAuth subscription is **not** currently replaced by an API
+key. An unusable API key **can** be replaced by another API key previously saved by
+that user for the same provider. No newly entered key is required if such an older
+saved alternative exists. Sorting by recency does not mean “pick the newest.”
+
+This draft changes selection authority, not the compatibility rule: an available
+alternative is a suggestion, never permission to use it.
+
+## 3. Scope, actors, and trust boundaries
+
+V1 includes WorkOS login, individual credential ownership, task and benchmark-group
+launches, agent/judge roles, production vault access, supported provider routes,
+retry/replacement, revocation, auditing, and the gateway hardening needed for these.
+Invited teams may exist, but V1 does not let membership authorize another person's
+private keys. Shared organization credentials require a separately reviewed grant
+model before activation. Enterprise SSO/SCIM, arbitrary user-defined OAuth servers,
+and a public general-purpose secret-reading API are outside V1.
+
+| Actor/component | Authority |
+|---|---|
+| Credential owner | Registers, labels, selects, disables, and explicitly authorizes replacement of personal credentials. |
+| Run submitter | Uses only owned credentials in V1; selects task/model/role and accepts run cost/retry scope. |
+| Platform operator/admin | Can stop runs and block credentials/users; cannot grant personal credential-use consent on their behalf. |
+| FastAPI | Authenticates requests and authorizes domain actions; stores metadata and intent. |
+| Trusted credential/route service | Resolves a committed authorized run binding to exactly the permitted credential and delivery channel. This can initially be a bounded worker module, not a new microservice. |
+| Worker/orchestrator | Claims authorized work, checks its continued authority, reconciles completion/cancellation and cleanup. |
+| Agent runtime | Untrusted. Gets only its run's limited model capability or specifically approved native material. |
+| Grader runtime | Separate role and secret set; cannot inherit agent material by default. |
+| WorkOS / vault / LiteLLM | External or platform services with separate authentication and lifecycle boundaries. |
+
+```mermaid
+flowchart LR
+    U[User] --> W[WorkOS login]
+    W --> A[GE API: identity and authorization]
+    A --> D[GE DB: owner, run binding, consent, audit]
+    A --> V[Managed vault: credential versions]
+    D --> B[Worker: authorized credential resolution]
+    B --> V
+    B --> L[LiteLLM: isolated upstream route]
+    B --> R[Agent: run-scoped access]
+    B --> J[Grader: separate role-scoped access]
+    R --> L
+    J --> L
+    L --> P[Selected owner's provider account]
+```
+
+Trust assumption: the authorized resolver and vault administrators can access
+plaintext in memory. Encryption does not defeat their complete compromise. Minimize
+that authority and audit it. An untrusted runtime cannot be promised confidentiality
+for a raw token deliberately delivered into its own process.
+
+## 4. Identity, sessions, and run authority
+
+**ID-01.** Retain opaque GE user IDs and external `(issuer/provider, subject)` mappings.
+Never accept user IDs, owner IDs, roles, or organization IDs from request bodies as
+authentication evidence. Creating a WorkOS account grants minimum GE privileges.
+
+**ID-02.** Validate the exact provider token contract: signature, allowed algorithms,
+issuer, expiry, environment/client binding, and audience when that contract supplies
+one. Trust only configured HTTPS JWKS sources. Key refresh is bounded and unknown
+keys fail closed. Reject production development headers and predictable dev API keys.
+
+**ID-03.** Browser session credentials use Secure, HttpOnly cookies and explicit
+SameSite/origin/CSRF controls. Refresh tokens are handled server-side. The UI's
+identity display and role selectors are never authorization inputs. Interactive CLI
+uses a supported device flow; CI uses random, hashed-at-rest, expiring, scoped GE
+credentials. Neither may reuse LiteLLM master keys or upstream provider keys as GE login.
+
+**ID-04.** Proposed access-token maximum: five minutes where supported. Credential
+changes and replacement approval require active authentication within five minutes,
+using trusted authentication time rather than token issue/refresh time. MFA and
+recovery assurance must be checked, including provider-specific exceptions. A real
+user approval is never inferred from a valid session alone.
+
+Emergency disablement/cancellation by an already authenticated, authorized owner
+must remain available without a fresh-authentication challenge. This exception only
+removes authority; it cannot reveal secrets, reconnect, or approve replacement.
+
+**ID-05.** Submission creates durable run authority. Normal logout or browser-session
+expiry does not cancel already authorized runs or their already permitted retries.
+Account suspension, credential disablement, explicit run cancellation, or withdrawal
+of run authority blocks new resolution. `principal_for` must rehydrate server-owned
+active status and permissions; no fabricated default principal may authorize work.
+
+**ID-06.** GE-local revocations are checked on new sensitive requests/resolutions.
+Shared invalidation follows committed state; the existing one-second cache fail-safe
+is retained for resource streams. Provider-originated suspension events are
+authenticated/idempotent and reconciled. Lost events may leave a window bounded by
+the verified token/session policy; do not advertise universal instantaneous logout.
+
+## 5. Credential model and registration
+
+**CR-01.** A saved credential has an internal ID, owner, provider/kind, label, safe
+display hint, supported usage, lifecycle status, health assessment, and an opaque
+reference. Raw material is accepted only at the write/connect boundary and never
+returned in a normal GE API response, log, task bundle, queue payload, or audit event.
+
+**CR-02.** Register a pasted API key as a new credential identity. Relabeling is metadata
+only. Changing the default affects future launcher preselection only. A different
+API key creates a new identity even if it has the same label/provider or purported
+billing account. This prevents secret overwrite from bypassing replacement approval.
+
+**CR-03.** A supported OAuth refresh may create a new immutable material version of the
+same credential identity, provided verified provider-account identity and granted
+scope remain consistent. A different account, broader scope, or new login that cannot
+be proved equivalent requires explicit reconnect/replacement approval. Manual import
+must not be treated as a harmless automatic refresh.
+
+**CR-04.** Settings shows safe metadata, health reason, default designation, last use,
+and affected active/queued runs. Health distinguishes invalid/expired credentials
+from a temporarily unavailable provider or vault. Metadata listing must not decrypt
+the secret. A failed probe cannot silently choose another credential or start a billable
+benchmark. Network validation uses allowlisted provider definitions and the canonical
+SSRF-safe transport; no arbitrary token endpoint supplied by a user is contacted.
+
+**CR-05.** Personal credentials are private to their owner in V1. Admin is not a secret
+read/use exception. Organization visibility, shared benchmark access, and published
+run results do not carry credential-use rights. Future organization grants must
+distinguish owner, permitted executor, purpose, budget, and revoker.
+
+**CR-06.** Credential disablement is durable and preserves provenance metadata. Material
+destruction is a separate retryable operation. User erasure follows the existing
+privacy policy and must not be blocked merely to retain credential links; retained
+audit/evidence is redacted or pseudonymized as required by that policy.
+
+## 6. Launch and benchmark fan-out
+
+**RUN-01.** The launcher displays task/benchmark scope, harness/model, agent credential,
+judge credential or explicit judge-funding route, child count, allowed attempts, and
+estimated cost/ceiling. Safe labels identify personal/work credentials without claiming
+a verified provider billing account when no such proof exists.
+
+**RUN-02.** The server resolves any selected default to a concrete credential ID at
+submission, checks ownership and role/harness compatibility, and records immutable
+bindings for every child/attempt. A later default change does not rebind queued work.
+For a mixed-provider benchmark matrix, each cell must have an explicit valid binding;
+one user's generic “default key” is not a universal model credential.
+
+**RUN-03.** Submission is idempotent. An accepted group must have complete authorized
+credential bindings for all admitted children. Partial admission is permitted only
+through the existing explicit product flow with its omitted children visible. Queue
+and workflow history contain IDs and authority receipts, never raw secrets.
+
+**RUN-04.** Immediately before dispatch, recheck the run's continued authority, current
+user status, exact credential ownership/lifecycle, role support, and current secret
+version. OAuth may refresh under the same identity. Record which material version
+was resolved and which route/key was issued, without leaking those values.
+
+**RUN-05.** A benchmark author cannot select a visitor's secret ID, override a payer,
+request another owner's credentials through task metadata, or embed secret retrieval
+instructions in a harness configuration. Only server-owned bindings select credentials.
+
+**RUN-06.** Budgets cover the group, child attempts, and role-specific model calls.
+Submitting 100 children cannot accidentally grant each the entire group allowance.
+Existing retry admission/cost logic remains authoritative and must account for an
+approved replacement without resetting consumed budget. Model/provider estimates
+are labeled estimates; in-flight usage and external account activity can exceed them.
+
+## 7. Settings replacement confirmation
+
+### Default policy and UI
+
+**CONSENT-01.** V1 draft default is **Ask before using a different saved credential**.
+No automatic fallback switch is enabled. Setting a default, saving a new key, granting
+automatic retries, or approving a benchmark once does not authorize a different key.
+
+**CONSENT-02.** Settings exposes an “Affected runs” list when a credential is unusable.
+The user selects a replacement and an exact run group (or standalone run). The
+confirmation displays:
+
+- Original and replacement credential labels, hints, provider, and type.
+- The reason replacement is needed, affected agent/judge roles, and selected child count.
+- Which attempts will be created and the remaining run/retry spending allowance.
+- “These attempts will use [replacement label]. Provider charges may go to a different account.”
+- “This does not change other runs or your default credential.”
+
+The confirmation button is **Approve replacement and retry selected runs**. The
+initial selection covers only eligible blocked/failed children shown in the preview;
+running and successful attempts are excluded. Approval is not implicit on save,
+checkbox preselection, navigation, timeout, or a generic “retry” button.
+
+**CONSENT-03.** A run-detail action deep-links to the same Settings preview. The browser
+does not carry secrets, owner authority, or a reusable approval in its URL. CLI must
+use the same preview/approval semantics with a concrete explicit approval command;
+noninteractive clients receive a typed confirmation-required response.
+
+### Receipt and race behavior
+
+**CONSENT-04.** Server-issued preview binds the authenticated owner, source and target
+credential IDs, provider/kind, expected lifecycle revisions, group/run, exact source
+attempt IDs, roles, budget/retry-policy revision, and intended retry request. It
+expires after a proposed ten minutes. Ordinary verified same-identity OAuth refresh
+does not invalidate it; credential revocation/replacement and scope/account change do.
+
+**CONSENT-05.** Confirmation validates fresh authentication and all preview facts
+again. If the eligible attempt set, budget policy, ownership, or credential lifecycle
+changed, return a stale-preview conflict and require a fresh preview. Once confirmed,
+persist approval receipt and new attempt intents atomically in one GE transaction.
+External queue delivery uses the existing durable dispatch/reconciliation mechanism.
+
+**CONSENT-06.** Approval is limited to this concrete retry request. Idempotent replay
+returns the same attempts; it does not mint new authority. It is not a permanent
+fallback from A to B and cannot be reused for another group. The resulting attempts
+may use B for already authorized automatic retries within the original retry/budget
+policy; any later change from B to C requires another approval.
+
+**CONSENT-07.** Queued attempts whose original credential becomes unusable do not have
+their historical binding mutated. Reconcile them to a visible credential-blocked
+condition without dispatching compute, then create replacement attempts only through
+the approved retry flow. A committed worker claim/resolution excludes that attempt
+from the replacement preview; cancellation/reconciliation must finish before retry.
+
+**CONSENT-08.** An operator can diagnose or cancel another user's work but cannot click
+through personal-credential substitution on that user's behalf. No same-owner match
+in a database query substitutes for the owner's explicit receipt.
+
+### Compatibility table
+
+| Situation | Behavior |
+|---|---|
+| Original credential still runnable | Keep it; normal approved retry rules apply. |
+| Original unusable; no other saved compatible credential | Explain why; offer registration/reconnect; do not dispatch. |
+| Exactly one compatible saved alternative | Suggest it, require confirmation. |
+| Several alternatives, one default | Preselect the suggestion visibly, require confirmation. |
+| Several alternatives, no default | Require selection and confirmation. |
+| Same provider, OAuth source and API-key target | Not a credential replacement. Require an explicit new run configuration/route and cost review. |
+| Different provider, owner, model, or funding route | Not a replacement; never implicit fallback. |
+| Target revoked after approval, before dispatch | Block resolution. Approval does not override revocation. |
+
+A new configuration records its changed harness/model/funding provenance and links
+to the source run without overwriting it. Result comparisons must expose any changed
+evaluation configuration; a credential replacement alone does not claim equivalent
+provider billing identity or reproducible model behavior.
+| Same-identity OAuth token refresh | Permitted lifecycle rotation, recorded by version; no billing-account substitution. |
+
+## 8. Vault and OAuth lifecycle
+
+**VAULT-01.** Choose one authoritative store per credential. The initial proposed
+backend is Google Secret Manager behind `SecretStore`; WorkOS Vault is a candidate
+pending commercial and technical gates. WorkOS Pipes may own supported OAuth
+connections without duplicating their refresh tokens in a second store. Backend
+references are opaque and version-aware; no caller parses a cloud resource name.
+
+**VAULT-02.** Registration and rotation span an external store and GE transaction.
+Create new material immutably, then commit its reference. An interrupted write leaves
+a recoverable orphan marked for delayed GC, not an untracked overwrite. GC checks
+all live credential/use/route references under the existing registry coordination
+before destroying material. Never delete old material before a rollback can recover.
+
+**VAULT-03.** OAuth refresh serialization is per credential across all authorized
+refreshers, including worker sweep and submit preflight. A native runtime independently
+refreshing a copy is a second authority and must be prevented or explicitly reconciled.
+Provider-side refresh is not transactional with GE: if the provider rotated before
+a crash, recover the replacement when possible; otherwise mark reconnect-required,
+without repeated use of the consumed refresh token or alternative-account fallback.
+
+**VAULT-04.** Resolver IAM permits only necessary production operations. API metadata
+readers, frontend, task authors, agent/grader workload identities, and unrelated
+services do not receive project-wide vault access. Root/master vendor keys stay in
+trusted services. Restrict and audit secret-bearing Terraform state and its history.
+
+**VAULT-05.** Retrieval occurs only after binding authorization. Material remains in
+trusted memory for a bounded operation; any caching is role/owner/version scoped and
+participates in revocation. Production filesystem materialization must use the
+approved ephemeral delivery channel, restrictive permissions, and reconciled cleanup.
+OS/disk encryption is not evidence of tenant-safe application access.
+
+**VAULT-06.** Provider OAuth availability and terms are a release gate. Imported
+operator subscription sessions are not automatically supported public-user products.
+Use documented API-key/registered OAuth integrations first. Native hosted CLI login
+is a separately reviewed capability; do not implement a generic subscription-token
+proxy merely because a refresh endpoint works.
+
+## 9. User-funded LiteLLM and native delivery
+
+**GW-01.** A virtual key must select an upstream route backed by the approved user's
+credential/version. A model-name restriction and a `user_id` label alone do not prove
+which account pays. Never put different users' upstream credentials into a shared
+load-balancing/fallback model group accessible by the same route alias.
+
+**GW-02.** Per-attempt, per-role runtime access is short-lived and restricted to exact
+approved model deployments/routes, budgets, and methods. Runtime keys cannot administer
+keys/models/users/teams, list other tenants' routes, or override upstream credentials,
+base URLs, billing identities, or fallback targets through request parameters.
+
+**GW-03.** Dynamic upstream provisioning must be idempotent and reference-counted or
+attempt-scoped. Record allocation intent before the external effect, then reconcile
+the external ID. Duplicate workers must not leak a second route/key. Keep the vault
+as the lifecycle source even if LiteLLM must hold an encrypted serving copy; inventory
+and revoke/destroy both copies. Provider-specific secret-manager references are used
+only when proved in the pinned gateway version.
+
+**GW-04.** Agent and grader receive separate role credentials. Direct/native routes
+are allowed only where the harness/provider matrix and user-visible funding intent
+support them. If a raw provider key is required, the runtime can read it; display that
+exposure accurately. It cannot receive any general GE/vault/WorkOS administrative key.
+
+Preserve the current agent/judge credential-conflict checks. Any future permission
+to fund both roles from one upstream account needs a reviewed change with separately
+scoped runtime access and explicit role budgets; it is not implied by this draft.
+
+**GW-05.** Retain existing LiteLLM hosting. Before public BYOK: enable and test backups,
+PITR and deletion protection; review connector enforcement; separate runtime/migration
+permissions; protect management routes against direct-origin bypass; and rehearse
+encryption-key migration/restoration. Do not set a new random `LITELLM_SALT_KEY` over
+existing encrypted records without a tested migration.
+
+**GW-06.** Test gateway revocation across replicas/caches and in-flight streams. Keep
+usage metadata for cost accounting; exclude prompt/token/credential content from
+logs/caches unless a separately approved data policy requires it. Restoring old DB
+state must not resurrect revoked keys or authority: reconcile before serving traffic.
+
+## 10. Revocation, cancellation, and failure semantics
+
+| Event | New/queued work | Running work |
+|---|---|---|
+| Normal logout/session expiry | Previously authorized jobs retain authority; new submissions need login. | Continue within accepted run scope. |
+| Credential disabled | New authorization/resolution denied immediately after committed disablement. | Revoke associated gateway access and initiate cancellation of affected active attempts. |
+| Account suspended | Deny submission, retry approval, and credential resolution. | Withdraw run authority and initiate cancellation. |
+| Vault/provider transient outage | Retry retrieval under bounded infrastructure policy; no secret/account fallback. | Preserve truthful state; do not classify infrastructure failure as a valid score. |
+| Provider rejects a credential | Mark actionable health/reconnect condition; require approved replacement. | Stop further use and reconcile outcome. |
+| Run cancellation | No new dispatch or resolution; reconcile claimed work. | Revoke keys, terminate execution, then clean material. |
+
+**REV-01.** Separate `disabled_at`, runtime-access revocation status, and material
+destruction status. UI reports “Disabled; stopping N runs” until external cleanup
+is confirmed. Deleting a vault item does not revoke a provider token already copied
+to a process. Where upstream revocation is unavailable, explain that the owner may
+also need to revoke it at the provider; never report global erasure as proven.
+
+**REV-02.** Before committed disablement returns, all new resolver checks consult
+durable state. Active gateway cutoff has a proposed acceptance target of five seconds
+under healthy service conditions; benchmark it before promising this externally.
+Network partitions produce a visible revocation-pending state and retries, not success.
+Workloads receive bounded-lived keys so a failed cleanup cannot grant indefinite access.
+
+**REV-03.** Credential-blocked/replacement-needed is an authorization condition, not a
+score. Use the existing failure/outcome model with explicit reasons; do not introduce
+a second contradictory run-status model. Missing credentials cannot be “complete, 0.”
+
+## 11. Logical data and API contracts
+
+These are additions to the existing domain model, not permission to create parallel
+registries. Exact names can follow repository conventions during implementation,
+but the semantics below must be preserved.
+
+| Record | Required semantics |
+|---|---|
+| User/external identity | Stable internal identity and durable active state; provider mapping is separate. |
+| Credential | Existing owner/provider/kind/label; lifecycle revision changes on disable/reconnect/scope-account change, not an ordinary OAuth refresh. |
+| Credential material version | Immutable opaque reference, credential ID, created/superseded/destroyed state; no plaintext column. |
+| Attempt credential binding/use | Concrete attempt/role/owner/credential, resolved version, run authority, source funding route, gateway allocation reference and usage evidence. |
+| Replacement preview | Exact source set, target, policy/lifecycle revisions, expiry and authenticated owner; no reusable bearer grant. |
+| Replacement approval | Actor, authentication freshness/assurance, preview digest, source/target, scope, consent timestamp, idempotency identity, resulting attempt IDs. |
+| Audit/outbox | Transaction-linked events with stable IDs and dispatch/reconciliation evidence; at-least-once delivery handled idempotently. |
+
+Retain existing Settings credential routes and metadata-only responses. Add a
+replacement preview/confirm resource beneath the Settings credential surface, usable
+from run detail and CLI. Existing run-group/agent/grading retry endpoints accept a
+server-issued approval reference only when changing credential identity; no endpoint
+may infer consent from a replacement ID alone.
+
+Preview input: source credential, proposed replacement, group/standalone run, selected
+source attempts and roles. Server derives owner and checks eligibility. Preview output:
+safe labels/reasons, selected attempt set, funding/budget summary, expiry and preview ID.
+Confirm input: preview ID plus idempotency key. Successful output: approval ID,
+resulting attempt IDs, and status. Confirmation is authenticated and CSRF-protected.
+
+Use existing error-envelope conventions with typed reasons: confirmation required,
+no compatible replacement, stale preview, expired preview, insufficient fresh auth,
+credential unavailable, access denied. A no-confirmation retry must not allocate
+external resources. Foreign-owned object IDs receive the existing non-disclosing
+access-denial behavior; errors contain no secret values or external vault handles.
+
+Audit events cover registration, selection, resolution, refresh, replacement preview/
+approval, disablement, runtime key mint/revoke, destruction, and denied access. Include
+actor, owner, run/attempt/role, credential/version IDs, correlation/idempotency IDs and
+outcome. Exclude raw tokens, request bodies, cookie/header values, full provider auth
+errors, and secret-bearing URLs. Audit persistence must not depend solely on telemetry.
+
+## 12. Acceptance suite
+
+Each requirement below needs retained evidence at the implementing revision. A green
+unit suite or correct schema does not replace the integration scenarios.
+
+| Test ID | Scenario and expected result |
+|---|---|
+| T01 | User B submits user A's credential ID through launch, retry, Settings, CLI and batch child input: denied without secret retrieval. |
+| T02 | Default changes after queueing: the job retains its original credential identity. |
+| T03 | Original revoked and sole saved compatible key exists: retry requests confirmation and allocates nothing. |
+| T04 | Original OAuth and only API-key alternative exists: no replacement suggestion/automatic kind switch. |
+| T05 | Multiple alternatives/default/no-default combinations: deterministic suggestion; all require approval. |
+| T06 | Stale/expired preview, changed budget, revoked target, changed source set: conflict and zero new attempts. |
+| T07 | Double-click, network retry, concurrent confirmer: one approval/result set; no duplicate jobs, spend grants or route keys. |
+| T08 | Valid approval applies only to its group/source attempts/roles; other owner/group/credential replays fail. |
+| T09 | Settings changes and automatic retry opt-in cannot create substitution consent. Operator admin cannot grant it for another owner. |
+| T10 | Mixed-model benchmark has complete per-cell agent/judge bindings; group budget cannot multiply with fan-out. |
+| T11 | Logout permits existing authorized jobs; suspension blocks resolution and initiates cancellation. |
+| T12 | Cross-replica stream/resource/session/key revocation meets measured bounds; lost notifications exercise TTL/reconciliation fallback. |
+| T13 | Agent cannot access grader keys, another user's route, management endpoints, vault, cloud metadata authority, or provider overrides. |
+| T14 | Two users run the same model concurrently: provider-request evidence proves each user's selected upstream credential is used, including failover. |
+| T15 | Crash at vault-write/DB-commit/queue-dispatch/key-mint boundaries: reconcile without lost authority or leaked durable secrets. |
+| T16 | Concurrent OAuth refresh, revoke-versus-refresh, runtime refresher, and crash after upstream rotation: recover or request reconnect; never substitute silently. |
+| T17 | Synthetic secrets scanned across API/logs/traces/CAS/Temporal/container-control metadata: no leakage; intended native-runtime exposure explicitly bounded. |
+| T18 | Disable during running native execution: status stays pending until termination; no claim that already copied material was cryptographically recalled. |
+| T19 | Vault/gateway unavailable before dispatch: reject admission to execution without allocating new compute/model calls. An outage after execution starts stops further unauthorized use but cannot undo incurred cost; infrastructure failures never become valid benchmark scores. |
+| T20 | Restore GE DB, gateway DB and required key material: revoked keys remain unusable and pending jobs are reconciled before traffic resumes. |
+| T21 | Provider identity linking/recovery/MFA bypass tests: attacker cannot gain personal credential-use authority through unverified email or insufficient assurance. |
+| T22 | Legacy retry callers without approval receipt: safe same-credential retry works; different-credential substitution fails explicitly. |
+| T23 | Owner can urgently disable/cancel with an existing authorized session when fresh-authentication service is unavailable; the exception cannot reconnect, read secrets, or approve replacements. |
+
+Run focused tests with a unique test database per worktree; obey exact dependency pins,
+14-day quarantine, one Alembic head, and repository pre-push gates. No live customer
+secrets are needed for destructive/race tests. Paid provider smoke tests need bounded
+test credentials, declared cost ceilings, and honest retained evidence.
+
+## 13. Migration and delivery gates
+
+**Phase 0 — this draft.** Complete both user reviews, resolve ledger decisions, and
+approve a versioned specification. No application code or infrastructure changes.
+
+**Phase 1 — remove implicit substitution.** Require confirmation for new retry
+requests that change credential identity; add preview/approval Settings flow and
+idempotent evidence. Keep same-credential retries working. Record the changed behavior
+against the prior refresh/retry ADR before rollout.
+
+**Phase 2 — production identity and vault.** Implement WorkOS adapter and durable
+principal checks; implement the selected managed store and immutable version lifecycle.
+Migrate only eligible credentials through a controlled tool. Existing imported
+subscription material stays outside public production until its provider gate passes.
+
+**Phase 3 — user-funded routes and runtime isolation.** Add proven owner-specific
+upstream routing, attempt/role-scoped runtime access, gateway hardening and cleanup.
+Preserve Harbor as execution/grading authority; GE owns credential authorization.
+
+**Phase 4 — integrated beta.** Invite a bounded cohort; rehearse revocation, outage,
+restore, and cost controls. Enable broader signup only after acceptance evidence.
+
+Migrations are additive first. Legacy credentials get metadata/version records with
+their existing opaque references; never pretend a file reference is cloud material.
+Historical secret versions that cannot be recovered are marked unknown, not invented.
+Freeze new claims and drain/reconcile in-flight work during the cutover of authority.
+Already explicitly bound retries may finish if still authorized; legacy automatic
+substitution intents with no receipt cannot be grandfathered silently. Backfill cannot
+invent consent. Rollback must never reactivate implicit substitution, dev identity,
+revoked material, or the old writable store; pause admission if safe rollback is absent.
+
+## 14. Vendor and operational decision gates
+
+- WorkOS AuthKit: verify domain, passkey management/recovery, MFA exceptions, identity
+  linking and export before production onboarding. No enterprise SSO purchase needed.
+- WorkOS Vault: confirm prices, object/version operations, narrowly scoped backend
+  authority, recovery/deletion/export and required key capacity. Its default 500 KEK
+  ceiling must be resolved for per-user/tenant context. [Key context](https://workos.com/docs/vault/key-context)
+- Pipes: validate multiple credentials/provider, API-key versus OAuth configuration,
+  role and organization semantics. Relay early access uses an environment API key;
+  never hand that key to a GE sandbox. [API-key providers](https://workos.com/docs/pipes/api-keys), [Relay](https://workos.com/docs/pipes/relay)
+- Secret Manager: model active versions and access cost; monitor retention and use
+  workload IAM. Reassess managed-vault economics before considering an independently
+  reviewed envelope-encrypted vault. [Pricing](https://cloud.google.com/secret-manager/pricing)
+- LiteLLM: validate behaviors against the pinned image, not only evolving public
+  docs. Separate upstream routing from virtual-key labeling. [Virtual keys](https://docs.litellm.ai/docs/proxy/virtual_keys), [encryption](https://docs.litellm.ai/docs/proxy/security_encryption_faq)
+
+Primary identity/credential references: [WorkOS sessions](https://workos.com/docs/authkit/sessions),
+[reauthentication](https://workos.com/docs/authkit/reauthentication),
+[Vault](https://workos.com/docs/vault), [Pipes](https://workos.com/docs/pipes),
+[OWASP sessions](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html),
+[Anthropic credential conditions](https://code.claude.com/docs/en/legal-and-compliance),
+[Codex authentication](https://developers.openai.com/codex/auth).
+
+Operational launch evidence must name owners for auth incidents, credential/provider
+incidents, gateway billing/cancellation, backups and restoration. Alert on rejected
+cross-owner access, refresh storms, pending revocations, orphan routes/material,
+unexpected secret-version growth, authorization-event lag, and exhausted database
+connections. Audit retention and recovery objectives remain explicit review decisions;
+they must not be chosen silently by the implementer.

@@ -335,3 +335,20 @@ def test_the_agy_judge_backend_is_actually_installed() -> None:
     assert "agy" in agents.known_agents()
     backend = agents.get_agent(AgentJudge(agent="agy"))
     assert backend.cli_name == "agy"
+
+
+@pytest.mark.parametrize("extras", ["dspy", "dspy,computer-1"])
+@pytest.mark.parametrize("whitespace", ["", " ", "\t"])
+def test_optional_runtime_extras_preserve_exact_git_pin(extras, whitespace):
+    pin = HarborPin.parse(f"harbor{whitespace}[{extras}] @ git+{_FORK}@{_SHA}")
+    assert pin.commit == _SHA
+    with pytest.raises(PinUnreadable):
+        HarborPin.parse(f"harbor{whitespace}[{extras}] @ git+{_FORK}@main")
+
+
+@pytest.mark.parametrize("whitespace", ["", " ", "\t"])
+def test_optional_runtime_extras_preserve_exact_version_pin(whitespace):
+    pin = HarborPin.parse(f"harbor{whitespace}[dspy] == 0.22.0")
+    assert pin.version == "0.22.0"
+    with pytest.raises(PinUnreadable):
+        HarborPin.parse(f"harbor{whitespace}[dspy] >= 0.22.0")

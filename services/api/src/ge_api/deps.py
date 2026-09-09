@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from time import monotonic as _monotonic
 from typing import Annotated, Final, cast
 
-from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
@@ -186,21 +186,10 @@ async def reset_harness_registry_cache(request: Request) -> None:
         cache.refresh_after = 0.0
 
 
-async def get_current_user(
-    request: Request,
-    #: Declared so it appears in the OpenAPI document and the generated client
-    #: knows the header exists. The value is never read here -- resolution is
-    #: the provider's job, and reading it would put the header name in route
-    #: code, which is the thing this seam exists to prevent (D2).
-    x_dev_user: Annotated[str | None, Header()] = None,
-) -> Principal:
-    """The authenticated caller, or 401.
+async def get_current_user(request: Request) -> Principal:
+    """The authenticated caller, or 401; None from the provider means unauthenticated.
 
-    Returning None from the provider means *unauthenticated*, not forbidden --
-    authorization is decided by the dependencies below, against a principal
-    that already exists.
-    """
-    del x_dev_user
+    The dev header is read off `request.headers` (403), so it never reaches OpenAPI."""
     services = get_services(request)
     principal = await services.identity.authenticate(dict(request.headers))
     if principal is None:

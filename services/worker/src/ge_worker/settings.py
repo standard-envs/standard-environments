@@ -54,6 +54,7 @@ class WorkerSettings(BaseSettings):
     #: take the host down. Throughput comes from more workers, not a bigger
     #: batch.
     max_launches_per_tick: int = 4
+    max_aws_launches_per_tick: int = Field(default=500, gt=0, le=10000)
     #: Failed group source jobs evaluated atomically per tick.
     max_run_group_retry_sources_per_tick: int = Field(default=16, gt=0, le=100)
     #: Runner cancellation can wait through graceful and forced shutdown. Keep

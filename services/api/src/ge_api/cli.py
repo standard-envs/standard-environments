@@ -39,6 +39,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import sys
 import tempfile
 from dataclasses import asdict, replace
@@ -46,10 +47,12 @@ from pathlib import Path, PurePosixPath
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.session import dispose_engine, session_scope
+from ge_api.db.session import dispose_engine, get_sessionmaker, session_scope
 from ge_api.db.tables import (
+    Contributor,
     JobSubmission,
     Task,
     User,
@@ -57,6 +60,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.schemas import SandboxSelection
+from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundles import BundleError
 from ge_api.services.cli_run_artifacts import (
@@ -132,6 +136,7 @@ from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
     read_import_attempts,
 )
+from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.image_compose import (
     DEFAULT_BUILD_TIMEOUT_SECONDS,
     ComposeError,
@@ -156,6 +161,7 @@ from ge_api.services.ingest import (
     ingest_job,
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
 from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.task_taxonomy import set_taxonomy_alias
@@ -168,16 +174,17 @@ from ge_api.settings import get_api_settings, resolved_catalog_keys
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.factory import (
     build_cost_meter,
+    build_gcp_batch_runner,
     build_model_gateway,
     build_object_storage,
     build_secret_store,
-    build_services,
 )
 from ge_core.adapters.model_catalogs import build_model_catalog_service
-from ge_core.config import get_settings
+from ge_core.config import IdentityBackend, get_settings
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import GateRung, TaskProvenance
+from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import IdentityProvider, Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
@@ -211,6 +218,22 @@ CREDENTIAL_ERRORS = (
     CredentialForbidden,
     CredentialUnusable,
 )
+
+#: Ten years -- long enough for any real automation, short enough that a typo
+#: (an extra zero, a negative sign) cannot mint an effectively-permanent key.
+_MAX_API_KEY_EXPIRY_DAYS = 3650
+
+
+def _expires_in_days(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not an integer") from None
+    if not 1 <= parsed <= _MAX_API_KEY_EXPIRY_DAYS:
+        raise argparse.ArgumentTypeError(
+            f"must be between 1 and {_MAX_API_KEY_EXPIRY_DAYS}, got {parsed}"
+        )
+    return parsed
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -742,12 +765,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     submit.add_argument(
         "--sandbox",
-        choices=("docker", "gcpbatch"),
+        choices=lane_providers(),
         default="docker",
         help=(
-            "Where the trial runs (ticket 121). `gcpbatch` runs it as a private "
-            "GCP Batch VM pair (agent job, then grader job); needs --project "
-            "and --region naming the estate this worker serves."
+            "Execution lane (ticket 121): "
+            + "; ".join(
+                f"`{lane.provider}` {lane.description}" for lane in EXECUTION_LANES
+            )
+            + ". gcpbatch takes --project and --region naming this worker's estate."
         ),
     )
     submit.add_argument("--project", default=None, help="GCP project (gcpbatch).")
@@ -878,6 +903,29 @@ def build_parser() -> argparse.ArgumentParser:
             "user_id whose credentials to list (default: GE_SECRETS__DEFAULT_USER_ID)."
         ),
     )
+
+    # `users` is how an operator promotes a friend to admin after their first
+    # WorkOS login (ticket 402) -- provisioning itself is automatic, but
+    # nobody starts as admin.
+    users = sub.add_parser(
+        "users", help="Roles and durable API keys for provisioned users (SPEC 402)."
+    )
+    users_sub = users.add_subparsers(dest="users_command", required=True)
+    set_role = users_sub.add_parser("set-role", help="Change an existing user's role.")
+    set_role.add_argument("user_id")
+    set_role.add_argument("role", choices=["contributor", "lab", "admin"])
+
+    api_key = users_sub.add_parser("api-key", help="Issue or revoke API keys.")
+    api_key_sub = api_key.add_subparsers(dest="api_key_command", required=True)
+    key_issue = api_key_sub.add_parser(
+        "issue",
+        help="Issue a new key and print it -- the only time the plaintext is shown.",
+    )
+    key_issue.add_argument("user_id")
+    key_issue.add_argument("--expires-in-days", type=_expires_in_days, default=None)
+    key_issue.add_argument("--label", default=None)
+    key_revoke = api_key_sub.add_parser("revoke", help="Revoke a key by its prefix.")
+    key_revoke.add_argument("prefix")
 
     # `image` is a group rather than a flat verb because ticket 018 adds
     # `image compose` beside `image check`, and two sibling top-level verbs
@@ -2521,12 +2569,12 @@ def _parse_env(pairs: list[str] | None) -> dict[str, str]:
 
 async def _run_gcpbatch_reconcile(args: argparse.Namespace) -> int:
     """Sweep the Batch estate against the queue. Names only, never values."""
-    services = build_services(get_settings())
-    runner = services.runners.get("gcpbatch")
+    settings = get_settings()
+    runner = build_gcp_batch_runner(settings, build_secret_store(settings))
     if runner is None:
         print(
             "error: gcpbatch is not configured here: "
-            + ", ".join(get_settings().gcpbatch.missing()),
+            + ", ".join(settings.gcpbatch.missing()),
             file=sys.stderr,
         )
         return 2
@@ -2546,7 +2594,7 @@ async def _run_gcpbatch_reconcile(args: argparse.Namespace) -> int:
                 )
             )
         )
-    report = await runner.reconcile(active, known)  # type: ignore[attr-defined]
+    report = await runner.reconcile(active, known)
     print(f"active jobs       {len(active)}")
     print(f"foreign jobs      {len(report.foreign_jobs)}")
     print(f"kept jobs         {len(report.kept_jobs)}")
@@ -2598,6 +2646,118 @@ async def _run_credentials_list(args: argparse.Namespace) -> int:
             f"{credential.kind.value} {credential.label!r} {credential.hint} "
             f"added {credential.created_at:%Y-%m-%d}{expiry}"
         )
+    return 0
+
+
+async def _provision_contributor(session: AsyncSession, user_id: str) -> None:
+    """Mirrors first-login provisioning. Retries under a savepoint because
+    `handle` is unique on its own and independent of `user_id` (Codex, PR 276)."""
+    handle = user_id
+    for _ in range(3):
+        try:
+            async with session.begin_nested():
+                await session.execute(
+                    pg_insert(Contributor)
+                    .values(
+                        user_id=user_id,
+                        handle=handle,
+                        status=ContributorStatus.QUALIFYING,
+                    )
+                    .on_conflict_do_nothing(index_elements=["user_id"])
+                )
+            return
+        except sa.exc.IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) != "23505":
+                raise
+            handle = f"{user_id}-{secrets.token_hex(2)}"
+    raise RuntimeError(f"could not allocate a contributor handle for {user_id!r}")
+
+
+async def _run_users_set_role(args: argparse.Namespace) -> int:
+    async with session_scope() as session:
+        user = await session.get(User, args.user_id)
+        if user is None:
+            print(f"error: no user {args.user_id!r}", file=sys.stderr)
+            return 2
+        if not user.is_active:
+            print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
+            return 2
+        # A tombstone leaves `is_active` untouched; the locked read on this same
+        # session serialises with reconcile() and never starves the pool (PR 276).
+        if (
+            await DatabasePrincipalRepository.locked_principal(session, args.user_id)
+            is None
+        ):
+            print(
+                f"error: {args.user_id!r} has a deleted identity and cannot "
+                "be granted a role",
+                file=sys.stderr,
+            )
+            return 2
+        before = user.role
+        new_role = Role(args.role)
+        user.role = new_role
+        if new_role is Role.CONTRIBUTOR:
+            await _provision_contributor(session, user.user_id)
+    print(f"{args.user_id}: {before.value} -> {args.role}")
+    return 0
+
+
+def _api_key_repository() -> ApiKeyRepository:
+    sessions = get_sessionmaker()
+    return ApiKeyRepository(
+        sessions,
+        DatabasePrincipalRepository(sessions),
+        key_prefix=get_settings().identity.api_key_prefix,
+    )
+
+
+async def _run_users_api_key_issue(args: argparse.Namespace) -> int:
+    # Only the OIDC provider is wrapped in `ApiKeyIdentity`; under dev_header
+    # the API never reads api_keys, so a key issued there would never work.
+    if get_settings().identity.backend is not IdentityBackend.OIDC:
+        print(
+            "error: API keys require GE_IDENTITY__BACKEND=oidc "
+            "(the dev_header backend never accepts them)",
+            file=sys.stderr,
+        )
+        return 2
+    async with session_scope() as session:
+        user = await session.get(User, args.user_id)
+        if user is None:
+            print(f"error: no user {args.user_id!r}", file=sys.stderr)
+            return 2
+        if not user.is_active:
+            print(f"error: user {args.user_id!r} is inactive", file=sys.stderr)
+            return 2
+        # Same-session check (see _run_users_set_role); `issue()` re-checks
+        # this itself under lock, so this is a fast, friendlier-message path.
+        if await DatabasePrincipalRepository._principal(session, args.user_id) is None:
+            print(
+                f"error: {args.user_id!r} has a deleted identity and cannot "
+                "be issued a key",
+                file=sys.stderr,
+            )
+            return 2
+    try:
+        key = await _api_key_repository().issue(
+            args.user_id, label=args.label, expires_in_days=args.expires_in_days
+        )
+    except ApiKeyRefused as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    # Printed once and never logged elsewhere -- this is the only copy.
+    print(key)
+    return 0
+
+
+async def _run_users_api_key_revoke(args: argparse.Namespace) -> int:
+    # Idempotent: an unknown or already-revoked prefix is a no-op success,
+    # not an operator error (the runbook promises "revoke" is safe to repeat).
+    if await _api_key_repository().revoke(args.prefix):
+        print(f"revoked {args.prefix}")
+    else:
+        print(f"already revoked or unknown: {args.prefix}")
     return 0
 
 
@@ -2783,6 +2943,12 @@ async def _main(argv: list[str] | None = None) -> int:
             if args.credentials_command == "gc":
                 return await _run_credentials_gc(args)
             return await _run_credentials_import(args)
+        if args.command == "users":
+            if args.users_command == "set-role":
+                return await _run_users_set_role(args)
+            if args.api_key_command == "issue":
+                return await _run_users_api_key_issue(args)
+            return await _run_users_api_key_revoke(args)
         return await _run_job(args)
     except IngestError as exc:
         print(f"error: {exc}", file=sys.stderr)

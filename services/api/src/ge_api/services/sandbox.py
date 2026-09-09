@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import logging
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,10 +25,12 @@ from ge_api.services.regrade import task_regrade_reasons
 from ge_api.services.task_runtime import inspect_image_references
 from ge_api.services.task_runtime_backfill import runtime_from_storage
 from ge_core.adapters.gcp_batch_runner import preflight_reasons
+from ge_core.aws_batch.resources import task_resources
 from ge_core.bundle import materialise_bundle
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.models.catalog import ImageDigestSource
+from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -61,6 +64,14 @@ class StoredRunSubject(Protocol):
 
     @property
     def org(self) -> str: ...
+
+    #: `None` for a `DraftRunSubject` -- a task never published, let alone
+    #: reviewed. Only a persisted `Task` row carries a real id here.
+    @property
+    def task_id(self) -> UUID | None: ...
+
+    @property
+    def state(self) -> ReviewState: ...
 
 
 def local_image_references(root: Path) -> list[str]:
@@ -122,6 +133,15 @@ async def resolve_sandbox(
         return settings.runner.environment.value, {}
     if selection.provider == "docker":
         return RunnerEnvironment.DOCKER.value, {}
+    if selection.provider == "awsbatch":
+        return await resolve_aws_sandbox(
+            settings=settings,
+            storage=storage,
+            task=task,
+            bundle_root=bundle_root,
+            gateway=gateway,
+            session=session,
+        )
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
     # The UI names only the provider; the estate comes from configuration.
@@ -216,6 +236,20 @@ async def resolve_run_group_sandboxes(
     from its stored bundle when `storage` is given, never admitted blind (166)."""
     if selection.provider == "docker":
         return [(RunnerEnvironment.DOCKER.value, {}) for _task in tasks]
+    if selection.provider == "awsbatch":
+        if storage is None or bundle_root is None:
+            raise JobSubmissionRefused("awsbatch requires stored task bundles")
+        return [
+            await resolve_aws_sandbox(
+                settings=settings,
+                storage=storage,
+                task=task,
+                bundle_root=bundle_root,
+                gateway=gateway,
+                session=session,
+            )
+            for task in tasks
+        ]
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
     for key, value in (
@@ -324,3 +358,91 @@ async def _unmapped_reasons(
             + (f" (auto-publish unavailable: {failure})" if failure else "")
         )
     return reasons
+
+
+async def _recorded_image_bytes(
+    session: AsyncSession | None, references: Sequence[str]
+) -> int:
+    """Sum this task's images' recorded sizes (best-effort; 0 for the unknown),
+    so the AWS disk reservation covers what the host will actually pull."""
+    if session is None or not references:
+        return 0
+    rows = await session.execute(
+        sa.select(EnvironmentImage.reference, EnvironmentImage.size_bytes)
+        .where(
+            EnvironmentImage.reference.in_(references),
+            EnvironmentImage.size_bytes.is_not(None),
+        )
+        .order_by(
+            EnvironmentImage.resolved_at.desc().nulls_last(),
+            EnvironmentImage.image_id.desc(),
+        )
+    )
+    sizes: dict[str, int] = {}
+    for reference, size in rows.tuples():
+        if size is not None:
+            sizes.setdefault(reference, size)
+    return sum(sizes.values())
+
+
+async def resolve_aws_sandbox(
+    *,
+    settings: Settings,
+    storage: ObjectStorage,
+    task: StoredRunSubject,
+    bundle_root: Path,
+    gateway: str | None,
+    session: AsyncSession | None = None,
+) -> tuple[str, dict[str, Any]]:
+    reasons = settings.awsbatch.missing()
+    if task.task_id is None or task.state is not ReviewState.ACCEPTED:
+        # "Private until published AND reviewed": an uploaded bundle is a Task
+        # row in DRAFT review state, so the id alone proves nothing (PR 248).
+        reasons.append(
+            "AWS Batch runs accepted tasks only; publish and pass review first"
+        )
+    if gateway == "litellm":
+        host = settings.meter.cloud_unreachable_host("awsbatch")
+        if host:
+            reasons.append(f"gateway address {host} is not reachable from AWS Batch")
+    if task.archive_digest is None:
+        reasons.append("task has no stored bundle to run")
+    if reasons:
+        raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
+    assert task.archive_digest is not None
+    root = await materialise_bundle(storage, task.archive_digest, bundle_root)
+    task_toml = root / "task.toml"
+    if not task_toml.is_file():
+        raise JobSubmissionRefused("awsbatch task bundle has no task.toml")
+    reasons.extend(task_regrade_reasons(task_toml.read_text()))
+    all_refs = inspect_image_references(root, include_pinned=True)
+    try:
+        image_bytes = await _recorded_image_bytes(session, all_refs)
+        resources = task_resources(root, image_bytes=image_bytes)
+    except ValueError as exc:
+        raise JobSubmissionRefused(f"awsbatch resources: {exc}") from exc
+    if not any(
+        r.enabled and r.pool(resources.vcpus) and r.disk_gib >= resources.disk_gib
+        for r in settings.awsbatch.regions
+    ):
+        reasons.append("no AWS estate has the requested CPU and disk host class")
+    refs = local_image_references(root)
+    for ref in set(all_refs) - set(refs):
+        reasons.append(
+            f"embedded pinned image {ref!r} cannot be regionally remapped; "
+            "publish a task version using a mirrored image alias"
+        )
+    home = next(
+        r
+        for r in settings.awsbatch.regions
+        if r.region == settings.awsbatch.home_region
+    )
+    for ref in refs:
+        if ref not in home.images:
+            reasons.append(f"image {ref!r} has no published AWS registry digest")
+    if reasons:
+        raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
+    return "awsbatch", {
+        "resources": resources.model_dump(),
+        "images": {ref: home.images[ref] for ref in refs},
+    }

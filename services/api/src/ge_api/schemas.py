@@ -526,13 +526,20 @@ class ModelTargetRequest(BaseModel):
     provider_model_id: str = Field(min_length=1, max_length=200)
 
 
+def _lane_provider_schema(schema: dict[str, Any]) -> None:
+    """OpenAPI lists the registry's providers without a second literal."""
+    from ge_api.services.run_group_lanes import lane_providers
+
+    schema["enum"] = list(lane_providers())
+
+
 class SandboxSelection(BaseModel):
-    """Where the trial runs (121): the worker's own lane, or `gcpbatch`.
+    """Where the trial runs (121): a registered execution lane by provider.
     Names only, never credentials; estate names default from configuration."""
 
     model_config = ConfigDict(extra="forbid")
 
-    provider: Literal["docker", "gcpbatch"] = "docker"
+    provider: str = Field(default="docker", json_schema_extra=_lane_provider_schema)
     project_id: str | None = Field(default=None, max_length=64)
     region: str | None = Field(default=None, max_length=32)
     machine_type: str | None = Field(
@@ -541,15 +548,26 @@ class SandboxSelection(BaseModel):
     #: `STANDARD` (default) or `SPOT`; spot needs PREEMPTIBLE_CPUS quota.
     provisioning_model: Literal["STANDARD", "SPOT"] | None = None
 
+    @field_validator("provider")
+    @classmethod
+    def provider_is_a_registered_lane(cls, value: str) -> str:
+        from ge_api.services.run_group_lanes import lane_providers
+
+        if value not in lane_providers():
+            raise ValueError(f"unknown execution lane {value!r}")
+        return value
+
     @model_validator(mode="after")
     def gcpbatch_names_its_estate(self) -> SandboxSelection:
-        if self.provider == "docker" and (
+        if self.provider != "gcpbatch" and (
             self.project_id
             or self.region
             or self.machine_type
             or self.provisioning_model
         ):
-            raise ValueError("sandbox docker takes no project, region, or machine")
+            raise ValueError(
+                f"sandbox {self.provider} takes no project, region, or machine"
+            )
         return self
 
     def kwargs(self) -> dict[str, str]:
@@ -704,9 +722,17 @@ class RunGroupLaunchRequest(BaseModel):
     judge_credential_id: UUID | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     sandbox: SandboxSelection
+    parallelism: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
+        from ge_api.services.run_group_lanes import lane_for
+
+        if (
+            self.parallelism is not None
+            and not lane_for(self.sandbox.provider).supports_parallelism
+        ):
+            raise ValueError(f"parallelism is not supported by {self.sandbox.provider}")
         if self.targets:
             if self.agents or self.models:
                 raise ValueError("targets cannot be combined with agents or models")
@@ -737,14 +763,21 @@ class RunGroupSubmitRequest(BaseModel):
         return value
 
 
-class RunGroupLaneStatusRead(BaseModel):
+class RunGroupLaneRead(BaseModel):
+    """One execution lane from the registry, with its live readiness."""
+
+    provider: str
+    label: str
+    description: str
+    supports_parallelism: bool
+    accepts_drafts: bool
     ready: bool
     reason: str | None = None
 
 
 class RunGroupLaneReadinessRead(BaseModel):
-    docker: RunGroupLaneStatusRead
-    gcpbatch: RunGroupLaneStatusRead
+    #: Registry order; the launcher renders exactly these, nothing hard-coded.
+    lanes: list[RunGroupLaneRead]
 
 
 class RunGroupChildRead(BaseModel):
@@ -838,6 +871,7 @@ class RunGroupQuotaPacedRead(BaseModel):
 
 
 class RunGroupRead(BaseModel):
+    parallelism: int | None = None
     group_id: UUID
     dataset_id: UUID
     dataset_manifest_digest: str

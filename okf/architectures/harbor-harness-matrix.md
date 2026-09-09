@@ -16,9 +16,9 @@ sources:
   - "docs/harbor-harness-provider-matrix.md"
   - "okf/agents/integration.md"
 verified:
-  by: "codex/model-selection-harness-readiness"
-  at: "2026-09-08T17:10:13+00:00"
-  method: "pinned Harbor source inspection and isolated fresh registry discovery; model selection component tests; retained smoke evidence is historical, with no new live run"
+  by: "codex/harness-enablement"
+  at: "2026-09-08T22:20:47+00:00"
+  method: "source-bound registry tests, scoped credential tests, local gateway and MCP canaries; per-route evidence and remaining blockers in the route matrix. ticket 403: removed the OpenAPI-only x_dev_user parameter from get_current_user and the dead devUserId argument from every web data client; DevHeaderIdentity still reads request.headers directly and identity now travels via the ge-dev-user cookie through the /api/ge bridge, so harness/roster routing through this dependency is unaffected."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -144,7 +144,8 @@ The [retained route matrix](../research/harbor-gateway-route-matrix.md) and
 [gateway proof ledger](../research/gateway-smokes.json) contain dated evidence.
 They do not prove an untested model, a changed harness revision, or a different
 execution lane works. Refresh/proof commands are explicit operations; this
-source reconciliation did not run them or make paid model calls.
+follow-up uses explicit local canaries against free gateway models, with outcomes
+retained separately from historical records.
 
 ## Bounded OpenRouter roster and combobox (ticket 169)
 
@@ -221,3 +222,77 @@ Model route labels use the roster provider name. Unpriced native API-key models
 say **metered by the provider**; other unpriced options say **pricing unavailable**
 rather than assuming a subscription. A usable alternate route suppresses a
 refusal left over from a failed route; disabled rows retain their current reason.
+
+
+## Harness enablement and task MCP tools (2026-09-08)
+
+The Harbor patch adds scoped key and endpoint handoff for Hermes, Kimi CLI,
+Cline, Terminus 2, Computer 1, and DSPy RLM. It also repairs the SWE-agent
+workspace, MiMo provider SDK, and OpenHands installation. Native subscription
+control planes remain separate from model endpoints. Copilot, Cursor, and
+Rovo Dev now respect scoped credential precedence, but their GE native account
+and catalog integrations still need implementation and live acceptance.
+
+NeMo discovers the task's declared MCP tools through NAT MCP function groups
+(stdio, SSE, or streamable HTTP) and uses a tool-calling workflow when those
+servers exist. Tasks without MCP retain the original chat workflow. No default
+shell tool is added. OpenClaw now installs the Node 24 runtime required by its
+current CLI. DSPy remains a host-side RLM with task-environment bridge tools;
+its scratch Python filesystem cannot produce task artifacts. Its optional DSPy
+dependency and pinned Deno interpreter are included in the Batch runner image.
+
+Gateway channel rows carry runtime-specific constraints: NeMo retains the
+LiteLLM provider prefix while preserving the exact gateway model, Kimi Code
+bounds output tokens to leave room for input, and SWE-agent disables its local
+price-table limits for gateway runs because that table lacks gateway aliases.
+The platform gateway remains responsible for metering and budget enforcement.
+
+`cli/example/demo-mcp` supplies a real stdio MCP server with a `write_csv` tool.
+Acceptance checks both the copied CSV and invocation marker, then inspects the
+agent trace. A CLI exit code or a completed trial alone is insufficient. A route
+proof is exact to the pinned Harbor source and model; changing the pin requires
+new proofs. Historical ledger rows remain readable using their original mapping,
+so a changed model prefix cannot invalidate every other row. Only proofs matching
+the current pin can enable routes. This canary
+checks integration, not general benchmark quality or every model's capability.
+
+No database migration is introduced. Deployment requires the updated Python
+lockfile, API/worker services, and a rebuilt Batch runner image. A local image
+build does not constitute a cloud rollout.
+
+
+## Reviewed fork wheel candidate (2026-09-09)
+
+The candidate uses Harbor and RewardKit from private fork commit
+`104d81c8e098c5604a10f609503c6536d19f7516`, independently of upstream merge timing.
+Both `ge-core` and `ge-criteria` declare that same revision. The existing image
+builders package its wheels; no new package registry or database migration is
+required. The API/worker environment and runner/verifier images must advance
+together when this candidate is released.
+
+Copilot BYOK uses the OpenAI-compatible gateway channel with
+`COPILOT_PROVIDER_API_KEY`, `COPILOT_PROVIDER_BASE_URL`,
+`COPILOT_PROVIDER_TYPE=openai`, and `COPILOT_OFFLINE=true`. It removes only the
+first Harbor routing segment, preserving the complete endpoint model ID.
+This channel does not advertise a native OpenAI credential or GitHub subscription.
+Native vendor-account authentication remains a separate acceptance path.
+
+Terminus, Computer 1, and DSPy now resolve LiteLLM SDK keyword arguments through
+Harbor's scoped helper. GE's source checks recognize that helper and still reject
+a missing scoped resolver or endpoint handoff. Empty credentials/endpoints that
+LiteLLM would reinterpret as host fallbacks fail before inference; nonempty
+explicit overrides retain precedence. Native Computer 1 routes construct only
+their vendor SDK client, so unrelated LiteLLM AWS selectors do not block them.
+The follow-up also keeps scoped Kimi/Hermes aliases ahead of host credentials,
+forwards scoped Vertex credential files, and redacts NeMo configuration and
+cloud credential payloads from logs. Null explicit model kwargs no longer erase
+scoped values or duplicate the endpoint argument.
+
+The private integration completed independent Claude CE review plus bounded repair
+verification. All 27 gateway routes have fresh successful exact-pin canaries;
+[the route matrix](../research/harbor-gateway-route-matrix.md#reviewed-wheel-acceptance-at-104d81c8-2026-09-09)
+records exact models, trace coverage, failed attempts, and remaining limitations.
+Historical proofs are preserved and never relabeled. Local GCP/AWS runner and
+verifier images contain the pinned wheels and pass runtime/source checks.
+These local builds have not been published or deployed. API/worker dependencies,
+proof seed, runner images, and task verifier images must advance together.

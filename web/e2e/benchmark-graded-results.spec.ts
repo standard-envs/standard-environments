@@ -17,9 +17,10 @@ test("benchmark tasks show individual completed grades and retain zero scores", 
     created_at: "2026-09-07T10:00:00Z", superseded_by_task_id: null,
   };
   const requestedGrades: string[] = [];
-  await page.route("http://localhost:8000/**", async (route) => {
+  await page.route("**/api/ge/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    const path = url.pathname.startsWith("/api/ge") ? url.pathname.slice("/api/ge".length) : url.pathname;
     const headers = {
       "access-control-allow-origin": request.headers().origin ?? "*",
       "access-control-allow-headers": "content-type,x-dev-user",
@@ -31,7 +32,7 @@ test("benchmark tasks show individual completed grades and retain zero scores", 
       return;
     }
     let body: unknown;
-    if (url.pathname === `/datasets/${DATASET_ID}`) {
+    if (path === `/datasets/${DATASET_ID}`) {
       body = {
         dataset_id: DATASET_ID, org: "fixtures", name: "Grade examples", version: "1",
         task_count: 1, scored_run_count: 2, description: null,
@@ -40,13 +41,13 @@ test("benchmark tasks show individual completed grades and retain zero scores", 
         source_digest: null, converter_name: "fixture", converter_version: "1",
         harbor_version: "1", license_source: null, notices: [], created_at: "2026-09-07T10:00:00Z",
       };
-    } else if (url.pathname === "/tasks/facets") {
+    } else if (path === "/tasks/facets") {
       body = { field: url.searchParams.get("field"), values: [], total: 1 };
-    } else if (url.pathname === "/tasks") {
+    } else if (path === "/tasks") {
       body = { items: [task], total: 1, limit: 50, offset: 0 };
-    } else if (url.pathname === `/datasets/${DATASET_ID}/tasks`) {
+    } else if (path === `/datasets/${DATASET_ID}/tasks`) {
       body = { items: [{ task, run_count: 2 }], total: 1, limit: 200, offset: 0 };
-    } else if (url.pathname === "/runs") {
+    } else if (path === "/runs") {
       requestedGrades.push(url.searchParams.get("graded_only") ?? "");
       body = {
         items: [1, 0].map((reward, index) => ({

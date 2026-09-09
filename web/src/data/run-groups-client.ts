@@ -3,9 +3,7 @@ import { z } from "zod";
 import { runStatusSchema, type RunStatus } from "./runs-client";
 import { requestErrorDetail } from "./client";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
+import { API_BASE_URL } from "@/lib/api-base";
 
 export const RUN_GROUP_RETRY_REASONS = [
   "rate_limit",
@@ -141,14 +139,18 @@ const cohortWireSchema = z.object({
   ),
 });
 
-const laneStatusWireSchema = z.object({
+const laneWireSchema = z.object({
+  provider: z.string().min(1),
+  label: z.string().min(1),
+  description: z.string(),
+  supports_parallelism: z.boolean(),
+  accepts_drafts: z.boolean(),
   ready: z.boolean(),
   reason: z.string().nullable(),
 });
 
 const laneReadinessWireSchema = z.object({
-  docker: laneStatusWireSchema,
-  gcpbatch: laneStatusWireSchema,
+  lanes: z.array(laneWireSchema),
 });
 
 const lineageWireSchema = z.object({
@@ -305,9 +307,21 @@ export interface RunGroupCohort {
   }[];
 }
 
+/** One execution lane from the server registry; the UI never hard-codes them. */
+export interface RunGroupLane {
+  readonly provider: string;
+  readonly label: string;
+  readonly description: string;
+  readonly supportsParallelism: boolean;
+  /** False when the lane structurally refuses an unreviewed draft subject
+   *  (229d) -- the draft workbench must not offer it. */
+  readonly acceptsDrafts: boolean;
+  readonly ready: boolean;
+  readonly reason: string | null;
+}
+
 export interface RunGroupLaneReadiness {
-  readonly docker: { readonly ready: boolean; readonly reason: string | null };
-  readonly gcpbatch: { readonly ready: boolean; readonly reason: string | null };
+  readonly lanes: readonly RunGroupLane[];
 }
 
 export interface RunGroupAttemptExecution {
@@ -376,12 +390,14 @@ export interface SubmitRunGroupInput {
     }[];
     readonly gateway?: "litellm";
     readonly nAttempts: number;
+    readonly parallelism?: number;
     /** 194: sent explicitly; server default is 1 when this is omitted. */
     readonly automaticRetryMaxRetries?: number;
     readonly credentialId?: string;
     readonly judgeCredentialId?: string;
     readonly env?: Readonly<Record<string, string>>;
-    readonly sandbox: "docker" | "gcpbatch";
+    /** A lane provider from `fetchRunGroupLaneReadiness`. */
+    readonly sandbox: string;
   };
 }
 
@@ -457,7 +473,6 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
 }
 
 export async function fetchRunGroups(
-  devUserId: string,
   datasetId: string,
   page: { readonly limit?: number; readonly offset?: number } = {},
   signal?: AbortSignal,
@@ -468,7 +483,6 @@ export async function fetchRunGroups(
     offset: String(page.offset ?? 0),
   });
   const response = await fetch(`${API_BASE_URL}/run-groups?${params}`, {
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -485,11 +499,9 @@ export async function fetchRunGroups(
 }
 
 export async function fetchRunGroupLaneReadiness(
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<RunGroupLaneReadiness> {
   const response = await fetch(`${API_BASE_URL}/run-groups/readiness`, {
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -498,16 +510,25 @@ export async function fetchRunGroupLaneReadiness(
       requestErrorDetail(payload, response.status, "Run group"),
     );
   }
-  return laneReadinessWireSchema.parse(payload);
+  const wire = laneReadinessWireSchema.parse(payload);
+  return {
+    lanes: wire.lanes.map((lane) => ({
+      provider: lane.provider,
+      label: lane.label,
+      description: lane.description,
+      supportsParallelism: lane.supports_parallelism,
+      acceptsDrafts: lane.accepts_drafts,
+      ready: lane.ready,
+      reason: lane.reason,
+    })),
+  };
 }
 
 export async function fetchRunGroup(
-  devUserId: string,
   groupId: string,
   signal?: AbortSignal,
 ): Promise<RunGroup> {
   const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}`, {
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -518,7 +539,6 @@ export async function fetchRunGroup(
 }
 
 export async function fetchRunGroupCohort(
-  devUserId: string,
   groupId: string,
   page: { readonly limit?: number; readonly offset?: number } = {},
   signal?: AbortSignal,
@@ -529,7 +549,7 @@ export async function fetchRunGroupCohort(
   });
   const response = await fetch(
     `${API_BASE_URL}/run-groups/${groupId}/cohort?${params}`,
-    { headers: { "X-Dev-User": devUserId }, signal },
+    { signal },
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -554,7 +574,6 @@ export async function fetchRunGroupCohort(
 }
 
 export async function fetchRunGroupLineage(
-  devUserId: string,
   groupId: string,
   page: { readonly limit?: number; readonly cursor?: string | null } = {},
   signal?: AbortSignal,
@@ -565,7 +584,7 @@ export async function fetchRunGroupLineage(
   if (page.cursor) params.set("cursor", page.cursor);
   const response = await fetch(
     `${API_BASE_URL}/run-groups/${groupId}/lineage?${params}`,
-    { headers: { "X-Dev-User": devUserId }, signal },
+    { signal },
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -600,12 +619,10 @@ export async function fetchRunGroupLineage(
 }
 
 export async function fetchRunGroupRetryState(
-  devUserId: string,
   groupId: string,
   signal?: AbortSignal,
 ): Promise<RunGroupOperatorRetryState> {
   const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/retry-state`, {
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -623,14 +640,10 @@ export async function fetchRunGroupRetryState(
 
 export async function submitRunGroup(
   input: SubmitRunGroupInput,
-  devUserId: string,
 ): Promise<RunGroup> {
   const response = await fetch(`${API_BASE_URL}/run-groups`, {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "X-Dev-User": devUserId,
-    },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({
       dataset_id: input.datasetId,
       selection:
@@ -651,6 +664,7 @@ export async function submitRunGroup(
           : {}),
         ...(input.run.gateway ? { gateway: input.run.gateway } : {}),
         n_attempts: input.run.nAttempts,
+        ...(input.run.parallelism !== undefined ? { parallelism: input.run.parallelism } : {}),
         automatic_retry: {
           max_retries: input.run.automaticRetryMaxRetries ?? 1,
         },
@@ -674,11 +688,9 @@ export async function submitRunGroup(
 
 export async function cancelRunGroup(
   groupId: string,
-  devUserId: string,
 ): Promise<RunGroup> {
   const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/cancel`, {
     method: "POST",
-    headers: { "X-Dev-User": devUserId },
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -689,15 +701,11 @@ export async function cancelRunGroup(
 
 export async function retryRunGroupFailures(
   groupId: string,
-  devUserId: string,
   input: RetryRunGroupFailuresInput,
 ): Promise<RunGroupOperatorRetryResult> {
   const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/retry`, {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "X-Dev-User": devUserId,
-    },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({
       idempotency_key: input.idempotencyKey,
       reason_codes: input.reasonCodes,

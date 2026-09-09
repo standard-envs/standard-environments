@@ -32,7 +32,7 @@ export function useDatasetPipelineDefinitions(
   return useQuery({
     queryKey: datasetPipelineKeys.definitions(userId, page),
     queryFn: ({ signal }) =>
-      fetchDatasetPipelineDefinitions(userId, page, signal),
+      fetchDatasetPipelineDefinitions(page, signal),
     enabled,
   });
 }
@@ -44,7 +44,7 @@ export function useDatasetPipelineRuns(
 ) {
   return useQuery({
     queryKey: datasetPipelineKeys.runs(userId, page),
-    queryFn: ({ signal }) => fetchDatasetPipelineRuns(userId, page, signal),
+    queryFn: ({ signal }) => fetchDatasetPipelineRuns(page, signal),
     enabled,
     refetchInterval: (query) =>
       query.state.data?.items.some((run) => ACTIVE_STATUSES.has(run.status))
@@ -56,7 +56,7 @@ export function useDatasetPipelineRuns(
 export function useSyncDatasetCatalog(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => syncDatasetPipelineCatalog(userId),
+    mutationFn: () => syncDatasetPipelineCatalog(),
     onSettled: async () => {
       await Promise.all([
         queryClient.invalidateQueries({
@@ -74,7 +74,7 @@ export function useStartDatasetPipelineRun(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (definitionId: string) =>
-      startDatasetPipelineRun(definitionId, userId),
+      startDatasetPipelineRun(definitionId),
     onSettled: async () => {
       await queryClient.invalidateQueries({
         queryKey: ["dataset-pipelines", "runs", userId],
@@ -86,7 +86,7 @@ export function useStartDatasetPipelineRun(userId: string) {
 export function useCancelDatasetPipelineRun(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (runId: string) => cancelDatasetPipelineRun(runId, userId),
+    mutationFn: (runId: string) => cancelDatasetPipelineRun(runId),
     onSettled: async () => {
       await queryClient.invalidateQueries({
         queryKey: ["dataset-pipelines", "runs", userId],

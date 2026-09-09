@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as api from "@/data/client";
+import * as runGroupsApi from "@/data/run-groups-client";
+import { apiUrl } from "@/data/test-support";
 
 import { DraftWorkbench } from "./workbench";
 
@@ -111,6 +113,44 @@ afterEach(() => {
 });
 
 describe("DraftWorkbench", () => {
+  it("hides a lane that refuses draft subjects from the run-on select (229d)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+    vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
+      lanes: [
+        {
+          provider: "docker",
+          label: "Local Docker",
+          description: "this worker (docker or gke)",
+          supportsParallelism: false,
+          acceptsDrafts: true,
+          ready: true,
+          reason: null,
+        },
+        {
+          provider: "awsbatch",
+          label: "AWS Batch",
+          description: "AWS Batch (private host pair)",
+          supportsParallelism: true,
+          acceptsDrafts: false,
+          ready: true,
+          reason: null,
+        },
+      ],
+    });
+
+    render(<DraftWorkbench draftId={DRAFT_ID} />, { wrapper: wrapper() });
+
+    const select = await screen.findByLabelText("run on");
+    await waitFor(() => {
+      expect(
+        within(select).getByText("this worker (docker or gke)"),
+      ).toBeInTheDocument();
+    });
+    expect(
+      within(select).queryByText(/AWS Batch/),
+    ).not.toBeInTheDocument();
+  });
+
   it("treats a cloned draft as authored and blocks submission until its exact revision runs", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
 
@@ -457,7 +497,7 @@ describe("DraftWorkbench", () => {
     expect(await screen.findByText('artifacts = ["/tmp/result"]', { exact: false })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(fetch).toHaveBeenCalledWith(
-      `http://localhost:8000/drafts/${DRAFT_ID}/compile`,
+      apiUrl(`/drafts/${DRAFT_ID}/compile`),
       expect.objectContaining({ method: "POST" }),
     );
     const previewRequest = fetch.mock.calls.find(([input]) => String(input).endsWith(`/drafts/${DRAFT_ID}/preview`));
@@ -491,10 +531,10 @@ describe("DraftWorkbench", () => {
     expect(comparisonLink).not.toHaveClass("button-secondary");
     expect(comparisonLink).toHaveClass("inline-flex");
     expect(fetch).toHaveBeenCalledWith(
-      `http://localhost:8000/drafts/${DRAFT_ID}/workspace`,
+      apiUrl(`/drafts/${DRAFT_ID}/workspace`),
       {
         method: "GET",
-        headers: { "X-Dev-User": "dev-contributor" },
+        headers: {},
         signal: expect.any(AbortSignal),
       },
     );
@@ -643,13 +683,10 @@ describe("DraftWorkbench", () => {
 
     expect(await screen.findByText("1 apps")).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith(
-      `http://localhost:8000/drafts/${DRAFT_ID}/apps`,
+      apiUrl(`/drafts/${DRAFT_ID}/apps`),
       {
         method: "PUT",
-        headers: {
-          "X-Dev-User": "dev-contributor",
-          "content-type": "application/json",
-        },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           expected_revision_id: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
           base_image_id: baseImageId,
@@ -762,13 +799,10 @@ describe("DraftWorkbench", () => {
       await screen.findByDisplayValue("Updated exact instruction"),
     ).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith(
-      `http://localhost:8000/drafts/${DRAFT_ID}/files/instruction.md`,
+      apiUrl(`/drafts/${DRAFT_ID}/files/instruction.md`),
       {
         method: "PUT",
-        headers: {
-          "X-Dev-User": "dev-contributor",
-          "content-type": "application/json",
-        },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           expected_revision_id: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
           content: "Updated exact instruction",

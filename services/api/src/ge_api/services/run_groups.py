@@ -8,10 +8,10 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -185,6 +185,8 @@ def canonical_run_group_digest(value: object) -> str:
 def request_intent_digest(body: RunGroupSubmitRequest) -> str:
     """Hash only caller intent so replay never depends on mutable catalog state."""
     intent = body.model_dump(mode="json")
+    if body.run.parallelism is None:
+        intent["run"].pop("parallelism", None)
     selection = intent["selection"]
     if selection["mode"] == "subset":
         selection["task_ids"] = sorted(selection["task_ids"])
@@ -285,6 +287,8 @@ def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
     if body.run.automatic_retry != RunGroupAutomaticRetryPolicy():
         return None
     intent = body.model_dump(mode="json")
+    if body.run.parallelism is None:
+        intent["run"].pop("parallelism", None)
     intent["run"].pop("automatic_retry")
     selection = intent["selection"]
     if selection["mode"] == "subset":
@@ -422,20 +426,77 @@ async def finalize_run_group(
     body: RunGroupSubmitRequest,
     prepared: PreparedRunGroup,
     jobs: list[JobSubmission],
+    *,
+    job_slots: list[tuple[int, int]] | None = None,
 ) -> RunGroup:
     """Persist one group only after every child agrees on resolved identity."""
     if prepared.replayed or prepared.publication is None:
         raise RunGroupRefused("an existing run group cannot be finalized again")
-    if len(jobs) != len(prepared.tasks) or not jobs:
-        raise RunGroupRefused("run-group fan-out did not create every child job")
+    if not jobs:
+        raise RunGroupRefused("run-group fan-out created no child jobs")
     snapshots = tuple(execution_snapshot(job) for job in jobs)
     snapshot = snapshots[0]
-    if any(candidate != snapshot for candidate in snapshots[1:]):
-        raise RunGroupRefused("child jobs resolved to different execution plans")
-    if tuple(job.task_id for job in jobs) != tuple(
-        row.task.task_id for row in prepared.tasks
-    ):
-        raise RunGroupRefused("child jobs do not match the frozen task selection")
+    selected_by_id = {row.task.task_id: row for row in prepared.tasks}
+    if job_slots is None:
+        if len(jobs) != len(prepared.tasks):
+            raise RunGroupRefused("run-group fan-out did not create every child job")
+        if any(candidate != snapshot for candidate in snapshots[1:]):
+            raise RunGroupRefused("child jobs resolved to different execution plans")
+        if tuple(job.task_id for job in jobs) != tuple(selected_by_id):
+            raise RunGroupRefused("child jobs do not match the frozen task selection")
+        assignments = [
+            (selected, job, target, sample)
+            for selected, job in zip(prepared.tasks, jobs, strict=True)
+            for target in range(len(snapshot.targets))
+            for sample in range(snapshot.n_attempts)
+        ]
+    else:
+        if body.run.sandbox.provider != "awsbatch" or len(job_slots) != len(jobs):
+            raise RunGroupRefused("invalid per-execution AWS fan-out")
+        first_task = prepared.tasks[0].task.task_id
+        target_rows = sorted(
+            (target, candidate.targets)
+            for job, candidate, (target, sample) in zip(
+                jobs, snapshots, job_slots, strict=True
+            )
+            if job.task_id == first_task and sample == 0
+        )
+        if (
+            not target_rows
+            or [ordinal for ordinal, _ in target_rows] != list(range(len(target_rows)))
+            or any(len(targets) != 1 for _, targets in target_rows)
+        ):
+            raise RunGroupRefused("AWS target matrix is incomplete")
+        snapshot = replace(
+            snapshot,
+            targets=tuple(targets[0] for _, targets in target_rows),
+            n_attempts=body.run.n_attempts,
+        )
+        expected = {
+            (task_id, target, sample)
+            for task_id in selected_by_id
+            for target in range(len(snapshot.targets))
+            for sample in range(snapshot.n_attempts)
+        }
+        actual = [
+            (job.task_id, target, sample)
+            for job, (target, sample) in zip(jobs, job_slots, strict=True)
+        ]
+        if len(actual) != len(expected) or set(actual) != expected:
+            raise RunGroupRefused(
+                "AWS executions do not cover the frozen attempt matrix"
+            )
+        for candidate, (target, _) in zip(snapshots, job_slots, strict=True):
+            if candidate != replace(
+                snapshot, targets=(snapshot.targets[target],), n_attempts=1
+            ):
+                raise RunGroupRefused(
+                    "AWS child resolved to a different execution plan"
+                )
+        assignments = [
+            (selected_by_id[cast(UUID, job.task_id)], job, target, sample)
+            for job, (target, sample) in zip(jobs, job_slots, strict=True)
+        ]
 
     task_set_digest = canonical_run_group_digest(
         [prepared.publication.manifest_digest]
@@ -523,6 +584,7 @@ async def finalize_run_group(
         comparison_fingerprint_version=fingerprint.version,
         comparison_fingerprint_digest=fingerprint.digest,
         n_attempts=snapshot.n_attempts,
+        parallelism=body.run.parallelism,
         selected_task_count=len(prepared.tasks),
         total_task_count=prepared.total_task_count,
         target_count=len(snapshot.targets),
@@ -579,7 +641,8 @@ async def finalize_run_group(
             task_id=selected.task.task_id,
             job_id=job.job_id,
         )
-        for selected, job in zip(prepared.tasks, jobs, strict=True)
+        for job in jobs
+        for selected in [selected_by_id[cast(UUID, job.task_id)]]
     ]
     sample_ordinals = [
         RunGroupSampleOrdinal(
@@ -593,45 +656,43 @@ async def finalize_run_group(
     initial_jobs: list[RunGroupAttemptInitialJob] = []
     executions: list[RunGroupAttemptExecution] = []
     current_executions: list[RunGroupAttemptCurrentExecution] = []
-    for selected, job in zip(prepared.tasks, jobs, strict=True):
-        for target_ordinal in range(len(snapshot.targets)):
-            for sample_ordinal in range(snapshot.n_attempts):
-                slot = RunGroupAttemptSlot(
-                    slot_id=uuid4(),
-                    group_id=group.group_id,
-                    task_id=selected.task.task_id,
-                    target_ordinal=target_ordinal,
-                    sample_ordinal=sample_ordinal,
-                )
-                slots.append(slot)
-                initial_jobs.append(
-                    RunGroupAttemptInitialJob(
-                        slot_id=slot.slot_id,
-                        group_id=group.group_id,
-                        task_id=selected.task.task_id,
-                        job_id=job.job_id,
-                    )
-                )
-                executions.append(
-                    RunGroupAttemptExecution(
-                        slot_id=slot.slot_id,
-                        attempt_number=0,
-                        group_id=group.group_id,
-                        task_id=selected.task.task_id,
-                        job_id=job.job_id,
-                        predecessor_attempt_number=None,
-                        predecessor_job_id=None,
-                        reason_code=None,
-                        next_attempt_at=None,
-                    )
-                )
-                current_executions.append(
-                    RunGroupAttemptCurrentExecution(
-                        slot_id=slot.slot_id,
-                        attempt_number=0,
-                        job_id=job.job_id,
-                    )
-                )
+    for selected, job, target_ordinal, sample_ordinal in assignments:
+        slot = RunGroupAttemptSlot(
+            slot_id=uuid4(),
+            group_id=group.group_id,
+            task_id=selected.task.task_id,
+            target_ordinal=target_ordinal,
+            sample_ordinal=sample_ordinal,
+        )
+        slots.append(slot)
+        initial_jobs.append(
+            RunGroupAttemptInitialJob(
+                slot_id=slot.slot_id,
+                group_id=group.group_id,
+                task_id=selected.task.task_id,
+                job_id=job.job_id,
+            )
+        )
+        executions.append(
+            RunGroupAttemptExecution(
+                slot_id=slot.slot_id,
+                attempt_number=0,
+                group_id=group.group_id,
+                task_id=selected.task.task_id,
+                job_id=job.job_id,
+                predecessor_attempt_number=None,
+                predecessor_job_id=None,
+                reason_code=None,
+                next_attempt_at=None,
+            )
+        )
+        current_executions.append(
+            RunGroupAttemptCurrentExecution(
+                slot_id=slot.slot_id,
+                attempt_number=0,
+                job_id=job.job_id,
+            )
+        )
     session.add_all(initial_memberships)
     session.add_all(sample_ordinals)
     await session.flush()
@@ -1110,6 +1171,18 @@ async def _run_group_reads(
         .where(current_job_slots.c.slot_count == lineage_job_slots.c.slot_count)
         .subquery()
     )
+    representative_jobs = (
+        sa.select(
+            RunGroupJob.group_id,
+            RunGroupJob.task_id,
+            sa.func.min(sa.cast(RunGroupJob.job_id, sa.Text))
+            .cast(sa.Uuid)
+            .label("job_id"),
+        )
+        .where(RunGroupJob.group_id.in_(group_ids))
+        .group_by(RunGroupJob.group_id, RunGroupJob.task_id)
+        .subquery()
+    )
     quota_paced_rows = await session.execute(
         sa.select(
             RunGroupPlacementDecision.group_id,
@@ -1140,7 +1213,7 @@ async def _run_group_reads(
         sa.select(
             current_jobs.c.group_id,
             current_jobs.c.task_id,
-            RunGroupJob.job_id.label("representative_job_id"),
+            representative_jobs.c.job_id.label("representative_job_id"),
             current_jobs.c.job_id.label("current_job_id"),
             JobSubmission.status,
             JobSubmission.terminal_status,
@@ -1150,10 +1223,10 @@ async def _run_group_reads(
         )
         .join(JobSubmission, JobSubmission.job_id == current_jobs.c.job_id)
         .join(
-            RunGroupJob,
+            representative_jobs,
             sa.and_(
-                RunGroupJob.group_id == current_jobs.c.group_id,
-                RunGroupJob.task_id == current_jobs.c.task_id,
+                representative_jobs.c.group_id == current_jobs.c.group_id,
+                representative_jobs.c.task_id == current_jobs.c.task_id,
             ),
         )
         .join(
@@ -1369,6 +1442,7 @@ async def _run_group_reads(
             submitted_by=group.submitted_by,
             created_at=group.created_at,
             environment=group.environment,
+            parallelism=group.parallelism,
             root_error=next(
                 (
                     child.read.error

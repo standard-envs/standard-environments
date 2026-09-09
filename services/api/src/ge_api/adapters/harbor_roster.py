@@ -15,6 +15,8 @@ from ge_core.harbor.custom_agents import custom_agent_binding
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.provider_support import (
     HARBOR_MODEL_NAME_SEPARATOR,
+    PINNED_HARNESS_PROVIDER_SUPPORT,
+    GateKind,
     harness_accepts_provider,
     harness_key_path_is_reachable,
 )
@@ -65,13 +67,16 @@ _ANNOTATED_KINDS: dict[str, tuple[CredentialKind, ...]] = {
     "antigravity-cli": (CredentialKind.OAUTH_SUBSCRIPTION,),
 }
 
-_PINNED_PROVIDERS: dict[str, CredentialProvider] = {
-    "claude-code": CredentialProvider.ANTHROPIC,
-    "codex": CredentialProvider.OPENAI,
-    "gemini-cli": CredentialProvider.GOOGLE,
-    "qwen-coder": CredentialProvider.OPENAI,
-    "antigravity-cli": CredentialProvider.ANTIGRAVITY,
-}
+
+def _pinned_provider(name: str) -> CredentialProvider | None:
+    row = PINNED_HARNESS_PROVIDER_SUPPORT.get(name)
+    if (
+        row
+        and row.gate_kind is GateKind.CONNECTION_DEFAULT_PROVIDER
+        and len(row.accepted_providers) == 1
+    ):
+        return _provider(next(iter(row.accepted_providers)))
+    return _ANNOTATED_PROVIDERS.get(name)
 
 
 def _credential_kinds(
@@ -106,7 +111,7 @@ class _DegradedDiscovery(Exception):
 def _pinned_fallback_definitions() -> tuple[NativeAgentDefinition, ...]:
     definitions: list[NativeAgentDefinition] = []
     for name in HARBOR_0_22_NATIVE_AGENT_NAMES:
-        provider = _PINNED_PROVIDERS.get(name)
+        provider = _pinned_provider(name)
         kinds = _credential_kinds(name, provider)
         definitions.append(
             NativeAgentDefinition(

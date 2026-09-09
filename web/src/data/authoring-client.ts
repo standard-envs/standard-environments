@@ -11,9 +11,7 @@ import type {
   TaskState,
 } from "@/contracts";
 
-const API_BASE_URL = (
-  process.env.NEXT_PUBLIC_GE_API_URL ?? "http://localhost:8000"
-).replace(/\/$/, "");
+import { API_BASE_URL } from "@/lib/api-base";
 
 const uuid = z.string().uuid();
 const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
@@ -415,11 +413,10 @@ export interface AuthoringPreview {
 
 export async function loadDraftAuthoringWorkspace(
   draftId: string,
-  principalId: string,
   signal: AbortSignal,
 ): Promise<DraftAuthoringWorkspace> {
   const wire = draftWorkspaceWireSchema.parse(
-    await authoringJson(`/drafts/${draftId}/workspace`, principalId, { signal }),
+    await authoringJson(`/drafts/${draftId}/workspace`, { signal }),
   );
   assertDraftWorkspaceCoherence(wire, draftId);
   return {
@@ -457,9 +454,8 @@ export async function loadDraftAuthoringWorkspace(
 
 export async function submitDraftForReview(
   workspace: Pick<DraftAuthoringWorkspace, "draftId" | "revisionId">,
-  principalId: string,
 ): Promise<void> {
-  await authoringJson("/review/submissions", principalId, {
+  await authoringJson("/review/submissions", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -471,9 +467,8 @@ export async function submitDraftForReview(
 
 export async function submitTaskForReview(
   taskId: string,
-  principalId: string,
 ): Promise<void> {
-  await authoringJson("/review/submissions", principalId, {
+  await authoringJson("/review/submissions", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ task_id: taskId }),
@@ -514,11 +509,10 @@ function mapAuthoringDiagnostic(
 }
 
 export async function loadAuthoringTaskSchema(
-  principalId: string,
   signal: AbortSignal,
 ): Promise<AuthoringTaskSchema> {
   const wire = taskSchemaWireSchema.parse(
-    await authoringJson("/authoring/task-schema", principalId, { signal }),
+    await authoringJson("/authoring/task-schema", { signal }),
   );
   return {
     harborVersion: wire.harbor_version,
@@ -547,11 +541,10 @@ export async function previewDraftAuthoring(
   schemaDigest: string,
   configOperations: readonly AuthoringConfigOperation[],
   fileMutations: readonly AuthoringFileMutation[],
-  principalId: string,
   signal: AbortSignal,
 ): Promise<AuthoringPreview> {
   const wire = previewWireSchema.parse(
-    await authoringJson(`/drafts/${workspace.draftId}/preview`, principalId, {
+    await authoringJson(`/drafts/${workspace.draftId}/preview`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: compileBody(workspace, schemaDigest, configOperations, fileMutations),
@@ -572,11 +565,10 @@ export async function compileDraftAuthoring(
   schemaDigest: string,
   configOperations: readonly AuthoringConfigOperation[],
   fileMutations: readonly AuthoringFileMutation[],
-  principalId: string,
   signal: AbortSignal,
 ): Promise<DraftAuthoringWorkspace> {
   const wire = compileWireSchema.parse(
-    await authoringJson(`/drafts/${workspace.draftId}/compile`, principalId, {
+    await authoringJson(`/drafts/${workspace.draftId}/compile`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: compileBody(workspace, schemaDigest, configOperations, fileMutations),
@@ -585,7 +577,6 @@ export async function compileDraftAuthoring(
   );
   const updated = await loadDraftAuthoringWorkspace(
     workspace.draftId,
-    principalId,
     signal,
   );
   if (updated.revisionId !== wire.draft.current.revision_id) {
@@ -597,13 +588,11 @@ export async function compileDraftAuthoring(
 export async function loadDraftTextFile(
   workspace: DraftAuthoringWorkspace,
   path: string,
-  principalId: string,
   signal: AbortSignal,
 ): Promise<string> {
   const wire = fileWireSchema.parse(
     await authoringJson(
       `/drafts/${workspace.draftId}/files/${path.split("/").map(encodeURIComponent).join("/")}`,
-      principalId,
       { signal },
     ),
   );
@@ -614,7 +603,6 @@ export async function loadDraftTextFile(
 }
 
 export async function loadAppSelectionCatalog(
-  principalId: string,
   signal: AbortSignal,
 ): Promise<AppSelectionCatalog> {
   const appsPromise = (async () => {
@@ -624,7 +612,7 @@ export async function loadAppSelectionCatalog(
     while (offset < total) {
       const query = new URLSearchParams({ limit: "200", offset: String(offset) });
       const page = catalogAppsWireSchema.parse(
-        await authoringJson(`/catalog/apps?${query}`, principalId, { signal }),
+        await authoringJson(`/catalog/apps?${query}`, { signal }),
       );
       apps.push(...page.items);
       total = page.total;
@@ -636,7 +624,7 @@ export async function loadAppSelectionCatalog(
     return apps;
   })();
   const [bases, catalogApps] = await Promise.all([
-    authoringJson("/app-catalog/base-images?origin=platform", principalId, {
+    authoringJson("/app-catalog/base-images?origin=platform", {
       signal,
     }).then((payload) => appSelectionBaseImagesWireSchema.parse(payload)),
     appsPromise,
@@ -675,11 +663,10 @@ export async function replaceDraftAppSelection(
   baseImageId: string,
   appIds: readonly string[],
   wireStateDumps: boolean,
-  principalId: string,
   signal: AbortSignal,
 ): Promise<DraftAuthoringWorkspace> {
   const result = draftAppSelectionWireSchema.parse(
-    await authoringJson(`/drafts/${workspace.draftId}/apps`, principalId, {
+    await authoringJson(`/drafts/${workspace.draftId}/apps`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -696,7 +683,6 @@ export async function replaceDraftAppSelection(
   }
   const updated = await loadDraftAuthoringWorkspace(
     workspace.draftId,
-    principalId,
     signal,
   );
   if (
@@ -712,13 +698,11 @@ export async function replaceDraftAppSelection(
 export async function writeDraftInstruction(
   workspace: DraftAuthoringWorkspace,
   instruction: string,
-  principalId: string,
   signal: AbortSignal,
 ): Promise<DraftAuthoringWorkspace> {
   const draft = draftWireSchema.parse(
     await authoringJson(
       `/drafts/${workspace.draftId}/files/instruction.md`,
-      principalId,
       {
         method: "PUT",
         headers: { "content-type": "application/json" },
@@ -735,7 +719,6 @@ export async function writeDraftInstruction(
   }
   const updated = await loadDraftAuthoringWorkspace(
     workspace.draftId,
-    principalId,
     signal,
   );
   if (
@@ -756,16 +739,12 @@ export interface ForkDraftResult {
 
 export async function authoringJson(
   path: string,
-  devUserId: string,
   init?: RequestInit,
 ) {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
     ...init,
-    headers: {
-      "X-Dev-User": devUserId,
-      ...init?.headers,
-    },
+    headers: { ...init?.headers },
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -818,12 +797,11 @@ export interface DraftListEntry {
 /* My Tasks' drafts strip. Drafts are private authoring state, never Task
    rows, so the task listing cannot surface them — this endpoint can. */
 export async function fetchDraftList(
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<DraftListEntry[]> {
   const wire = z
     .array(draftDetailWireSchema)
-    .parse(await authoringJson(`/drafts`, devUserId, { signal }));
+    .parse(await authoringJson(`/drafts`, { signal }));
   return wire.map((draft) => ({
     draftId: draft.draft_id,
     org: draft.org,
@@ -836,11 +814,10 @@ export async function fetchDraftList(
 export async function createOrResumeForkDraft(
   taskId: string,
   name: string,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<ForkDraftResult> {
   const wire = draftDetailWireSchema.parse(
-    await authoringJson(`/tasks/${taskId}/fork`, devUserId, {
+    await authoringJson(`/tasks/${taskId}/fork`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name }),
@@ -859,11 +836,10 @@ export async function createNewDraft(
   org: string,
   name: string,
   description: string,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<ForkDraftResult> {
   const wire = draftDetailWireSchema.parse(
-    await authoringJson(`/drafts`, devUserId, {
+    await authoringJson(`/drafts`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ org, name, description }),
@@ -1154,24 +1130,22 @@ export function mapCriteria(
 
 export async function loadAuthoringWorkspace(
   taskId: string,
-  devUserId: string,
 ): Promise<AuthoringWorkspace> {
   const task = taskWireSchema.parse(
-    await authoringJson(`/tasks/${taskId}`, devUserId),
+    await authoringJson(`/tasks/${taskId}`),
   );
   const draft = draftWireSchema.parse(
-    await authoringJson(`/tasks/${taskId}/drafts`, devUserId, { method: "POST" }),
+    await authoringJson(`/tasks/${taskId}/drafts`, { method: "POST" }),
   );
   const [file, criteria, draftGate] = await Promise.all([
-    authoringJson(`/drafts/${draft.draft_id}/files/instruction.md`, devUserId).then(
+    authoringJson(`/drafts/${draft.draft_id}/files/instruction.md`).then(
       (payload) => fileWireSchema.parse(payload),
     ),
-    authoringJson(`/drafts/${draft.draft_id}/criteria`, devUserId).then((payload) =>
+    authoringJson(`/drafts/${draft.draft_id}/criteria`).then((payload) =>
       criteriaWireSchema.parse(payload),
     ),
     authoringJson(
       `/drafts/${draft.draft_id}/revisions/${draft.current.revision_id}/gate`,
-      devUserId,
     ).then((payload) => draftGateWireSchema.parse(payload)),
   ]);
   const revisionId = draft.current.revision_id;
@@ -1220,7 +1194,6 @@ export async function loadAuthoringWorkspace(
  */
 export async function loadTaskPreviewWorkspace(
   taskId: string,
-  devUserId: string,
 ): Promise<{ task: Task; criteria: CriteriaSet }> {
   const wire = z
     .object({
@@ -1230,7 +1203,7 @@ export async function loadTaskPreviewWorkspace(
       criteria: taskCriteriaWireSchema,
       can_edit: z.boolean(),
     })
-    .parse(await authoringJson(`/tasks/${taskId}/workspace`, devUserId));
+    .parse(await authoringJson(`/tasks/${taskId}/workspace`));
   const task = wire.task;
   return {
     task: {
@@ -1263,12 +1236,10 @@ export async function loadTaskPreviewWorkspace(
 export async function writeAuthoringInstruction(
   workspace: AuthoringWorkspace,
   instruction: string,
-  devUserId: string,
 ): Promise<AuthoringWorkspace> {
   const draft = draftWireSchema.parse(
     await authoringJson(
       `/drafts/${workspace.draftId}/files/instruction.md`,
-      devUserId,
       {
         method: "PUT",
         headers: { "content-type": "application/json" },
@@ -1280,10 +1251,10 @@ export async function writeAuthoringInstruction(
     ),
   );
   const [criteria, draftGate] = await Promise.all([
-    authoringJson(`/drafts/${workspace.draftId}/criteria`, devUserId).then(
+    authoringJson(`/drafts/${workspace.draftId}/criteria`).then(
       (payload) => criteriaWireSchema.parse(payload),
     ),
-    readRevisionGate(workspace.draftId, draft.current.revision_id, devUserId),
+    readRevisionGate(workspace.draftId, draft.current.revision_id),
   ]);
   if (
     criteria.revision_id !== draft.current.revision_id ||
@@ -1315,12 +1286,10 @@ export async function updateAuthoringCriterion(
   workspace: AuthoringWorkspace,
   criterionId: string,
   changes: CriterionChanges,
-  devUserId: string,
 ): Promise<AuthoringWorkspace> {
   const criteria = criteriaWireSchema.parse(
     await authoringJson(
       `/drafts/${workspace.draftId}/criteria/${encodeURIComponent(criterionId)}`,
-      devUserId,
       {
         method: "PATCH",
         headers: { "content-type": "application/json" },
@@ -1334,9 +1303,8 @@ export async function updateAuthoringCriterion(
   const [file, draftGate] = await Promise.all([
     authoringJson(
       `/drafts/${workspace.draftId}/files/instruction.md`,
-      devUserId,
     ).then((payload) => fileWireSchema.parse(payload)),
-    readRevisionGate(workspace.draftId, criteria.revision_id, devUserId),
+    readRevisionGate(workspace.draftId, criteria.revision_id),
   ]);
   if (
     file.revision_id !== criteria.revision_id ||
@@ -1362,7 +1330,6 @@ export async function updateAuthoringCriterion(
 export async function removeAuthoringCriterion(
   workspace: AuthoringWorkspace,
   criterionId: string,
-  devUserId: string,
 ): Promise<AuthoringWorkspace> {
   const query = new URLSearchParams({
     expected_revision_id: workspace.revisionId,
@@ -1370,16 +1337,14 @@ export async function removeAuthoringCriterion(
   const criteria = criteriaWireSchema.parse(
     await authoringJson(
       `/drafts/${workspace.draftId}/criteria/${encodeURIComponent(criterionId)}?${query}`,
-      devUserId,
       { method: "DELETE" },
     ),
   );
   const [file, draftGate] = await Promise.all([
     authoringJson(
       `/drafts/${workspace.draftId}/files/instruction.md`,
-      devUserId,
     ).then((payload) => fileWireSchema.parse(payload)),
-    readRevisionGate(workspace.draftId, criteria.revision_id, devUserId),
+    readRevisionGate(workspace.draftId, criteria.revision_id),
   ]);
   if (
     file.revision_id !== criteria.revision_id ||
@@ -1405,10 +1370,8 @@ export async function removeAuthoringCriterion(
 function readRevisionGate(
   draftId: string,
   revisionId: string,
-  devUserId: string,
 ) {
   return authoringJson(
     `/drafts/${draftId}/revisions/${revisionId}/gate`,
-    devUserId,
   ).then((payload) => draftGateWireSchema.parse(payload));
 }

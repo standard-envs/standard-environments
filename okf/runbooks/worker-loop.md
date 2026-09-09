@@ -16,9 +16,9 @@ sources:
   - ".notes/running/note.md"
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
 verified:
-  by: "claude/ticket-187-runner-preflight"
-  at: "2026-09-07T17:04:45Z"
-  method: "source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
+  by: "claude/lane-229d-admission"
+  at: "2026-09-09T17:24:14Z"
+  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: PR 248 live rerun: the reconcile log line reports released hosts and failed allocations, and a sweep survives one failing allocation (packages/ge-core/tests/test_aws_batch_reconcile.py::test_one_failing_allocation_does_not_stop_the_sweep); services/worker/tests/test_aws_*.py 210 passed with test_durability and test_job_submission; then as before: PR 248 review round one: _launch_aws_jobs drops a group acquisition deadline that has already passed so later-claimed initial-group jobs get their own window (test_late_initial_group_jobs_get_a_fresh_acquisition_window); then as before: PR 239 follow-up (CodeRabbit outside-diff): claim_and_launch rechecks owner suspension right before runner.submit and refuses the unstarted job without charging an attempt (test_job_submission.py); then as before: PR 239: a suspended submitter is refused at claim without charging an attempt and fails its pending image-build spec; a suspension during compose cancels the build (test_image_build_jobs.py, test_job_submission.py); then as before: source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -52,7 +52,10 @@ API submission -> PostgreSQL lease -> worker -> JobRunner -> Harbor
                                       -> ingest trials/rewards -> terminal job
 ```
 
-The runner selects local Docker or GCP Batch through configured adapters. Harbor
+The runner selects local Docker or GCP Batch through configured adapters.
+The [AWS lane](../architectures/aws-batch.md) adds separate acquisition,
+dispatch and polling; the poll holds the job row FOR NO KEY UPDATE so the grader
+allocation journal's foreign-key inserts never wait on it (PR 248). Harbor
 owns task execution and grading; the worker owns durable coordination. Run-group
 retries retain the original physical execution and link its replacement.
 

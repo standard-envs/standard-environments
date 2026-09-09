@@ -3615,3 +3615,155 @@ def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
                 sa.text("DELETE FROM users WHERE user_id=:u"), {"u": user_id}
             )
         engine.dispose()
+
+
+def test_aws_fanout_downgrade_refuses_to_collapse_physical_jobs(
+    migrated_database: str,
+) -> None:
+    """Codex PR 248: run_group_jobs with two physical jobs for one task cannot
+    satisfy the old (group_id, task_id) unique; the downgrade must say so."""
+    config = _alembic_config(migrated_database)
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    seed = uuid4()
+    group_id, dataset_id, task_id = uuid4(), uuid4(), uuid4()
+    job_ids = [uuid4(), uuid4()]
+    user_id = f"fanout-migration-{seed}"
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) "
+                    "VALUES (:user_id, 'contributor'::role)"
+                ),
+                {"user_id": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO datasets "
+                    "(dataset_id, name, org, version, content_hash, task_count, "
+                    "harbor_payload) VALUES "
+                    "(:dataset_id, :name, 'migration', '1', :content_hash, 0, '{}')"
+                ),
+                {
+                    "dataset_id": dataset_id,
+                    "name": f"migration/fanout-{seed}",
+                    "content_hash": f"migration-{seed}",
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO canonical_dataset_publications "
+                    "(dataset_id, name, version, source_revision_kind, "
+                    "source_revision_value, manifest_digest, manifest_format, "
+                    "converter_name, converter_version, converter_mapping_digest, "
+                    "harbor_version, source_upstream, license_expression, notices, "
+                    "created_by) VALUES "
+                    "(:dataset_id, :name, '1', 'opaque', 'migration', :manifest, "
+                    "'ge.harbor-dataset-manifest/v1', 'migration', '1', :mapping, "
+                    "'test', :upstream, 'UNKNOWN', '{}', :user_id)"
+                ),
+                {
+                    "dataset_id": dataset_id,
+                    "name": f"migration/fanout-{seed}",
+                    "manifest": "sha256:" + "a" * 64,
+                    "mapping": "sha256:" + "b" * 64,
+                    "upstream": f"urn:migration:{seed}",
+                    "user_id": user_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO run_groups "
+                    "(group_id, dataset_id, dataset_manifest_digest, submitted_by, "
+                    "idempotency_key, request_digest, task_set_digest, n_attempts, "
+                    "selected_task_count, total_task_count, target_count, "
+                    "retry_max_retries, retry_spend_ceiling_usd, "
+                    "planned_trial_count, environment) VALUES "
+                    "(:group_id, :dataset_id, :manifest, :user_id, :group_key, "
+                    ":request_digest, :task_set_digest, 2, 1, 1, 1, 0, 0, 2, "
+                    "'awsbatch')"
+                ),
+                {
+                    "group_id": group_id,
+                    "dataset_id": dataset_id,
+                    "manifest": "sha256:" + "a" * 64,
+                    "user_id": user_id,
+                    "group_key": f"group-{seed}",
+                    "request_digest": "sha256:" + "c" * 64,
+                    "task_set_digest": "sha256:" + "d" * 64,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO tasks (task_id, org, name, version, digest, state, "
+                    "contributor_id, title) VALUES (:task_id, 'migration', :name, "
+                    "1, :digest, 'accepted'::review_state, :user_id, 'fan-out')"
+                ),
+                {
+                    "task_id": task_id,
+                    "name": f"fanout-{seed}",
+                    "digest": "sha256:" + "e" * 64,
+                    "user_id": user_id,
+                },
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO run_group_tasks (group_id, ordinal, task_id, "
+                    "task_digest, archive_digest) VALUES "
+                    "(:group_id, 0, :task_id, :digest, :digest)"
+                ),
+                {
+                    "group_id": group_id,
+                    "task_id": task_id,
+                    "digest": "sha256:" + "e" * 64,
+                },
+            )
+            for job_id in job_ids:
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO job_submissions (job_id, status, "
+                        "harbor_job_config, environment) VALUES "
+                        "(:job_id, 'pending'::run_status, '{}', 'docker')"
+                    ),
+                    {"job_id": job_id},
+                )
+                connection.execute(
+                    sa.text(
+                        "INSERT INTO run_group_jobs (job_id, group_id, task_id) "
+                        "VALUES (:job_id, :group_id, :task_id)"
+                    ),
+                    {"job_id": job_id, "group_id": group_id, "task_id": task_id},
+                )
+        with pytest.raises(Exception, match="physical jobs"):
+            command.downgrade(config, "a5b4c3d2e101")
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM run_groups WHERE group_id = :group_id"),
+                {"group_id": group_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = ANY(:ids)"),
+                {"ids": job_ids},
+            )
+            connection.execute(
+                sa.text("DELETE FROM tasks WHERE task_id = :task_id"),
+                {"task_id": task_id},
+            )
+            connection.execute(
+                sa.text(
+                    "DELETE FROM canonical_dataset_publications "
+                    "WHERE dataset_id = :dataset_id"
+                ),
+                {"dataset_id": dataset_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM datasets WHERE dataset_id = :dataset_id"),
+                {"dataset_id": dataset_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user_id"),
+                {"user_id": user_id},
+            )

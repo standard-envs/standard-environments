@@ -1,0 +1,211 @@
+"""Identity mapping preserves ownership through concurrent login and suspension."""
+
+import asyncio
+from dataclasses import replace
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from ge_api.db.tables.identity import Contributor, Identity, User, UserCapability
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_core.models.user import ContributorStatus
+from ge_core.ports.identity import Capability, Role
+
+
+async def test_concurrent_first_login_is_one_minimum_privilege_account(isolated_engine):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    repository = DatabasePrincipalRepository(sessions)
+    principals = await asyncio.gather(
+        *(repository.resolve("workos-test", "alice") for _ in range(8))
+    )
+    assert len({principal.user_id for principal in principals}) == 1
+    assert all(
+        principal.role is Role.CONTRIBUTOR and not principal.capabilities
+        for principal in principals
+    )
+    async with sessions() as session:
+        assert await session.scalar(sa.select(sa.func.count()).select_from(User)) == 1
+        assert (
+            await session.scalar(sa.select(sa.func.count()).select_from(Identity)) == 1
+        )
+
+        assert (
+            await session.scalar(sa.select(sa.func.count()).select_from(Contributor))
+            == 1
+        )
+        profile = await session.get(Contributor, principals[0].user_id)
+        assert profile.status is ContributorStatus.QUALIFYING
+        assert str(UUID(profile.handle)) == principals[0].user_id
+        assert profile.accepted_task_count == 0
+        assert profile.rejected_task_count == 0
+        assert profile.benchmark_inclusion_count == 0
+        assert profile.calibration_score is None
+
+
+@pytest.mark.parametrize(
+    "standing", [None, ContributorStatus.ACTIVE, ContributorStatus.SUSPENDED]
+)
+async def test_existing_identity_does_not_create_or_reset_contributor_standing(
+    isolated_engine, standing
+):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    repository = DatabasePrincipalRepository(sessions)
+    async with sessions() as session, session.begin():
+        session.add(User(user_id="existing", role=Role.CONTRIBUTOR, is_active=True))
+        await session.flush()
+        session.add(
+            Identity(provider="workos-test", subject="existing", user_id="existing")
+        )
+        if standing is not None:
+            session.add(
+                Contributor(
+                    user_id="existing",
+                    handle="existing-handle",
+                    status=standing,
+                    accepted_task_count=3,
+                )
+            )
+    assert (await repository.resolve("workos-test", "existing")).user_id == "existing"
+    async with sessions() as session:
+        profile = await session.get(Contributor, "existing")
+        if standing is None:
+            assert profile is None
+        else:
+            assert profile.status is standing
+            assert profile.handle == "existing-handle"
+            assert profile.accepted_task_count == 3
+
+
+async def test_identities_do_not_share_users_and_suspension_is_durable(isolated_engine):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    repository = DatabasePrincipalRepository(sessions)
+    alice = await repository.resolve("workos-test", "alice")
+    bob = await repository.resolve("workos-test", "bob")
+    other_environment = await repository.resolve("workos-other", "alice")
+    assert len({alice.user_id, bob.user_id, other_environment.user_id}) == 3
+    async with sessions() as session, session.begin():
+        user = await session.get(User, alice.user_id)
+        user.is_active = False
+    assert await repository.resolve("workos-test", "alice") is None
+    assert await repository.principal_for(alice.user_id) is None
+    assert await repository.principal_for("missing-user") is None
+    assert (await repository.principal_for(bob.user_id)).user_id == bob.user_id
+
+
+async def test_permissions_come_from_current_database_grants(isolated_engine):
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    repository = DatabasePrincipalRepository(sessions)
+    alice = await repository.resolve("workos-test", "alice")
+    async with sessions() as session, session.begin():
+        session.add(
+            UserCapability(user_id=alice.user_id, capability=Capability.CAN_REVIEW)
+        )
+    assert (await repository.principal_for(alice.user_id)).capabilities == {
+        Capability.CAN_REVIEW
+    }
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.delete(UserCapability).where(UserCapability.user_id == alice.user_id)
+        )
+    assert not (await repository.principal_for(alice.user_id)).capabilities
+
+
+async def test_current_identity_does_not_expose_provider_secrets(client, api_app):
+    response = await client.get(
+        "/identity/current", headers={"X-Dev-User": "dev-contributor"}
+    )
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert set(response.json()) == {"user_id", "role", "capabilities", "display_name"}
+
+
+async def test_current_identity_rejects_unauthenticated_requests(client, api_app):
+    from unittest.mock import AsyncMock
+
+    identity = AsyncMock()
+    identity.authenticate.return_value = None
+    api_app.state.services = replace(api_app.state.services, identity=identity)
+    response = await client.get("/identity/current")
+    assert response.status_code == 401
+
+
+async def test_signed_users_cannot_read_each_others_credentials(
+    client, api_app, session, users
+):
+    import json
+    import time
+    from uuid import uuid4
+
+    import httpx
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    from ge_api.db.tables.credentials import UserCredential
+    from ge_core.adapters.oidc_identity import OidcIdentity
+    from ge_core.config import IdentitySettings
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+    jwk["kid"] = "test-key"
+    provider = "oidc:https://api.workos.com/:client_test"
+    session.add_all(
+        [
+            Identity(provider=provider, subject="alice", user_id=users["contributor"]),
+            Identity(provider=provider, subject="bob", user_id=users["admin"]),
+        ]
+    )
+    credential = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="Alice private key",
+        secret_ref=f"test:{uuid4()}",
+        fingerprint="synthetic",
+        hint="test",
+    )
+    session.add(credential)
+    await session.flush()
+    sessions = async_sessionmaker(
+        bind=await session.connection(),
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    identity = OidcIdentity(
+        IdentitySettings(
+            workos_client_id="client_test", oidc_issuer="https://api.workos.com/"
+        ),
+        DatabasePrincipalRepository(sessions),
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, json={"keys": [jwk]})
+        ),
+    )
+    api_app.state.services = replace(api_app.state.services, identity=identity)
+    path = f"/settings/credentials/{credential.credential_id}"
+    for subject, expected in [("alice", 200), ("bob", 403)]:
+        encoded = jwt.encode(
+            {
+                "iss": "https://api.workos.com/",
+                "sub": subject,
+                "sid": "test-session",
+                "iat": int(time.time()),
+                "exp": int(time.time()) + 300,
+            },
+            key,
+            algorithm="RS256",
+            headers={"kid": "test-key"},
+        )
+        response = await client.get(
+            path,
+            headers={
+                "Authorization": f"Bearer {encoded}",
+                "X-Dev-User": users["contributor"],
+            },
+        )
+        assert response.status_code == expected
+        assert "secret_ref" not in response.json()
+    assert (
+        await client.get(path, headers={"X-Dev-User": users["contributor"]})
+    ).status_code == 401

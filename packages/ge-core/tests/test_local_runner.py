@@ -3273,6 +3273,7 @@ def _gateway_spec(agents: list[dict[str, Any]], **overrides: Any) -> JobSpec:
             {
                 "KIMI_MODEL_API_KEY": "sk-gw-runtime",
                 "KIMI_MODEL_BASE_URL": "https://gw.test/v1",
+                "KIMI_MODEL_MAX_OUTPUT_SIZE": "16384",
             },
             {},
         ),
@@ -3373,7 +3374,10 @@ def test_gateway_run_refuses_an_agent_credential(tmp_path: Path) -> None:
             ],
             "one delivery channel and model",
         ),
-        ([{"name": "hermes", "model_name": f"openai/{_LING}"}], "process environment"),
+        (
+            [{"name": "cursor-cli", "model_name": f"openai/{_LING}"}],
+            "no base-URL seam",
+        ),
         ([{"name": "kimi-code", "model_name": f"openai/{_LING}"}], "does not fit"),
         ([{"name": "codex"}], "has no model"),
     ],

@@ -1,0 +1,157 @@
+"""`mise run migrate` picks the migrator identity instead of failing as the runtime."""
+
+import importlib.util
+import os
+import socket
+import tempfile
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "migrate.py"
+INSTANCE = "proj:us-east1:ge-dev-pg"
+RUNTIME = (
+    "postgresql+asyncpg://ge-dev-runtime%40proj.iam@/ge"
+    "?host=%2Ftmp%2Fge-runtime.x%2Fproj%3Aus-east1%3Age-dev-pg"
+)
+# The shape `ps -axo command` printed for the live proxies on 2026-09-09.
+PS_LINES = [
+    "/usr/bin/cloud-sql-proxy --unix-socket /tmp/ge-runtime.ofzXCI --auto-iam-authn "
+    "--impersonate-service-account ge-dev-runtime@proj.iam.gserviceaccount.com "
+    f"{INSTANCE}",
+    "/usr/bin/cloud-sql-proxy --unix-socket /tmp/ge-migrate.other --auto-iam-authn "
+    "--impersonate-service-account ge-prod-migrator@other.iam.gserviceaccount.com "
+    "other:us-east1:ge-prod-pg",
+    "/usr/bin/cloud-sql-proxy --unix-socket /tmp/ge-migrate.W1PgQL --auto-iam-authn "
+    "--impersonate-service-account ge-dev-migrator@proj.iam.gserviceaccount.com "
+    f"{INSTANCE}",
+    "bash -c set -o pipefail",
+]
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("migrate_script", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+_OPEN_SOCKETS: list[socket.socket] = []
+
+
+def _control_plane(
+    tmp_path: Path,
+    *,
+    live_socket: bool,
+    instance: str = INSTANCE,
+    pid: int | None = None,
+):
+    pid = os.getpid() if pid is None else pid
+    """The files the prepare and proxy control-plane tasks write (%q-quoted)."""
+    dev = tmp_path / "dev"
+    (dev / ".terraform").mkdir(parents=True)
+    root = Path(tempfile.mkdtemp(prefix="ge-sock-", dir="/tmp"))  # AF_UNIX path limit
+    (dev / ".terraform" / "ge-cloud-sql-target.env").write_text(
+        f"GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME={INSTANCE}\n"
+        "GE_DB_RUNTIME_USER=ge-dev-runtime@proj.iam\n"
+        "GE_DB_MIGRATOR_USER=ge-dev-migrator@proj.iam\n"
+    )
+    (dev / ".terraform" / "ge-cloud-sql-proxy.identity").write_text(
+        f"GE_CLOUD_SQL_PROXY_PID={pid}\nGE_CLOUD_SQL_PROXY_INSTANCE={instance}\n"
+        f"GE_CLOUD_SQL_PROXY_SOCKET_ROOT={root}\n"
+    )
+    if live_socket:
+        (root / instance).mkdir(parents=True)
+        sock = socket.socket(socket.AF_UNIX)
+        sock.bind(str(root / instance / ".s.PGSQL.5432"))
+        _OPEN_SOCKETS.append(sock)
+    return dev, root
+
+
+def test_an_explicit_migrator_url_wins(tmp_path):
+    migrate = _load()
+    url, source = migrate.choose_database_url(
+        {"GE_MIGRATE_DATABASE_URL": "postgresql+asyncpg://m@/ge"},
+        PS_LINES,
+        RUNTIME,
+        dev_dir=tmp_path,
+    )
+    assert (url, source) == ("postgresql+asyncpg://m@/ge", "GE_MIGRATE_DATABASE_URL")
+
+
+def test_the_control_plane_proxy_identity_is_used_when_its_socket_is_live(tmp_path):
+    """Macroscope (PR 279): `control-plane:db:proxy` runs without impersonation."""
+    migrate = _load()
+    dev, root = _control_plane(tmp_path, live_socket=True)
+    url, source = migrate.choose_database_url({}, [], RUNTIME, dev_dir=dev)
+    assert source == "control-plane proxy identity"
+    assert url.startswith("postgresql+asyncpg://ge-dev-migrator%40proj.iam@/ge?host=")
+    assert migrate.make_url(url).query["host"] == f"{root}/{INSTANCE}"
+
+
+def test_a_dead_or_foreign_control_plane_proxy_is_ignored(tmp_path):
+    """Codex/Macroscope (PR 279): a file-discovered proxy must match the .env target."""
+    migrate = _load()
+    dev, _ = _control_plane(tmp_path, live_socket=False)
+    assert migrate.migrator_url_from_control_plane(dev, "ge", INSTANCE) is None
+    dev, _ = _control_plane(tmp_path / "b", live_socket=True, instance="x:y:z")
+    assert migrate.migrator_url_from_control_plane(dev, "ge", INSTANCE) is None
+    dev, _ = _control_plane(tmp_path / "c", live_socket=True)
+    assert migrate.migrator_url_from_control_plane(dev, "ge", "x:y:z") is None
+
+
+def test_a_stale_proxy_record_is_rejected(tmp_path):
+    """Codex (PR 279): a dead PID or a leftover plain file is not a live proxy."""
+    migrate = _load()
+    dev, root = _control_plane(tmp_path, live_socket=True, pid=2**22 + 7)
+    assert migrate.migrator_url_from_control_plane(dev, "ge", INSTANCE) is None
+    dev, root = _control_plane(tmp_path / "b", live_socket=False)
+    (root / INSTANCE).mkdir(parents=True)
+    (root / INSTANCE / ".s.PGSQL.5432").touch()  # plain file left behind
+    assert migrate.migrator_url_from_control_plane(dev, "ge", INSTANCE) is None
+
+
+def test_a_plain_host_env_url_is_never_redirected_to_a_proxy(tmp_path):
+    """Greptile (PR 279): localhost in .env means localhost, whatever proxies run."""
+    migrate = _load()
+    dev, _ = _control_plane(tmp_path, live_socket=True)
+    local = "postgresql+asyncpg://ge:ge@localhost:5432/ge"
+    assert migrate.choose_database_url({}, PS_LINES, local, dev_dir=dev) == (
+        local,
+        "GE_API_DATABASE_URL",
+    )
+
+
+def test_urls_are_normalized_for_alembic_and_the_preflight_keeps_the_driver():
+    """Codex/Greptile (PR 279): bare postgresql:// and libpq options survive."""
+    migrate = _load()
+    sync = "postgresql://m:pw@h/ge?sslmode=require"
+    assert migrate.alembic_url(sync) == "postgresql+psycopg://m:pw@h/ge?sslmode=require"
+    assert migrate.preflight_is_async(sync) is False
+    assert migrate.preflight_is_async("postgresql+asyncpg://m@/ge") is True
+    assert (
+        migrate.alembic_url("postgresql+asyncpg://m@/ge")
+        == "postgresql+asyncpg://m@/ge"
+    )
+
+
+def test_process_discovery_is_pinned_to_the_env_instance(tmp_path):
+    """Macroscope/Greptile (PR 279): a migrator proxy for another instance must lose."""
+    migrate = _load()
+    url, source = migrate.choose_database_url({}, PS_LINES, RUNTIME, dev_dir=tmp_path)
+    assert source == "running migrator proxy"
+    assert url == (
+        "postgresql+asyncpg://ge-dev-migrator%40proj.iam@/ge"
+        "?host=%2Ftmp%2Fge-migrate.W1PgQL%2Fproj%3Aus-east1%3Age-dev-pg"
+    )
+    only_foreign = [PS_LINES[0], PS_LINES[1]]
+    assert migrate.choose_database_url({}, only_foreign, RUNTIME, dev_dir=tmp_path) == (
+        RUNTIME,
+        "GE_API_DATABASE_URL",
+    )
+
+
+def test_the_refusal_says_what_to_do():
+    migrate = _load()
+    message = migrate.refusal("ge-dev-runtime@proj.iam")
+    assert "ge-dev-runtime@proj.iam cannot create tables" in message
+    assert "control-plane:db:proxy" in message and "GE_MIGRATE_DATABASE_URL" in message

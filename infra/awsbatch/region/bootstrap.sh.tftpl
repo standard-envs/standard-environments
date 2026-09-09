@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+mkdir -p /ge-work /etc/ecs
+chmod 700 /ge-work
+cat >> /etc/ecs/ecs.config <<'EOF'
+ECS_CLUSTER=${cluster}
+ECS_ENABLE_TASK_IAM_ROLE=true
+ECS_ENABLE_TASK_IAM_ROLE_NETWORK_HOST=true
+ECS_RESERVED_MEMORY=1024
+EOF
+# Retirement remains effective when the control-plane worker is unavailable.
+shutdown -h +250

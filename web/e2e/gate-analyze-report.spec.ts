@@ -24,9 +24,10 @@ function corsHeaders(origin: string | undefined) {
 test("opens the retained Harbor analyze report from the completed gate rung", async ({
   page,
 }) => {
-  await page.route("http://localhost:8000/**", async (route) => {
+  await page.route("**/api/ge/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    const path = url.pathname.startsWith("/api/ge") ? url.pathname.slice("/api/ge".length) : url.pathname;
     const headers = corsHeaders(request.headers().origin);
     if (request.method() === "OPTIONS") {
       await route.fulfill({ status: 204, headers });
@@ -35,7 +36,7 @@ test("opens the retained Harbor analyze report from the completed gate rung", as
 
     let status = 200;
     let body: unknown;
-    if (url.pathname === `/tasks/${TASK_ID}/workspace`) {
+    if (path === `/tasks/${TASK_ID}/workspace`) {
       body = {
         task: {
           task_id: TASK_ID,
@@ -98,22 +99,22 @@ test("opens the retained Harbor analyze report from the completed gate rung", as
         criteria: { aggregation: "all_pass", criteria: [] },
         can_edit: true,
       };
-    } else if (url.pathname === `/tasks/${TASK_ID}`) {
+    } else if (path === `/tasks/${TASK_ID}`) {
       body = { task_id: TASK_ID };
-    } else if (url.pathname === "/trials") {
+    } else if (path === "/trials") {
       body = { items: [], total: 0, limit: 50, offset: 0 };
-    } else if (url.pathname === "/agents") {
+    } else if (path === "/agents") {
       body = { items: [], total: 0, limit: 50, offset: 0 };
-    } else if (url.pathname === "/judges/models") {
+    } else if (path === "/judges/models") {
       body = { sources: [] };
-    } else if (url.pathname === "/settings/credentials") {
+    } else if (path === "/settings/credentials") {
       body = [];
-    } else if (url.pathname === "/jobs/active") {
+    } else if (path === "/jobs/active") {
       status = 404;
       body = { detail: "No active job" };
     } else {
       status = 404;
-      body = { detail: `Unhandled browser fixture: ${url.pathname}` };
+      body = { detail: `Unhandled browser fixture: ${path}` };
     }
 
     await route.fulfill({ status, headers, body: JSON.stringify(body) });

@@ -7450,6 +7450,43 @@
         "title": "Page[TrialRead]",
         "type": "object"
       },
+      "Principal": {
+        "description": "The authenticated caller.\n\nThis is the only identity object application code sees. It carries no\nprovider detail -- a route that branches on how the user authenticated is\na route that will need rewriting when the provider changes.",
+        "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/Capability"
+            },
+            "title": "Capabilities",
+            "type": "array",
+            "uniqueItems": true
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "role"
+        ],
+        "title": "Principal",
+        "type": "object"
+      },
       "PrincipalRead": {
         "description": "Who the server thinks you are.\n\nReturned by `/health/whoami` because with a dev-header identity (D2) the\nsingle most common confusion is acting as the wrong fixture user.",
         "properties": {
@@ -8267,24 +8304,25 @@
         "title": "RunGroupHarborAggregateRead",
         "type": "object"
       },
-      "RunGroupLaneReadinessRead": {
+      "RunGroupLaneRead": {
+        "description": "One execution lane from the registry, with its live readiness.",
         "properties": {
-          "docker": {
-            "$ref": "#/components/schemas/RunGroupLaneStatusRead"
+          "accepts_drafts": {
+            "title": "Accepts Drafts",
+            "type": "boolean"
           },
-          "gcpbatch": {
-            "$ref": "#/components/schemas/RunGroupLaneStatusRead"
-          }
-        },
-        "required": [
-          "docker",
-          "gcpbatch"
-        ],
-        "title": "RunGroupLaneReadinessRead",
-        "type": "object"
-      },
-      "RunGroupLaneStatusRead": {
-        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
           "ready": {
             "title": "Ready",
             "type": "boolean"
@@ -8299,12 +8337,37 @@
               }
             ],
             "title": "Reason"
+          },
+          "supports_parallelism": {
+            "title": "Supports Parallelism",
+            "type": "boolean"
           }
         },
         "required": [
+          "provider",
+          "label",
+          "description",
+          "supports_parallelism",
+          "accepts_drafts",
           "ready"
         ],
-        "title": "RunGroupLaneStatusRead",
+        "title": "RunGroupLaneRead",
+        "type": "object"
+      },
+      "RunGroupLaneReadinessRead": {
+        "properties": {
+          "lanes": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupLaneRead"
+            },
+            "title": "Lanes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lanes"
+        ],
+        "title": "RunGroupLaneReadinessRead",
         "type": "object"
       },
       "RunGroupLaunchRequest": {
@@ -8392,6 +8455,18 @@
             "minimum": 1.0,
             "title": "N Attempts",
             "type": "integer"
+          },
+          "parallelism": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parallelism"
           },
           "sandbox": {
             "$ref": "#/components/schemas/SandboxSelection"
@@ -8791,6 +8866,17 @@
           "n_attempts": {
             "title": "N Attempts",
             "type": "integer"
+          },
+          "parallelism": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parallelism"
           },
           "planned_trial_count": {
             "title": "Planned Trial Count",
@@ -9426,7 +9512,7 @@
       },
       "SandboxSelection": {
         "additionalProperties": false,
-        "description": "Where the trial runs (121): the worker's own lane, or `gcpbatch`.\nNames only, never credentials; estate names default from configuration.",
+        "description": "Where the trial runs (121): a registered execution lane by provider.\nNames only, never credentials; estate names default from configuration.",
         "properties": {
           "machine_type": {
             "anyOf": [
@@ -9457,7 +9543,8 @@
             "default": "docker",
             "enum": [
               "docker",
-              "gcpbatch"
+              "gcpbatch",
+              "awsbatch"
             ],
             "title": "Provider",
             "type": "string"
@@ -12679,22 +12766,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -12728,24 +12799,6 @@
     "/agents/catalog": {
       "get": {
         "operationId": "agentCatalog",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -12756,16 +12809,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "summary": "List agent provenance and integration status",
@@ -12827,22 +12870,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -12891,22 +12918,6 @@
                 }
               ],
               "title": "Origin"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -12978,24 +12989,6 @@
     "/authoring/task-schema": {
       "get": {
         "operationId": "readAuthoringTaskSchema",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -13065,24 +13058,6 @@
       "post": {
         "description": "Store a bundle under its content digest and index it.\n\nThe digest is computed from a *re-packed* archive, not from the upload as\nreceived, so two contributors packing the same tree get the same digest.\nSee `services.bundles` for why that is load-bearing.",
         "operationId": "ingest",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "multipart/form-data": {
@@ -13151,22 +13126,6 @@
             "schema": {
               "title": "Digest",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -13271,22 +13230,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -13319,24 +13262,6 @@
       "post": {
         "description": "Submit an app for security review.\n\nIt lands in `submitted`, not `approved`. Approval is an admin action after\nthe SPEC 5.4 checklist -- dependency and CVE scan, secrets scan, license\ncheck, declared-vs-actual egress, and a manual read of the tool surface.",
         "operationId": "createApp",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -13414,22 +13339,6 @@
               ],
               "description": "Image WE built from the pinned commit",
               "title": "Image Ref"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -13528,22 +13437,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -13576,24 +13469,6 @@
       "post": {
         "description": "One publishing flow for all four kinds.\n\nBase images and harnesses are useful to anyone running plain Harbor, so the\nregistry is a contribution to the open ecosystem rather than only to our\nplatform -- which is what makes publishing to it attractive at all.",
         "operationId": "createComponent",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -13657,22 +13532,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -13728,22 +13587,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -13787,22 +13630,6 @@
               "title": "Run Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -13836,24 +13663,6 @@
     "/dataset-pipelines/sync": {
       "post": {
         "operationId": "syncDatasetPipelineCatalog",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -13864,16 +13673,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "summary": "Sync Dataset Pipeline Catalog",
@@ -13894,22 +13693,6 @@
               "format": "uuid",
               "title": "Definition Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -14024,22 +13807,6 @@
               "title": "Search Tasks",
               "type": "boolean"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -14113,22 +13880,6 @@
               "title": "Search Tasks",
               "type": "boolean"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -14172,22 +13923,6 @@
               "format": "uuid",
               "title": "Dataset Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -14255,22 +13990,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -14305,24 +14024,6 @@
       "get": {
         "description": "My Tasks' drafts strip: drafts are private authoring state, never\nTask rows, so the task listing cannot surface them \u2014 this can.",
         "operationId": "listAuthoringDrafts",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -14393,24 +14094,6 @@
       },
       "post": {
         "operationId": "createNewAuthoringDraft",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -14519,22 +14202,6 @@
               "title": "Draft Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -14614,22 +14281,6 @@
               "format": "uuid",
               "title": "Draft Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -14730,22 +14381,6 @@
               "format": "uuid",
               "title": "Draft Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -14848,22 +14483,6 @@
               "title": "Draft Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "requestBody": {
@@ -14964,22 +14583,6 @@
               "title": "Draft Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -15079,22 +14682,6 @@
               "title": "Expected Revision Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -15191,22 +14778,6 @@
             "schema": {
               "title": "Criterion Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -15317,22 +14888,6 @@
               "title": "Path",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -15419,22 +14974,6 @@
             "schema": {
               "title": "Path",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -15535,22 +15074,6 @@
               "format": "uuid",
               "title": "Draft Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -15662,22 +15185,6 @@
               "title": "Draft Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "requestBody": {
@@ -15787,22 +15294,6 @@
               "format": "uuid",
               "title": "Revision Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -15917,22 +15408,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -16012,22 +15487,6 @@
               "format": "uuid",
               "title": "Draft Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -16154,24 +15613,6 @@
       "get": {
         "description": "The principal the identity provider resolved for this request.",
         "operationId": "whoami",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -16182,16 +15623,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "summary": "Whoami",
@@ -16200,28 +15631,48 @@
         ]
       }
     },
+    "/identity/current": {
+      "get": {
+        "operationId": "getCurrentIdentity",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Principal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthenticationErrorRead"
+                }
+              }
+            },
+            "description": "Authentication required",
+            "headers": {
+              "WWW-Authenticate": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Get Current Identity",
+        "tags": [
+          "identity"
+        ]
+      }
+    },
     "/jobs": {
       "post": {
         "description": "Queue one job. It is durable the moment this returns.\n\n**Visibility decides who can run what**, rather than a second rule invented\nhere. A caller who cannot see a task gets the same 404 every other route\ngives them, so \"does not exist\" and \"is not yours\" stay indistinguishable\n(007) -- and a caller who *can* see it may run it. That is the deliberate\ndifference from `POST /tasks/{id}/gate`, which is author-or-admin: a gate\nrun writes a verdict onto someone else's task, and this writes trials that\nbelong to the person who asked for them.\n\nThe runner is the security boundary behind that rule (ticket 022). Harbor\nreceives a fixed bootstrap environment, then exact pairs from the reviewed\n`job_env` selector registry,\nthen only the platform/vault credential layers. A contributor-controlled\n`${VAR}` therefore cannot read AWS, GitHub, database, SSH-agent, or provider\nstate exported by the worker host; a required absent name fails Harbor's\npreflight before task execution. Narrowing this route to author-or-admin\nwould not provide that property -- the author is the easiest exfiltration\npath -- so the boundary remains at process launch where every task phase\nshares it.\n\nNothing is launched here. The worker claims the row, materialises the\nbundle, and starts Harbor -- see `ge_worker.service.claim_and_launch`.",
         "operationId": "createJob",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -16298,22 +15749,6 @@
               ],
               "title": "Draft Revision Id"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -16357,22 +15792,6 @@
               "format": "uuid",
               "title": "Job Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -16418,22 +15837,6 @@
               "title": "Job Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -16476,22 +15879,6 @@
               "format": "uuid",
               "title": "Job Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -16543,24 +15930,6 @@
     "/judges/models": {
       "get": {
         "operationId": "judgeModelCatalogs",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -16571,16 +15940,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "summary": "Judge catalogs and source metadata, from the provider table",
@@ -16655,22 +16014,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -16705,24 +16048,6 @@
       "post": {
         "description": "Enter the pipeline at `submitted`.\n\nRefused unless the validity gate passed: `validated` is machine-earned, and\nnothing reaches a human until a nop agent scored 0.0 and the oracle scored\n1.0 (SPEC 3.4). That is the check rl-studio had no equivalent of.",
         "operationId": "createSubmission",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -16775,22 +16100,6 @@
               "title": "Submission Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -16835,22 +16144,6 @@
               "title": "Submission Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -16894,22 +16187,6 @@
               "format": "uuid",
               "title": "Submission Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -16972,22 +16249,6 @@
             "schema": {
               "title": "Path",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -17070,22 +16331,6 @@
               "title": "Submission Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -17151,22 +16396,6 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -17270,22 +16499,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -17318,24 +16531,6 @@
       "post": {
         "description": "Create one group and one Harbor child job per selected task.",
         "operationId": "createRunGroup",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -17377,24 +16572,6 @@
     "/run-groups/readiness": {
       "get": {
         "operationId": "readRunGroupLaneReadiness",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -17405,16 +16582,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "summary": "Read benchmark execution-lane readiness",
@@ -17435,22 +16602,6 @@
               "format": "uuid",
               "title": "Group Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -17494,22 +16645,6 @@
               "format": "uuid",
               "title": "Group Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -17575,22 +16710,6 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -17663,22 +16782,6 @@
               ],
               "title": "Cursor"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -17721,22 +16824,6 @@
               "format": "uuid",
               "title": "Group Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -17790,22 +16877,6 @@
               "format": "uuid",
               "title": "Group Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -18041,22 +17112,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -18195,22 +17250,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -18257,22 +17296,6 @@
               "title": "Include Revoked",
               "type": "boolean"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -18309,24 +17332,6 @@
       "post": {
         "description": "Register a credential against the caller. The response never echoes it.\n\nA short secret is a **422 naming the scrubber**, not a generic validation\nerror, because the reason is the useful part: SPEC 8.4j documents Harbor's\nscrubber corrupting every artifact containing a short credential's value,\nand a contributor told \"invalid credential\" would reasonably retype the\nsame thing.",
         "operationId": "createUserCredential",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -18387,22 +17392,6 @@
               "description": "A live-enumerated provider id, e.g. `claude-code`, `openai`, `google`; omitted clears every cached catalog.",
               "title": "Provider"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -18450,22 +17439,6 @@
               "title": "Credential Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -18508,22 +17481,6 @@
               "title": "Credential Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -18565,22 +17522,6 @@
               "format": "uuid",
               "title": "Credential Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -18635,22 +17576,6 @@
               "title": "Credential Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -18694,22 +17619,6 @@
               "title": "Include Revoked",
               "type": "boolean"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -18745,24 +17654,6 @@
       },
       "post": {
         "operationId": "createUserEndpoint",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -18814,22 +17705,6 @@
               "title": "Endpoint Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -18870,22 +17745,6 @@
               "format": "uuid",
               "title": "Endpoint Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -18939,22 +17798,6 @@
               "title": "Gateway Alias",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -18997,22 +17840,6 @@
               "format": "uuid",
               "title": "Endpoint Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -19303,22 +18130,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -19380,22 +18191,6 @@
                 }
               ],
               "title": "Dataset Id"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -19471,22 +18266,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -19531,22 +18310,6 @@
               "title": "Task Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -19590,22 +18353,6 @@
               "title": "Task Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -19648,22 +18395,6 @@
               "format": "uuid",
               "title": "Task Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -19754,22 +18485,6 @@
               "format": "uuid",
               "title": "Task Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -19891,22 +18606,6 @@
               "title": "Task Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -19987,22 +18686,6 @@
               "format": "uuid",
               "title": "Task Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -20087,22 +18770,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -20144,22 +18811,6 @@
               "format": "uuid",
               "title": "Task Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -20223,22 +18874,6 @@
               "title": "User Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -20299,22 +18934,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -20358,22 +18977,6 @@
               "format": "uuid",
               "title": "Task Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -20427,22 +19030,6 @@
               "format": "uuid",
               "title": "Task Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -20701,22 +19288,6 @@
               "title": "Offset",
               "type": "integer"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -20761,22 +19332,6 @@
               "title": "Trial Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -20819,22 +19374,6 @@
               "format": "uuid",
               "title": "Trial Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -20880,22 +19419,6 @@
               "title": "Trial Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -20938,22 +19461,6 @@
               "format": "uuid",
               "title": "Trial Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -21009,22 +19516,6 @@
               "title": "Trial Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -21072,22 +19563,6 @@
               "format": "uuid",
               "title": "Trial Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -21142,22 +19617,6 @@
               "title": "Name",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -21210,22 +19669,6 @@
             "schema": {
               "title": "Name",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -21282,22 +19725,6 @@
               "minLength": 1,
               "title": "Member",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -21362,22 +19789,6 @@
               "title": "Member",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -21413,22 +19824,6 @@
               "format": "uuid",
               "title": "Trial Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],
@@ -21491,22 +19886,6 @@
               "title": "Trial Id",
               "type": "string"
             }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
-            }
           }
         ],
         "responses": {
@@ -21553,22 +19932,6 @@
             "schema": {
               "title": "Trial Id",
               "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "x-dev-user",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "X-Dev-User"
             }
           }
         ],

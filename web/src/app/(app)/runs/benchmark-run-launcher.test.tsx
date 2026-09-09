@@ -175,7 +175,7 @@ function rosterEntry(): AgentRosterEntry {
   };
 }
 
-function renderLauncher(
+async function renderLauncher(
   datasetId = DATASET_ID,
   devUserId = "dev-contributor",
   selectLocalDocker = true,
@@ -194,16 +194,43 @@ function renderLauncher(
     { wrapper: Wrapper },
   );
   if (selectLocalDocker) {
-    fireEvent.click(view.getByRole("radio", { name: "Local Docker" }));
+    // Lanes come from the server registry, so the radios render after the
+    // readiness query resolves (PR 248).
+    fireEvent.click(await view.findByRole("radio", { name: "Local Docker" }));
   }
   return { ...view, client };
 }
 
+
+/** Mirrors the API's `RunGroupLaneReadinessRead` (services/api/.../routers/run_groups.py). */
+function laneReadiness(
+  overrides: Partial<Record<"docker" | "gcpbatch" | "awsbatch", string | null>> = {},
+) {
+  const rows = [
+    ["docker", "Local Docker", "this worker (docker or gke)", false],
+    ["gcpbatch", "GCP Batch", "GCP Batch (private VM pair)", false],
+    ["awsbatch", "AWS Batch", "AWS Batch (private host pair)", true],
+  ] as const;
+  return {
+    lanes: rows.map(([provider, label, description, supportsParallelism]) => {
+      const reason = overrides[provider] ?? null;
+      return {
+        provider,
+        label,
+        description,
+        supportsParallelism,
+        acceptsDrafts: provider !== "awsbatch",
+        ready: reason === null,
+        reason,
+      };
+    }),
+  };
+}
+
 beforeEach(() => {
-  vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
-    docker: { ready: true, reason: null },
-    gcpbatch: { ready: true, reason: null },
-  });
+  vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue(
+    laneReadiness(),
+  );
   vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue(JUDGE_SOURCES);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([
     judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
@@ -251,7 +278,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     await screen.findByRole("option", { name: /grok-build/ });
     await user.selectOptions(
@@ -310,7 +337,7 @@ describe("BenchmarkRunLauncher", () => {
       .spyOn(runGroupsApi, "submitRunGroup")
       .mockResolvedValue(runGroup());
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -351,7 +378,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     const launcher = screen.getByRole("region", { name: "Launch benchmark" });
     const harness = await within(launcher).findByRole("combobox", {
@@ -441,7 +468,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     const harness = await screen.findByRole("combobox", { name: "Harness" });
     await within(harness).findByRole("option", { name: /goose/ });
@@ -474,7 +501,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("combobox", { name: "goose model" })).toBeVisible();
   });
 
-  it("requires an explicit ready lane and retains the selected GCP provider", async () => {
+  it.each([["GCP Batch", "gcpbatch"], ["AWS Batch", "awsbatch"]] as const)("requires an explicit ready lane and retains %s", async (label, provider) => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -488,10 +515,10 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(
-      runGroup({ environment: "gcpbatch" }),
+      runGroup({ environment: provider }),
     );
     const user = userEvent.setup();
-    renderLauncher(DATASET_ID, "dev-contributor", false);
+    await renderLauncher(DATASET_ID, "dev-contributor", false);
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -499,26 +526,21 @@ describe("BenchmarkRunLauncher", () => {
       "aider",
     );
     expect(screen.getByRole("group", { name: "Run on" })).toBeVisible();
-    expect(screen.getAllByText("ready")).toHaveLength(2);
+    expect(await screen.findAllByText("ready")).toHaveLength(3);
+    expect(screen.getByRole("radio", { name: label })).toHaveAccessibleDescription("ready");
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
 
-    await user.click(screen.getByRole("radio", { name: "GCP Batch" }));
+    await user.click(screen.getByRole("radio", { name: label }));
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-    expect(submit.mock.calls[0]?.[0].run.sandbox).toBe("gcpbatch");
+    expect(submit.mock.calls[0]?.[0].run.sandbox).toBe(provider);
   });
 
   it("rechecks readiness after an unavailable lane recovers", async () => {
     vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness)
-      .mockResolvedValueOnce({
-        docker: { ready: false, reason: "Start Docker" },
-        gcpbatch: { ready: true, reason: null },
-      })
-      .mockResolvedValueOnce({
-        docker: { ready: true, reason: null },
-        gcpbatch: { ready: true, reason: null },
-      });
+      .mockResolvedValueOnce(laneReadiness({ docker: "Start Docker" }))
+      .mockResolvedValueOnce(laneReadiness());
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -532,7 +554,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     expect(await screen.findByText("Start Docker")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Recheck readiness" }));
@@ -540,7 +562,7 @@ describe("BenchmarkRunLauncher", () => {
     await waitFor(() =>
       expect(runGroupsApi.fetchRunGroupLaneReadiness).toHaveBeenCalledTimes(2),
     );
-    expect(await screen.findAllByText("ready")).toHaveLength(2);
+    expect(await screen.findAllByText("ready")).toHaveLength(3);
     expect(screen.queryByText("Start Docker")).not.toBeInTheDocument();
   });
 
@@ -604,7 +626,7 @@ describe("BenchmarkRunLauncher", () => {
         />
       </QueryClientProvider>,
     );
-    fireEvent.click(screen.getByRole("radio", { name: "Local Docker" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
 
     expect(await screen.findByText("3 of 5 tasks selected")).toBeVisible();
     expect(screen.queryByRole("group", { name: "Task selection mode" })).toBeNull();
@@ -645,7 +667,7 @@ describe("BenchmarkRunLauncher", () => {
       .spyOn(runGroupsApi, "submitRunGroup")
       .mockResolvedValue(runGroup({ nAttempts: 1 }));
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     expect(await screen.findByText("1 of 1 tasks selected")).toBeVisible();
     expect(
@@ -710,7 +732,7 @@ describe("BenchmarkRunLauncher", () => {
       </QueryClientProvider>
     );
     const view = render(controlled(1));
-    fireEvent.click(screen.getByRole("radio", { name: "Local Docker" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -745,7 +767,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -775,7 +797,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     expect(
       await screen.findByText(
@@ -795,10 +817,6 @@ describe("BenchmarkRunLauncher", () => {
     );
 
     await waitFor(() => expect(api.fetchJudgeCatalog).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(api.fetchJudgeCatalog).mock.calls.map(([userId]) => userId)).toEqual([
-      "dev-contributor",
-      "dev-contributor",
-    ]);
     expect(await screen.findByRole("option", { name: /codex — Codex CLI/ })).toBeVisible();
     expect(screen.getByRole("combobox", { name: "judge" })).toBeEnabled();
     await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "");
@@ -820,7 +838,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -853,7 +871,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -883,10 +901,6 @@ describe("BenchmarkRunLauncher", () => {
     );
 
     await waitFor(() => expect(api.fetchCredentials).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(api.fetchCredentials).mock.calls.map(([userId]) => userId)).toEqual([
-      "dev-contributor",
-      "dev-contributor",
-    ]);
     expect(
       await screen.findByText(
         /judge credential: recovered judge credential \(openai\)/,
@@ -912,7 +926,7 @@ describe("BenchmarkRunLauncher", () => {
     });
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -987,7 +1001,7 @@ describe("BenchmarkRunLauncher", () => {
       },
     });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -1044,7 +1058,7 @@ describe("BenchmarkRunLauncher", () => {
     });
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
     const user = userEvent.setup();
-    const view = renderLauncher();
+    const view = await renderLauncher();
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -1106,7 +1120,7 @@ describe("BenchmarkRunLauncher", () => {
       .spyOn(runGroupsApi, "submitRunGroup")
       .mockImplementation(() => new Promise(() => undefined));
     const user = userEvent.setup();
-    const view = renderLauncher();
+    const view = await renderLauncher();
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -1187,7 +1201,7 @@ describe("BenchmarkRunLauncher", () => {
       .spyOn(runGroupsApi, "submitRunGroup")
       .mockImplementation(() => new Promise(() => undefined));
     const user = userEvent.setup();
-    const view = renderLauncher();
+    const view = await renderLauncher();
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -1297,7 +1311,7 @@ describe("BenchmarkRunLauncher", () => {
     });
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
     const user = userEvent.setup();
-    const view = renderLauncher();
+    const view = await renderLauncher();
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -1361,7 +1375,7 @@ describe("BenchmarkRunLauncher", () => {
     });
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
     const user = userEvent.setup();
-    const view = renderLauncher();
+    const view = await renderLauncher();
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -1442,7 +1456,7 @@ describe("BenchmarkRunLauncher", () => {
       },
     });
     const user = userEvent.setup();
-    const view = renderLauncher();
+    const view = await renderLauncher();
     vi.spyOn(view.client, "invalidateQueries").mockRejectedValue(
       new Error("refresh failed"),
     );
@@ -1517,7 +1531,7 @@ describe("BenchmarkRunLauncher", () => {
       },
     });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     await screen.findByRole("option", { name: /aider/ });
     await user.selectOptions(
@@ -1578,7 +1592,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
 
@@ -1598,7 +1612,7 @@ describe("BenchmarkRunLauncher", () => {
       .mockRejectedValueOnce(new Error("agent catalog unavailable"))
       .mockResolvedValue({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("agent catalog unavailable");
     await user.click(screen.getByRole("button", { name: "Retry harnesses" }));
@@ -1609,7 +1623,7 @@ describe("BenchmarkRunLauncher", () => {
 
   it("starts a clean launch intent when its dataset and principal change", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_devUserId, query) => {
+      async (query) => {
         const offset = query?.offset ?? 0;
         if (query?.datasetId === OTHER_DATASET_ID) {
           return {
@@ -1668,7 +1682,7 @@ describe("BenchmarkRunLauncher", () => {
         },
       });
     const user = userEvent.setup();
-    const view = renderLauncher();
+    const view = await renderLauncher();
 
     await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
     await user.click(screen.getByRole("button", { name: "Next tasks" }));
@@ -1724,7 +1738,6 @@ describe("BenchmarkRunLauncher", () => {
       run: { nAttempts: 1 },
     });
     expect(submit.mock.calls[1]?.[0].idempotencyKey).not.toBe(oldKey);
-    expect(submit.mock.calls[1]?.[1]).toBe("other-contributor");
   });
 
   it("locks every intent control while its run group submission is in flight", async () => {
@@ -1747,7 +1760,7 @@ describe("BenchmarkRunLauncher", () => {
       }),
     );
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
     await user.click(screen.getByRole("checkbox", { name: /Task 1.*apex-1/ }));
@@ -1816,7 +1829,7 @@ describe("BenchmarkRunLauncher", () => {
 
   it("browses beyond 500 tasks and selects a later task as an explicit subset", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_devUserId, query) => {
+      async (query) => {
         const offset = query?.offset ?? 0;
         const start = offset + 1;
         const count = offset === 0 ? 500 : 100;
@@ -1865,7 +1878,7 @@ describe("BenchmarkRunLauncher", () => {
       },
     });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     expect(await screen.findByText("600 of 600 tasks selected")).toBeVisible();
     await user.click(screen.getByRole("radio", { name: "Subset tasks" }));
@@ -1890,7 +1903,7 @@ describe("BenchmarkRunLauncher", () => {
   it("uses the server page window when browsing tasks", async () => {
     const requestedOffsets: number[] = [];
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_devUserId, query) => {
+      async (query) => {
         const offset = query?.offset ?? 0;
         requestedOffsets.push(offset);
         const count = Math.min(200, 450 - offset);
@@ -1911,7 +1924,7 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     await user.click(await screen.findByRole("radio", { name: "Subset tasks" }));
     await user.click(screen.getByRole("button", { name: "Next tasks" }));
@@ -1967,7 +1980,7 @@ describe("BenchmarkRunLauncher", () => {
         },
       });
     const user = userEvent.setup();
-    renderLauncher();
+    await renderLauncher();
 
     expect(await screen.findByText("5 of 5 tasks selected")).toBeVisible();
     await user.click(screen.getByRole("radio", { name: "Subset tasks" }));
