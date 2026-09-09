@@ -1,0 +1,18 @@
+resource "aws_secretsmanager_secret" "registry" {
+  name        = "ge/registry/awsbatch/${var.region}"
+  description = "Short-lived Artifact Registry puller token; value managed by the worker"
+}
+resource "aws_iam_role" "execution" {
+  name = "${local.prefix}-${var.region}-execution"
+  assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{
+    Effect    = "Allow", Principal = { Service = "ecs-tasks.amazonaws.com" }, Action = "sts:AssumeRole",
+    Condition = { StringEquals = { "aws:SourceAccount" = var.account_id } }
+  }] })
+}
+resource "aws_iam_role_policy" "registry_execution" {
+  role = aws_iam_role.execution.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [{
+    Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = [aws_secretsmanager_secret.registry.arn]
+  }] })
+}
+output "registry_secret_arn" { value = aws_secretsmanager_secret.registry.arn }

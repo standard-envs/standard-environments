@@ -11,9 +11,9 @@ sources:
   - resource: "services/worker/src/ge_worker/aws_batch_journal.py"
   - resource: "infra/awsbatch/region/main.tf"
 verified:
-  by: "claude/lane-229b-journal"
-  at: "2026-09-09T18:51:16Z"
-  method: "PR 283 merged main after PR 284 (229d admission and web follow-on); journal schema, migration a5b4c3d2e106 and S3 rollback unchanged; then as before: PR 284 merged main after PR 281 (229c estate follow-on); admission cap, ceiling ordering, disk sizing and accepts_drafts unchanged; then as before: PR 281 merged main after PR 282 (229a runner follow-on); estate CLI recovery and streaming apply unchanged; then as before: 229a follow-on: stop persists retirement (test_stop_persists_retirement_so_aged_out_records_prove_inactive), unknown grader acquisitions stay nonterminal, settled jobs skip reconcile, granted_at and staged_at anchor the deadlines, regional_capacity shares api_concurrency, ensure_ready checks the runner image manifest-schema label via ECR (test_aws_batch_manifest_schema.py) under worker policy v8 (ecr:BatchGetImage, ecr:GetDownloadUrlForLayer simulated allowed); then as before: PR 248 review round three: released intents prove inactivity in runtime_state (test_released_allocations_without_a_handle_prove_inactivity); CAS conditional writes retry ConditionalRequestConflict (test_aws_s3_storage.py); the lane slot ceiling refuses oversized AWS groups (test_aws_physical_slots_are_capped_by_the_lane_ceiling); plan-only never applies the bootstrap plan; policy v5 grants GetSecretValue on ge/awsbatch/*/grader-* fenced by region (simulate-principal-policy: grader allowed, agent and us-west-2 denied); then as before: PR 248 live rerun under the fenced worker policy: the first rerun (job ee83a4c0) was refused because v3 granted ec2:CreateFleet on fleet/* only while an instant fleet is also authorized against instance/*; policy v4 adds instance/* to AcquireManagedFleets and fences TerminateInstances by region (plan {update:1,no-op:8}, DryRun CreateFleet as ge-awsbatch-worker returns DryRunOperation, simulate-principal-policy allows home region and denies us-west-2 and an unmanaged tag); reconcile settles retired intents as released, describes before terminating and continues past one failing allocation (test_aws_batch_reconcile.py, test_aws_fleet_client.py); a rejected CreateFleet is logged at ERROR and fails the job with the AWS error code (test_a_rejected_fleet_request_is_logged_and_carries_its_aws_code, test_a_denied_fleet_request_fails_the_job_with_the_aws_code); second rerun job d648853a succeeded (agent i-0793d51490cbd7125, grader i-0b1143ec0d888e287, trial batch_attested, hosts terminated); then as before: PR 248 review round one: worker policy denies the state bucket and fences CreateFleet/RunInstances by estate region, launch template and ge:managed request tag (iam simulate-principal-policy: allowed in home region, implicitDeny for foreign region, unmanaged tag, foreign template); runtime_state trusts durable termination once AWS records age out; S3 create retries 409; expired group deadlines are not inherited; worker-profile checks the existing profile's account; phase roles may abort multipart uploads and the bucket expires incomplete parts after one day; then as before: live single-job acceptance in account 076463784618 / us-east-2 (job 3d6369e4, nop on agencybench/code-scenario1, both phases SUCCEEDED, trial batch_attested, hosts terminated) plus focused suites: packages/ge-core/tests/test_aws_*.py, services/api/tests/test_aws_sandbox_preflight.py, test_run_groups_api.py, services/worker/tests/test_aws_*.py; Terraform validate on both modules; quotas read only"
+  by: "codex/ticket-232"
+  at: "2026-09-09T20:13:54.749843+00:00"
+  method: "Ticket 232 credential plumbing: 26 focused credential/lifecycle tests passed; both AWS modules and modified GCP module validate; full gate pending; no live deployment claimed."
   status: pass
 stale_after: "2027-03-08"
 related:
@@ -24,6 +24,8 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "infra/gcpbatch/aws_registry.tf"
+  - "docs/implementation/central-image-registry.md"
   - "packages/ge-core/src/ge_core/aws_batch/*.py"
   - "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
   - "packages/ge-core/src/ge_core/adapters/s3_storage.py"
@@ -137,3 +139,12 @@ in the implementation ledger.
 Open work: credentialed-agent, cancellation and restart acceptance on this
 account; the per-job (rather than per-phase) IAM boundary; further regions only
 on explicit request.
+
+## Central registry transition (232)
+
+The additive credential layer defines phase-role WIF, a repository-reader
+service account, and a dedicated ECS execution role for a short-lived registry
+secret. The worker refreshes under a shared PostgreSQL advisory lock before
+submission and during reconcile. See `docs/implementation/central-image-registry.md`.
+The runner cutover and removal of ECR remain the next layers; this attestation
+does not claim central-registry live acceptance.

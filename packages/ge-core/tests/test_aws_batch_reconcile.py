@@ -51,6 +51,7 @@ def intent(job_id, *, state, instance_ids, age_seconds):
 
 def make_runner(journal, *, load=None):
     runner = object.__new__(AwsBatchRunner)
+    runner.registry_credentials = None
     runner.settings = SimpleNamespace(startup_seconds=300)
     runner.regions = {"us-east-2": SimpleNamespace(bucket="bucket")}
     runner._allocation_journal = journal

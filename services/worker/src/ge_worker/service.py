@@ -437,7 +437,10 @@ class JobService:
         self._services = services
         self._settings = settings
         from ge_core.adapters.aws_batch_runner import AwsBatchRunner
-        from ge_worker.aws_batch_journal import PostgresAllocationJournal
+        from ge_worker.aws_batch_journal import (
+            PostgresAllocationJournal,
+            RegistryRefreshLock,
+        )
 
         for runner in services.runners.values():
             if isinstance(runner, AwsBatchRunner) and not isinstance(
@@ -446,6 +449,11 @@ class JobService:
                 runner.allocation_journal = PostgresAllocationJournal(
                     sessionmaker, runner.allocation_journal
                 )
+            if (
+                isinstance(runner, AwsBatchRunner)
+                and runner.registry_credentials is not None
+            ):
+                runner.registry_credentials.lock = RegistryRefreshLock(sessionmaker)
         self._trial_watcher = trial_watcher or TrialWatcher()
         self._last_reconcile_at: float | None = None
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
