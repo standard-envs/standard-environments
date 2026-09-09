@@ -7,7 +7,7 @@ import copy
 import json
 import logging
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -27,6 +27,7 @@ from ge_core.aws_batch.models import (
     MANUAL_RETRY_REASONS,
     AllocationIntent,
     AwsBatchSettings,
+    RegionConfig,
     Resources,
 )
 from ge_core.aws_batch.objects import S3NamedObjectStore
@@ -66,6 +67,21 @@ class ReconcileReport:
 
 
 logger = logging.getLogger(__name__)
+
+
+def _unique_runner_images(
+    regions: Mapping[str, RegionConfig],
+) -> Iterator[tuple[str, str, str]]:
+    """One `(region, runner_image, digest)` per distinct image digest (233b
+    review): admission can place a job in any enabled region, not only home,
+    so every region's image needs the schema check -- but regions sharing one
+    digest cost a single ECR fetch rather than one per region."""
+    seen: set[str] = set()
+    for region in sorted(regions):
+        digest = regions[region].runner_image.rpartition("@")[2]
+        if digest and digest not in seen:
+            seen.add(digest)
+            yield region, regions[region].runner_image, digest
 
 
 class AwsBatchRunner:
@@ -200,12 +216,11 @@ class AwsBatchRunner:
                 await self.registry_credentials.ensure(
                     region.region, region.registry_secret_arn
                 )
-        if not self._schema_checked and self.home is not None:
-            # 229a #7: refuse a runner image whose baked schema disagrees,
-            # the way the GCP lane does before launch.
-            await check_manifest_schema(
-                self.clients, self.home.region, self.home.runner_image
-            )
+        if not self._schema_checked:
+            # 229a #7 / 233b review: every enabled region's runner image is
+            # checked, not just home -- admission may place a job anywhere.
+            for name, runner_image, _digest in _unique_runner_images(self.regions):
+                await check_manifest_schema(self.clients, name, runner_image)
             self._schema_checked = True
 
     async def admit(
@@ -531,6 +546,7 @@ class AwsBatchRunner:
                 )
                 if spec.model_route is not None and phase is BatchPhase.AGENT
                 else None,
+                gateway_channel=config.get("gateway_channel"),
             )
             await self._named(region).write(
                 manifest_object(spec.job_id, phase), manifest.model_dump_json().encode()

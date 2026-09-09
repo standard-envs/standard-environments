@@ -59,16 +59,12 @@ async def test_an_unreadable_image_does_not_block_launch():
     await check_manifest_schema(clients, "us-east-2", IMAGE, fetch=AsyncMock())
 
 
-async def test_ensure_ready_refuses_a_mismatched_runner_image(tmp_path, monkeypatch):
-    """229a #7: `ensure_ready()` must check the home region's runner image
-    once, before any job launches, the way the GCP lane does."""
-    from ge_core.adapters.aws_batch_runner import AwsBatchRunner
-    from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.aws_batch.models import AwsBatchSettings, RegionConfig
+def _region(region: str, image: str, *, enabled: bool = True):
+    from ge_core.aws_batch.models import RegionConfig
 
-    region = RegionConfig(
-        region="us-east-2",
-        bucket="bucket",
+    return RegionConfig(
+        region=region,
+        bucket=f"bucket-{region}",
         agent_queue="aq",
         grader_queue="gq",
         agent_template="at",
@@ -79,16 +75,23 @@ async def test_ensure_ready_refuses_a_mismatched_runner_image(tmp_path, monkeypa
         grader_definition="gd",
         subnets={"az": "subnet"},
         instance_types=["m6i.xlarge"],
-        runner_image=IMAGE,
+        runner_image=image,
         egress_sidecar_image=(
-            "111111111111.dkr.ecr.us-east-2.amazonaws.com/ge-sidecar@sha256:" + "c" * 64
+            f"111111111111.dkr.ecr.{region}.amazonaws.com/ge-sidecar@sha256:" + "c" * 64
         ),
-        enabled=True,
+        enabled=enabled,
     )
+
+
+def _runner(tmp_path, regions, *, home_region="us-east-2"):
+    from ge_core.adapters.aws_batch_runner import AwsBatchRunner
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.aws_batch.models import AwsBatchSettings
+
     settings = AwsBatchSettings(
         account_id="111111111111",
-        home_region="us-east-2",
-        regions=[region],
+        home_region=home_region,
+        regions=regions,
         enabled=True,
     )
     clients = SimpleNamespace(
@@ -103,6 +106,13 @@ async def test_ensure_ready_refuses_a_mismatched_runner_image(tmp_path, monkeypa
         clients=clients,
     )
     runner._control = lambda: SimpleNamespace()
+    return runner
+
+
+async def test_ensure_ready_refuses_a_mismatched_runner_image(tmp_path, monkeypatch):
+    """229a #7: `ensure_ready()` must check the home region's runner image
+    once, before any job launches, the way the GCP lane does."""
+    runner = _runner(tmp_path, [_region("us-east-2", IMAGE)])
 
     checked = []
 
@@ -116,3 +126,65 @@ async def test_ensure_ready_refuses_a_mismatched_runner_image(tmp_path, monkeypa
     with pytest.raises(ValueError, match="different manifest schema"):
         await runner.ensure_ready()
     assert checked == [("us-east-2", IMAGE)]
+
+
+async def test_ensure_ready_refuses_a_non_home_region_stale_image(
+    tmp_path, monkeypatch
+):
+    """233b review (Macroscope, PR 291): admission may place a job in any
+    enabled region, not only home, so a non-home region still pinned to a
+    pre-233b image must refuse readiness too, naming that region's image --
+    before the fix, only the home region was checked and this passed."""
+    stale_image = (
+        "111111111111.dkr.ecr.us-west-2.amazonaws.com/ge-runner@sha256:" + "d" * 64
+    )
+    runner = _runner(
+        tmp_path,
+        [
+            _region("us-east-2", IMAGE),
+            _region("us-west-2", stale_image),
+        ],
+    )
+
+    async def fake_check(check_clients, check_region, image):
+        if image == stale_image:
+            raise ValueError(
+                f"runner image {image} was built for a different manifest schema"
+            )
+
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema", fake_check
+    )
+    with pytest.raises(ValueError, match=r"different manifest schema") as excinfo:
+        await runner.ensure_ready()
+    assert "us-west-2" in str(excinfo.value)
+
+
+async def test_ensure_ready_checks_regions_sharing_a_digest_once(tmp_path, monkeypatch):
+    """Two regions pinned to the same image digest cost one ECR fetch, not
+    one per region (233b review)."""
+    shared_digest = "e" * 64
+    east_image = (
+        f"111111111111.dkr.ecr.us-east-2.amazonaws.com/ge-runner@sha256:{shared_digest}"
+    )
+    west_image = (
+        f"111111111111.dkr.ecr.us-west-2.amazonaws.com/ge-runner@sha256:{shared_digest}"
+    )
+    runner = _runner(
+        tmp_path,
+        [
+            _region("us-east-2", east_image),
+            _region("us-west-2", west_image),
+        ],
+    )
+
+    checked = []
+
+    async def fake_check(check_clients, check_region, image):
+        checked.append((check_region, image))
+
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema", fake_check
+    )
+    await runner.ensure_ready()
+    assert checked == [("us-east-2", east_image)]

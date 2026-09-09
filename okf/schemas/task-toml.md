@@ -9,16 +9,16 @@ tags:
   - harbor
   - toml-schema
   - verifier-modes
-timestamp: "2026-08-29T12:00:00Z"
+timestamp: "2026-09-09T21:45:42Z"
 status: stable
 sources:
   - ".notes/planning/131-harbor-task-shape.md"
   - "docs/spike/a2-pg/task.toml"
   - "docs/spike/a2-sep/task.toml"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  by: "claude/lane-233b-gateway"
+  at: "2026-09-09T21:45:42Z"
+  method: "233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: automated-schema-check"
   status: pass
 stale_after: "2027-08-29"
 related:
