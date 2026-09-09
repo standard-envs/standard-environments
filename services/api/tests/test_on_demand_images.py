@@ -531,3 +531,40 @@ async def test_org_source_readiness_keeps_only_current_or_pinned_accepted_versio
             f"{replacement.archive_digest}/source/alpine:3.22": APPROVED
         }
         assert "terminal-local:1" in aliases
+
+
+@pytest.mark.parametrize("superseded", [False, True])
+async def test_inactive_source_cannot_hide_a_portfolio_shared_image(
+    session, users, bundle_storage, tmp_path, monkeypatch, superseded
+):
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import dataset_images as di
+    from ge_core.models.review import ReviewState
+
+    inactive = await ingest_source_task(
+        session, bundle_storage, tmp_path / "source", approved=None
+    )
+    replacement = await ingest_bundle(
+        session,
+        bundle_storage,
+        Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR),
+        write_bundle(tmp_path / "shared", name="terminal-fixture/shared"),
+    )
+    if superseded:
+        inactive.state = ReviewState.ACCEPTED
+        inactive.superseded_by_task_id = replacement.task.task_id
+    await session.flush()
+    materialize = AsyncMock(side_effect=AssertionError("inactive source was inspected"))
+    monkeypatch.setattr(di, "materialise_bundle", materialize)
+    references = await di.dataset_image_references(
+        session,
+        bundle_storage,
+        dataset="terminal-fixture",
+        dataset_dir="terminal-fixture",
+        catalog_root=PurePosixPath("/catalog"),
+        build_shell=PortfolioOnly(),
+        bundle_root=tmp_path / "bundles",
+    )
+    assert references == ["terminal-local:1", "alpine:3.22", "python:3.12-slim"]
+    materialize.assert_not_awaited()

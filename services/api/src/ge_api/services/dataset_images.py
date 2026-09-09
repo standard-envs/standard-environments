@@ -541,22 +541,19 @@ async def _stored_image_inventory(
     builds: list[str] = []
     approved: dict[str, str] = {}
     for index, (runnable, digest, refs, policy) in enumerate(rows, start=1):
+        if policy == "on_demand" and not runnable:
+            continue
         if policy != "on_demand" and refs is not None:
             required.extend(refs)
             continue
         root = await materialise_bundle(storage, digest, bundle_root)
-        try:
-            sources = inspect_image_sources(root)
-        except ImageSourceError:
-            if policy == "on_demand" and not runnable:
-                continue  # Inactive source versions cannot block org readiness.
-            raise
+        sources = inspect_image_sources(root)
         if sources is not None:
+            if not runnable:
+                continue
             source_aliases.update(sources.aliases)
             source_aliases.update(sources.base_images)
             source_aliases.update(sources.external_images)
-            if not runnable:
-                continue
             try:
                 dependencies = approved_source_images(root, sources)
             except ImageSourceError as exc:
