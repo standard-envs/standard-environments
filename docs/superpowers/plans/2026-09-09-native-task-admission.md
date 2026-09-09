@@ -185,6 +185,16 @@ variant live trials and additional candidate onboarding in the active goal.
 
 ## Review
 
+Full Python gate, 2026-09-09: 6,012 passed, 45 skipped, seven failures. All seven
+reproduced in isolation: three self-hosted API checks exposed omitted nullable
+model fields on custom roster rows; three CLI checks retained the old 41-row
+count; one unchanged worker fixture assumed directory iteration order. Explicit
+nulls preserve the existing API response shape under `exclude_unset`; strengthened
+coverage includes all ten custom rows. CLI assertions compare exact factory plus
+binding membership and count. The descriptor-lifecycle fixture supplies ordered
+iteration so it actually reaches replacement-before-close on every filesystem.
+All 130 tests across those four files pass; no production worker check changed.
+
 Publish-gate portability checks, 2026-09-09: the worker durability preview test
 reproduced its unsafe-directory refusal under this shell's `umask 002`, then
 passed unchanged under process-local `umask 022`. Both worker files match main;

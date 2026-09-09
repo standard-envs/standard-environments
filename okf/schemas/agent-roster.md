@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-09T17:24:14Z"
+timestamp: "2026-09-09T21:41:01Z"
 status: stable
 covers:
   - "services/api/src/ge_api/schemas.py"
@@ -79,6 +79,10 @@ Roster entries gain additive `origin` and optional `catalog_id` fields. The
 initial benchmark-native adapters are shown as unavailable with a retained-proof
 reason. Catalog status and caller-specific launch availability are independent.
 See the [catalog](../agents/README.md) for source records and maintenance.
+
+Unavailable benchmark-native rows explicitly return `gateway_models: null` and
+`self_hosted_models: null`. The endpoint excludes unset fields, so defaults alone
+do not preserve these keys. Roster and self-hosted isolation tests cover this shape.
 
 The roster remains paginated: callers must consume every page when building a
 complete selector. The web client follows `limit` and `offset` until `total` is

@@ -7,12 +7,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from click import unstyle
+from harbor.agents.factory import AgentFactory
 from rich.console import Console
 from typer import rich_utils
 from typer.testing import CliRunner
 
 from ge_cli.main import app
 from ge_core.harbor import harness_registry
+from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.harness_registry import GatewaySmokeProof
 from ge_core.harbor.pin import (
     harbor_pin,
@@ -20,6 +22,10 @@ from ge_core.harbor.pin import (
     pinned_harbor_version,
 )
 from ge_core.ports.gateway_route import GatewayProtocol
+
+EXPECTED_HARNESSES = {name.value for name in AgentFactory._AGENT_MAP} | {
+    binding.name for binding in CUSTOM_AGENT_BINDINGS
+}
 
 
 def test_refresh_harnesses_writes_complete_versioned_snapshot(tmp_path: Path) -> None:
@@ -30,7 +36,7 @@ def test_refresh_harnesses_writes_complete_versioned_snapshot(tmp_path: Path) ->
     )
 
     assert result.exit_code == 0, result.output
-    assert "refreshed 41 Harbor harnesses" in result.output
+    assert f"refreshed {len(EXPECTED_HARNESSES)} Harbor harnesses" in result.output
     snapshot = json.loads(output.read_text(encoding="utf-8"))
     assert snapshot["schema_version"] == 5
     assert snapshot["source"] == {
@@ -41,7 +47,8 @@ def test_refresh_harnesses_writes_complete_versioned_snapshot(tmp_path: Path) ->
     }
     assert snapshot["generated_at"].endswith("Z")
     assert snapshot["digest"].startswith("sha256:")
-    assert len(snapshot["harnesses"]) == 41
+    assert len(snapshot["harnesses"]) == len(EXPECTED_HARNESSES)
+    assert {row["name"] for row in snapshot["harnesses"]} == EXPECTED_HARNESSES
     assert [row["name"] for row in snapshot["harnesses"]][:2] == ["oracle", "nop"]
     assert all("load_error" in row for row in snapshot["harnesses"])
     assert all("classification" in row for row in snapshot["harnesses"])
@@ -62,7 +69,7 @@ def test_refresh_harnesses_reuses_current_snapshot(tmp_path: Path) -> None:
 
     assert first.exit_code == 0, first.output
     assert second.exit_code == 0, second.output
-    assert "current 41 Harbor harnesses" in second.output
+    assert f"current {len(EXPECTED_HARNESSES)} Harbor harnesses" in second.output
     assert output.read_bytes() == original
 
 
@@ -84,7 +91,7 @@ def test_refresh_failure_retains_and_labels_last_good_snapshot(
     )
 
     assert result.exit_code == 1
-    assert "stale 41 Harbor harnesses retained" in result.output
+    assert f"stale {len(EXPECTED_HARNESSES)} Harbor harnesses retained" in result.output
     retained = json.loads(output.read_text(encoding="utf-8"))
     assert retained["freshness"] == "stale"
     assert retained["refresh_error"] == "RuntimeError: factory unavailable"

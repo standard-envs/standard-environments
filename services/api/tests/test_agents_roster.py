@@ -361,6 +361,8 @@ async def test_no_credentials_keeps_only_credentialless_agents_available(
         entry for entry in roster if entry.get("origin") == "benchmark_native"
     ]
     assert len(custom_rows) == len(CUSTOM_AGENT_BINDINGS)
+    assert all(entry["self_hosted_models"] is None for entry in custom_rows)
+    assert all(entry["gateway_models"] is None for entry in custom_rows)
     assert all(
         entry["state"] == "unavailable" and entry["reason"] for entry in custom_rows
     )

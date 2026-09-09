@@ -479,6 +479,8 @@ async def list_agent_roster(
                 name=binding.name,
                 origin="benchmark_native",
                 catalog_id=item.id,
+                gateway_models=None,
+                self_hosted_models=None,
                 state=AgentAvailability.UNAVAILABLE,
                 credential_provider=None,
                 credential_kinds=[],
