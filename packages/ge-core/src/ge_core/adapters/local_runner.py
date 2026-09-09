@@ -676,11 +676,8 @@ class LocalHarborRunner:
 
     @staticmethod
     def _gateway_delivery(spec: JobSpec) -> tuple[GatewayChannel | None, str | None]:
-        """Resolve the one delivery channel every gateway agent entry shares.
-        No entries keeps the protocol default; mismatches refuse before staging.
-        A frozen ``gateway_channel`` (233b) wins over this runner's own possibly
-        stale registry; a legacy manifest without one falls back and logs why.
-        """
+        """Resolve the one channel every gateway agent entry shares: the frozen
+        ``gateway_channel`` (233b) wins; a legacy manifest re-derives and logs."""
         entries = spec.harbor_job_config.get("agents") or []
         if not isinstance(entries, list):
             raise UnsafeModelRoute("gateway job agents is not a list")

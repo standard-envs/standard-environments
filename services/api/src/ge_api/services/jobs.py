@@ -1404,9 +1404,9 @@ def task_job_config(
     deliberate: it is a pure function of the archive digest, so the config is
     complete at enqueue time and the worker rebuilds the bytes at claim time.
 
-    `gateway_channel`, when given, is the route this submit already proved
-    (233b); frozen beside `agents` so a runner never re-derives it from its
-    own possibly-stale registry. Harbor drops the unknown key, per above.
+    `gateway_channel` (233b): the route this submit proved, frozen beside `agents`
+
+    so a runner never re-derives it; Harbor drops the unknown key.
     """
     entries: list[dict[str, Any]] = (
         [
