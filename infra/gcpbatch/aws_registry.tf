@@ -62,6 +62,7 @@ resource "google_service_account_iam_member" "registry_worker" {
 }
 output "aws_registry" {
   value = var.aws_registry == null ? null : {
+    authorized_regions     = sort(distinct([for arn in var.aws_registry.phase_role_arns : regex("role/ge-awsbatch-(.*)-(agent|grader)$", arn)[0]]))
     repository             = "${var.region}-docker.pkg.dev/${var.project_id}/${google_artifact_registry_repository.ge.repository_id}"
     audience               = "//iam.googleapis.com/${google_iam_workload_identity_pool_provider.aws_registry[0].name}"
     puller_service_account = google_service_account.registry_puller[0].email

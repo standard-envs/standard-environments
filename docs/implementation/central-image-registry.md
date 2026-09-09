@@ -89,3 +89,23 @@ the task bridge while preserving the trusted runner's `docker0` access.
 Job-definition updates retain earlier revisions (`deregister_on_new_revision =
 false`) because other workers can still hold their exact ARNs. Retirement must
 wait for those consumers to move; an idle estate alone does not prove cutover.
+
+### Admission and task-version identity
+
+AWS admission accepts only regions listed in the registry configuration's
+`authorized_regions`. Terraform derives that list from the phase roles in the
+federation trust; older configurations default to the deployed `us-east-2` estate.
+Adding an estate to AWS configuration does not expand federation trust.
+
+Mutable image aliases resolve only through that accepted task version's
+`TaskEnvironmentImage` bindings. An unrelated newer catalog row cannot replace
+the pinned image, and ambiguous or missing bindings refuse admission. A historical
+local-image binding is not proof of the subsequently published registry image:
+publish and review a new version carrying the explicit central `repository@digest`
+reference before admitting it. Publishing a global alias alone does not repair
+an accepted version. Existing accepted task rows are never silently relinked.
+
+Both single-job and grouped submissions check mapped and embedded digests with
+the registry liveness probe before freezing the manifest. Deleted images refuse
+admission before capacity acquisition. On-demand Dockerfile builds retain the
+GE-265 execution path; optional catalog base-image mappings are task-scoped too.
