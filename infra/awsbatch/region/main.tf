@@ -107,11 +107,6 @@ resource "aws_s3_bucket_policy" "execution" {
     Condition = { Bool = { "aws:SecureTransport" = "false" } }
   }] })
 }
-resource "aws_ecr_repository" "images" {
-  name                 = "ge-awsbatch"
-  image_tag_mutability = "IMMUTABLE"
-  image_scanning_configuration { scan_on_push = true }
-}
 resource "aws_cloudwatch_log_group" "jobs" {
   name              = "/ge/awsbatch/jobs"
   retention_in_days = 14
@@ -122,9 +117,21 @@ resource "aws_iam_role" "host" {
     Effect = "Allow", Principal = { Service = "ec2.amazonaws.com" }, Action = "sts:AssumeRole"
   }] })
 }
-resource "aws_iam_role_policy_attachment" "host" {
-  role       = aws_iam_role.host.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonEC2ContainerServiceforEC2Role"
+resource "aws_iam_role_policy" "host" {
+  role = aws_iam_role.host.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = [
+    { Effect = "Allow", Resource = "*", Action = [
+      "ec2:DescribeTags", "ecs:CreateCluster", "ecs:DeregisterContainerInstance",
+      "ecs:DiscoverPollEndpoint", "ecs:Poll", "ecs:RegisterContainerInstance",
+      "ecs:StartTelemetrySession", "ecs:UpdateContainerInstancesState", "ecs:Submit*",
+      "logs:CreateLogStream", "logs:PutLogEvents"
+    ] },
+    { Effect = "Allow", Action = "ecs:TagResource", Resource = "*",
+    Condition = { StringEquals = { "ecs:CreateAction" = ["CreateCluster", "RegisterContainerInstance"] } } },
+    { Effect = "Allow", Action = "ecs:ListTagsForResource", Resource = [
+      "arn:aws:ecs:${var.region}:${var.account_id}:task/*/*", "arn:aws:ecs:${var.region}:${var.account_id}:container-instance/*/*"
+    ] }
+  ] })
 }
 resource "aws_iam_instance_profile" "host" {
   name = aws_iam_role.host.name
@@ -148,8 +155,6 @@ resource "aws_iam_role_policy" "phase" {
     # not-yet-written grant.json with 403, not 404, and the runner cannot poll.
     { Effect = "Allow", Action = ["s3:ListBucket"], Resource = [aws_s3_bucket.execution.arn], Condition = { StringLike = { "s3:prefix" = concat(["inputs/*", "control/*", "${each.key}/*"], each.key == "grader" ? ["agent/*"] : []) } } },
     { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = ["arn:aws:secretsmanager:${var.region}:${var.account_id}:secret:ge/awsbatch/*/${each.key}-*"] },
-    { Effect = "Allow", Action = ["ecr:GetAuthorizationToken"], Resource = ["*"] },
-    { Effect = "Allow", Action = ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"], Resource = [aws_ecr_repository.images.arn] }
   ] })
 }
 resource "aws_iam_role" "batch" {
@@ -211,16 +216,16 @@ resource "aws_launch_template" "phase" {
   }
 }
 resource "aws_batch_job_definition" "phase" {
-  for_each              = var.runner_image == null && var.runner_digest == null ? toset([]) : local.phases
+  for_each              = var.runner_image == null ? toset([]) : local.phases
   name                  = "${local.prefix}-${each.key}"
   type                  = "container"
   platform_capabilities = ["EC2"]
   retry_strategy { attempts = 1 }
   timeout { attempt_duration_seconds = 14400 }
   container_properties = jsonencode({
-    image                 = var.runner_image != null ? var.runner_image : "${aws_ecr_repository.images.repository_url}@${var.runner_digest}",
+    image                 = var.runner_image,
     executionRoleArn      = aws_iam_role.execution.arn,
-    repositoryCredentials = var.runner_image == null ? null : { credentialsParameter = aws_secretsmanager_secret.registry.arn },
+    repositoryCredentials = { credentialsParameter = aws_secretsmanager_secret.registry.arn },
     jobRoleArn            = aws_iam_role.phase[each.key].arn,
     resourceRequirements  = [{ type = "VCPU", value = "4" }, { type = "MEMORY", value = "6144" }],
     command               = ["python", "-m", "ge_core.aws_batch.runner"],

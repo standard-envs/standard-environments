@@ -12,8 +12,8 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "codex/ticket-232"
-  at: "2026-09-09T20:28:06.873811+00:00"
-  method: "232 runtime: 201 focused AWS and API tests passed; 13 credential/schema tests passed after additions; mypy and regional Terraform validate passed; live acceptance pending."
+  at: "2026-09-09T20:40:32.336003+00:00"
+  method: "232 estate: 15 focused CLI/config tests passed; AWS global and region Terraform validate passed; ruff clean. Runtime full gate: 5749 Python and 1381 web passed. Final estate pre-push gate and live acceptance pending."
   status: pass
 stale_after: "2027-03-08"
 related:
@@ -132,10 +132,9 @@ versioned, encrypted state bucket with local state and migrates it, then applies
 the EC2 Fleet service-linked role and the worker identity; `plan`/`apply` manage
 one region at a time behind a saved plan whose summary is printed and refused if
 it names a quota, support or foreign-region resource; `outputs` exports the
-application configuration (disabled) with the mirrored task-image map;
+application configuration (disabled) with central registry identity;
 `worker-profile` issues the worker's single access key into `~/.aws`. Runtime and
-egress images are built on beast and mirrored from Artifact Registry with
-`scripts/aws_batch_images.py`. Deployed identifiers, digests, timings and spend are
+egress images are built on beast and published to the central Artifact Registry. Deployed identifiers, digests, timings and spend are
 in the implementation ledger.
 
 Open work: credentialed-agent, cancellation and restart acceptance on this
@@ -150,4 +149,6 @@ secret. The worker refreshes under a shared PostgreSQL advisory lock before
 submission and during reconcile. See `docs/implementation/central-image-registry.md`.
 The runtime now stages central task and sidecar references with phase-role WIF,
 checks the runner schema through OCI, and gives ECS its separate execution-role
-registry secret. ECR cleanup remains the next layer; live acceptance is pending.
+registry secret. The final estate layer removes ECR resources/permissions and legacy image-map
+configuration/tooling. Deployment removes the old repository only after consumers
+drain and fresh-host acceptance succeeds. Live acceptance is pending.

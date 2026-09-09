@@ -47,7 +47,10 @@ Artifact Registry workload images. Record pull bytes per host, immutable image
 references, task-network credential isolation, phase result evidence and host
 termination. Record actual daily GCP egress billing and the replaced ECR storage
 line separately from compressed layer sizes and network traffic measurements.
-A delayed billing export is pending evidence, not a zero-dollar assertion.
+Use the Cloud Console Billing report filtered to this project and Artifact
+Registry, grouped by date and SKU. No billing export is required. A delayed
+billing charge is pending evidence, not a zero-dollar assertion. Task datasets
+remain on GCS; registry consolidation does not move them.
 
 ## Review
 
@@ -78,3 +81,19 @@ Bootstrap blocks link-local credential endpoints from Harbor's user-defined
 Docker bridges while allowing the trusted ECS runner's ordinary bridge path.
 The live isolation probe remains required; no proxy or new sandbox egress grant
 is introduced.
+
+## Estate cutover
+
+Apply the credential and runtime layers first, retaining the old ECR repository
+while existing jobs drain. Supply both central platform-image references
+explicitly on the first estate plan. An implicit plan against old ECR outputs
+refuses to proceed, preventing an accidental removal of the job definitions.
+
+After fresh-host acceptance, apply the final estate layer: it removes the ECR
+repository, all host/phase/worker ECR permissions, the mirror script and CLI
+inputs. The host retains only the ECS registration/telemetry and logging
+permissions from the former managed policy. Export configuration again; legacy
+regional `images` fields are rejected. Frozen image references on historical
+jobs remain evidence and are not rewritten. A nonempty ECR repository is not
+force-deleted by Terraform: inventory it and drain all consumers before its
+separate destructive cleanup.

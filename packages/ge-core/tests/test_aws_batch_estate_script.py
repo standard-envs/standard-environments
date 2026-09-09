@@ -312,21 +312,26 @@ def test_terraform_stream_raises_with_the_full_output_on_failure(monkeypatch):
     assert "Error: detail line" in excinfo.value.output
 
 
-def test_a_partial_image_map_keeps_the_images_of_omitted_regions():
-    """CodeRabbit (PR 248): a one-region --image-map erased every other region."""
-    estate = _load()
-    previous = {
-        "us-east-2": {"images": {"runner": "sha256:aaa"}},
-        "us-west-2": {"images": {"runner": "sha256:bbb"}},
-    }
-    image_map = {"us-east-2": {"runner": "sha256:ccc"}}
-    assert estate.region_images(image_map, previous, "us-east-2") == {
-        "runner": "sha256:ccc"
-    }
-    assert estate.region_images(image_map, previous, "us-west-2") == {
-        "runner": "sha256:bbb"
-    }
-    assert estate.region_images(image_map, previous, "eu-west-1") == {}
+def test_region_settings_refuse_a_legacy_image_map():
+    from ge_core.aws_batch.models import RegionConfig
+
+    with pytest.raises(ValueError, match="legacy image map"):
+        RegionConfig.model_validate(
+            {
+                "region": "us-east-2",
+                "bucket": "bucket",
+                "agent_queue": "aq",
+                "grader_queue": "gq",
+                "agent_template": "at",
+                "grader_template": "gt",
+                "agent_definition": "ad",
+                "grader_definition": "gd",
+                "subnets": {"az": "subnet"},
+                "instance_types": ["m6i.xlarge"],
+                "runner_image": "image",
+                "images": {"env:test": "old-mirror"},
+            }
+        )
 
 
 def _change(address, resource_type, actions, after=None):
@@ -434,3 +439,44 @@ def test_plan_summary_allows_an_in_region_resource(tmp_path, monkeypatch):
     summary = estate.plan_summary(tmp_path, tmp_path, plan, "us-east-2")
     assert summary["actions"] == {"create": 1}
     assert plan.exists()
+
+
+@pytest.mark.parametrize(
+    "field,flag",
+    [
+        ("runner_image", "--runner-image"),
+        ("egress_sidecar_image", "--egress-sidecar-image"),
+    ],
+)
+def test_plan_refuses_implicit_cutover_from_legacy_images(
+    tmp_path, monkeypatch, field, flag
+):
+    estate = _load()
+    monkeypatch.setattr(estate, "ESTATES", tmp_path)
+    monkeypatch.setattr("sys.argv", ["estate", "plan", "--regions", "us-east-2"])
+    client = SimpleNamespace(
+        get_caller_identity=lambda: {"Account": "076463784618"},
+        describe_regions=lambda: {"Regions": [{"RegionName": "us-east-2"}]},
+    )
+    session = SimpleNamespace(
+        client=lambda name: client, get_available_regions=lambda name: ["us-east-2"]
+    )
+    monkeypatch.setattr(estate.boto3, "Session", lambda **kwargs: session)
+    calls = []
+
+    def terraform(module, work, *args, **kwargs):
+        calls.append(args[0])
+        return json.dumps(
+            {
+                "configuration": {
+                    "value": {
+                        field: "account.dkr.ecr.us-east-2.amazonaws.com/ge@sha256:old"
+                    }
+                }
+            }
+        )
+
+    monkeypatch.setattr(estate, "terraform", terraform)
+    with pytest.raises(SystemExit, match=flag):
+        estate.main()
+    assert "plan" not in calls
