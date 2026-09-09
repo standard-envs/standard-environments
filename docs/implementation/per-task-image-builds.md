@@ -26,13 +26,19 @@ by execution.
 Compose supports self-contained `docker-compose.yaml` service builds with local
 `context`, `dockerfile`, explicit `args`, and `target`, plus service `platform`.
 Dependency discovery follows the selected target (or final stage) and its ancestors,
-including `COPY --from` after other options. Global build arguments are supported
+including `COPY --from` after other options and `RUN --mount` sources. Heredoc
+bodies are literal content, so embedded `FROM` text does not alter the dependency
+graph. Explicit image declarations must be nonempty strings; build argument names
+must be strings and values must be explicit scalars. Global build arguments are supported
 with one declaration per `ARG` instruction. Platform values must be resolved,
 nonempty strings. Contexts, Dockerfiles, and their symlinks must remain inside the
 recipe's role directory; agent dependencies cannot consume verifier recipes.
 Other build options, Compose includes/extends/profiles, escaping contexts, duplicate output
 aliases, and dependency cycles are refused instead of silently changing behavior.
-Additional image-only services retain their normal registry mapping requirements.
+Image-only services that reference a task-produced alias use the same freshly built
+image as its producer. A verifier role that only consumes an agent alias still
+rebuilds that agent recipe on the verifier VM. Other image-only services retain
+their normal registry mapping requirements.
 External Dockerfile bases are pulled as declared; an existing platform mapping,
 when available, binds the base to its published registry digest.
 
@@ -71,6 +77,12 @@ Apply the task-policy migration and rebuild both cloud runner variants before
 launching opted-in tasks. `PhaseManifest.source_build_protocol` changes the existing
 manifest compatibility hash, so old runner images cannot silently accept the new
 execution contract. Keep existing provider enablement and estate gates in force.
+
+Before resuming image publication or grouped source-build admission, complete the
+[required forced runtime backfill](../../okf/runbooks/worker-loop.md#required-upgrade-backfill).
+Older fully indexed bundles can already declare `on_demand`; the automatic worker
+sweep does not revisit them. The forced pass replaces their stale alias inventory
+and derives the new policy. No production backfill is performed by migration.
 
 1. Import the dataset lane's self-contained Terminal Bench 2 bundles and regenerated
    admission evidence. `ge-ingest dataset-images plan` / `verify` should report

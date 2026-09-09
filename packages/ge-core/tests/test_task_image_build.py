@@ -350,3 +350,65 @@ async def test_start_preserves_build_error_when_teardown_also_fails(
             await env.start(False)
     finally:
         await env._source_builder.close()
+
+
+@pytest.mark.docker
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["environment", "tests"])
+async def test_harbor_alias_consumers_run_fresh_image(tmp_path, role):
+    from harbor.models.task.config import EnvironmentConfig
+    from harbor.models.trial.paths import TrialPaths
+
+    from ge_core.harbor.source_environment import SourceDockerEnvironment
+
+    root = source_task(tmp_path / "task")
+    if role == "tests":
+        (root / "tests/Dockerfile").unlink()
+    (root / role / "docker-compose.yaml").write_text(
+        "services:\n  main:\n    image: task-base:1\n"
+        "  sibling:\n    image: task-base:1\n    command: [sleep, infinity]\n"
+    )
+    env = SourceDockerEnvironment(
+        environment_dir=root / role,
+        environment_name="ge265-alias",
+        session_id="ge265-" + tmp_path.name,
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(build_timeout_sec=300),
+    )
+    try:
+        await env.start(False)
+        assert (await env.exec("cat /environment-built")).stdout == "environment\n"
+        builder = env._source_builder
+        assert builder is not None
+        assert len(builder.images) == 1
+        result = await env._run_docker_compose_command(
+            ["exec", "-T", "sibling", "cat", "/environment-built"]
+        )
+        assert result.stdout == "environment\n"
+        overlay = env._source_overlay.read_text()
+        assert overlay.count(next(iter(builder.images.values()))) == 2
+    finally:
+        await env.stop(delete=True)
+
+
+@pytest.mark.docker
+@pytest.mark.asyncio
+async def test_heredoc_build_keeps_task_local_base_context(tmp_path):
+    root = source_task(tmp_path / "task")
+    (root / "tests/Dockerfile").write_text(
+        "FROM task-base:1\nRUN <<'END-DOC'\ncat > /generated <<INNER\n"
+        "FROM fake:1\nINNER\nEND-DOC\n"
+    )
+    builder = TaskImageBuilder(
+        inspect_image_sources(root), "tests", tmp_path / "events.jsonl"
+    )
+    try:
+        images = await builder.build(300)
+        assert (
+            await builder.command(
+                "run", "--rm", images["main"], "cat", "/environment-built", "/generated"
+            )
+            == "environment\nFROM fake:1\n"
+        )
+    finally:
+        await builder.close()

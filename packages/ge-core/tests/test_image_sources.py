@@ -143,6 +143,23 @@ def test_run_mount_does_not_shlex_the_shell_command():
     assert dockerfile_dependencies(dockerfile, {}) == ("task-base:1",)
 
 
+def test_heredoc_body_is_not_scanned_for_instructions():
+    dockerfile = (
+        "FROM task-base:1\n"
+        "RUN <<EOF\n"
+        "cat <<INNER > /tmp/gen.Dockerfile\n"
+        "FROM something-else:1\n"
+        "INNER\n"
+        "EOF\n"
+    )
+    assert dockerfile_dependencies(dockerfile, {}) == ("task-base:1",)
+
+
+def test_multiple_heredocs_on_one_run_are_both_skipped():
+    dockerfile = "FROM task-base:1\nRUN <<A <<B\nFROM one:1\nA\nFROM two:1\nB\n"
+    assert dockerfile_dependencies(dockerfile, {}) == ("task-base:1",)
+
+
 def test_target_closure_ignores_unused_stages():
     dockerfile = (
         "FROM unused:1 AS debug\nFROM base:1 AS base\n"
@@ -178,6 +195,27 @@ def test_external_compose_aliases_are_validated(tmp_path, alias):
         f"services:\n  db:\n    image: {alias}\n"
     )
     with pytest.raises(ImageSourceError, match="alias"):
+        inspect_image_sources(tmp_path)
+
+
+@pytest.mark.parametrize("image_yaml", ['""', '" "', "null", "false", "0", "{}", "[]"])
+def test_falsey_image_declaration_is_rejected_not_silently_coerced(
+    tmp_path, image_yaml
+):
+    source_task(tmp_path)
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        f"services:\n  db:\n    image: {image_yaml}\n"
+    )
+    with pytest.raises(ImageSourceError, match="empty"):
+        inspect_image_sources(tmp_path)
+
+
+def test_structured_build_arg_value_is_rejected(tmp_path):
+    source_task(tmp_path)
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    build: {context: ., args: {CONFIG: {mode: prod}}}\n"
+    )
+    with pytest.raises(ImageSourceError, match="scalar"):
         inspect_image_sources(tmp_path)
 
 
@@ -276,3 +314,114 @@ def test_context_can_share_files_within_its_role(tmp_path):
         "environment",
         "tests",
     ]
+
+
+@pytest.mark.parametrize(
+    "instruction",
+    [
+        "# this comment mentions <<EOF",
+        'RUN echo "<<EOF"',
+        "RUN echo '<<EOF'",
+        r"RUN echo \<\<EOF",
+        'RUN ["echo", "<<EOF"]',
+        'ENV TEXT="<<EOF"',
+    ],
+)
+def test_literal_heredoc_mentions_preserve_following_stage(instruction):
+    text = f"FROM unused:1\n{instruction}\nFROM actual-base:1\n"
+    assert dockerfile_dependencies(text, {}) == ("actual-base:1",)
+
+
+@pytest.mark.parametrize("directive", ["RUN", "COPY", "ADD", "ONBUILD RUN"])
+@pytest.mark.parametrize(
+    "opener,closer",
+    [("<<'END-DOC'", "END-DOC"), ('<<"END DOC"', "END DOC"), ("<<-END", "\tEND")],
+)
+def test_heredoc_instruction_boundaries(directive, opener, closer):
+    text = f"FROM actual-base:1\n{directive} {opener} /tmp/out\nFROM fake:1\n{closer}\n"
+    assert dockerfile_dependencies(text, {}) == ("actual-base:1",)
+
+
+def test_heredoc_content_does_not_join_with_terminator():
+    text = "FROM actual-base:1\nRUN <<EOF\nbackslash \\\nEOF\nRUN echo ok\n"
+    assert dockerfile_dependencies(text, {}) == ("actual-base:1",)
+
+
+@pytest.mark.parametrize("closer", [" EOF", "EOF ", "\tEOF"])
+def test_heredoc_terminator_requires_exact_line(closer):
+    with pytest.raises(ImageSourceError, match="unterminated.*heredoc"):
+        dockerfile_dependencies(f"FROM actual-base:1\nRUN <<EOF\n{closer}\n", {})
+
+
+def test_continued_instruction_with_comment_and_crlf():
+    text = (
+        "FROM \\\r\n# continue base\r\nactual-base:1\r\n"
+        "RUN <<EOF\r\nFROM fake:1\r\nEOF\r\n"
+    )
+    assert dockerfile_dependencies(text, {}) == ("actual-base:1",)
+
+
+def test_source_alias_consumers_are_not_registry_requirements(tmp_path):
+    source_task(tmp_path)
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  sibling:\n    image: task-base:1\n"
+        "  external:\n    image: shared:1\n"
+    )
+    (tmp_path / "tests/Dockerfile").unlink()
+    (tmp_path / "tests/docker-compose.yaml").write_text(
+        "services:\n  main:\n    image: task-base:1\n"
+    )
+    sources = inspect_image_sources(tmp_path)
+    assert sources.external_images == ("shared:1",)
+    assert sources.image_services["environment/sibling"] == "task-base:1"
+    assert [r.key for r in sources.ordered("tests")] == ["environment/main"]
+
+
+def test_agent_image_only_consumer_cannot_use_verifier_recipe(tmp_path):
+    source_task(tmp_path)
+    with (tmp_path / "task.toml").open("a") as stream:
+        stream.write('[verifier.environment]\ndocker_image="verifier:1"\n')
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  side:\n    image: verifier:1\n"
+    )
+    with pytest.raises(ImageSourceError, match="agent images cannot depend"):
+        inspect_image_sources(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        "{CONFIG: [x]}",
+        "{CONFIG: null}",
+        "{CONFIG: 2026-09-09}",
+        "{1: value}",
+        '{"": value}',
+        '{"A=B": value}',
+        "[]",
+        "false",
+    ],
+)
+def test_invalid_arg_types_are_not_stringified(tmp_path, args):
+    source_task(tmp_path)
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        f"services:\n  main:\n    build: {{context: ., args: {args}}}\n"
+    )
+    with pytest.raises(ImageSourceError, match="scalar values"):
+        inspect_image_sources(tmp_path)
+
+
+def test_explicit_scalar_build_args_preserve_compose_values(tmp_path):
+    source_task(tmp_path)
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    build:\n      context: .\n"
+        '      args: {TEXT: "", COUNT: 0, RATIO: 1.5, '
+        "ENABLED: true, other-name: string}\n"
+    )
+    sources = inspect_image_sources(tmp_path)
+    assert sources.recipes[0].args == {
+        "TEXT": "",
+        "COUNT": "0",
+        "RATIO": "1.5",
+        "ENABLED": "true",
+        "other-name": "string",
+    }

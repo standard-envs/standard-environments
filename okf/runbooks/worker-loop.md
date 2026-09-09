@@ -181,3 +181,26 @@ The phase runner retries cleanup from private journals after Harbor exits; clean
 failure is reported alongside the original error while retaining uploaded evidence
 and any existing failure/cancellation status. Build timeouts remain non-retryable
 `task_image_build_failed` outcomes.
+
+### Required upgrade backfill
+
+After applying migration `265a1b2c3d4e` and installing this version of the API
+indexer, run a forced pass over all stored tasks before resuming image
+publication or grouped source-build admission:
+
+```bash
+uv run ge-ingest task-runtime-backfill --force --limit 500
+```
+
+If a `next page: --after <task-id>` cursor is printed, repeat the same command
+with that cursor until exhausted. Retain `--force` on every page. Every page
+must exit successfully; repair any reported bundles and repeat their pages
+before resuming. A complete unrestricted `--force` pass is also supported.
+The ordinary worker sweep cannot distinguish a fully indexed older task from
+one inspected by this version: both can have a null image policy. That null is
+also the correct permanent value for shared-image tasks, so it must not become
+an endless rescan condition. The forced pass derives the policy and replaces
+stale source-alias registry requirements from each stored bundle.
+
+This is deployment ordering, not an automatic gate in code. No production
+backfill or live cloud source-build launch is implied by local validation.
