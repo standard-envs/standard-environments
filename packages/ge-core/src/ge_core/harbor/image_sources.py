@@ -483,13 +483,15 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
         platform = image_service_platforms.get(key)
         if (
             producer
-            and producer.platform
             and platform
-            and (_platform_key(producer.platform) != _platform_key(platform))
+            and (
+                producer.platform is None
+                or _platform_key(producer.platform) != _platform_key(platform)
+            )
         ):
             raise ImageSourceError(
                 f"{key}: platform {platform} conflicts with source alias {alias} "
-                f"built for {producer.platform}"
+                f"built for {producer.platform or 'an implicit platform'}"
             )
     result.ordered("environment")
     result.ordered("tests")

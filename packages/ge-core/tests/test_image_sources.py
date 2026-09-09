@@ -528,3 +528,26 @@ def test_compatible_source_alias_platforms_are_preserved(tmp_path, producer, con
         "environment/db": "linux/arm64",
     }
     assert sources.external_images == ("shared-db:1",)
+
+
+@pytest.mark.parametrize("role", ["environment", "tests"])
+def test_explicit_alias_consumer_requires_explicit_producer_platform(tmp_path, role):
+    source_task(tmp_path)
+    (tmp_path / role / "docker-compose.yaml").write_text(
+        "services:\n  consumer:\n    image: task-base:1\n    platform: linux/arm64\n"
+    )
+    with pytest.raises(ImageSourceError, match="conflicts.*implicit platform"):
+        inspect_image_sources(tmp_path)
+
+
+@pytest.mark.parametrize("role", ["environment", "tests"])
+def test_alias_consumer_and_producer_can_both_use_host_default(tmp_path, role):
+    source_task(tmp_path)
+    (tmp_path / role / "docker-compose.yaml").write_text(
+        "services:\n  consumer:\n    image: task-base:1\n"
+    )
+    sources = inspect_image_sources(tmp_path)
+    assert sources.image_services[f"{role}/consumer"] == "task-base:1"
+    assert sources.image_service_platforms == {}
+    assert sources.external_images == ()
+    assert sources.ordered(role)[0].key == "environment/main"

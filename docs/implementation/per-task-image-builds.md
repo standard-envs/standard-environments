@@ -31,7 +31,9 @@ bodies are literal content, so embedded `FROM` text does not alter the dependenc
 graph. Explicit image declarations must be nonempty strings; build argument names
 must be strings and values must be explicit scalars. Global build arguments are supported
 with one declaration per `ARG` instruction. Platform values must be resolved,
-nonempty strings. Contexts, Dockerfiles, and their symlinks must remain inside the
+nonempty strings. An image-only consumer requesting a platform requires its local
+alias producer to declare a compatible platform; both may omit it to use the host
+default. Contexts, Dockerfiles, and their symlinks must remain inside the
 recipe's role directory; agent dependencies cannot consume verifier recipes.
 Other build options, Compose includes/extends/profiles, escaping contexts, duplicate output
 aliases, and dependency cycles are refused instead of silently changing behavior.
