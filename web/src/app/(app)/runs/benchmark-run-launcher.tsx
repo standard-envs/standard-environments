@@ -102,7 +102,7 @@ function BenchmarkRunLauncherIntent({
   const idempotencyKey = useRef<string | null>(null);
   const laneReadiness = useQuery({
     queryKey: ["run-group-lane-readiness", devUserId],
-    queryFn: ({ signal }) => fetchRunGroupLaneReadiness(devUserId, signal),
+    queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
   });
   const controlledSelectionKey = taskSelection
     ? JSON.stringify(
@@ -251,19 +251,16 @@ function BenchmarkRunLauncherIntent({
     setIsSubmitting(true);
     setError(null);
     try {
-      const group = await submitRunGroup(
-        {
-          datasetId,
-          selection:
-            taskSelection ??
-            (selectionMode === "all"
-              ? { mode: "all" }
-              : { mode: "subset", taskIds: [...selectedIds] }),
-          idempotencyKey: key,
-          run,
-        },
-        devUserId,
-      );
+      const group = await submitRunGroup({
+        datasetId,
+        selection:
+          taskSelection ??
+          (selectionMode === "all"
+            ? { mode: "all" }
+            : { mode: "subset", taskIds: [...selectedIds] }),
+        idempotencyKey: key,
+        run,
+      });
       if (currentControlledSelectionKey.current !== submissionSelectionKey) return;
       idempotencyKey.current = null;
       setLaunched(group.groupId);

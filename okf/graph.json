@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T00:25:49.667998+00:00",
+    "extracted_at": "2026-09-09T10:48:50.614079+00:00",
     "root_path": ".",
     "node_count": 286,
     "edge_count": 747,
@@ -550,12 +550,12 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-08T19:56:25Z",
+      "timestamp": "2026-09-08T22:20:47Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "42e39355c7ccd0033c439b18b5afd26c0ed28f8cc996b330e44e01dafb9fe2ee",
+        "sha256": "739ebe3edfbec12fc7782b1d37ab499608f3386154df247a913e764712a29fb8",
         "word_count": 1486,
         "verified_count": 1
       }
@@ -659,12 +659,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-08T22:34:41Z",
+      "timestamp": "2026-09-09T00:35:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "18040a3deebf5c828ce07cec9349d20dbeb93023083e3e6b47b89cfc4283b753",
+        "sha256": "09acb0814a521641beb5672b7c58caac8ea26b7bcabd976ab4829cfe80fbb71a",
         "word_count": 2206,
         "verified_count": 1
       }
@@ -684,12 +684,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-09T00:26:00Z",
+      "timestamp": "2026-09-09T00:35:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8ab6ee0bb176f50e9022ed7da7746e319589796f12ee4c974244bb17b0c48be7",
+        "sha256": "c844738e23e7b078debb4acbf9131fb55805f6982b65e8cab9b043350656e58d",
         "word_count": 957,
         "verified_count": 1
       }
@@ -831,12 +831,12 @@
       ],
       "description": "Frontend architecture for the Task Authoring Workbench, App Selector, Dataset Catalog Admin Console, and Live Trajectory Streaming.",
       "resource": "web/src/app/(app)/tasks/page.tsx",
-      "timestamp": "2026-08-29T12:00:00Z",
+      "timestamp": "2026-09-08T22:20:47Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8a4fdf895f21e7ad3c1d97114d639c8caa53c8f10a226b6f3f19bf8aa8a29984",
+        "sha256": "d16f8cbdfcc63a5f7c693959049a9925fa5a7c1d8f486be926abe0b3d7b5839a",
         "word_count": 467,
         "verified_count": 1
       }
@@ -913,12 +913,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-08T22:34:41Z",
+      "timestamp": "2026-09-09T00:35:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a52ea48ea7a1a7f10ea7862277b75b67f297a27ca5b7f788a2c7cda1cf8f1315",
+        "sha256": "5d4fb9d3e901ce259d67174c07c0f765bd77c47b00c17ed0d48feb60432797d8",
         "word_count": 580,
         "verified_count": 1
       }
@@ -1552,12 +1552,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-08T23:06:00Z",
+      "timestamp": "2026-09-09T00:35:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "443ed791aabc398ef16e0bf56d7395adcfa0ee7472c73714a4ecb167a49a89fe",
+        "sha256": "2b692b9e6ce4c7587098db17d9b0c1c6f583d795f9bfb21f06acb879e1553553",
         "word_count": 2077,
         "verified_count": 1
       }
@@ -1605,12 +1605,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-08T14:00:00Z",
+      "timestamp": "2026-09-08T20:25:26Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7e5c4585f25020c3c9b933828f46f60dca62dfdd23f79521d3410918c0c236b8",
+        "sha256": "e5192cfffb3ea5325ecdae76d367037b53fc08a274634e7eac3075df91f9e284",
         "word_count": 802,
         "verified_count": 1
       }

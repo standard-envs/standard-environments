@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Page, TaskSummary } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as api from "@/data/client";
+import { apiUrl } from "@/data/test-support";
 import * as identityStore from "@/lib/identity-store";
 
 import TasksPage from "./page";
@@ -100,7 +101,7 @@ afterEach(() => {
 describe("TasksPage", () => {
   it("keeps only the current bounded visible page", async () => {
     vi.spyOn(api, "fetchTaskList").mockImplementation(
-      async (_devUserId, offset) =>
+      async (offset) =>
         offset === 0 ? taskPage(0, "Page zero") : taskPage(1, "Page one"),
     );
     const user = userEvent.setup();
@@ -140,7 +141,6 @@ describe("TasksPage", () => {
       "dev-contributor",
       "my-first-task",
       "",
-      "dev-contributor",
       expect.anything(),
     );
     expect(routerPush).toHaveBeenCalledWith(
@@ -182,7 +182,6 @@ describe("TasksPage", () => {
     await screen.findByText("Mine");
 
     expect(load).toHaveBeenCalledWith(
-      "dev-contributor",
       0,
       50,
       expect.anything(),
@@ -276,13 +275,10 @@ describe("TasksPage", () => {
       await screen.findByText("bc5c2804-e7c5-416f-b13f-5b6e61ef25cd"),
     ).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3/fork",
+      apiUrl("/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3/fork"),
       {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Dev-User": "dev-contributor",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: "my-private-fork" }),
         signal: expect.any(AbortSignal),
       },
@@ -371,11 +367,9 @@ describe("TasksPage", () => {
   });
 
   it("hides writes and ignores stale fork success in the response navigation gap", async () => {
-    vi.spyOn(api, "fetchTaskList").mockImplementation(async (devUserId) =>
-      devUserId === "dev-contributor"
-        ? taskPage(0, "Page zero")
-        : { items: [], total: 0, limit: 50, offset: 0 },
-    );
+    vi.spyOn(api, "fetchTaskList")
+      .mockResolvedValueOnce(taskPage(0, "Page zero"))
+      .mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 });
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue({

@@ -44,7 +44,7 @@ export function useRuns(
     // resolution as a bug and throws, and "the route is not deployed" is a
     // legitimate answer this surface has to render.
     queryFn: async ({ signal }) =>
-      (await fetchRuns(devUserId, query, signal)) ?? null,
+      (await fetchRuns(query, signal)) ?? null,
     // Keeps `1–50 of 480` steady while the next page loads instead of
     // collapsing the header to a dash on every click.
     placeholderData: (previous) => previous,
@@ -57,7 +57,7 @@ export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
   return useQuery({
     queryKey: runKeys.active(devUserId, query),
     queryFn: async ({ signal }) =>
-      (await fetchActiveRuns(devUserId, query, signal)) ?? null,
+      (await fetchActiveRuns(query, signal)) ?? null,
     placeholderData: (previous) => previous,
     // Unconditional: an empty active list is exactly the state a new run has
     // to interrupt, so it is the one case that must keep asking.
@@ -65,7 +65,7 @@ export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
   });
 }
 
-export function useCancelRun(devUserId: string) {
+export function useCancelRun() {
   const queryClient = useQueryClient();
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
@@ -80,7 +80,7 @@ export function useCancelRun(devUserId: string) {
       });
 
       try {
-        await cancelRun(jobId, devUserId);
+        await cancelRun(jobId);
         await queryClient.invalidateQueries({ queryKey: ["runs"] });
       } catch (error) {
         setErrors((current) =>
@@ -97,13 +97,13 @@ export function useCancelRun(devUserId: string) {
         });
       }
     },
-    [devUserId, queryClient],
+    [queryClient],
   );
 
   return { cancel, pendingIds, errors } as const;
 }
 
-export function useRetryAgentRun(devUserId: string) {
+export function useRetryAgentRun() {
   const queryClient = useQueryClient();
   const [pendingIds, setPendingIds] = useState<ReadonlySet<string>>(new Set());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
@@ -117,7 +117,7 @@ export function useRetryAgentRun(devUserId: string) {
         return next;
       });
       try {
-        await retryAgentRun(jobId, devUserId);
+        await retryAgentRun(jobId);
         await queryClient.invalidateQueries({ queryKey: ["runs"] });
       } catch (error) {
         setErrors((current) =>
@@ -134,7 +134,7 @@ export function useRetryAgentRun(devUserId: string) {
         });
       }
     },
-    [devUserId, queryClient],
+    [queryClient],
   );
 
   return { retry, pendingIds, errors } as const;

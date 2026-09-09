@@ -2,6 +2,8 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Identity } from "@/contracts";
+import { IdentityProvider } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
 
 import { AppShell } from "./app-shell";
@@ -61,5 +63,20 @@ describe("AppShell narrow-screen controls", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
+  });
+
+  it("hides the dev identity switcher for a verified (production/OIDC) identity (ticket 403)", () => {
+    const verified: Identity = {
+      userId: "ge-alice", displayName: "Alice", role: "contributor", canReview: false,
+    };
+    render(
+      <IdentityProvider initialIdentity={verified}>
+        <AppShell><p>workspace</p></AppShell>
+      </IdentityProvider>,
+    );
+
+    expect(screen.queryByText("contributor")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Switch identity role/)).not.toBeInTheDocument();
+    expect(screen.getByText("Alice")).toBeInTheDocument();
   });
 });

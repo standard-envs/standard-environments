@@ -332,7 +332,6 @@ describe("useForkComparison", () => {
       COMPARISON_DRAFT_ID,
       currentRevision,
       0.5,
-      "dev-contributor",
     );
   });
 
@@ -434,7 +433,7 @@ describe("usePlatformRun", () => {
     );
 
     await waitFor(() => expect(mounted.result.current.job).toEqual(exactJob));
-    expect(fetchJob).toHaveBeenCalledWith(pendingJob.id, "dev-contributor");
+    expect(fetchJob).toHaveBeenCalledWith(pendingJob.id);
     expect(active).not.toHaveBeenCalled();
   });
 
@@ -472,8 +471,8 @@ describe("usePlatformRun", () => {
       await mounted.result.current.cancel();
     });
 
-    expect(cancel).toHaveBeenCalledWith(exactJob.id, "dev-contributor");
-    expect(cancel).not.toHaveBeenCalledWith(cachedJob.id, "dev-contributor");
+    expect(cancel).toHaveBeenCalledWith(exactJob.id);
+    expect(cancel).not.toHaveBeenCalledWith(cachedJob.id);
     expect(active).not.toHaveBeenCalled();
   });
 
@@ -557,7 +556,6 @@ describe("usePlatformRun", () => {
 
     expect(active).toHaveBeenCalledWith(
       { draftRevisionId: "a21c4102-86f0-408d-b39e-00b0a4f3aa42" },
-      "dev-contributor",
       expect.any(AbortSignal),
     );
     expect(start).toHaveBeenCalledWith(
@@ -594,7 +592,6 @@ describe("usePlatformRun", () => {
 
     expect(active).toHaveBeenCalledWith(
       fixtures.TASK_ID,
-      "dev-contributor",
       expect.any(AbortSignal),
     );
     expect(storageWrite).not.toHaveBeenCalled();
@@ -661,7 +658,7 @@ describe("usePlatformRun", () => {
     await act(async () => {
       await mounted.result.current.cancel();
     });
-    expect(cancel).toHaveBeenCalledWith(newer.id, "dev-contributor");
+    expect(cancel).toHaveBeenCalledWith(newer.id);
 
     active.mockResolvedValue(null);
     await act(async () => {
@@ -740,14 +737,17 @@ describe("usePlatformRun", () => {
     await act(async () => {
       await mounted.result.current.cancel();
     });
-    expect(cancel).toHaveBeenCalledWith(newer.id, "dev-contributor");
+    expect(cancel).toHaveBeenCalledWith(newer.id);
     expect(window.localStorage.length).toBe(0);
   });
 
   it("isolates active jobs when the identity changes", async () => {
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(fixtures.TASK_ID);
-    vi.spyOn(api, "fetchActiveJob").mockImplementation(async (_task, user) =>
-      user === "dev-contributor" ? pendingJob : null,
+    // Identity travels through the bridge cookie, not this call's arguments
+    // (403); the test simulates the server's per-identity answer directly.
+    let identity = "dev-contributor";
+    vi.spyOn(api, "fetchActiveJob").mockImplementation(async () =>
+      identity === "dev-contributor" ? pendingJob : null,
     );
     vi.spyOn(api, "fetchJob").mockResolvedValue(pendingJob);
     const cancel = vi
@@ -765,6 +765,7 @@ describe("usePlatformRun", () => {
       expect(mounted.result.current.job?.id).toBe(pendingJob.id),
     );
 
+    identity = "dev-lab";
     mounted.rerender({ user: "dev-lab" });
     await waitFor(() => expect(mounted.result.current.job).toBeUndefined());
     await act(async () => {
@@ -772,6 +773,7 @@ describe("usePlatformRun", () => {
     });
     expect(cancel).not.toHaveBeenCalled();
 
+    identity = "dev-contributor";
     mounted.rerender({ user: "dev-contributor" });
     await waitFor(() =>
       expect(mounted.result.current.job?.id).toBe(pendingJob.id),
@@ -872,7 +874,7 @@ describe("usePlatformRun", () => {
       await mounted.result.current.cancel();
     });
 
-    expect(cancel).toHaveBeenCalledWith(pendingJob.id, "dev-contributor");
+    expect(cancel).toHaveBeenCalledWith(pendingJob.id);
   });
 
   it("exposes an honest disabled reason until the route task resolves in the API", async () => {
@@ -898,11 +900,14 @@ describe("usePlatformRun", () => {
 
 describe("useAgentRoster", () => {
   it("isolates the roster cache when the viewer identity changes", async () => {
+    // Identity travels through the bridge cookie, not this call's arguments
+    // (403); the test simulates the server's per-identity answer directly.
+    let identity = "dev-contributor";
     const roster = vi.spyOn(api, "fetchAgentRoster").mockImplementation(
-      async (devUserId: string) => ({
+      async () => ({
         items: [
           {
-            name: devUserId === "dev-contributor" ? "codex" : "claude-code",
+            name: identity === "dev-contributor" ? "codex" : "claude-code",
             state: "available",
             credentialKinds: ["oauth_subscription"],
             routing: {
@@ -928,15 +933,13 @@ describe("useAgentRoster", () => {
     await waitFor(() =>
       expect(mounted.result.current.data?.[0]?.name).toBe("codex"),
     );
+    identity = "dev-reviewer";
     mounted.rerender({ devUserId: "dev-reviewer" });
     await waitFor(() =>
       expect(mounted.result.current.data?.[0]?.name).toBe("claude-code"),
     );
 
-    expect(roster.mock.calls.map(([userId]) => userId)).toEqual([
-      "dev-contributor",
-      "dev-reviewer",
-    ]);
+    expect(roster.mock.calls.length).toBe(2);
     expect(
       client.getQueryData(queryKeys.agents("dev-contributor")),
     ).toMatchObject({ items: [{ name: "codex" }] });
@@ -960,16 +963,19 @@ describe("useVault", () => {
   });
 
   it("isolates credential metadata by identity and aborts the old request", async () => {
+    // Identity travels through the bridge cookie, not this call's arguments
+    // (403); the test simulates the server's per-identity answer directly.
+    let identity = "dev-contributor";
     const loads = vi.spyOn(api, "fetchCredentials").mockImplementation(
-      async (devUserId: string) => [
+      async () => [
         {
-          id: devUserId === "dev-contributor"
+          id: identity === "dev-contributor"
             ? "d13b3791-bba3-4ba8-a328-ad21f0696510"
             : "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
           provider: "openrouter",
           kind: "api_key",
           health: "unknown" as const,
-          label: devUserId,
+          label: identity,
           fingerprint: "metadata",
           hint: "sk-or-v1…safe",
           credentialSource: "byo_api_key",
@@ -990,6 +996,7 @@ describe("useVault", () => {
       ),
     );
 
+    identity = "dev-reviewer";
     mounted.rerender({ user: "dev-reviewer" });
     await waitFor(() =>
       expect(mounted.result.current.resources.credentials?.[0]?.label).toBe(
@@ -997,10 +1004,7 @@ describe("useVault", () => {
       ),
     );
 
-    expect(loads.mock.calls.map(([user]) => user)).toEqual([
-      "dev-contributor",
-      "dev-reviewer",
-    ]);
+    expect(loads.mock.calls.length).toBe(2);
     expect(client.getQueryData(queryKeys.credentials("dev-contributor"))).toBeDefined();
     expect(client.getQueryData(queryKeys.credentials("dev-reviewer"))).toBeDefined();
   });
@@ -1103,10 +1107,7 @@ describe("useTaskList", () => {
   it("retains bounded pages for back-navigation without refetching", async () => {
     const pages = [taskSummaryPage(0, "Page zero"), taskSummaryPage(1, "Page one")];
     const load = vi.spyOn(api, "fetchTaskList").mockImplementation(
-      (async (
-        _devUserId?: string,
-        offset = 0,
-      ) => pages[offset] ?? pages[0]) as unknown as typeof api.fetchTaskList,
+      (async (offset = 0) => pages[offset] ?? pages[0]) as unknown as typeof api.fetchTaskList,
     );
     const useBoundedTaskList = useTaskList as unknown as (
       devUserId: string,
@@ -1128,7 +1129,7 @@ describe("useTaskList", () => {
     await act(async () => Promise.resolve());
 
     expect({
-      calls: load.mock.calls.map((call) => call.slice(0, 3)),
+      calls: load.mock.calls.map((call) => call.slice(0, 2)),
       currentOffset: mounted.result.current.data?.offset,
       cachedTaskPages: client
         .getQueryCache()
@@ -1136,8 +1137,8 @@ describe("useTaskList", () => {
         .map((query) => query.queryKey),
     }).toEqual({
       calls: [
-        ["dev-contributor", 0, 1],
-        ["dev-contributor", 1, 1],
+        [0, 1],
+        [1, 1],
       ],
       currentOffset: 0,
       cachedTaskPages: [
@@ -1148,14 +1149,17 @@ describe("useTaskList", () => {
   });
 
   it("isolates delayed fork-source pages by identity", async () => {
+    // Identity travels through the bridge cookie, not fetchTaskList's arguments (403);
+    // the test tracks the in-flight identity itself and keys the request queue by it.
+    let identity = "dev-contributor";
     const requests: Array<{
-      devUserId: string;
+      identity: string;
       resolve: (page: Page<TaskSummary>) => void;
     }> = [];
-    const load = vi.spyOn(api, "fetchTaskList").mockImplementation(
-      ((devUserId = "missing-identity") =>
+    vi.spyOn(api, "fetchTaskList").mockImplementation(
+      (() =>
         new Promise<Page<TaskSummary>>((resolve) => {
-          requests.push({ devUserId, resolve });
+          requests.push({ identity, resolve });
         })) as unknown as typeof api.fetchTaskList,
     );
     const useIdentityTaskList = useTaskList as unknown as (
@@ -1173,6 +1177,7 @@ describe("useTaskList", () => {
     );
     await waitFor(() => expect(requests).toHaveLength(1));
 
+    identity = "dev-lab";
     mounted.rerender({ devUserId: "dev-lab" });
     await act(async () => {
       await Promise.resolve();
@@ -1192,7 +1197,7 @@ describe("useTaskList", () => {
     });
 
     expect({
-      calls: load.mock.calls.map((call) => call[0]),
+      calls: requests.map((request) => request.identity),
       rendered: mounted.result.current.data?.items[0]?.title,
     }).toEqual({
       calls: ["dev-contributor", "dev-lab"],
@@ -1327,7 +1332,7 @@ describe("useWorkspace authoring mode", () => {
         "Server instruction",
       ),
     );
-    expect(load).toHaveBeenCalledWith(fixtures.TASK_ID, "dev-contributor");
+    expect(load).toHaveBeenCalledWith(fixtures.TASK_ID);
     expect(fixtureTask).not.toHaveBeenCalled();
     expect(fixtureCriteria).not.toHaveBeenCalled();
 
@@ -1340,7 +1345,6 @@ describe("useWorkspace authoring mode", () => {
     expect(write).toHaveBeenCalledWith(
       initial,
       "Saved instruction",
-      "dev-contributor",
     );
     await waitFor(() =>
       expect(mounted.result.current.resources.task?.instruction).toBe(
@@ -1411,7 +1415,7 @@ describe("useWorkspace with a live trial", () => {
     let calls = 0;
     const stream = vi
       .spyOn(streamApi, "streamTrial")
-      .mockImplementation(async (_reference, _user, onEvent, _signal, cursor) => {
+      .mockImplementation(async (_reference, onEvent, _signal, cursor) => {
         calls += 1;
         if (calls === 1) {
           expect(cursor).toBeUndefined();
@@ -1490,13 +1494,12 @@ describe("useWorkspace with a live trial", () => {
   });
 
   it("drops events from the prior identity immediately after an identity switch", async () => {
-    const listeners = new Map<
-      string,
-      (event: streamApi.TrialStreamEvent) => void | Promise<void>
-    >();
+    // Identity travels through the bridge cookie, not streamTrial's arguments (403);
+    // each identity's stream is a distinct call, keyed by call order, not a `user` arg.
+    const listeners: ((event: streamApi.TrialStreamEvent) => void | Promise<void>)[] = [];
     vi.spyOn(streamApi, "streamTrial").mockImplementation(
-      async (_reference, user, onEvent, signal) => {
-        listeners.set(user, onEvent);
+      async (_reference, onEvent, signal) => {
+        listeners.push(onEvent);
         await new Promise<void>((resolve) =>
           signal?.addEventListener("abort", () => resolve(), { once: true }),
         );
@@ -1507,9 +1510,9 @@ describe("useWorkspace with a live trial", () => {
       ({ user }) => useWorkspace(fixtures.TASK_ID, liveRef, intents, user),
       { wrapper: Wrapper, initialProps: { user: "dev-contributor" } },
     );
-    await waitFor(() => expect(listeners.has("dev-contributor")).toBe(true));
+    await waitFor(() => expect(listeners[0]).toBeDefined());
     await act(async () => {
-      await listeners.get("dev-contributor")?.({
+      await listeners[0]?.({
         type: "step",
         id: 1,
         data: { step_id: 1, source: "agent", message: "old-user-content" },
@@ -1522,10 +1525,10 @@ describe("useWorkspace with a live trial", () => {
     );
 
     mounted.rerender({ user: "dev-lab" });
-    await waitFor(() => expect(listeners.has("dev-lab")).toBe(true));
+    await waitFor(() => expect(listeners[1]).toBeDefined());
     expect(mounted.result.current.resources.transcript).toBeUndefined();
     await act(async () => {
-      await listeners.get("dev-contributor")?.({
+      await listeners[0]?.({
         type: "complete",
         data: {
           state: "complete",
@@ -1539,7 +1542,7 @@ describe("useWorkspace with a live trial", () => {
           },
         },
       });
-      await listeners.get("dev-lab")?.({
+      await listeners[1]?.({
         type: "step",
         id: 1,
         data: { step_id: 1, source: "agent", message: "new-user-content" },
@@ -1588,7 +1591,7 @@ describe("useWorkspace with a live trial", () => {
     vi.useFakeTimers();
     const stream = vi
       .spyOn(streamApi, "streamTrial")
-      .mockImplementation(async (_reference, _user, onEvent) => {
+      .mockImplementation(async (_reference, onEvent) => {
         await onEvent({
           type: "state",
           data: {
@@ -1625,7 +1628,7 @@ describe("useWorkspace with a live trial", () => {
     let calls = 0;
     const stream = vi
       .spyOn(streamApi, "streamTrial")
-      .mockImplementation(async (_reference, _user, onEvent, _signal, cursor) => {
+      .mockImplementation(async (_reference, onEvent, _signal, cursor) => {
         calls += 1;
         if (calls === 1) {
           expect(cursor).toBeUndefined();
@@ -1808,7 +1811,7 @@ describe("useWorkspace with a live trial", () => {
   it("coalesces grok-build text deltas across polling steps", async () => {
     let calls = 0;
     vi.spyOn(streamApi, "streamTrial").mockImplementation(
-      async (_reference, _user, onEvent, _signal, cursor) => {
+      async (_reference, onEvent, _signal, cursor) => {
         calls += 1;
         if (calls === 1) {
           expect(cursor).toBeUndefined();
@@ -1873,7 +1876,7 @@ describe("useWorkspace with a live trial", () => {
       "\u001b[33m2026-08-28T02:40:55.574269Z WARN model refresh failed, leaving existing models unchanged\u001b[0m";
     let calls = 0;
     vi.spyOn(streamApi, "streamTrial").mockImplementation(
-      async (_reference, _user, onEvent, _signal, cursor) => {
+      async (_reference, onEvent, _signal, cursor) => {
         calls += 1;
         if (calls === 1) {
           expect(cursor).toBeUndefined();
@@ -2006,7 +2009,7 @@ describe("useWorkspace with a live trial", () => {
 
   it("projects captured grok-build shell frames through shared tool steps", async () => {
     vi.spyOn(streamApi, "streamTrial").mockImplementation(
-      async (_reference, _user, onEvent) => {
+      async (_reference, onEvent) => {
         await onEvent({
           type: "state",
           data: {
@@ -2101,7 +2104,7 @@ describe("useWorkspace with a live trial", () => {
       item: { id: "item-2", type: "agent_message", text: "The report is valid." },
     });
     vi.spyOn(streamApi, "streamTrial").mockImplementation(
-      async (_reference, _user, onEvent) => {
+      async (_reference, onEvent) => {
         await onEvent({
           type: "state",
           data: {
@@ -2293,7 +2296,7 @@ describe("useWorkspace with a live trial", () => {
    */
   it("renders a degraded stream as a neutral notice, still running", async () => {
     vi.spyOn(streamApi, "streamTrial").mockImplementation(
-      async (_reference, _user, onEvent) => {
+      async (_reference, onEvent) => {
         await onEvent({
           type: "state",
           data: {
@@ -2342,7 +2345,7 @@ describe("useWorkspace with a live trial", () => {
 
   it("does not turn a legacy unsupported stream into a failed trial", async () => {
     vi.spyOn(streamApi, "streamTrial").mockImplementation(
-      async (_reference, _user, onEvent) => {
+      async (_reference, onEvent) => {
         await onEvent({
           type: "unsupported",
           data: {

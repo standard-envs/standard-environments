@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-08T14:00:00Z"
+timestamp: "2026-09-08T20:25:26Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -18,9 +18,9 @@ sources:
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/services/agents.py"
 verified:
-  by: "claude/lane-193"
-  at: "2026-09-08T14:00:00Z"
-  method: "automated-schema-check plus source review; re-attested and extended for ticket 193, which changed WHAT sources a gateway_proven row's model_catalog/gateway_models choices -- the platform's live OpenRouter catalog now, not LiteLlmProxyClient.list_model_ids()'s frozen table -- without changing the AgentModelCatalogRead/AgentRosterRead JSON shape this contract documents"
+  by: "claude/lane-403-dev-header"
+  at: "2026-09-08T20:25:26Z"
+  method: "ticket 403: services/api/openapi.json regenerated to drop the dev header from the contract; AgentModelCatalogRead/AgentRosterRead JSON shape unchanged; then as before: automated-schema-check plus source review; re-attested and extended for ticket 193, which changed WHAT sources a gateway_proven row's model_catalog/gateway_models choices -- the platform's live OpenRouter catalog now, not LiteLlmProxyClient.list_model_ids()'s frozen table -- without changing the AgentModelCatalogRead/AgentRosterRead JSON shape this contract documents"
   status: pass
 stale_after: "2027-08-31"
 related:

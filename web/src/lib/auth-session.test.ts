@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
-vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: vi.fn() }));
+vi.mock("@workos-inc/authkit-nextjs", () => ({ withAuth: vi.fn(), signOut: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers({ "x-ge-return-to": "/tasks/123?tab=history" })) }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn((url: string) => { throw new Error(`redirect:${url}`); }) }));
-import { withAuth } from "@workos-inc/authkit-nextjs";
+import { signOut, withAuth } from "@workos-inc/authkit-nextjs";
 import { authenticatedIdentity } from "./auth-session";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
@@ -26,8 +26,17 @@ it("loads GE permissions server-side and never passes tokens into the client ide
   expect(fetcher.mock.calls[0][1]).toMatchObject({ headers: { Authorization: "Bearer secret-session-token" }, cache: "no-store", redirect: "error" });
 });
 
-it.each([401, 403, 503])("does not fall back to a development account when API returns %s", async (status) => {
+it.each([403, 503])("does not fall back to a development account when API returns %s", async (status) => {
   vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret" } as never);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("untrusted detail", { status })));
   await expect(authenticatedIdentity()).rejects.toThrow("could not be verified");
+});
+
+it("ends the WorkOS session on a 401 instead of bouncing to sign-in, which AuthKit would answer with the same session (ticket 403)", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
+  vi.stubEnv("GE_WEB_ORIGIN", "https://ge.test");
+  vi.mocked(withAuth).mockResolvedValue({ user: { id: "workos-alice" }, accessToken: "secret" } as never);
+  vi.mocked(signOut).mockImplementation(async (options) => { throw new Error(`signout:${options?.returnTo}`); });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("untrusted detail", { status: 401 })));
+  await expect(authenticatedIdentity()).rejects.toThrow("signout:https://ge.test/auth/signed-out?reason=unverified");
 });

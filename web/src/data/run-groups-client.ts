@@ -469,7 +469,6 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
 }
 
 export async function fetchRunGroups(
-  devUserId: string,
   datasetId: string,
   page: { readonly limit?: number; readonly offset?: number } = {},
   signal?: AbortSignal,
@@ -480,7 +479,6 @@ export async function fetchRunGroups(
     offset: String(page.offset ?? 0),
   });
   const response = await fetch(`${API_BASE_URL}/run-groups?${params}`, {
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -497,11 +495,9 @@ export async function fetchRunGroups(
 }
 
 export async function fetchRunGroupLaneReadiness(
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<RunGroupLaneReadiness> {
   const response = await fetch(`${API_BASE_URL}/run-groups/readiness`, {
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -524,12 +520,10 @@ export async function fetchRunGroupLaneReadiness(
 }
 
 export async function fetchRunGroup(
-  devUserId: string,
   groupId: string,
   signal?: AbortSignal,
 ): Promise<RunGroup> {
   const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}`, {
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -540,7 +534,6 @@ export async function fetchRunGroup(
 }
 
 export async function fetchRunGroupCohort(
-  devUserId: string,
   groupId: string,
   page: { readonly limit?: number; readonly offset?: number } = {},
   signal?: AbortSignal,
@@ -551,7 +544,7 @@ export async function fetchRunGroupCohort(
   });
   const response = await fetch(
     `${API_BASE_URL}/run-groups/${groupId}/cohort?${params}`,
-    { headers: { "X-Dev-User": devUserId }, signal },
+    { signal },
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -576,7 +569,6 @@ export async function fetchRunGroupCohort(
 }
 
 export async function fetchRunGroupLineage(
-  devUserId: string,
   groupId: string,
   page: { readonly limit?: number; readonly cursor?: string | null } = {},
   signal?: AbortSignal,
@@ -587,7 +579,7 @@ export async function fetchRunGroupLineage(
   if (page.cursor) params.set("cursor", page.cursor);
   const response = await fetch(
     `${API_BASE_URL}/run-groups/${groupId}/lineage?${params}`,
-    { headers: { "X-Dev-User": devUserId }, signal },
+    { signal },
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -622,12 +614,10 @@ export async function fetchRunGroupLineage(
 }
 
 export async function fetchRunGroupRetryState(
-  devUserId: string,
   groupId: string,
   signal?: AbortSignal,
 ): Promise<RunGroupOperatorRetryState> {
   const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/retry-state`, {
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -645,14 +635,10 @@ export async function fetchRunGroupRetryState(
 
 export async function submitRunGroup(
   input: SubmitRunGroupInput,
-  devUserId: string,
 ): Promise<RunGroup> {
   const response = await fetch(`${API_BASE_URL}/run-groups`, {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "X-Dev-User": devUserId,
-    },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({
       dataset_id: input.datasetId,
       selection:
@@ -697,11 +683,9 @@ export async function submitRunGroup(
 
 export async function cancelRunGroup(
   groupId: string,
-  devUserId: string,
 ): Promise<RunGroup> {
   const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/cancel`, {
     method: "POST",
-    headers: { "X-Dev-User": devUserId },
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -712,15 +696,11 @@ export async function cancelRunGroup(
 
 export async function retryRunGroupFailures(
   groupId: string,
-  devUserId: string,
   input: RetryRunGroupFailuresInput,
 ): Promise<RunGroupOperatorRetryResult> {
   const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/retry`, {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "X-Dev-User": devUserId,
-    },
+    headers: { "content-type": "application/json" },
     body: JSON.stringify({
       idempotency_key: input.idempotencyKey,
       reason_codes: input.reasonCodes,

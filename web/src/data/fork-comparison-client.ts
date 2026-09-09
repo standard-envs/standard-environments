@@ -417,11 +417,10 @@ function bundleDiff(
 
 export async function loadForkDraftSnapshot(
   draftId: string,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<ForkDraftComparisonSnapshot> {
   const fork = draftWorkspaceWireSchema.parse(
-    await authoringJson(`/drafts/${draftId}/workspace`, devUserId, { signal }),
+    await authoringJson(`/drafts/${draftId}/workspace`, { signal }),
   );
   assertDraftWorkspaceCoherence(fork, draftId);
   if (!fork.parent_task_id || !fork.forked_from_digest) {
@@ -458,12 +457,11 @@ export async function loadForkDraftSnapshot(
 export async function loadForkParentSnapshot(
   parentTaskId: string,
   parentDigest: string,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<ForkParentComparisonSnapshot> {
   const [parentPayload, diagnosticsPayload] = await Promise.all([
-    authoringJson(`/tasks/${parentTaskId}/workspace`, devUserId, { signal }),
-    authoringJson(`/tasks/${parentTaskId}/diagnostics`, devUserId, { signal }),
+    authoringJson(`/tasks/${parentTaskId}/workspace`, { signal }),
+    authoringJson(`/tasks/${parentTaskId}/diagnostics`, { signal }),
   ]);
   const parent = taskWorkspaceSchema.parse(parentPayload);
   const diagnostics = diagnosticsSchema.parse(diagnosticsPayload);
@@ -524,13 +522,11 @@ export function combineForkComparison(
 
 export async function loadForkComparison(
   draftId: string,
-  devUserId: string,
 ): Promise<ForkComparison> {
-  const draft = await loadForkDraftSnapshot(draftId, devUserId);
+  const draft = await loadForkDraftSnapshot(draftId);
   const parent = await loadForkParentSnapshot(
     draft.parentTaskId,
     draft.parentDigest,
-    devUserId,
   );
   return combineForkComparison(draft, parent);
 }
@@ -564,10 +560,9 @@ export async function runForkGate(
   draftId: string,
   revisionId: string,
   maxEstimatedUsd: number,
-  devUserId: string,
 ): Promise<void> {
   try {
-    await authoringJson(`/drafts/${draftId}/gate`, devUserId, {
+    await authoringJson(`/drafts/${draftId}/gate`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

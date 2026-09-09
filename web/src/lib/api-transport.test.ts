@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { forwardAuthenticatedRequest } from "./api-transport";
+import { forwardAuthenticatedRequest, forwardDevHeaderRequest } from "./api-transport";
 
 const configuration = { origin: "https://ge.test", upstream: "https://api.internal.test" };
 
@@ -161,5 +161,34 @@ describe("authenticated API bridge", () => {
     const request = new Request("https://ge.test/", { method: "POST", headers: { origin: configuration.origin, "content-length": String(200 * 1024 * 1024) } });
     expect((await forwardAuthenticatedRequest(request, ["bundles"], configuration, "token", fetcher)).status).toBe(202);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("dev-header bridge (ticket 403)", () => {
+  it("forwards X-Dev-User server-side, never the browser's own header", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { headers: { "content-type": "application/json" } }));
+    const request = new Request("https://ge.test/api/ge/tasks?mine=true", {
+      headers: { "X-Dev-User": "dev-admin", Cookie: "ge-dev-user=dev-admin" },
+    });
+    const response = await forwardDevHeaderRequest(request, ["tasks"], configuration, "dev-lab", fetcher);
+    const [url, init] = fetcher.mock.calls[0];
+    expect(String(url)).toBe("https://api.internal.test/tasks?mine=true");
+    // The forwarded value is the server-resolved `dev-lab`, not the browser's forged `dev-admin`.
+    expect(Object.fromEntries(new Headers(init?.headers))).toEqual({ "x-dev-user": "dev-lab" });
+    expect(response.status).toBe(200);
+  });
+
+  it("refuses to forward with no dev identity selected", async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const response = await forwardDevHeaderRequest(new Request("https://ge.test/"), ["tasks"], configuration, "", fetcher);
+    expect(response.status).toBe(400);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("rejects mutation from a disallowed origin before forwarding", async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const request = new Request("https://ge.test/api/ge/tasks", { method: "POST", headers: { origin: "https://attacker.test" } });
+    expect((await forwardDevHeaderRequest(request, ["tasks"], configuration, "dev-admin", fetcher)).status).toBe(403);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });

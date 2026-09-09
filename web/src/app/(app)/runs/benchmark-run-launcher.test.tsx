@@ -815,10 +815,6 @@ describe("BenchmarkRunLauncher", () => {
     );
 
     await waitFor(() => expect(api.fetchJudgeCatalog).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(api.fetchJudgeCatalog).mock.calls.map(([userId]) => userId)).toEqual([
-      "dev-contributor",
-      "dev-contributor",
-    ]);
     expect(await screen.findByRole("option", { name: /codex — Codex CLI/ })).toBeVisible();
     expect(screen.getByRole("combobox", { name: "judge" })).toBeEnabled();
     await user.selectOptions(screen.getByRole("combobox", { name: "judge" }), "");
@@ -903,10 +899,6 @@ describe("BenchmarkRunLauncher", () => {
     );
 
     await waitFor(() => expect(api.fetchCredentials).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(api.fetchCredentials).mock.calls.map(([userId]) => userId)).toEqual([
-      "dev-contributor",
-      "dev-contributor",
-    ]);
     expect(
       await screen.findByText(
         /judge credential: recovered judge credential \(openai\)/,
@@ -1629,7 +1621,7 @@ describe("BenchmarkRunLauncher", () => {
 
   it("starts a clean launch intent when its dataset and principal change", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_devUserId, query) => {
+      async (query) => {
         const offset = query?.offset ?? 0;
         if (query?.datasetId === OTHER_DATASET_ID) {
           return {
@@ -1744,7 +1736,6 @@ describe("BenchmarkRunLauncher", () => {
       run: { nAttempts: 1 },
     });
     expect(submit.mock.calls[1]?.[0].idempotencyKey).not.toBe(oldKey);
-    expect(submit.mock.calls[1]?.[1]).toBe("other-contributor");
   });
 
   it("locks every intent control while its run group submission is in flight", async () => {
@@ -1836,7 +1827,7 @@ describe("BenchmarkRunLauncher", () => {
 
   it("browses beyond 500 tasks and selects a later task as an explicit subset", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_devUserId, query) => {
+      async (query) => {
         const offset = query?.offset ?? 0;
         const start = offset + 1;
         const count = offset === 0 ? 500 : 100;
@@ -1910,7 +1901,7 @@ describe("BenchmarkRunLauncher", () => {
   it("uses the server page window when browsing tasks", async () => {
     const requestedOffsets: number[] = [];
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(
-      async (_devUserId, query) => {
+      async (query) => {
         const offset = query?.offset ?? 0;
         requestedOffsets.push(offset);
         const count = Math.min(200, 450 - offset);

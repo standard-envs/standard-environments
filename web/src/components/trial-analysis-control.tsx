@@ -46,7 +46,7 @@ export function TrialAnalysisControl({
 
   const analysis = useQuery({
     queryKey: ["trial", trialId, "analysis", devUserId],
-    queryFn: () => fetchTrialAnalysis(trialId, devUserId),
+    queryFn: () => fetchTrialAnalysis(trialId),
     refetchInterval: (query) => {
       const value = query.state.data as TrialAnalysis | null | undefined;
       return value?.status === "pending" || value?.status === "running" ? 1500 : false;
@@ -56,7 +56,7 @@ export function TrialAnalysisControl({
 
   const readiness = useQuery({
     queryKey: ["trial", trialId, "analysis-readiness", devUserId],
-    queryFn: () => fetchTrialAnalysisReadiness(trialId, devUserId),
+    queryFn: () => fetchTrialAnalysisReadiness(trialId),
     enabled: open && !value,
   });
   // A pick absent from the refreshed options is stale, not a selection: a
@@ -75,7 +75,7 @@ export function TrialAnalysisControl({
     mutationFn: () => {
       const target = readiness.data;
       if (!target) throw new Error("Analysis readiness has not loaded yet.");
-      return startTrialAnalysis(trialId, devUserId, {
+      return startTrialAnalysis(trialId, {
         agent: target.agent,
         model: target.model,
         credentialId: credentialId || undefined,

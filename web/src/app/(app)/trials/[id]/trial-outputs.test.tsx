@@ -64,7 +64,7 @@ it("lists outputs, renders Markdown inline, and leaves every member downloadable
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
-      expect(new URL(url).searchParams.get("member")).toBe("app/answer.md");
+      expect(new URL(url, "http://test").searchParams.get("member")).toBe("app/answer.md");
       return new Response(
         JSON.stringify({
           name: "app/answer.md",

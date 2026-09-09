@@ -52,11 +52,10 @@ function mapTrialAnalysis(value: z.infer<typeof trialAnalysisSchema>): TrialAnal
 
 export async function fetchTrialAnalysis(
   trialId: string,
-  devUserId: string,
 ): Promise<TrialAnalysis | null> {
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analysis`,
-    { headers: { "X-Dev-User": devUserId }, cache: "no-store" },
+    { cache: "no-store" },
   );
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Analysis read failed (${response.status}).`);
@@ -147,11 +146,10 @@ export class TrialAnalysisRefusedError extends Error {
  *  authorization -- launching re-checks everything fresh. */
 export async function fetchTrialAnalysisReadiness(
   trialId: string,
-  devUserId: string,
 ): Promise<TrialAnalysisReadiness> {
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analysis-readiness`,
-    { headers: { "X-Dev-User": devUserId }, cache: "no-store" },
+    { cache: "no-store" },
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -177,14 +175,13 @@ export async function fetchTrialAnalysisReadiness(
 
 export async function startTrialAnalysis(
   trialId: string,
-  devUserId: string,
   target: { agent: string; model: string; credentialId?: string },
 ): Promise<TrialAnalysis> {
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/analyze`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Dev-User": devUserId },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         agent: target.agent,
         model: target.model,
@@ -394,7 +391,6 @@ export function isLiveTrialReference(value: string): boolean {
 /** Consume one authorized SSE response with backpressure and bounded framing. */
 export async function streamTrial(
   reference: string,
-  devUserId: string,
   onEvent: (event: TrialStreamEvent) => void | Promise<void>,
   signal?: AbortSignal,
   lastEventId?: number,
@@ -406,10 +402,7 @@ export async function streamTrial(
   ) {
     throw protocolError();
   }
-  const headers: Record<string, string> = {
-    Accept: "text/event-stream",
-    "X-Dev-User": devUserId,
-  };
+  const headers: Record<string, string> = { Accept: "text/event-stream" };
   if (lastEventId !== undefined) headers["Last-Event-ID"] = String(lastEventId);
 
   let response: Response;
@@ -657,10 +650,9 @@ export interface TrialTraceContent extends TrialTrace {
   readonly text: string;
 }
 
-async function traceJson(path: string, devUserId: string): Promise<unknown> {
+async function traceJson(path: string): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
   });
   if (response.status === 404) return null;
   if (!response.ok) {
@@ -692,11 +684,9 @@ function toTrace(wire: z.infer<typeof artifactSchema>): TrialTrace {
 /** Every trace this trial produced. Empty when the run left nothing on disk. */
 export async function fetchTrialTraces(
   trialId: string,
-  devUserId: string,
 ): Promise<readonly TrialTrace[]> {
   const payload = await traceJson(
     `/trials/${encodeURIComponent(trialId)}/artifacts`,
-    devUserId,
   );
   if (payload === null) return [];
   return z.array(artifactSchema).parse(payload).map(toTrace);
@@ -706,14 +696,12 @@ export async function fetchTrialTraces(
 export async function fetchTrialTrace(
   trialId: string,
   name: string,
-  devUserId: string,
 ): Promise<TrialTraceContent | null> {
   const payload = await traceJson(
     `/trials/${encodeURIComponent(trialId)}/artifacts/${name
       .split("/")
       .map(encodeURIComponent)
       .join("/")}`,
-    devUserId,
   );
   if (payload === null) return null;
   const wire = artifactContentSchema.parse(payload);
@@ -735,7 +723,6 @@ export function traceDownloadName(trialId: string, name: string): string {
 export async function fetchTrialTraceDownload(
   trialId: string,
   name: string,
-  devUserId: string,
 ): Promise<{ readonly filename: string; readonly blob: Blob }> {
   const path = `/trials/${encodeURIComponent(trialId)}/artifacts/${name
     .split("/")
@@ -743,7 +730,6 @@ export async function fetchTrialTraceDownload(
     .join("/")}/download`;
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
   });
   if (!response.ok) {
     throw new Error(`Artifact download failed with HTTP ${response.status}`);
@@ -766,11 +752,9 @@ export async function fetchTrialOutput(
   trialId: string,
   archive: string,
   member: string,
-  devUserId: string,
 ): Promise<TrialOutputContent | null> {
   const payload = await traceJson(
     outputPath(trialId, "content", archive, member),
-    devUserId,
   );
   if (payload === null) return null;
   const wire = outputContentSchema.parse(payload);
@@ -788,11 +772,10 @@ export async function fetchTrialOutputDownload(
   trialId: string,
   archive: string,
   member: string,
-  devUserId: string,
 ): Promise<{ readonly filename: string; readonly blob: Blob }> {
   const response = await fetch(
     `${API_BASE_URL}${outputPath(trialId, "download", archive, member)}`,
-    { method: "GET", headers: { "X-Dev-User": devUserId } },
+    { method: "GET" },
   );
   if (!response.ok) {
     throw new Error(`Output download failed with HTTP ${response.status}`);
@@ -871,11 +854,10 @@ export async function readBoundedText(
 
 async function fetchProjectedTranscript(
   trialId: string,
-  devUserId: string,
 ): Promise<AtifTrajectory | null> {
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/artifacts/projected-transcript`,
-    { method: "GET", headers: { "X-Dev-User": devUserId } },
+    { method: "GET" },
   );
   if (response.status === 404) return null;
   if (!response.ok) {
@@ -900,36 +882,24 @@ async function fetchProjectedTranscript(
 
 export async function fetchRecordedTrajectory(
   trialId: string,
-  devUserId: string,
 ): Promise<RecordedTrajectory | null> {
-  const detail = await traceJson(
-    `/trials/${encodeURIComponent(trialId)}`,
-    devUserId,
-  );
+  const detail = await traceJson(`/trials/${encodeURIComponent(trialId)}`);
   const embedded = embeddedTrajectory(detail);
   if (embedded) return { kind: "trajectory", trajectory: embedded };
-  const artifact = await fetchTrialTrace(
-    trialId,
-    "agent/trajectory.json",
-    devUserId,
-  );
+  const artifact = await fetchTrialTrace(trialId, "agent/trajectory.json");
   if (artifact === null) return null;
   if (artifact.truncated) {
     // Harbor's goose ATIF folds a whole run into one oversize agent step
     // (181); re-derive the folded steps from the raw transcript before
     // falling back to downloading or tailing the unreadable document.
-    const projected = await fetchProjectedTranscript(trialId, devUserId).catch(
+    const projected = await fetchProjectedTranscript(trialId).catch(
       () => null, // the optional projection never blocks the download/tail fallback
     );
     if (projected) return { kind: "trajectory", trajectory: projected };
   }
   if (artifact.truncated && artifact.sizeBytes <= WHOLE_TRAJECTORY_MAX_BYTES) {
     try {
-      const full = await fetchTrialTraceDownload(
-        trialId,
-        "agent/trajectory.json",
-        devUserId,
-      );
+      const full = await fetchTrialTraceDownload(trialId, "agent/trajectory.json");
       const trajectory = parseRecordedTrajectoryText(await full.blob.text());
       if (trajectory) return { kind: "trajectory", trajectory };
     } catch {
@@ -991,10 +961,9 @@ export interface TrialRetryState {
 
 export async function fetchTrialRetryState(
   trialId: string,
-  devUserId: string,
 ): Promise<TrialRetryState> {
   const wire = trialRetryStateSchema.parse(
-    await traceJson(`/trials/${encodeURIComponent(trialId)}`, devUserId),
+    await traceJson(`/trials/${encodeURIComponent(trialId)}`),
   );
   return {
     retryable: wire.grading_retryable,
@@ -1006,11 +975,10 @@ export async function fetchTrialRetryState(
 
 export async function retryTrialGrading(
   trialId: string,
-  devUserId: string,
 ): Promise<string> {
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/retry-grading`,
-    { method: "POST", headers: { "X-Dev-User": devUserId } },
+    { method: "POST" },
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -1040,22 +1008,17 @@ export async function retryTrialGrading(
  */
 export async function fetchTrialVerifier(
   trialId: string,
-  devUserId: string,
 ): Promise<VerifierArtifacts | null> {
   const [rewardPayload, detailPayload] = await Promise.all([
-    traceJson(`/trials/${encodeURIComponent(trialId)}/rewards`, devUserId),
-    traceJson(`/trials/${encodeURIComponent(trialId)}`, devUserId),
+    traceJson(`/trials/${encodeURIComponent(trialId)}/rewards`),
+    traceJson(`/trials/${encodeURIComponent(trialId)}`),
   ]);
   if (rewardPayload === null) return null;
   const rows = z.array(rewardRowSchema).parse(rewardPayload);
   const scored = rows.filter(
     (row) => row.status === "scored" && row.value !== null,
   );
-  const details = await fetchTrialTrace(
-    trialId,
-    "verifier/reward-details.json",
-    devUserId,
-  );
+  const details = await fetchTrialTrace(trialId, "verifier/reward-details.json");
   return {
     trialId,
     // `null`, not `{}`: an empty map is a graded trial whose every dimension

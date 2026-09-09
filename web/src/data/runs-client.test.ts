@@ -113,16 +113,14 @@ describe("runQueryString", () => {
 });
 
 describe("fetchRuns", () => {
-  it("maps the wire row to camel case, identity header included", async () => {
+  it("maps the wire row to camel case", async () => {
     const fetchMock = vi.fn().mockResolvedValue(page([runWire()]));
     vi.stubGlobal("fetch", fetchMock);
 
-    const result = await fetchRuns("dev-contributor", { status: "succeeded" });
+    const result = await fetchRuns({ status: "succeeded" });
 
     expect(lastRequestUrl()).toContain("/runs?status=succeeded");
-    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
-      headers: { "X-Dev-User": "dev-contributor" },
-    });
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "GET" });
     expect(result?.items[0]).toEqual({
       jobId: JOB_ID,
       taskId: TASK_ID,
@@ -173,7 +171,7 @@ describe("fetchRuns", () => {
       ),
     );
 
-    const result = await fetchRuns("dev-contributor");
+    const result = await fetchRuns();
 
     expect(result?.items[0]).toMatchObject({
       status: "failed",
@@ -196,7 +194,7 @@ describe("fetchRuns", () => {
       ),
     );
 
-    const result = await fetchRuns("dev-contributor");
+    const result = await fetchRuns();
 
     expect(result?.items[0]).toMatchObject({
       status: "running",
@@ -223,7 +221,7 @@ describe("fetchRuns", () => {
       ),
     );
 
-    const result = await fetchRuns("dev-contributor");
+    const result = await fetchRuns();
 
     expect(result?.items[0]).toMatchObject({
       jobId: JOB_ID,
@@ -246,7 +244,7 @@ describe("fetchRuns", () => {
       vi.fn().mockResolvedValue(json({ detail: "Not Found" }, 404)),
     );
 
-    await expect(fetchRuns("dev-contributor")).resolves.toBeUndefined();
+    await expect(fetchRuns()).resolves.toBeUndefined();
   });
 
   it("throws on a real failure rather than disguising it as a missing route", async () => {
@@ -255,7 +253,7 @@ describe("fetchRuns", () => {
       vi.fn().mockResolvedValue(json({ detail: "forbidden" }, 403)),
     );
 
-    await expect(fetchRuns("dev-contributor")).rejects.toBeInstanceOf(
+    await expect(fetchRuns()).rejects.toBeInstanceOf(
       RunRequestError,
     );
   });
@@ -266,7 +264,7 @@ describe("fetchRuns", () => {
       vi.fn().mockResolvedValue(page([runWire({ status: "exploded" })])),
     );
 
-    await expect(fetchRuns("dev-contributor")).rejects.toThrow();
+    await expect(fetchRuns()).rejects.toThrow();
   });
 });
 
@@ -274,7 +272,7 @@ describe("fetchActiveRuns", () => {
   it("reads its own route and carries the caller's scope", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([])));
 
-    await fetchActiveRuns("dev-contributor", {
+    await fetchActiveRuns({
       dataset: "apex-agents",
       grouped: false,
     });

@@ -4,6 +4,7 @@ import type {
   AuthoringWorkspace,
   DraftAuthoringWorkspace,
 } from "./authoring-client";
+import { apiUrl } from "./test-support";
 import {
   AuthoringRequestError,
   compileDraftAuthoring,
@@ -156,7 +157,7 @@ it("loads a task whose taxonomy is awaiting backfill", async () => {
     ),
   );
 
-  const workspace = await loadTaskPreviewWorkspace(TASK_ID, "dev-contributor");
+  const workspace = await loadTaskPreviewWorkspace(TASK_ID);
 
   expect(workspace.task.domain).toBeNull();
   expect(workspace.task.authorRunStatus).toBe("not_applicable");
@@ -165,7 +166,6 @@ it("loads a task whose taxonomy is awaiting backfill", async () => {
 it("shares only the narrow authoring document contract", () => {
   const loader: (
     draftId: string,
-    principalId: string,
     signal: AbortSignal,
   ) => Promise<DraftAuthoringWorkspace> = loadDraftAuthoringWorkspace;
 
@@ -179,7 +179,6 @@ it("projects only an exact draft subject without fake task metadata", async () =
 
   const workspace = await loadDraftAuthoringWorkspace(
     DRAFT_ID,
-    "dev-contributor",
     signal,
   );
 
@@ -213,17 +212,17 @@ it("projects only an exact draft subject without fake task metadata", async () =
   expect(workspace.document).toEqual({ instruction: "Exact draft instruction" });
   expect(workspace.baseImageId).toBe("b6358f8c-d839-40f9-8139-55d00397e304");
   expect(fetch).toHaveBeenCalledWith(
-    `http://localhost:8000/drafts/${DRAFT_ID}/workspace`,
+    apiUrl(`/drafts/${DRAFT_ID}/workspace`),
     {
       method: "GET",
-      headers: { "X-Dev-User": "dev-contributor" },
+      headers: {},
       signal,
     },
   );
 
   fetch.mockResolvedValue(response(draftWorkspaceWire({ instruction: 42 })));
   await expect(
-    loadDraftAuthoringWorkspace(DRAFT_ID, "dev-contributor", signal),
+    loadDraftAuthoringWorkspace(DRAFT_ID, signal),
   ).rejects.toThrow();
 });
 
@@ -278,7 +277,7 @@ it("loads the pinned schema and sends the same typed batch to preview and compil
     })));
   vi.stubGlobal("fetch", fetch);
   const signal = new AbortController().signal;
-  const schema = await loadAuthoringTaskSchema("dev-contributor", signal);
+  const schema = await loadAuthoringTaskSchema(signal);
   expect(schema).toMatchObject({ harborVersion: "0.21.0", schemaDigest });
 
   const base = {
@@ -286,9 +285,9 @@ it("loads the pinned schema and sends the same typed batch to preview and compil
     revisionId: REVISION_ID,
   } as DraftAuthoringWorkspace;
   const operations = [{ op: "set" as const, path: ["artifacts"], value: ["/tmp/out"] }];
-  const preview = await previewDraftAuthoring(base, schemaDigest, operations, [], "dev-contributor", signal);
+  const preview = await previewDraftAuthoring(base, schemaDigest, operations, [], signal);
   expect(preview.wouldChange).toBe(true);
-  await compileDraftAuthoring(base, schemaDigest, operations, [], "dev-contributor", signal);
+  await compileDraftAuthoring(base, schemaDigest, operations, [], signal);
   expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
     expected_revision_id: REVISION_ID,
     schema_digest: schemaDigest,
@@ -344,7 +343,7 @@ it("maps structured preview diagnostics and rejects an incoherent compile reload
   const workspace = { draftId: DRAFT_ID, revisionId: REVISION_ID } as DraftAuthoringWorkspace;
   const signal = new AbortController().signal;
 
-  const preview = await previewDraftAuthoring(workspace, `sha256:${"9".repeat(64)}`, [], [], "dev-contributor", signal);
+  const preview = await previewDraftAuthoring(workspace, `sha256:${"9".repeat(64)}`, [], [], signal);
   expect(preview.diagnostics).toEqual([{
     severity: "warning",
     code: "provider_unverified",
@@ -354,7 +353,7 @@ it("maps structured preview diagnostics and rejects an incoherent compile reload
     source: "provider",
   }]);
   await expect(
-    compileDraftAuthoring(workspace, `sha256:${"9".repeat(64)}`, [], [], "dev-contributor", signal),
+    compileDraftAuthoring(workspace, `sha256:${"9".repeat(64)}`, [], [], signal),
   ).rejects.toThrow("Compile did not return one coherent revision");
 });
 
@@ -371,11 +370,10 @@ it("encodes nested file paths and rejects files from a different revision", asyn
   await expect(loadDraftTextFile(
     workspace,
     "environment/my file.txt",
-    "dev-contributor",
     signal,
   )).resolves.toBe("hello");
   expect(fetch).toHaveBeenCalledWith(
-    `http://localhost:8000/drafts/${DRAFT_ID}/files/environment/my%20file.txt`,
+    apiUrl(`/drafts/${DRAFT_ID}/files/environment/my%20file.txt`),
     expect.objectContaining({ signal }),
   );
 
@@ -387,7 +385,6 @@ it("encodes nested file paths and rejects files from a different revision", asyn
   await expect(loadDraftTextFile(
     workspace,
     "environment/my file.txt",
-    "dev-contributor",
     signal,
   )).rejects.toThrow("not from the loaded revision");
 });
@@ -401,7 +398,6 @@ it("fails closed when nested and root draft lineage describe different revisions
   await expect(
     loadDraftAuthoringWorkspace(
       DRAFT_ID,
-      "dev-contributor",
       new AbortController().signal,
     ),
   ).rejects.toThrow("not one coherent revision");
@@ -413,7 +409,6 @@ it("shows the current revision and reload or retry guidance after a stale draft 
   const signal = new AbortController().signal;
   const workspace = await loadDraftAuthoringWorkspace(
     DRAFT_ID,
-    "dev-contributor",
     signal,
   );
   fetch.mockResolvedValue(
@@ -430,7 +425,6 @@ it("shows the current revision and reload or retry guidance after a stale draft 
   const error = await writeDraftInstruction(
     workspace,
     "Newer local instruction",
-    "dev-contributor",
     signal,
   ).catch((caught: unknown) => caught);
 
@@ -567,7 +561,7 @@ describe("loadAuthoringWorkspace", () => {
       );
     vi.stubGlobal("fetch", fetch);
 
-    const workspace = await loadAuthoringWorkspace(TASK_ID, "dev-contributor");
+    const workspace = await loadAuthoringWorkspace(TASK_ID);
 
     expect(workspace).toMatchObject({
       draftId: DRAFT_ID,
@@ -617,16 +611,13 @@ describe("loadAuthoringWorkspace", () => {
       },
     });
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      `http://localhost:8000/tasks/${TASK_ID}`,
-      `http://localhost:8000/tasks/${TASK_ID}/drafts`,
-      `http://localhost:8000/drafts/${DRAFT_ID}/files/instruction.md`,
-      `http://localhost:8000/drafts/${DRAFT_ID}/criteria`,
-      `http://localhost:8000/drafts/${DRAFT_ID}/revisions/${REVISION_ID}/gate`,
+      apiUrl(`/tasks/${TASK_ID}`),
+      apiUrl(`/tasks/${TASK_ID}/drafts`),
+      apiUrl(`/drafts/${DRAFT_ID}/files/instruction.md`),
+      apiUrl(`/drafts/${DRAFT_ID}/criteria`),
+      apiUrl(`/drafts/${DRAFT_ID}/revisions/${REVISION_ID}/gate`),
     ]);
-    expect(fetch.mock.calls[1]?.[1]).toMatchObject({
-      method: "POST",
-      headers: { "X-Dev-User": "dev-contributor" },
-    });
+    expect(fetch.mock.calls[1]?.[1]).toMatchObject({ method: "POST" });
   });
 });
 
@@ -672,7 +663,6 @@ describe("writeAuthoringInstruction", () => {
     const updated = await writeAuthoringInstruction(
       workspace,
       "New instruction",
-      "dev-contributor",
     );
 
     expect(updated).toMatchObject({
@@ -696,13 +686,10 @@ describe("writeAuthoringInstruction", () => {
     expect(updated.task.gateOutcome).toBeNull();
     expect(fetch).toHaveBeenNthCalledWith(
       1,
-      `http://localhost:8000/drafts/${DRAFT_ID}/files/instruction.md`,
+      apiUrl(`/drafts/${DRAFT_ID}/files/instruction.md`),
       {
         method: "PUT",
-        headers: {
-          "X-Dev-User": "dev-contributor",
-          "content-type": "application/json",
-        },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           expected_revision_id: REVISION_ID,
           content: "New instruction",
@@ -710,10 +697,10 @@ describe("writeAuthoringInstruction", () => {
       },
     );
     expect(fetch.mock.calls[1]?.[0]).toBe(
-      `http://localhost:8000/drafts/${DRAFT_ID}/criteria`,
+      apiUrl(`/drafts/${DRAFT_ID}/criteria`),
     );
     expect(fetch.mock.calls[2]?.[0]).toBe(
-      `http://localhost:8000/drafts/${DRAFT_ID}/revisions/${nextRevision}/gate`,
+      apiUrl(`/drafts/${DRAFT_ID}/revisions/${nextRevision}/gate`),
     );
   });
 });
@@ -757,7 +744,6 @@ describe("updateAuthoringCriterion", () => {
       loadedWorkspace(),
       "judge-ledger",
       { statement: "New statement", weight: 3 },
-      "dev-contributor",
     );
 
     expect(updated).toMatchObject({
@@ -778,13 +764,10 @@ describe("updateAuthoringCriterion", () => {
     });
     expect(fetch).toHaveBeenNthCalledWith(
       1,
-      `http://localhost:8000/drafts/${DRAFT_ID}/criteria/judge-ledger`,
+      apiUrl(`/drafts/${DRAFT_ID}/criteria/judge-ledger`),
       {
         method: "PATCH",
-        headers: {
-          "X-Dev-User": "dev-contributor",
-          "content-type": "application/json",
-        },
+        headers: { "content-type": "application/json" },
         body: JSON.stringify({
           expected_revision_id: REVISION_ID,
           statement: "New statement",
@@ -820,7 +803,6 @@ describe("removeAuthoringCriterion", () => {
     const updated = await removeAuthoringCriterion(
       loadedWorkspace(),
       "judge/ledger",
-      "dev-contributor",
     );
 
     expect(updated.revisionId).toBe(nextRevision);
@@ -828,11 +810,8 @@ describe("removeAuthoringCriterion", () => {
     expect(updated.criteria.criteria).toEqual([]);
     expect(fetch).toHaveBeenNthCalledWith(
       1,
-      `http://localhost:8000/drafts/${DRAFT_ID}/criteria/judge%2Fledger?expected_revision_id=${REVISION_ID}`,
-      {
-        method: "DELETE",
-        headers: { "X-Dev-User": "dev-contributor" },
-      },
+      apiUrl(`/drafts/${DRAFT_ID}/criteria/judge%2Fledger?expected_revision_id=${REVISION_ID}`),
+      { method: "DELETE", headers: {} },
     );
   });
 });

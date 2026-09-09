@@ -12,6 +12,7 @@ import {
   fetchTaskManifest,
   fetchTaskRuns,
 } from "./dataset-client";
+import { apiUrl } from "./test-support";
 
 const CORPUS_TRIAL_ID = "5c0e2a91-7b3d-4d1e-9f2a-3c4b5d6e7f80";
 
@@ -135,15 +136,15 @@ describe("fetchDatasets", () => {
       );
     vi.stubGlobal("fetch", fetch);
 
-    const result = await fetchDatasets("dev-contributor");
+    const result = await fetchDatasets();
 
     expect(result).toMatchObject({ total: 73 });
     expect("items" in result && result.items.map((item) => item.id)).toEqual(
       Array.from({ length: 73 }, (_, index) => `dataset-${index.toString().padStart(2, "0")}`),
     );
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      "http://localhost:8000/datasets?limit=500&offset=0",
-      "http://localhost:8000/datasets?limit=50&offset=50",
+      apiUrl("/datasets?limit=500&offset=0"),
+      apiUrl("/datasets?limit=50&offset=50"),
     ]);
   });
 
@@ -158,14 +159,14 @@ describe("fetchDatasets", () => {
       );
     vi.stubGlobal("fetch", fetch);
 
-    await expect(fetchDatasets("dev-contributor")).resolves.toMatchObject({
+    await expect(fetchDatasets()).resolves.toMatchObject({
       total: 30,
       items: expect.arrayContaining([
         expect.objectContaining({ id: "dataset-29" }),
       ]),
     });
     expect(fetch.mock.calls[1]?.[0]).toBe(
-      "http://localhost:8000/datasets?limit=25&offset=25",
+      apiUrl("/datasets?limit=25&offset=25"),
     );
   });
 
@@ -180,7 +181,7 @@ describe("fetchDatasets", () => {
       .mockResolvedValueOnce(json(datasetPage(last, 73, 50, 50, digest(3))));
     vi.stubGlobal("fetch", fetch);
 
-    const result = await fetchDatasets("dev-contributor");
+    const result = await fetchDatasets();
 
     expect(result.items).toHaveLength(73);
     expect(fetch).toHaveBeenCalledTimes(4);
@@ -194,7 +195,7 @@ describe("fetchDatasets", () => {
       ),
     );
 
-    await expect(fetchDatasets("dev-contributor")).rejects.toMatchObject({
+    await expect(fetchDatasets()).rejects.toMatchObject({
       message: "Dataset page does not match the requested window",
       status: 502,
     });
@@ -212,7 +213,7 @@ describe("fetchDatasets", () => {
   ])("rejects $name", async ({ page }) => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(page)));
 
-    await expect(fetchDatasets("dev-contributor")).rejects.toMatchObject({
+    await expect(fetchDatasets()).rejects.toMatchObject({
       message: "Dataset page does not match the requested window",
       status: 502,
     });
@@ -232,7 +233,7 @@ describe("fetchDatasets", () => {
     }
     vi.stubGlobal("fetch", fetch);
 
-    await expect(fetchDatasets("dev-contributor")).rejects.toThrow(
+    await expect(fetchDatasets()).rejects.toThrow(
       "Dataset pagination exceeded its page cap",
     );
     expect(fetch).toHaveBeenCalledTimes(10);
@@ -251,7 +252,7 @@ describe("fetchDatasets", () => {
     }
     vi.stubGlobal("fetch", fetch);
 
-    await expect(fetchDatasets("dev-contributor")).rejects.toMatchObject({
+    await expect(fetchDatasets()).rejects.toMatchObject({
       message: `Dataset library kept changing during the read: ${digest(3)} -> ${digest(6)}`,
       status: 502,
     });
@@ -271,7 +272,7 @@ describe("fetchDatasets", () => {
       .mockResolvedValueOnce(json(taskPageWire(1, [taskWire()], 1, 0)));
     vi.stubGlobal("fetch", fetch);
 
-    await expect(fetchDatasets("dev-contributor")).rejects.toMatchObject({
+    await expect(fetchDatasets()).rejects.toMatchObject({
       status: 502,
     });
     expect(fetch).toHaveBeenCalledTimes(3);
@@ -317,7 +318,7 @@ describe("fetchDatasets", () => {
         .mockResolvedValueOnce(json(next)),
     );
 
-    await expect(fetchDatasets("dev-contributor")).rejects.toMatchObject({
+    await expect(fetchDatasets()).rejects.toMatchObject({
       message,
       status: 502,
     });
@@ -336,7 +337,7 @@ describe("fetchDatasets", () => {
         ),
     );
 
-    await expect(fetchDatasets("dev-contributor")).rejects.toThrow(
+    await expect(fetchDatasets()).rejects.toThrow(
       "Dataset pagination exceeded its total",
     );
   });
@@ -349,7 +350,7 @@ describe("fetchDatasets", () => {
       ),
     );
 
-    await expect(fetchDatasets("dev-contributor")).rejects.toThrow(
+    await expect(fetchDatasets()).rejects.toThrow(
       "Dataset pagination exceeded its total",
     );
   });
@@ -381,7 +382,7 @@ describe("fetchDatasets", () => {
       ),
     );
 
-    await expect(fetchDatasets("dev-contributor")).resolves.toEqual({
+    await expect(fetchDatasets()).resolves.toEqual({
       items: [
         {
           id: "6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
@@ -409,7 +410,7 @@ describe("fetchDatasets", () => {
       .mockResolvedValueOnce(json(taskPageWire(480, [taskWire()], 1, 0)));
     vi.stubGlobal("fetch", fetch);
 
-    const datasets = await fetchDatasets("dev-contributor");
+    const datasets = await fetchDatasets();
 
     expect(datasets).toEqual({
       items: [
@@ -430,7 +431,7 @@ describe("fetchDatasets", () => {
       total: 1,
     });
     expect(fetch.mock.calls[1]?.[0]).toBe(
-      "http://localhost:8000/tasks?provenance=benchmark_reference&limit=1&offset=0",
+      apiUrl("/tasks?provenance=benchmark_reference&limit=1&offset=0"),
     );
   });
 
@@ -443,7 +444,7 @@ describe("fetchDatasets", () => {
         .mockResolvedValueOnce(json(taskPageWire(0, [], 1, 0))),
     );
 
-    await expect(fetchDatasets("dev-contributor")).resolves.toEqual({
+    await expect(fetchDatasets()).resolves.toEqual({
       items: [],
       total: 0,
     });
@@ -455,7 +456,7 @@ describe("fetchDatasets", () => {
       vi.fn().mockResolvedValue(json({ detail: "forbidden" }, 403)),
     );
 
-    await expect(fetchDatasets("dev-lab")).rejects.toBeInstanceOf(
+    await expect(fetchDatasets()).rejects.toBeInstanceOf(
       DatasetRequestError,
     );
   });
@@ -466,7 +467,7 @@ describe("fetchDataset", () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
 
-    await expect(fetchDataset(DERIVED_CORPUS_ID, "dev-contributor")).resolves.toBe(
+    await expect(fetchDataset(DERIVED_CORPUS_ID)).resolves.toBe(
       undefined,
     );
     expect(fetch).not.toHaveBeenCalled();
@@ -476,7 +477,7 @@ describe("fetchDataset", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({}, 404)));
 
     await expect(
-      fetchDataset("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11", "dev-contributor"),
+      fetchDataset("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11"),
     ).resolves.toBe(undefined);
   });
 });
@@ -486,7 +487,7 @@ describe("fetchCorpusTaskPage", () => {
     const fetch = vi.fn().mockResolvedValue(json(taskPageWire(480)));
     vi.stubGlobal("fetch", fetch);
 
-    const page = await fetchCorpusTaskPage("dev-contributor", {
+    const page = await fetchCorpusTaskPage({
       q: "ledger",
       domain: "finance",
       category: "Research",
@@ -495,8 +496,8 @@ describe("fetchCorpusTaskPage", () => {
     });
 
     expect(fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/tasks?provenance=benchmark_reference&limit=50&offset=0&q=ledger&domain=finance&category=Research",
-      { method: "GET", headers: { "X-Dev-User": "dev-contributor" }, signal: undefined },
+      apiUrl("/tasks?provenance=benchmark_reference&limit=50&offset=0&q=ledger&domain=finance&category=Research"),
+      { method: "GET", signal: undefined },
     );
     expect(page.total).toBe(480);
     expect(page.items[0]).toMatchObject({
@@ -515,7 +516,7 @@ describe("fetchCorpusTaskPage", () => {
     );
 
     await expect(
-      fetchCorpusTaskPage("dev-contributor", { offset: 0, limit: 50 }),
+      fetchCorpusTaskPage({ offset: 0, limit: 50 }),
     ).rejects.toThrow("Corpus page does not match the requested window");
   });
 });
@@ -541,7 +542,7 @@ describe("fetchTaskManifest", () => {
       ),
     );
 
-    await expect(fetchTaskManifest(TASK_ID, "dev-contributor")).resolves.toEqual([
+    await expect(fetchTaskManifest(TASK_ID)).resolves.toEqual([
       { path: "tests", directory: true, sizeBytes: null, digest: null, mode: null },
       {
         path: "tests/run.py",
@@ -556,7 +557,7 @@ describe("fetchTaskManifest", () => {
   it("resolves undefined while the tree route is absent", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({}, 404)));
 
-    await expect(fetchTaskManifest(TASK_ID, "dev-contributor")).resolves.toBe(
+    await expect(fetchTaskManifest(TASK_ID)).resolves.toBe(
       undefined,
     );
   });
@@ -624,7 +625,7 @@ describe("fetchTaskInspection", () => {
     );
     vi.stubGlobal("fetch", fetch);
 
-    const inspection = await fetchTaskInspection(TASK_ID, "dev-lab");
+    const inspection = await fetchTaskInspection(TASK_ID);
 
     expect(fetch.mock.calls.every((call) => call[1]?.method === "GET")).toBe(true);
     expect(inspection).toMatchObject({
@@ -682,7 +683,7 @@ describe("fetchTaskInspection", () => {
       ),
     );
 
-    const inspection = await fetchTaskInspection(TASK_ID, "dev-contributor");
+    const inspection = await fetchTaskInspection(TASK_ID);
     expect(inspection.gate).toBeNull();
     expect(inspection.bundleUrl).toBeNull();
   });
@@ -707,7 +708,7 @@ describe("fetchTaxonomyFacets", () => {
       ),
     );
 
-    await expect(fetchTaxonomyFacets("domain", "dev-contributor")).resolves.toEqual({
+    await expect(fetchTaxonomyFacets("domain")).resolves.toEqual({
       items: [
         { value: "Investment Banking", taskCount: 37 },
         { value: "Management Consulting", taskCount: 29 },
@@ -743,7 +744,7 @@ describe("fetchTaxonomyFacets", () => {
       );
     vi.stubGlobal("fetch", fetch);
 
-    const result = await fetchTaxonomyFacets("domain", "dev-contributor");
+    const result = await fetchTaxonomyFacets("domain");
 
     // Ranked by task count descending — the basis the index states on screen.
     expect(result.items).toEqual([
@@ -774,7 +775,7 @@ describe("fetchTaxonomyFacets", () => {
       .mockResolvedValueOnce(page(1));
     vi.stubGlobal("fetch", fetch);
 
-    const result = await fetchTaxonomyFacets("domain", "dev-contributor");
+    const result = await fetchTaxonomyFacets("domain");
 
     expect(result.items).toEqual([{ value: "Legal", taskCount: 2 }]);
     expect(fetch).toHaveBeenCalledTimes(3);
@@ -809,7 +810,6 @@ describe("fetchTaxonomyFacets", () => {
 
     const result = await fetchBenchmarkTaskNames(
       "7c2a5b3d-5b2f-5b0f-9a3c-3a1a1c7eab22",
-      "dev-contributor",
     );
 
     // Qualified by the task's OWN org tag, which is what a trial records —
@@ -851,7 +851,7 @@ describe("fetchTaxonomyFacets", () => {
       );
     vi.stubGlobal("fetch", fetch);
 
-    const result = await fetchTaxonomyFacets("domain", "dev-contributor");
+    const result = await fetchTaxonomyFacets("domain");
 
     expect(result).toMatchObject({ derived: true });
     expect(result.items).toEqual([{ value: "Legal", taskCount: 1 }]);
@@ -865,9 +865,9 @@ describe("fetchTaxonomyFacets", () => {
     );
 
     await expect(
-      fetchDataset("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11", "dev-contributor"),
+      fetchDataset("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11"),
     ).rejects.toBeInstanceOf(DatasetRequestError);
-    await expect(fetchTaskManifest(TASK_ID, "dev-contributor")).rejects.toBeInstanceOf(
+    await expect(fetchTaskManifest(TASK_ID)).rejects.toBeInstanceOf(
       DatasetRequestError,
     );
   });
@@ -878,7 +878,7 @@ describe("fetchTaxonomyFacets", () => {
       vi.fn().mockResolvedValue(json({ detail: "forbidden" }, 403)),
     );
 
-    await expect(fetchTaxonomyFacets("domain", "dev-lab")).rejects.toBeInstanceOf(
+    await expect(fetchTaxonomyFacets("domain")).rejects.toBeInstanceOf(
       DatasetRequestError,
     );
   });
@@ -910,7 +910,7 @@ describe("fetchTaskRuns", () => {
       ),
     );
 
-    const runs = await fetchTaskRuns(TASK_ID, DIGEST, "dev-contributor");
+    const runs = await fetchTaskRuns(TASK_ID, DIGEST);
 
     expect(runs.items).toHaveLength(2);
     expect(runs.items.map((run) => run.source)).toEqual(["claude-code", "codex"].map(
@@ -954,7 +954,7 @@ describe("fetchTaskRuns", () => {
       ),
     );
 
-    const runs = await fetchTaskRuns(TASK_ID, null, "dev-contributor");
+    const runs = await fetchTaskRuns(TASK_ID, null);
 
     expect(runs.items.find((run) => run.source === "api")?.canAnalyze).toBe(false);
   });
@@ -981,7 +981,7 @@ describe("fetchTaskRuns", () => {
       ),
     );
 
-    const runs = await fetchTaskRuns(TASK_ID, DIGEST, "dev-contributor");
+    const runs = await fetchTaskRuns(TASK_ID, DIGEST);
 
     expect(runs.items).toHaveLength(1);
     expect(runs.items[0]?.source).toBe("corpus");
@@ -998,7 +998,7 @@ describe("fetchTaskRuns", () => {
   it("returns an empty list, and no inference, when the API half is empty", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(trialsPage([])));
 
-    const runs = await fetchTaskRuns(UNCOVERED_TASK_ID, null, "dev-contributor");
+    const runs = await fetchTaskRuns(UNCOVERED_TASK_ID, null);
 
     expect(runs.items).toEqual([]);
     expect(Object.keys(runs)).toEqual(["items"]);
@@ -1026,7 +1026,7 @@ describe("fetchTaskRuns", () => {
       ),
     );
 
-    const runs = await fetchTaskRuns(UNCOVERED_TASK_ID, null, "dev-contributor");
+    const runs = await fetchTaskRuns(UNCOVERED_TASK_ID, null);
 
     expect(runs.items[0]).toMatchObject({
       reward: null,
@@ -1043,12 +1043,12 @@ it("preserves filters and cancellation signals on every benchmark page", async (
     .mockResolvedValueOnce(json(datasetPage([datasetWire(2)], 2, 1, 1)));
   vi.stubGlobal("fetch", fetch);
   const controller = new AbortController();
-  const result = await fetchDatasets("dev-contributor", controller.signal, {
+  const result = await fetchDatasets(controller.signal, {
     q: " health & finance ", domain: "Health", category: "Research", searchTasks: true,
   });
   expect(result.total).toBe(2);
   for (const [url, init] of fetch.mock.calls) {
-    const params = new URL(url).searchParams;
+    const params = new URL(url, "http://test").searchParams;
     expect(params.get("q")).toBe("health & finance");
     expect(params.get("domain")).toBe("Health");
     expect(params.get("category")).toBe("Research");
@@ -1059,7 +1059,7 @@ it("preserves filters and cancellation signals on every benchmark page", async (
 
 it("does not silently return an unfiltered corpus when filtering is unavailable", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ detail: "Not Found" }, 404)));
-  await expect(fetchDatasets("dev-contributor", undefined, { domain: "Finance" })).rejects.toMatchObject({ status: 503 });
+  await expect(fetchDatasets(undefined, { domain: "Finance" })).rejects.toMatchObject({ status: 503 });
 });
 
 it.each([{ q: "health" }, { domain: "Finance" }, { category: "Research" }, { searchTasks: true }])(
@@ -1067,7 +1067,7 @@ it.each([{ q: "health" }, { domain: "Finance" }, { category: "Research" }, { sea
   async (filters) => {
     const page = { ...datasetPage([datasetWire(1)], 1, 500, 0), filtering_supported: undefined };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json(page)));
-    await expect(fetchDatasets("dev-contributor", undefined, filters)).rejects.toMatchObject({ status: 503 });
+    await expect(fetchDatasets(undefined, filters)).rejects.toMatchObject({ status: 503 });
   },
 );
 
@@ -1075,12 +1075,12 @@ it("rejects an older server on a later page during a rolling deployment", async 
   vi.stubGlobal("fetch", vi.fn()
     .mockResolvedValueOnce(json(datasetPage([datasetWire(1)], 2, 1, 0)))
     .mockResolvedValueOnce(json({ ...datasetPage([datasetWire(2)], 2, 1, 1), filtering_supported: undefined })));
-  await expect(fetchDatasets("dev-contributor", undefined, { q: "health" })).rejects.toMatchObject({ status: 503 });
+  await expect(fetchDatasets(undefined, { q: "health" })).rejects.toMatchObject({ status: 503 });
 });
 
 it("keeps unfiltered reads compatible with an older datasets API", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
     ...datasetPage([datasetWire(1)], 1, 500, 0), filtering_supported: undefined,
   })));
-  await expect(fetchDatasets("dev-contributor")).resolves.toMatchObject({ total: 1, items: [{ id: "dataset-01" }] });
+  await expect(fetchDatasets()).resolves.toMatchObject({ total: 1, items: [{ id: "dataset-01" }] });
 });

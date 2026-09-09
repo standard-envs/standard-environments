@@ -2,7 +2,7 @@
  * The corpus-browsing seam: datasets, their tasks, and one task's contents.
  *
  * Same conventions as `client.ts` and `authoring-client.ts` — zod at the wire,
- * snake→camel at the boundary, `X-Dev-User`, an `AbortSignal` on every read.
+ * snake→camel at the boundary, an `AbortSignal` on every read.
  *
  * Three of the endpoints this file names **do not exist yet** (see
  * `.superpowers/ui-survey.md` §3). They are written here against the shape the
@@ -79,12 +79,10 @@ function errorDetail(payload: unknown, status: number): string {
 
 async function datasetJson(
   path: string,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<unknown> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "GET",
-    headers: { "X-Dev-User": devUserId },
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
@@ -107,7 +105,6 @@ async function datasetJson(
  */
 async function proposedJson(
   path: string,
-  devUserId: string,
   signal?: AbortSignal,
   /**
    * Extra statuses that mean "absent" for this probe only. Never widen
@@ -117,7 +114,7 @@ async function proposedJson(
   alsoAbsent?: ReadonlySet<number>,
 ): Promise<unknown | undefined> {
   try {
-    return await datasetJson(path, devUserId, signal);
+    return await datasetJson(path, signal);
   } catch (error) {
     if (
       error instanceof DatasetRequestError &&
@@ -263,22 +260,20 @@ const datasetFacetsSchema = z.object({
 export type DatasetFacets = z.infer<typeof datasetFacetsSchema>;
 
 export async function fetchDatasetFacets(
-  devUserId: string, filters: DatasetFilters = {}, signal?: AbortSignal,
+  filters: DatasetFilters = {}, signal?: AbortSignal,
 ): Promise<DatasetFacets> {
   return datasetFacetsSchema.parse(await datasetJson(
-    `/datasets/facets?${datasetFilterParams(filters)}`, devUserId, signal,
+    `/datasets/facets?${datasetFilterParams(filters)}`, signal,
   ));
 }
 
 export async function fetchDatasets(
-  devUserId: string,
   signal?: AbortSignal,
   filters: DatasetFilters = {},
 ): Promise<DatasetCollection> {
   for (let attempt = 0; attempt < MAX_DATASET_READ_ATTEMPTS; attempt += 1) {
     const payload = await proposedJson(
       `/datasets?limit=${DATASET_PAGE_SIZE}&offset=0${filterSuffix(filters)}`,
-      devUserId,
       signal,
     );
     if (payload === undefined) {
@@ -289,7 +284,7 @@ export async function fetchDatasets(
       );
     }
     try {
-      return await collectDatasetPages(payload, devUserId, signal, filters);
+      return await collectDatasetPages(payload, signal, filters);
     } catch (error) {
       if (!(error instanceof DatasetOrderChanged)) throw error;
       if (attempt === MAX_DATASET_READ_ATTEMPTS - 1) {
@@ -304,7 +299,7 @@ export async function fetchDatasets(
   if (datasetFilterParams(filters).size) {
     throw new DatasetRequestError("Benchmark filtering is unavailable on this server", 503);
   }
-  const corpus = await fetchCorpusTaskPage(devUserId, { limit: 1 }, signal);
+  const corpus = await fetchCorpusTaskPage({ limit: 1 }, signal);
   if (corpus.total === 0) return { items: [], total: 0 };
   return {
     items: [
@@ -343,7 +338,6 @@ function filterSuffix(filters: DatasetFilters): string {
 
 async function collectDatasetPages(
   payload: unknown,
-  devUserId: string,
   signal?: AbortSignal,
   filters: DatasetFilters = {},
 ): Promise<DatasetCollection> {
@@ -375,7 +369,6 @@ async function collectDatasetPages(
     const next = parseDatasetPage(
       await datasetJson(
         `/datasets?limit=${first.limit}&offset=${offset}${filterSuffix(filters)}`,
-        devUserId,
         signal,
       ),
       filters,
@@ -425,13 +418,11 @@ function parseDatasetPage(payload: unknown, filters: DatasetFilters) {
 /** One publication's provenance, or `undefined` while the route is absent. */
 export async function fetchDataset(
   datasetId: string,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<DatasetDetail | undefined> {
   if (datasetId === DERIVED_CORPUS_ID) return undefined;
   const payload = await proposedJson(
     `/datasets/${encodeURIComponent(datasetId)}`,
-    devUserId,
     signal,
   );
   if (payload === undefined) return undefined;
@@ -521,7 +512,6 @@ function corpusTaskFromWire(
  * that disagreed with the count would be worse than no filter.
  */
 export async function fetchCorpusTaskPage(
-  devUserId: string,
   query: CorpusQuery = {},
   signal?: AbortSignal,
 ): Promise<CorpusTaskPage> {
@@ -541,7 +531,7 @@ export async function fetchCorpusTaskPage(
   if (query.datasetId) params.set("dataset_id", query.datasetId);
 
   const wire = taskPageWireSchema.parse(
-    await datasetJson(`/tasks?${params.toString()}`, devUserId, signal),
+    await datasetJson(`/tasks?${params.toString()}`, signal),
   );
   if (wire.offset !== offset || wire.limit !== limit) {
     throw new Error("Corpus page does not match the requested window");
@@ -598,7 +588,6 @@ const MAX_DERIVED_PAGES = 10;
  * same walk, different `scope`. Bounded by `MAX_DERIVED_PAGES` either way.
  */
 async function deriveTaxonomyFacetsByWalking(
-  devUserId: string,
   scope: CorpusQuery,
   field: TaxonomyField,
   signal?: AbortSignal,
@@ -609,7 +598,6 @@ async function deriveTaxonomyFacetsByWalking(
   let truncated = false;
   for (let page = 0; page < MAX_DERIVED_PAGES; page += 1) {
     const result = await fetchCorpusTaskPage(
-      devUserId,
       { ...scope, limit: MAX_PAGE, offset },
       signal,
     );
@@ -649,16 +637,14 @@ async function deriveTaxonomyFacetsByWalking(
 export async function fetchBenchmarkTaxonomyFacets(
   datasetId: string,
   field: TaxonomyField,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<TaxonomyFacets> {
   if (datasetId === DERIVED_CORPUS_ID) {
-    return deriveTaxonomyFacetsByWalking(devUserId, {}, field, signal);
+    return deriveTaxonomyFacetsByWalking({}, field, signal);
   }
   const wire = facetWireSchema.parse(
     await datasetJson(
       `/tasks/facets?field=${field}&dataset_id=${encodeURIComponent(datasetId)}`,
-      devUserId,
       signal,
     ),
   );
@@ -725,7 +711,6 @@ const datasetMembershipPageWireSchema = z.object({
  */
 export async function fetchBenchmarkTaskNames(
   datasetId: string,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<BenchmarkTaskNames> {
   const ids = new Set<string>();
@@ -736,7 +721,6 @@ export async function fetchBenchmarkTaskNames(
   for (let page = 0; page < MAX_DERIVED_PAGES; page += 1) {
     if (datasetId === DERIVED_CORPUS_ID) {
       const result = await fetchCorpusTaskPage(
-        devUserId,
         { limit: MAX_PAGE, offset },
         signal,
       );
@@ -750,7 +734,6 @@ export async function fetchBenchmarkTaskNames(
       const result = datasetMembershipPageWireSchema.parse(
         await datasetJson(
           `/datasets/${encodeURIComponent(datasetId)}/tasks?limit=${MAX_PAGE}&offset=${offset}`,
-          devUserId,
           signal,
         ),
       );
@@ -782,7 +765,6 @@ export async function fetchBenchmarkTaskNames(
  */
 export async function fetchTaxonomyFacets(
   field: TaxonomyField,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<TaxonomyFacets> {
   const payload = await proposedJson(
@@ -792,7 +774,6 @@ export async function fetchTaxonomyFacets(
     // not the other makes "Investment Banking · 37" disagree with the 37 rows
     // the page then shows.
     `/tasks/facets?field=${field}&provenance=${BENCHMARK_PROVENANCE}`,
-    devUserId,
     signal,
     // UUID route swallow: while `/tasks/facets` does not exist, FastAPI matches
     // the request against `GET /tasks/{task_id}` (`routers/tasks.py:167`),
@@ -813,7 +794,7 @@ export async function fetchTaxonomyFacets(
     };
   }
 
-  return deriveTaxonomyFacetsByWalking(devUserId, {}, field, signal);
+  return deriveTaxonomyFacetsByWalking({}, field, signal);
 }
 
 /* ── one task's contents ──────────────────────────────────────────────── */
@@ -851,14 +832,12 @@ const manifestWireSchema = z.object({
  */
 export async function fetchTaskManifest(
   taskId: string,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<readonly ManifestEntry[] | undefined> {
   const payload = await proposedJson(
     // The server caps tree pages at 500 (MAX_TREE_PAGE); asking for more
     // is a 422, not a bigger page.
     `/tasks/${encodeURIComponent(taskId)}/tree?limit=500`,
-    devUserId,
     signal,
   );
   if (payload === undefined) return undefined;
@@ -932,15 +911,14 @@ const taskWorkspaceWireSchema = z.object({
  */
 export async function fetchTaskInspection(
   taskId: string,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<TaskInspection> {
   const encoded = encodeURIComponent(taskId);
   const [detailPayload, workspacePayload] = await Promise.all([
-    datasetJson(`/tasks/${encoded}`, devUserId, signal),
+    datasetJson(`/tasks/${encoded}`, signal),
     // The authoring router mounts with NO /authoring prefix -- the wrong
     // prefix 404'd every task page (found in the live API log, 2026-08-26).
-    datasetJson(`/tasks/${encoded}/workspace`, devUserId, signal),
+    datasetJson(`/tasks/${encoded}/workspace`, signal),
   ]);
   const detail = taskDetailWireSchema.parse(detailPayload);
   const workspace = taskWorkspaceWireSchema.parse(workspacePayload);
@@ -1047,7 +1025,6 @@ function millisBetween(startedAt: string | null, finishedAt: string | null) {
 export async function fetchTaskRuns(
   taskId: string,
   taskDigest: string | null,
-  devUserId: string,
   signal?: AbortSignal,
 ): Promise<TaskRuns> {
   const corpus: TaskRun[] = listCorpusTrials()
@@ -1078,7 +1055,6 @@ export async function fetchTaskRuns(
   const wire = trialPageWireSchema.parse(
     await datasetJson(
       `/trials?task_id=${encodeURIComponent(taskId)}&limit=50&offset=0`,
-      devUserId,
       signal,
     ),
   );

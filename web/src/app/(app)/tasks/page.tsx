@@ -72,7 +72,6 @@ function IdentityTasksPage({
         createOrg,
         createName,
         "",
-        identity.userId,
         controller.signal,
       );
       if (controller.signal.aborted) return;
@@ -91,7 +90,6 @@ function IdentityTasksPage({
   async function submitFork(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!forkTask || isForking) return;
-    const requestIdentity = identity.userId;
     const controller = new AbortController();
     forkController.current?.abort();
     forkController.current = controller;
@@ -102,7 +100,6 @@ function IdentityTasksPage({
       const result = await createOrResumeForkDraft(
         forkTask.id,
         forkName,
-        requestIdentity,
         controller.signal,
       );
       if (controller.signal.aborted) return;
