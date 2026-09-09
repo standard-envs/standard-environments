@@ -112,6 +112,10 @@ resource "aws_iam_policy" "worker" {
       "arn:aws:batch:*:${var.account_id}:job-definition/${local.prefix}-*",
       "arn:aws:batch:*:${var.account_id}:job/*"
     ] },
+    # _advance re-reads a grader secret it created to recreate it in another region.
+    { Sid      = "CopyGraderSecrets", Effect = "Allow", Action = ["secretsmanager:GetSecretValue"],
+      Resource = "arn:aws:secretsmanager:*:${var.account_id}:secret:ge/awsbatch/*/grader-*",
+    Condition = { StringEquals = { "aws:RequestedRegion" = var.regions } } },
     { Sid = "PhaseSecrets", Effect = "Allow", Action = [
       "secretsmanager:CreateSecret", "secretsmanager:DescribeSecret", "secretsmanager:DeleteSecret", "secretsmanager:TagResource"
     ], Resource = "arn:aws:secretsmanager:*:${var.account_id}:secret:ge/awsbatch/*" },
