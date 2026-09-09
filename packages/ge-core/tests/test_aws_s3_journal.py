@@ -50,6 +50,19 @@ class Store:
                 yield name
 
 
+class FlakyDeleteStore(Store):
+    """Fails one specific delete, the way a real S3 call can fail transiently."""
+
+    def __init__(self, boom_name):
+        super().__init__()
+        self.boom_name = boom_name
+
+    async def delete(self, name):
+        if name == self.boom_name:
+            raise RuntimeError("S3 delete boom")
+        await super().delete(name)
+
+
 def intent():
     slot = uuid4()
     return AllocationIntent(
@@ -101,6 +114,56 @@ async def test_failed_sibling_marker_does_not_poison_a_slot_this_call_won():
     await journal.create(retry)
     recovered = await journal.lookup(b, "agent")
     assert recovered.id == retry.id
+
+
+async def test_a_failed_rollback_does_not_hide_the_conflict_or_block_the_others(caplog):
+    """PR 283 review round 1: one rollback failing (an S3 error) must not
+    propagate past the documented ValueError, nor stop the other markers
+    this call wrote from rolling back."""
+    deadline = datetime.now(UTC) + timedelta(seconds=30)
+    resources = Resources(vcpus=4, memory_mib=8192)
+    d, a, b, c = uuid4(), uuid4(), uuid4(), uuid4()
+
+    def built(slot_ids, region):
+        return AllocationIntent(
+            group_id=slot_ids[0],
+            slot_ids=slot_ids,
+            phase="agent",
+            region=region,
+            resources=resources,
+            instance_types=["m6i.xlarge"],
+            subnets={"az": "subnet"},
+            deadline=deadline,
+        )
+
+    occupied_d = built([d], "orig")
+    prior_b = built([b], "orig")
+    store = FlakyDeleteStore(f"jobs/{a}/agent/acquisition.json")
+    journal = S3AllocationJournal(store)
+    await journal.create(occupied_d)
+    await journal.create(prior_b)
+    prior_b.state, prior_b.settled_at = "partial", datetime.now(UTC)
+    await journal.settle(prior_b)
+
+    attempt = AllocationIntent(
+        group_id=uuid4(),
+        slot_ids=[d, a, b, c],
+        phase="agent",
+        region="z",
+        resources=resources,
+        instance_types=["m6i.xlarge"],
+        subnets={"az": "subnet"},
+        deadline=deadline,
+    )
+    with caplog.at_level("WARNING"), pytest.raises(ValueError, match="already has"):
+        await journal.create(attempt)
+    assert any("rollback failed" in r.message for r in caplog.records)
+
+    recovered_a = await journal.lookup(a, "agent")
+    assert recovered_a is not None and recovered_a.id == attempt.id
+    recovered_b = await journal.lookup(b, "agent")
+    assert recovered_b is not None and recovered_b.id == prior_b.id
+    assert await journal.lookup(c, "agent") is None
 
 
 async def test_confirmed_empty_result_allows_exactly_one_regional_fallback():

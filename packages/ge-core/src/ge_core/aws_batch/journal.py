@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from uuid import UUID
 
 from ge_core.aws_batch.models import AllocationIntent
 from ge_core.aws_batch.objects import S3NamedObjectStore
 from ge_core.gcp_batch.objects import NamedObjectMissing
+
+logger = logging.getLogger(__name__)
 
 
 class S3AllocationJournal:
@@ -62,7 +65,15 @@ class S3AllocationJournal:
                 else:
                     await self.store.write(name, raw)
 
-            await asyncio.gather(*(rollback(s, r) for s, r in written.items()))
+            slots = list(written)
+            # Best-effort: one slot's rollback failing must not stop the
+            # others or hide the real error behind an S3 exception (229b).
+            outcomes = await asyncio.gather(
+                *(rollback(s, written[s]) for s in slots), return_exceptions=True
+            )
+            for slot, outcome in zip(slots, outcomes, strict=True):
+                if isinstance(outcome, BaseException):
+                    logger.warning("rollback failed for slot %s: %s", slot, outcome)
             raise ValueError("an execution already has an acquisition intent")
 
     async def settle(self, intent: AllocationIntent) -> None:
