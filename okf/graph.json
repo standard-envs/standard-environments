@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T20:08:18.695580+00:00",
+    "extracted_at": "2026-09-09T20:46:16.663726+00:00",
     "root_path": ".",
     "node_count": 318,
     "edge_count": 794,
@@ -404,12 +404,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T18:51:16Z",
+      "timestamp": "2026-09-09T20:46:06Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a0e1c50bb6285f64938569d49a695ad6ee445809e90c77489a55078b3e93a3c4",
+        "sha256": "12b288e6f4dc5ae051ff31ef1847d424c2d4d9916efd309b4a09c5ba7abb52f0",
         "word_count": 828,
         "verified_count": 1
       }
