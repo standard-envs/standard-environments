@@ -13,6 +13,7 @@ output "configuration" {
     grader_cluster       = aws_batch_compute_environment.phase["grader"].ecs_cluster_arn
     subnets              = { for zone, subnet in aws_subnet.private : zone => subnet.id }
     instance_types       = var.instance_types
+    registry_secret_arn  = aws_secretsmanager_secret.registry.arn
     runner_image         = var.runner_digest == null ? "" : "${aws_ecr_repository.images.repository_url}@${var.runner_digest}"
     egress_sidecar_image = var.egress_sidecar_digest == null ? "" : "${aws_ecr_repository.images.repository_url}@${var.egress_sidecar_digest}"
     enabled              = var.runner_digest != null && var.egress_sidecar_digest != null
