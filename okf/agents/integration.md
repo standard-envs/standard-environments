@@ -88,6 +88,14 @@ Update the catalog evidence and status only when these checks pass. The launch r
 
 ## Maintain the catalog
 
+For the sampled APEX prose pairing, the
+[preparation tool](../../scripts/agents/README.md) turns an explicitly
+checksummed source task into a fresh local task, agent configuration and receipt.
+It packages the already-tested output adaptation without editing the source
+dataset. Its narrow contract checks deliberately reject other task shapes.
+Build/runtime evidence and a representative trial are still required for every
+new image or pairing; preparation does not change admission.
+
 Rerun the read-only survey after adding source acquisitions:
 
 ```bash

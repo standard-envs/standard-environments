@@ -17,8 +17,8 @@ sources:
   - resource: "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-09T00:45:55Z"
-stale_after: "2026-12-09T00:45:55Z"
+  at: "2026-09-09T15:36:55Z"
+stale_after: "2026-12-09T15:36:55Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -81,6 +81,13 @@ existing nonempty answer is preserved; delivery errors retain native usage and
 fail the Harbor run. It does not change the native loop or invent a tool action.
 The APEX diagnostic verifier copy requires nonempty prose regardless of incidental
 workbook changes; the shared dataset and historical artifacts remain unchanged.
+
+The [local preparation workflow](../../scripts/agents/README.md) now reproduces
+that explicit APEX contract in a fresh bundle with pinned images and source,
+task, patch and agent-configuration hashes. Its rebuilt image passed native
+stdio discovery for all six MCP servers and exposed all 15 tools through the
+loopback HTTP proxy. This is transport/packaging evidence, not model or grading
+proof; the workflow rejects task shapes outside the sampled prose contract.
 
 ## Reviewed source entrypoints
 

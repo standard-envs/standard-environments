@@ -10,10 +10,11 @@ status: draft
 sources:
   - resource: "okf/agents/catalog.json"
   - resource: "scripts/agents/inventory.py"
+  - resource: "scripts/agents/README.md"
 generated:
   by: "process:benchmark-native-harness-survey"
-  at: "2026-09-08T18:00:00Z"
-stale_after: "2026-12-08T18:00:00Z"
+  at: "2026-09-09T15:36:55Z"
+stale_after: "2026-12-09T15:36:55Z"
 related:
   - "okf/README.md"
   - "okf/architectures/harbor-harness-matrix.md"
@@ -63,8 +64,13 @@ Start with the [source survey](survey.md) for coverage and unresolved candidates
 
 `discovered` means source has been identified; `adapting` means integration work has begun; `blocked` means a concrete prerequisite is unresolved; `validated` requires retained representative runtime evidence. A source inspection, passing unit tests or successful import is insufficient to mark an agent validated.
 
-Catalog status is distinct from launch availability. The approved server-side adapter registry, supported task pairing, runtime prerequisites and caller's model credentials determine admission. All initial benchmark-native entries still lack representative GE Harbor trial evidence. Family pages explain source behavior and integration requirements; they do not claim deployment or runtime success.
+Catalog status is distinct from launch availability. The approved server-side adapter registry, supported task pairing, runtime prerequisites and caller's model credentials determine admission. Sampled Archipelago trial evidence is retained, but no new binding has completed all admission gates. Family pages distinguish measured integration behavior from broader validation and deployment claims.
 
 Ten identities have Harbor adapter bindings: five Archipelago variants, Handbook OpenHands, MCP Atlas Reference and three EnterpriseOps orchestrators. All remain unavailable through API submission. FM-Bench, ALE Claw and OSWorld have narrower tested execution seams and documented environment contracts, not launchable Harbor adapters. The remaining entries are research or blocked candidates.
 
 See the [implementation checkpoint](implementation-status.md) for verification results and remaining gates.
+
+The [local validation tools](../../scripts/agents/README.md) include a
+checksummed, non-overwriting preparation command and image recipe for the sampled
+APEX prose contract. They preserve the shared dataset and historical trials;
+preparing a task does not promote its agent or claim a passing benchmark score.

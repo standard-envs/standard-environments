@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T00:46:32.680446+00:00",
+    "extracted_at": "2026-09-09T15:53:05.415250+00:00",
     "root_path": ".",
-    "node_count": 277,
-    "edge_count": 799,
-    "density": 0.010451,
+    "node_count": 283,
+    "edge_count": 811,
+    "density": 0.010162,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -296,17 +296,17 @@
       ],
       "description": "Maintained provenance and compatibility catalog for benchmark-native agents alongside Harbor's built-in harnesses.",
       "resource": null,
-      "timestamp": "2026-09-08T18:00:00Z",
-      "stale_after": "2026-12-08T18:00:00Z",
+      "timestamp": "2026-09-09T15:36:55Z",
+      "stale_after": "2026-12-09T15:36:55Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "d7aebf9ba473b8de544a9cd178f7388b3eb2b351e4ae3ccbaae0bf1e2044a312",
-        "word_count": 364,
+        "sha256": "0daa67b732a59b4b55a2b9b075a440e280dbca29cd7afdd9787b493705d89a5b",
+        "word_count": 405,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-08T18:00:00Z",
+          "at": "2026-09-09T15:36:55Z",
           "tool": null,
           "metadata": {}
         }
@@ -358,17 +358,17 @@
       ],
       "description": "Source evidence, compatibility requirements and integration status for Archipelago agents.",
       "resource": null,
-      "timestamp": "2026-09-09T00:45:55Z",
-      "stale_after": "2026-12-09T00:45:55Z",
+      "timestamp": "2026-09-09T15:36:55Z",
+      "stale_after": "2026-12-09T15:36:55Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "501b8a2bef629788d1704cd9937ecb3933b4c1e24309847f603948b7c782d562",
-        "word_count": 595,
+        "sha256": "53c03c3e9efcc1b6e093d5fd9d6cd601cacb2254c90602933dfff240adae782b",
+        "word_count": 660,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
-          "at": "2026-09-09T00:45:55Z",
+          "at": "2026-09-09T15:36:55Z",
           "tool": null,
           "metadata": {}
         }
@@ -513,17 +513,17 @@
       ],
       "description": "Implemented catalog and adapters, reproducible verification, and remaining integration gates.",
       "resource": null,
-      "timestamp": "2026-09-09T00:45:55Z",
-      "stale_after": "2026-12-09T00:45:55Z",
+      "timestamp": "2026-09-09T15:36:55Z",
+      "stale_after": "2026-12-09T15:36:55Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "1f3967faf870acdde11cdc71832c0535314aaab44f37404ff7258a6c4900aadb",
-        "word_count": 4275,
+        "sha256": "f5be97ce61f8cc7bf1bc8b21a61186988a9f2023218f67cc95cf810a63654391",
+        "word_count": 4803,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-implementation",
-          "at": "2026-09-09T00:45:55Z",
+          "at": "2026-09-09T15:36:55Z",
           "tool": null,
           "metadata": {}
         }
@@ -549,8 +549,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "5eea401f18a35fa5acd66f85ddbd775b3bea427d2050708b5c3d6ee2a29d676c",
-        "word_count": 770,
+        "sha256": "09776721271387acc38ccbaa3ffbc0d689e00aa7c8d3ef355cf4418fcdfd9cb9",
+        "word_count": 834,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-survey",
@@ -2685,6 +2685,25 @@
       "metadata": {}
     },
     {
+      "id": "scripts/agents/README.md",
+      "label": "Readme",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "scripts/agents/README.md",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: scripts/agents/README.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py",
       "label": "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py",
       "concept_type": "ExternalResource",
@@ -3494,6 +3513,101 @@
         "legacy"
       ],
       "description": "Referenced target: docs/spike/benchmark-native-free-20260908/probe_prose_guard.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "scripts/agents/prepare_apex_trial.py",
+      "label": "Prepare Apex Trial",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "scripts/agents/prepare_apex_trial.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: scripts/agents/prepare_apex_trial.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "scripts/agents/test_prepare_apex_trial.py",
+      "label": "Test Prepare Apex Trial",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "scripts/agents/test_prepare_apex_trial.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: scripts/agents/test_prepare_apex_trial.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "scripts/agents/recipes/Dockerfile.apex",
+      "label": "Dockerfile",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "scripts/agents/recipes/Dockerfile.apex",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: scripts/agents/recipes/Dockerfile.apex",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "scripts/agents/recipes/apex-mcp.json",
+      "label": "Apex Mcp",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "scripts/agents/recipes/apex-mcp.json",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: scripts/agents/recipes/apex-mcp.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "docs/spike/benchmark-native-free-20260908/preparation-followup.json",
+      "label": "Preparation Followup",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/spike/benchmark-native-free-20260908/preparation-followup.json",
+      "status": "unverified",
+      "tags": [
+        "legacy"
+      ],
+      "description": "Referenced target: docs/spike/benchmark-native-free-20260908/preparation-followup.json",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -8089,6 +8203,18 @@
     },
     {
       "source": "okf/agents/README.md",
+      "target": "scripts/agents/README.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "scripts/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
       "target": "okf/README.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
@@ -8277,7 +8403,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "The catalog",
-        "line_number": 47,
+        "line_number": 48,
         "raw_target": "catalog.json"
       }
     },
@@ -8291,7 +8417,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source survey",
-        "line_number": 49,
+        "line_number": 50,
         "raw_target": "survey.md"
       }
     },
@@ -8305,7 +8431,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "additional discoveries",
-        "line_number": 49,
+        "line_number": 50,
         "raw_target": "discoveries.md"
       }
     },
@@ -8319,7 +8445,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "integration runbook",
-        "line_number": 49,
+        "line_number": 50,
         "raw_target": "integration.md"
       }
     },
@@ -8333,7 +8459,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Archipelago",
-        "line_number": 51,
+        "line_number": 52,
         "raw_target": "archipelago.md"
       }
     },
@@ -8347,7 +8473,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Handbook",
-        "line_number": 51,
+        "line_number": 52,
         "raw_target": "handbook.md"
       }
     },
@@ -8361,7 +8487,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "MCP Atlas",
-        "line_number": 51,
+        "line_number": 52,
         "raw_target": "mcp-atlas.md"
       }
     },
@@ -8375,7 +8501,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "EnterpriseOps",
-        "line_number": 51,
+        "line_number": 52,
         "raw_target": "enterpriseops.md"
       }
     },
@@ -8389,7 +8515,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "FM-Bench",
-        "line_number": 51,
+        "line_number": 52,
         "raw_target": "fm-bench.md"
       }
     },
@@ -8403,7 +8529,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ALE Claw",
-        "line_number": 51,
+        "line_number": 52,
         "raw_target": "agents-last-exam.md"
       }
     },
@@ -8417,7 +8543,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "OSWorld",
-        "line_number": 51,
+        "line_number": 52,
         "raw_target": "osworld.md"
       }
     },
@@ -8431,7 +8557,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "KramaBench",
-        "line_number": 51,
+        "line_number": 52,
         "raw_target": "kramabench.md"
       }
     },
@@ -8445,8 +8571,22 @@
       "weight": 0.6,
       "metadata": {
         "text": "implementation checkpoint",
-        "line_number": 70,
+        "line_number": 71,
         "raw_target": "implementation-status.md"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
+      "target": "scripts/agents/README.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "local validation tools",
+        "line_number": 73,
+        "raw_target": "../../scripts/agents/README.md"
       }
     },
     {
@@ -8703,6 +8843,20 @@
     },
     {
       "source": "okf/agents/archipelago.md",
+      "target": "scripts/agents/README.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "local preparation workflow",
+        "line_number": 85,
+        "raw_target": "../../scripts/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/archipelago.md",
       "target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -8711,7 +8865,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "loop_agent/main.py",
-        "line_number": 87,
+        "line_number": 94,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py"
       }
     },
@@ -8725,7 +8879,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "loop_truncated_tools_agent/main.py",
-        "line_number": 88,
+        "line_number": 95,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py"
       }
     },
@@ -8739,7 +8893,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/main.py",
-        "line_number": 89,
+        "line_number": 96,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py"
       }
     },
@@ -8753,7 +8907,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/tools.py",
-        "line_number": 90,
+        "line_number": 97,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py"
       }
     },
@@ -8767,7 +8921,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "react_toolbelt_agent/resum.py",
-        "line_number": 91,
+        "line_number": 98,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py"
       }
     },
@@ -8781,7 +8935,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "singleshot_agent/main.py",
-        "line_number": 92,
+        "line_number": 99,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py"
       }
     },
@@ -8795,7 +8949,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "responses_agent/main.py",
-        "line_number": 93,
+        "line_number": 100,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py"
       }
     },
@@ -8809,7 +8963,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "responses_agent/conversion.py",
-        "line_number": 94,
+        "line_number": 101,
         "raw_target": "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py"
       }
     },
@@ -9517,6 +9671,78 @@
     },
     {
       "source": "okf/agents/implementation-status.md",
+      "target": "scripts/agents/prepare_apex_trial.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "scripts/agents/prepare_apex_trial.py"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "scripts/agents/test_prepare_apex_trial.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "scripts/agents/test_prepare_apex_trial.py"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "scripts/agents/README.md",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "scripts/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "scripts/agents/recipes/Dockerfile.apex",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "scripts/agents/recipes/Dockerfile.apex"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "scripts/agents/recipes/apex-mcp.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "scripts/agents/recipes/apex-mcp.json"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "docs/spike/benchmark-native-free-20260908/preparation-followup.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "docs/spike/benchmark-native-free-20260908/preparation-followup.json"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
       "target": "okf/agents/README.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
@@ -9553,6 +9779,34 @@
     },
     {
       "source": "okf/agents/implementation-status.md",
+      "target": "scripts/agents/README.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "local validation tooling",
+        "line_number": 76,
+        "raw_target": "../../scripts/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
+      "target": "docs/spike/benchmark-native-free-20260908/preparation-followup.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "portable receipt",
+        "line_number": 103,
+        "raw_target": "../../docs/spike/benchmark-native-free-20260908/preparation-followup.json"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
       "target": "packages/ge-core/src/ge_core/benchmark_agents/README.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -9561,7 +9815,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runtime README",
-        "line_number": 97,
+        "line_number": 177,
         "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/README.md"
       }
     },
@@ -9575,7 +9829,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Machine-readable results",
-        "line_number": 224,
+        "line_number": 304,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/summary.json"
       }
     },
@@ -9589,7 +9843,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Follow-up evidence",
-        "line_number": 284,
+        "line_number": 364,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/debug-followup.json"
       }
     },
@@ -9603,7 +9857,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained recovery evidence",
-        "line_number": 371,
+        "line_number": 451,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/recovery-followup.json"
       }
     },
@@ -9617,7 +9871,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "low-cost receipts and rejected-score audit",
-        "line_number": 439,
+        "line_number": 519,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/cheap-followup.json"
       }
     },
@@ -9631,7 +9885,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "delivery trial receipt",
-        "line_number": 478,
+        "line_number": 558,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/delivery-followup.json"
       }
     },
@@ -9645,7 +9899,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "console-delivery receipt",
-        "line_number": 507,
+        "line_number": 587,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/console-followup.json"
       }
     },
@@ -9749,6 +10003,20 @@
     },
     {
       "source": "okf/agents/integration.md",
+      "target": "scripts/agents/README.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "preparation tool",
+        "line_number": 91,
+        "raw_target": "../../scripts/agents/README.md"
+      }
+    },
+    {
+      "source": "okf/agents/integration.md",
       "target": "okf/agents/survey.json",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -9757,7 +10025,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "survey.json",
-        "line_number": 97,
+        "line_number": 105,
         "raw_target": "survey.json"
       }
     },

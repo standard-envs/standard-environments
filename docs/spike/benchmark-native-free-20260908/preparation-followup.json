@@ -1,0 +1,47 @@
+{
+  "description": "Reproducible local preparation and rebuilt MCP transport; no benchmark score or API admission claimed.",
+  "schema_version": 1,
+  "profile": "apex-accounting-console-archipelago-v1",
+  "source_checksum": "1c60ff3da384ba891526e51466fb30e8a102fecc562cf8e80458ba7fc86ec67a",
+  "prepared_checksum": "ca2dcfd4e2ee83e4ff72febb6bbf938664b1d942730e34a50fb9b1882344e981",
+  "agent_config_sha256": "f1ded70e1d6ef2181d7b930e0d1d0e165031d9fd16306ea8b7d1691ae68e1c4c",
+  "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
+  "native_image": "sha256:fe1fecfbbd3bcb6e1cc970689205547bbc54d5d2914f085ef38206911b188c6c",
+  "native_base_image": "sha256:19a4ae5727919f07343e3c427ca54fecca323b7eae9250609b3ae5db08846841",
+  "grader_base_image": "sha256:1d75802f39f2e985352d557054af56df625989d2dc24def61a03cbbff49c08fd",
+  "build_limits": {"memory_bytes": 4294967296, "cpu_quota": 200000, "context_bytes": 10240},
+  "sources": {
+    "scripts/agents/prepare_apex_trial.py": "dd0ab734bf8f58999651431c6deef445bae34e9f95ff1656ebf8f27a167c9f5c",
+    "scripts/agents/recipes/Dockerfile.apex": "f40f17fe82a5df185def59f16cdb35defe2f7a6eed753ebbd2d8156a16c6fee4",
+    "scripts/agents/recipes/apex_bridge.py": "892eda88a5eb8f3cef2d83c54f562fceebb2c18789659f681cdf70053933a49a",
+    "scripts/agents/recipes/apex-mcp.json": "f997deb36c097ff1530de94405fb2aa309f8b344602af60a1bd504a9fa6eeaea",
+    "scripts/agents/recipes/apex_bridge_start.sh": "903caaab8f13deeccd922467a7caa2fcfa477a306699265f5d4ac77604d6dfa2"
+  },
+  "patches": {
+    "required-prose-answer.patch": "1ef4ea44bc90d37e2d5482dfc9eb9020279e5ff903b3bc115e5a9d5e76d205cf",
+    "console-answer-contract.patch": "6283bcccf6dc5b5e271d948cd46e075f6ea6b267a6493b34c137f871d81dc88e"
+  },
+  "mcp_probe": {
+    "network": "none",
+    "memory_bytes": 4294967296,
+    "cpus": 2,
+    "stdio_tools": {"code_execution_server": 1, "docs_server": 2, "filesystem_server": 6, "pdf_server": 2, "sheets_server": 2, "slides_server": 2},
+    "http_tools": 15,
+    "model_calls": 0,
+    "passed": true
+  },
+  "verification": {
+    "preparation_tests_passed": 10,
+    "preparation_and_inventory_tests_passed": 14,
+    "inventory_subtests_passed": 3,
+    "offline_verifier_cases_passed": ["historical", "blank", "valid", "invalid_utf8"],
+    "python_typecheck_source_files": 299,
+    "python_format_files": 699,
+    "script_typecheck": "passed",
+    "python_lint": "passed"
+  },
+  "artifact_root": ".ge-data/benchmark-native-trials-jUtYdS/prepared-handoff-verified",
+  "admission_promoted": false,
+  "shared_dataset_modified": false,
+  "published": false
+}

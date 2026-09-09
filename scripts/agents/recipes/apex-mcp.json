@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "code_execution_server": {"command": "/usr/local/bin/apex-mcp", "args": ["code_execution_server"]},
+    "docs_server": {"command": "/usr/local/bin/apex-mcp", "args": ["docs_server"]},
+    "filesystem_server": {"command": "/usr/local/bin/apex-mcp", "args": ["filesystem_server"]},
+    "pdf_server": {"command": "/usr/local/bin/apex-mcp", "args": ["pdf_server"]},
+    "sheets_server": {"command": "/usr/local/bin/apex-mcp", "args": ["sheets_server"]},
+    "slides_server": {"command": "/usr/local/bin/apex-mcp", "args": ["slides_server"]}
+  }
+}

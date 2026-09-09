@@ -24,10 +24,16 @@ sources:
   - resource: "docs/spike/benchmark-native-free-20260908/required-prose-answer.patch"
   - resource: "docs/spike/benchmark-native-free-20260908/console-answer-contract.patch"
   - resource: "docs/spike/benchmark-native-free-20260908/probe_prose_guard.py"
+  - resource: "scripts/agents/prepare_apex_trial.py"
+  - resource: "scripts/agents/test_prepare_apex_trial.py"
+  - resource: "scripts/agents/README.md"
+  - resource: "scripts/agents/recipes/Dockerfile.apex"
+  - resource: "scripts/agents/recipes/apex-mcp.json"
+  - resource: "docs/spike/benchmark-native-free-20260908/preparation-followup.json"
 generated:
   by: "process:benchmark-native-harness-implementation"
-  at: "2026-09-09T00:45:55Z"
-stale_after: "2026-12-09T00:45:55Z"
+  at: "2026-09-09T15:36:55Z"
+stale_after: "2026-12-09T15:36:55Z"
 related:
   - "okf/agents/README.md"
   - "okf/agents/integration.md"
@@ -64,6 +70,80 @@ benchmark validation or a deployment approval. Work is isolated on
 
 All ten custom bindings remain unavailable through API submission. Editing
 catalog status cannot bypass their retained-proof admission guard.
+
+## Reproducible local task preparation, 2026-09-09
+
+The [local validation tooling](../../scripts/agents/README.md) now prepares
+the sampled APEX prose-task contract from an explicitly checksummed source.
+It copies instead of mutating or hardlinking the source, refuses overwrites,
+requires immutable image references, applies the retained console/guard patches
+without fuzz, and emits the Harbor agent configuration plus a provenance receipt.
+File-output tasks and different MCP/service contracts are rejected; this is not
+a general APEX converter or a shared dataset release.
+
+Twelve preparation tests cover successful output, content determinism, checksum and
+image drift, unsupported contracts, symlinks, patch mismatch, overwrite refusal,
+source isolation, receipt binding, explicit local-verifier builds and build
+failure cleanup. The generated task passed all four offline
+verifier regression cases, including the historical false-positive archive.
+
+The checked-in image recipe was built from local benchmark base
+`sha256:19a4ae5727919f07343e3c427ca54fecca323b7eae9250609b3ae5db08846841`,
+with the immutable Archipelago installer and a 10 KiB, explicitly selected build
+context. Build limits were 4 GiB and two CPUs. Result:
+`sha256:fe1fecfbbd3bcb6e1cc970689205547bbc54d5d2914f085ef38206911b188c6c`.
+The image contains software only, not task worlds or credentials.
+
+A network-disabled, 4 GiB/two-CPU probe initialized all six actual native MCP
+servers over stdio, discovering 1/2/6/2/2/2 tools respectively. The loopback HTTP
+proxy then exposed all 15 namespaced tools. No model requests were made.
+The proxy and validator share `recipes/apex-mcp.json`; tool discovery does not
+establish benchmark grading or model capability.
+
+The rebuilt image's prepared task digest is
+`ca2dcfd4e2ee83e4ff72febb6bbf938664b1d942730e34a50fb9b1882344e981`;
+its agent configuration SHA-256 is
+`f1ded70e1d6ef2181d7b930e0d1d0e165031d9fd16306ea8b7d1691ae68e1c4c`.
+The full source/preparation record is retained under
+`.ge-data/benchmark-native-trials-jUtYdS/prepared-handoff-verified/`.
+Image IDs here are local evidence, not published registry artifacts.
+A [portable receipt](../../docs/spike/benchmark-native-free-20260908/preparation-followup.json)
+binds the recipe hashes, image IDs and verification outcomes.
+
+The first prepared live run (`apex-accounting-prepared-ling-free`) completed the
+native agent and delivered 7,659 bytes, but failed **before grading**: Compose
+BuildKit interpreted the grader's bare local `sha256:…` ID as a Docker Hub image
+name. Its historical result remains an exception with no score. The agent made
+16 gateway requests at zero reported spend; the separate judge made no requests.
+Both scoped keys were revoked. This distinguishes working answer delivery from
+a complete end-to-end trial.
+
+Preparation profile v2 now rejects that BuildKit-incompatible input unless
+`--build-local-verifier` is explicit. That mode bakes the patched per-task tests
+using the bounded local builder, then gives Harbor the resulting immutable
+verifier image ID. Registry manifest references remain supported without a
+prebuild. Build failure does not publish a partial bundle; source and historical
+task directories remain untouched. The v1 receipt above remains historical.
+
+The v2 local build produced verifier image
+`sha256:7e48e9e309ebce8905c448596c682c2a8f90886068a7410dcccb149dfb2a2bda`;
+all seven `/tests` files were compared byte-for-byte with the prepared source.
+The new task digest is
+`96cca22327ef860f1cd0530fcf03a078b0dd0773f87c3958eb271f0d9ae443bd`.
+Its real Harbor no-op control (`apex-accounting-prebuilt-nop`) returned
+`mean_score=0.0`, `reward=0.0` with no exception and no model credentials.
+Preparation plus inventory verification now passes 16 tests and 3 subtests;
+script typing, full Python lint and formatting also pass.
+
+## Review of the preparation tooling
+
+The work-execution and test-first workflows supplied the verification gates.
+The simplification pass was inline because the repository's required Sonnet
+delegation route was unavailable: it reused the approved binding registry,
+shared the MCP declaration data, and retained source-copy/checksum safety checks.
+No independent code review was requested; the repository's retirement of
+unsolicited per-diff reviews takes precedence over the generic shipping workflow.
+No dependency, upstream loop, rubric, admission or shared dataset was changed.
 
 ## Verification on 2026-09-08
 

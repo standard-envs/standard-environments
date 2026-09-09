@@ -1,6 +1,6 @@
 # OKF Structural Knowledge Graph Report
 
-**Extracted At:** `2026-09-09T00:46:32.699299+00:00`
+**Extracted At:** `2026-09-09T15:53:05.433999+00:00`
 **Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
@@ -10,9 +10,9 @@
 
 | Metric | Value |
 | :--- | :--- |
-| **Total Nodes** | 277 |
-| **Total Edges** | 799 |
-| **Graph Density** | 0.010451 |
+| **Total Nodes** | 283 |
+| **Total Edges** | 811 |
+| **Graph Density** | 0.010162 |
 | **Directed Acyclic Graph (DAG)** | ✅ Yes |
 | **Active Domains** | 10 (`adrs`, `agents`, `architectures`, `codebase`, `datasets`, `legacy`, `research`, `root`, `runbooks`, `schemas`) |
 
@@ -22,16 +22,16 @@
 
 | Domain | Node Count | Percentage |
 | :--- | :---: | :---: |
-| `codebase` | 99 | 35.7% |
-| `legacy` | 52 | 18.8% |
-| `external` | 49 | 17.7% |
-| `agents` | 15 | 5.4% |
-| `architectures` | 15 | 5.4% |
-| `research` | 11 | 4.0% |
-| `runbooks` | 11 | 4.0% |
-| `adrs` | 8 | 2.9% |
+| `codebase` | 104 | 36.7% |
+| `legacy` | 53 | 18.7% |
+| `external` | 49 | 17.3% |
+| `agents` | 15 | 5.3% |
+| `architectures` | 15 | 5.3% |
+| `research` | 11 | 3.9% |
+| `runbooks` | 11 | 3.9% |
+| `adrs` | 8 | 2.8% |
 | `root` | 7 | 2.5% |
-| `schemas` | 6 | 2.2% |
+| `schemas` | 6 | 2.1% |
 | `datasets` | 4 | 1.4% |
 
 ---
@@ -40,13 +40,13 @@
 
 | Relation Type | Count | Percentage |
 | :--- | :---: | :---: |
-| `sources_from` | 259 | 32.4% |
-| `related_to` | 197 | 24.7% |
-| `references` | 188 | 23.5% |
-| `implements_resource` | 52 | 6.5% |
-| `depends_on` | 36 | 4.5% |
+| `sources_from` | 266 | 32.8% |
+| `related_to` | 197 | 24.3% |
+| `references` | 193 | 23.8% |
+| `implements_resource` | 52 | 6.4% |
+| `depends_on` | 36 | 4.4% |
 | `supersedes` | 33 | 4.1% |
-| `implements` | 22 | 2.8% |
+| `implements` | 22 | 2.7% |
 | `contains` | 12 | 1.5% |
 
 ---
@@ -57,8 +57,8 @@
 | :---: | :--- | :--- | :---: | :---: | :---: |
 | 1 | `okf/architectures/harbor-harness-matrix.md` | `architectures` | 18 | 12 | 30 |
 | 2 | `okf/architectures/two-vm-gcp-batch.md` | `architectures` | 17 | 15 | 32 |
-| 3 | `okf/agents/integration.md` | `agents` | 17 | 9 | 26 |
-| 4 | `okf/agents/README.md` | `agents` | 16 | 42 | 58 |
+| 3 | `okf/agents/integration.md` | `agents` | 17 | 10 | 27 |
+| 4 | `okf/agents/README.md` | `agents` | 16 | 44 | 60 |
 | 5 | `okf/adrs/adr-0003-provider-neutral-model-gateway.md` | `adrs` | 14 | 10 | 24 |
 
 ---
