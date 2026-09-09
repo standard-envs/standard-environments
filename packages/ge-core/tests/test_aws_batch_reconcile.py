@@ -130,9 +130,9 @@ async def test_one_failing_allocation_does_not_stop_the_sweep(caplog):
     )
     runner.fleet.terminate = AsyncMock(side_effect=[denied, None])
     target = logging.getLogger("ge_core.adapters.aws_batch_runner")
-    target.addHandler(
-        caplog.handler
-    )  # see test_aws_batch_capacity: root caplog is unreliable
+    # Alembic's fileConfig in the suite disables pre-existing loggers.
+    target.disabled = False
+    target.addHandler(caplog.handler)
     try:
         with caplog.at_level(logging.ERROR, logger=target.name):
             report = await runner.reconcile([], [first, second])

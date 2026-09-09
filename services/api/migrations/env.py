@@ -33,7 +33,8 @@ from ge_api.settings import get_api_settings  # noqa: E402
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Keep every already-created logger alive (stdlib default disables them).
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 
