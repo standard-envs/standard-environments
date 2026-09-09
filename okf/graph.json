@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T18:15:53.622194+00:00",
+    "extracted_at": "2026-09-09T18:51:17.354624+00:00",
     "root_path": ".",
-    "node_count": 286,
-    "edge_count": 747,
-    "density": 0.009165,
+    "node_count": 318,
+    "edge_count": 794,
+    "density": 0.007877,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -404,12 +404,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T18:15:53Z",
+      "timestamp": "2026-09-09T18:51:16Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "61721326a0d9587e28d5c3214546dfc083504202d962c10cc24d6a4fa2aad32a",
+        "sha256": "a0e1c50bb6285f64938569d49a695ad6ee445809e90c77489a55078b3e93a3c4",
         "word_count": 828,
         "verified_count": 1
       }
@@ -555,8 +555,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fe4b1c665ddd686075d88b356fdf1426312a2120c61bb85f7fc229d51fa5e75b",
-        "word_count": 1695,
+        "sha256": "90224841fa3caac1e33206e313834455f418a43ac13ebccc835a7eb1efb6715e",
+        "word_count": 1777,
         "verified_count": 1
       }
     },
@@ -946,7 +946,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "60ba3365c97eb04e0bd2d85d3ff9c320b6eebce96fa384df3e4db1b42925733f",
+        "sha256": "6ceae1b957d7097bad1e8864ad6bb2c769acd605a377b3f1d6353af9b5758d04",
         "word_count": 497,
         "verified_count": 1
       }
@@ -1000,8 +1000,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b2d962a54cc9bd509b5117202c12ef99ce59c67f680f3100a183b4df5b7c09cb",
-        "word_count": 3053,
+        "sha256": "56a72e2e71bff7d60d25c23e667ba22837227c1a4a32807ea4c5d36b99dfce6a",
+        "word_count": 3566,
         "verified_count": 1
       }
     },
@@ -1221,6 +1221,32 @@
       "metadata": {
         "sha256": "f47a11802c9bd5cc22ede593bfb1e87e96e7d48b5429a646b8cd5618d7604f41",
         "word_count": 295,
+        "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/README.md",
+      "label": "Reviewed Harbor wheel acceptance at 104d81c8",
+      "concept_type": "research",
+      "file_type": "okf_index",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/README.md",
+      "status": "stable",
+      "tags": [
+        "research",
+        "harbor",
+        "wheels",
+        "acceptance"
+      ],
+      "description": "Exact-pin local image receipts, gateway canary evidence, review scope, and production release boundaries.",
+      "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
+      "timestamp": "2026-09-09T17:55:00Z",
+      "stale_after": "2027-03-09T00:00:00",
+      "is_stale": false,
+      "trust_tier": "machine_confirmed",
+      "metadata": {
+        "sha256": "6663d068b8dceca6580d8f1e1def9966858cbb213b16036f5d13ce32d5890fc5",
+        "word_count": 727,
         "verified_count": 1
       }
     },
@@ -1526,12 +1552,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T18:51:16Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cc21d6c882fe72e3724769370072abfa84a83ea0f64190d6a08263aba6e3c1b1",
+        "sha256": "1b7568d472db0a895799bf9caa5ed6759a12c0537b0f031d8a1940ab6cbe6548",
         "word_count": 1013,
         "verified_count": 1
       }
@@ -1578,12 +1604,12 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-08T22:34:41Z",
+      "timestamp": "2026-09-09T17:14:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fbbb047ccf1ee648ef183a18f94b49ca7bed662b70f78d3ec4a4ad058facfe50",
+        "sha256": "b1982177673959a868f316d4b8fd2f5c9f8a524c697ba54e0c0f01f740759dc8",
         "word_count": 773,
         "verified_count": 1
       }
@@ -4443,6 +4469,25 @@
       "metadata": {}
     },
     {
+      "id": "okf/research/gateway-smokes-72b1ef55-historical.json",
+      "label": "Gateway Smokes 72B1Ef55 Historical",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/gateway-smokes-72b1ef55-historical.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/gateway-smokes-72b1ef55-historical.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "okf/research/harness-enablement-evidence/aider/result.json",
       "label": "Result",
       "concept_type": "UnresolvedReference",
@@ -4929,6 +4974,576 @@
         "research"
       ],
       "description": "Referenced target: okf/research/harness-enablement-evidence/vibe/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/manifest.json",
+      "label": "Manifest",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/manifest.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/manifest.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/traces-and-artifacts.tar.gz",
+      "label": "Traces And Artifacts.Tar",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/traces-and-artifacts.tar.gz",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/traces-and-artifacts.tar.gz",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/trace-review.json",
+      "label": "Trace Review",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/trace-review.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/trace-review.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/aider/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/aider/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/aider/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/claude-code/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/claude-code/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/claude-code/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/cline-cli/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/cline-cli/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/cline-cli/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/codex/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/codex/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/codex/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/computer-1/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/computer-1/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/computer-1/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/copilot-cli/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/copilot-cli/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/copilot-cli/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/deerflow/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/deerflow/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/deerflow/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/dspy-rlm/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/dspy-rlm/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/dspy-rlm/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/goose/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/goose/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/goose/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/grok-build/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/grok-build/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/grok-build/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/hermes/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/hermes/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/hermes/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/kimi-cli/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/kimi-cli/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/kimi-cli/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/kimi-code/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/kimi-code/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/kimi-code/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/mcode/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/mcode/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/mcode/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/mimo/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/mimo/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/mimo/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/mini-swe-agent/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/mini-swe-agent/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/mini-swe-agent/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/nemo-agent/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/nemo-agent/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/nemo-agent/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/openclaw/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/openclaw/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/openclaw/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/opencode/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/opencode/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/opencode/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/openhands/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/openhands/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/openhands/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/openhands-sdk/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/openhands-sdk/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/openhands-sdk/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/pi/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/pi/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/pi/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/qwen-coder/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/qwen-coder/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/qwen-coder/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/swe-agent/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/swe-agent/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/swe-agent/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/terminus-2/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/terminus-2/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/terminus-2/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/trae-agent/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/trae-agent/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/trae-agent/result.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "okf/research/wheel-104d81c8-evidence/vibe/result.json",
+      "label": "Result",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/wheel-104d81c8-evidence/vibe/result.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/wheel-104d81c8-evidence/vibe/result.json",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -6021,6 +6636,106 @@
     }
   ],
   "links": [
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/acceptance-trials.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/harbor-gateway-route-matrix.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/local-model-server-facts.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/milestone-ticket-history.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/okf-freshness-triage.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/relay-and-tunnel-options.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/sandbox-providers-and-byok.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/ticket-133-task-artifact-gap-matrix.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/ticket-143-metadata-capture.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/ticket-144-local-endpoint-hf-probes.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
     {
       "source": "okf/README.md",
       "target": "docs/benchmark-onboarding.md",
@@ -9879,7 +10594,8 @@
       "metadata": {
         "text": "retained route matrix",
         "line_number": 105,
-        "raw_target": "../research/harbor-gateway-route-matrix.md"
+        "raw_target": "../research/harbor-gateway-route-matrix.md",
+        "reference_count": 2
       }
     },
     {
@@ -12440,16 +13156,16 @@
     },
     {
       "source": "okf/research/harbor-gateway-route-matrix.md",
-      "target": "okf/research/gateway-smokes.json",
+      "target": "okf/research/gateway-smokes-72b1ef55-historical.json",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
       "provenance": "body:markdown_link",
       "weight": 0.6,
       "metadata": {
-        "text": "current proof ledger",
+        "text": "historical proof ledger",
         "line_number": 155,
-        "raw_target": "gateway-smokes.json"
+        "raw_target": "gateway-smokes-72b1ef55-historical.json"
       }
     },
     {
@@ -12814,6 +13530,454 @@
         "text": "075997c8-5c59-4869-81af-cd318b23331b",
         "line_number": 165,
         "raw_target": "harness-enablement-evidence/vibe/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/gateway-smokes.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "current proof ledger",
+        "line_number": 209,
+        "raw_target": "gateway-smokes.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/manifest.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "manifest",
+        "line_number": 215,
+        "raw_target": "wheel-104d81c8-evidence/manifest.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/traces-and-artifacts.tar.gz",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "archive",
+        "line_number": 215,
+        "raw_target": "wheel-104d81c8-evidence/traces-and-artifacts.tar.gz"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/trace-review.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Trace inspection",
+        "line_number": 215,
+        "raw_target": "wheel-104d81c8-evidence/trace-review.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/aider/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "854b7b26-22ed-4b8b-9f5f-15d3cb2c1bfa",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/aider/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/claude-code/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "636354ff-fb3b-4ce1-9ad0-7be120e48783",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/claude-code/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/cline-cli/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "854a22b0-8147-41b2-9fbb-8090949a12dc",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/cline-cli/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/codex/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "39327285-a3fd-444d-9df5-8b34299a86bf",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/codex/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/computer-1/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "e146cabb-c3e1-4aaa-a3d4-90b8b8afcca6",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/computer-1/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/copilot-cli/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "0d082b97-b95c-47a8-9bd2-7865c7c3994f",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/copilot-cli/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/deerflow/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "895d4cad-b5b9-49a0-a95a-117d7e5c7f88",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/deerflow/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/dspy-rlm/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "5af68a8c-f4b3-496d-9d5d-7c77fbaf14f3",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/dspy-rlm/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/goose/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "de9edef3-27c9-498c-ade4-ac21ea695d56",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/goose/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/grok-build/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "869f2545-ec60-4e09-8a10-695ba9c6dce0",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/grok-build/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/hermes/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "205a5d57-8b09-41eb-9cc3-a7bf1590a570",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/hermes/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/kimi-cli/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "1e761d45-ad85-40ad-a2e4-1980e385e2eb",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/kimi-cli/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/kimi-code/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "d82af2d6-7a84-45e9-85bf-e5b738bff226",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/kimi-code/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/mcode/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "e1a77379-678c-4804-999c-7831aa6eddf4",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/mcode/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/mimo/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "6a9d7c00-bf2f-44cf-9500-4e41bb5550e9",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/mimo/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/mini-swe-agent/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "52e92b2c-d6b1-47a3-882e-de8abae2798b",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/mini-swe-agent/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/nemo-agent/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "a729a200-6a0e-40c0-9076-c2284cf87f42",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/nemo-agent/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/openclaw/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "16c33b9d-16dd-47a9-9453-fe9afbe38b33",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/openclaw/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/opencode/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "f2bc0668-810b-40a3-b684-357e5d709996",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/opencode/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/openhands/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "e0b8e2a6-acbc-46da-82ac-06948bb9e7df",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/openhands/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/openhands-sdk/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "ce46b888-807f-4c98-837e-cd028cd1973b",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/openhands-sdk/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/pi/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "c92db25d-a7dd-4980-a89c-63d4264dd891",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/pi/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/qwen-coder/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "b7200b6b-b7f1-46a2-a1d0-3c2d4d10d8e7",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/qwen-coder/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/swe-agent/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "9838462c-2679-4a96-b84d-aece3d7f069e",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/swe-agent/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/terminus-2/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "1c12e6bd-02de-4cbc-a26d-8e52764091d5",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/terminus-2/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/trae-agent/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "34269f11-1b2c-4d54-9268-48059eb5acc5",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/trae-agent/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/vibe/result.json",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "fb147388-5361-4087-91db-99f7b8cdf178",
+        "line_number": 231,
+        "raw_target": "wheel-104d81c8-evidence/vibe/result.json"
+      }
+    },
+    {
+      "source": "okf/research/harbor-gateway-route-matrix.md",
+      "target": "okf/research/wheel-104d81c8-evidence/README.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "wheel receipt",
+        "line_number": 261,
+        "raw_target": "wheel-104d81c8-evidence/README.md"
       }
     },
     {
@@ -13392,6 +14556,68 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/research/local-model-server-facts.md"
+      }
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/wheel-104d81c8-evidence/manifest.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/research/wheel-104d81c8-evidence/manifest.json"
+      }
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/wheel-104d81c8-evidence/trace-review.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/research/wheel-104d81c8-evidence/trace-review.json"
+      }
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "packages/ge-core/src/ge_core/harbor/provider_support.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/provider_support.py"
+      }
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/harbor-gateway-route-matrix.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/research/harbor-gateway-route-matrix.md"
+      }
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/wheel-104d81c8-evidence/traces-and-artifacts.tar.gz",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "traces-and-artifacts.tar.gz",
+        "line_number": 84,
+        "raw_target": "traces-and-artifacts.tar.gz"
       }
     },
     {

@@ -52,14 +52,32 @@ class PostgresAllocationJournal:
                     .where(
                         AwsAllocationSlot.job_id.in_(jobs),
                         AwsAllocationSlot.phase == intent.phase,
+                        AwsAllocationSlot.active.is_(True),
                     )
                 )
             )
+            # Superseded (job_id, allocation_id) pairs: demoted to inactive so
+            # the partial unique index admits one live intent per job+phase.
+            superseded: set[tuple[UUID, UUID]] = set()
             for prior in previous:
                 prior_intent = self._intent(prior)
-                for job_id in set(jobs) & set(prior_intent.slot_ids):
+                shared = set(jobs) & set(prior_intent.slot_ids)
+                for job_id in shared:
                     if not prior_intent.permits_fallback(job_id, intent.deadline):
                         raise ValueError("execution already has an acquisition intent")
+                superseded.update((job_id, prior.allocation_id) for job_id in shared)
+            if superseded:
+                # Demote superseded rows before staging the new active one; the
+                # unique index sees both writes at flush time.
+                await session.execute(
+                    sa.update(AwsAllocationSlot)
+                    .where(
+                        sa.tuple_(
+                            AwsAllocationSlot.job_id, AwsAllocationSlot.allocation_id
+                        ).in_(superseded)
+                    )
+                    .values(active=False)
+                )
             row = AwsAllocation(
                 allocation_id=intent.id,
                 group_id=group.group_id if group else None,
@@ -72,6 +90,7 @@ class PostgresAllocationJournal:
                 vcpus=intent.resources.vcpus,
                 memory_mib=intent.resources.memory_mib,
                 disk_gib=intent.resources.disk_gib,
+                errors=intent.errors,
                 slots=[
                     AwsAllocationSlot(job_id=job_id, phase=intent.phase, ordinal=i)
                     for i, job_id in enumerate(intent.slot_ids)
@@ -86,7 +105,11 @@ class PostgresAllocationJournal:
             result = await session.execute(
                 sa.update(AwsAllocation)
                 .where(AwsAllocation.allocation_id == intent.id)
-                .values(state=intent.state, settled_at=intent.settled_at)
+                .values(
+                    state=intent.state,
+                    settled_at=intent.settled_at,
+                    errors=intent.errors,
+                )
                 .returning(AwsAllocation.allocation_id)
             )
             if result.scalar_one_or_none() is None:
@@ -129,6 +152,7 @@ class PostgresAllocationJournal:
                 "instance_ids": [instance.instance_id for instance in row.instances],
                 "instance_types": [],
                 "subnets": {},
+                "errors": row.errors,
             }
         )
 
@@ -141,7 +165,9 @@ class PostgresAllocationJournal:
                     AwsAllocationSlot.allocation_id == AwsAllocation.allocation_id,
                 )
                 .where(
-                    AwsAllocationSlot.job_id == job_id, AwsAllocationSlot.phase == phase
+                    AwsAllocationSlot.job_id == job_id,
+                    AwsAllocationSlot.phase == phase,
+                    AwsAllocationSlot.active.is_(True),
                 )
                 .order_by(AwsAllocation.created_at.desc())
                 .limit(1)
