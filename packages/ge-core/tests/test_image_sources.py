@@ -551,3 +551,21 @@ def test_alias_consumer_and_producer_can_both_use_host_default(tmp_path, role):
     assert sources.image_service_platforms == {}
     assert sources.external_images == ()
     assert sources.ordered(role)[0].key == "environment/main"
+
+
+@pytest.mark.parametrize("value", ["\0", "before\0after", "after\0"])
+def test_build_arg_nul_is_rejected_as_invalid_source(tmp_path, value):
+    import yaml
+
+    source_task(tmp_path)
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "services": {
+                    "main": {"build": {"context": ".", "args": {"CONFIG": value}}}
+                }
+            }
+        )
+    )
+    with pytest.raises(ImageSourceError, match="scalar values"):
+        inspect_image_sources(tmp_path)

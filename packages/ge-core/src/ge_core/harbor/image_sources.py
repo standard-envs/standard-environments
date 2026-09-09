@@ -435,6 +435,7 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
                 or "=" in k
                 or "\x00" in k
                 or not isinstance(v, (str, int, float, bool))
+                or (isinstance(v, str) and "\x00" in v)
                 or (isinstance(v, float) and not math.isfinite(v))
                 for k, v in args.items()
             ):
