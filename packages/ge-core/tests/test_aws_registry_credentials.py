@@ -222,3 +222,35 @@ async def test_submit_refreshes_before_persisting_intent_or_contacting_batch(tmp
     assert not handle.agent.submission_intended
     runner._save.assert_not_awaited()
     clients.call.assert_not_awaited()
+
+
+def test_phase_credentials_constructs_with_default_google_sts_endpoint(monkeypatch):
+    from types import SimpleNamespace
+    from urllib.parse import unquote
+
+    from ge_core.aws_batch.registry_credentials import phase_credentials
+
+    monkeypatch.setenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/test")
+    source = SimpleNamespace(
+        method="container-role",
+        get_frozen_credentials=lambda: SimpleNamespace(
+            access_key="test-access", secret_key="test-secret", token="test-session"
+        ),
+    )
+    session = SimpleNamespace(region_name="us-east-2", get_credentials=lambda: source)
+    audience = (
+        "//iam.googleapis.com/projects/123/locations/global/"
+        "workloadIdentityPools/test/providers/aws"
+    )
+    credentials = phase_credentials(
+        session, audience, "puller@example.iam.gserviceaccount.com"
+    )
+    assert credentials.info["token_url"] == "https://sts.googleapis.com/v1/token"
+    subject = json.loads(unquote(credentials.retrieve_subject_token(None)))
+    assert (
+        subject["url"]
+        == "https://sts.us-east-2.amazonaws.com?Action=GetCallerIdentity&Version=2011-06-15"
+    )
+    headers = {item["key"]: item["value"] for item in subject["headers"]}
+    assert headers["x-goog-cloud-target-resource"] == audience
+    assert headers["x-amz-security-token"] == "test-session"

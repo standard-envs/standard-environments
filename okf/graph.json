@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T18:51:17.354624+00:00",
+    "extracted_at": "2026-09-09T20:46:16.663726+00:00",
     "root_path": ".",
     "node_count": 318,
     "edge_count": 794,
@@ -242,13 +242,13 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-09T17:24:13Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bed31d56ca88c35c8a3bdc0d521fb449d5368a07eefa9484b313bd3ac72b1dde",
-        "word_count": 873,
+        "sha256": "e74b87d1a1994d3ea39803a01a7706125cbb9c7f979bb92e2b47dc0cbd1fda39",
+        "word_count": 920,
         "verified_count": 1
       }
     },
@@ -404,12 +404,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T18:51:16Z",
+      "timestamp": "2026-09-09T20:46:06Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a0e1c50bb6285f64938569d49a695ad6ee445809e90c77489a55078b3e93a3c4",
+        "sha256": "12b288e6f4dc5ae051ff31ef1847d424c2d4d9916efd309b4a09c5ba7abb52f0",
         "word_count": 828,
         "verified_count": 1
       }
@@ -489,17 +489,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "921de341b2a6d54c726d77702664971d26e6eac61d430e5bb8ab744ac0ce4c4c",
-        "word_count": 3688,
+        "sha256": "c1d2ed9d183d41fbdbe9f3ce873c41d43f3c8ea240fb238706e7ee50595b9d5a",
+        "word_count": 3777,
         "verified_count": 1,
         "generated": {
-          "by": "claude/lane-229d-admission",
-          "at": "2026-09-09T17:24:14Z",
+          "by": "codex/ge-265",
+          "at": "2026-09-09T19:20:49Z",
           "tool": null,
           "metadata": {}
         }
@@ -632,13 +632,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "959baca155e24f9592e1279149789f72c674b64bb85380098cafe5d68de9c33a",
-        "word_count": 817,
+        "sha256": "c8dec13a79404e30e66cd04b1ffa17e224d3b19d20c3174263499d999c8a3835",
+        "word_count": 873,
         "verified_count": 1
       }
     },
@@ -659,13 +659,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3bfdddd46bd65a30bf443a7793101706a4426959375a423d7dc2468f743d6336",
-        "word_count": 2206,
+        "sha256": "6150c23ef3b86d98621c9dfeeaeacb2059826138e531583156af418feb9f6aed",
+        "word_count": 2279,
         "verified_count": 1
       }
     },
@@ -684,13 +684,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "509fabbddb94c80cd606d2638f3032504fff06efb388ec98c7e76412b57e6637",
-        "word_count": 957,
+        "sha256": "12747844c5daa6421cb35d3f052d084a95e80d0727a37d5f71959a9c76e5056f",
+        "word_count": 1020,
         "verified_count": 1
       }
     },
@@ -803,13 +803,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2512d4772d840547f6df4b2d6affdec9d80948911799e3d8c33a3a66bb3bcc98",
-        "word_count": 1205,
+        "sha256": "9ce3b2ff41ff273016fef702ae3ac18042674704bf1d73660b11bc1c6a1d05e2",
+        "word_count": 1339,
         "verified_count": 1
       }
     },
@@ -1439,13 +1439,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "69ea5b28b9af4502b3874f3bb9ebc96a56a09675d5d972aa5cc124777fd373c6",
-        "word_count": 595,
+        "sha256": "524900b36979ca2d669a80d8d6afdf68fe880fb36cd24e5b4545cf9db5a83308",
+        "word_count": 771,
         "verified_count": 1
       }
     },
@@ -1552,13 +1552,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-09T18:51:16Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1b7568d472db0a895799bf9caa5ed6759a12c0537b0f031d8a1940ab6cbe6548",
-        "word_count": 1013,
+        "sha256": "0b2da504dd8806dd1b6d6d90db0fa2dc87d026a4f7348bddff92670e8d2a384f",
+        "word_count": 1100,
         "verified_count": 1
       }
     },
@@ -1578,13 +1578,13 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bea6be5e3fb1de66a4f5fdc43138384c00b1b2fcbb1423c564e709a52b4e3a61",
-        "word_count": 2090,
+        "sha256": "b9a8c9928928b3f4bf33719e5b50731af97db1d7b8934db5c0ca4f9191c30f02",
+        "word_count": 2137,
         "verified_count": 1
       }
     },
@@ -1604,13 +1604,13 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-09T17:14:00Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b1982177673959a868f316d4b8fd2f5c9f8a524c697ba54e0c0f01f740759dc8",
-        "word_count": 773,
+        "sha256": "306a90e66ea92d8f5925aa87bc5d1ddcd76f3763e33ae6a9ebfed9d0bc06f9e6",
+        "word_count": 821,
         "verified_count": 1
       }
     },

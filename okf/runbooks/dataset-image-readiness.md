@@ -10,16 +10,16 @@ tags:
   - registry
   - pre-publish
   - verification
-timestamp: "2026-09-09T17:24:14Z"
+timestamp: "2026-09-09T19:20:49Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/sandbox.py"
   - "services/api/src/ge_api/cli.py"
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
-  by: "claude/lane-229d-admission"
-  at: "2026-09-09T17:24:14Z"
-  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: PR 248: cli.py --sandbox choices derive from the execution-lane registry; image readiness flow unchanged; then as before: source review; re-attested for ticket 191, which passed a secret store and refresh-interval setting into build_model_catalog_service() at cli.py's job-submission call site -- a live model catalog concern, not the image-readiness gate this runbook covers"
+  by: "codex/ge-265"
+  at: "2026-09-09T19:20:49Z"
+  method: "GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -31,7 +31,7 @@ related:
 
 ## Why this exists
 
-A Batch VM runs a task by pulling that task's container images (`<ds>-env`,
+For shared-image tasks, a Batch VM runs a task by pulling that task's container images (`<ds>-env`,
 `<ds>-grader`, any prebuilt/verifier image) from Artifact Registry by digest.
 If an image is not published, the run cannot pull it. Before 179 the submit-time
 pre-flight trusted an `environment_images` **database row**, not the live
@@ -42,10 +42,11 @@ zero-success batch.
 
 ## The readiness model
 
-A reference is **ready** only when its image is **live in the registry right
+A shared-image reference is **ready** only when its image is **live in the registry right
 now** -- exactly the state `ge-ingest dataset-images plan` calls `mapped`. A
 database row alone is not readiness. "Ready to run any dataset, anytime" means
-every one of that dataset's referenced images is `mapped`.
+every shared-image reference is `mapped`; opted-in source outputs use
+`build_on_run` as described below.
 
 ## Commands
 
@@ -54,8 +55,8 @@ environment the build host uses). `<ds>` is the task org, e.g. `apex-accounting`
 
 - **verify** -- read-only readiness. Prints one `<ds>\t<image>\t<state>` row per
   image (`ready`, or the action that would publish it: `record`/`push`/`build`,
-  or an error code such as `image_unbuildable`). **Exits non-zero if any image
-  is not ready**, so CI or a launcher can gate on it:
+  or an error code such as `image_unbuildable`). **Exits non-zero if any required registry image
+  is not ready or a source bundle is invalid**, so CI or a launcher can gate on it:
 
   ```sh
   uv run ge-ingest dataset-images verify <ds>
@@ -107,3 +108,22 @@ every submitter, not only admins.
 4. Launch real batches on a ready dataset -> zero `environment_image_unavailable`.
 5. Gate (needs the API deployed with the flag on): submit against a dataset with a
    stale row -> early refusal that names the publish command, not a mid-trial death.
+
+## Per-task source builds (GE-265)
+
+A bundle explicitly opts in with `[metadata.ge] image_policy = "on_demand"`.
+For these tasks, readiness validates packaged recipes and reports `build_on_run`
+in `plan` and `verify`; a successful source check does not prove the Dockerfile will
+build. Publishing excludes source outputs. Image-only services retain registry
+requirements, and external Dockerfile bases are pulled as declared or bound to an
+existing published digest mapping. When registry liveness is available, stale
+optional base mappings are dropped so the declared base can be pulled directly.
+The readiness sweep inspects each bundle once and retains discovered source builds
+even when its runtime index has not yet been populated. Build failures remain
+per-task errors.
+
+Package self-contained `environment/` and `tests/` contexts, regenerate admission
+evidence, then import Terminal Bench 2 verified before Terminal Bench 4. Apply the
+task-policy migration and deploy compatible cloud runner images before a scored
+cloud smoke run. See `docs/implementation/per-task-image-builds.md` for the supported
+Compose subset, dependency handling, cleanup, and remaining live acceptance.

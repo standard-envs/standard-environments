@@ -105,6 +105,7 @@ from ge_api.services.dataset_images import (
     dataset_dir_for,
     dataset_image_references,
     dataset_images_ready,
+    dataset_source_builds,
 )
 from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
@@ -1526,6 +1527,10 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
                         print(
                             f"{dataset}\t{reference}\t{plan.action}\t{plan.registry_ref}"
                         )
+                    for build in await dataset_source_builds(
+                        session, storage, dataset=dataset, bundle_root=core.bundle_root
+                    ):
+                        print(f"{dataset}\t{build}\tbuild_on_run\tbundle")
                     continue
                 readiness = await dataset_images_ready(
                     session,
@@ -1539,7 +1544,9 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
                 )
                 for image in readiness.images:
                     state = (
-                        "ready"
+                        "build_on_run"
+                        if image.action == "build_on_run"
+                        else "ready"
                         if image.ready
                         else (image.detail or image.action or "unmapped")
                     )
