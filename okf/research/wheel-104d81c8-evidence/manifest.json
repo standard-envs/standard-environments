@@ -523,5 +523,11 @@
       }
     }
   ],
-  "note": "Trace candidates require human or agent inspection; text matching alone does not establish MCP execution."
+  "note": "Trace candidates require human or agent inspection; text matching alone does not establish MCP execution.",
+  "artifact_bundle": {
+    "file": "traces-and-artifacts.tar.gz",
+    "sha256": "050e6209864289f512a972415c7f2a5eeb6a521f9147dc85540db6e0fa83e984",
+    "members": 136,
+    "layout": "Manifest file paths address either direct files beside this manifest or same-named members in this archive."
+  }
 }

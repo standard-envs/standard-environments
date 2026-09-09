@@ -213,7 +213,8 @@ old proofs above remain historical. These are narrow integration results, not
 general benchmark scores or certification of every model in the catalog.
 
 The [manifest](wheel-104d81c8-evidence/manifest.json) retains result and artifact
-hashes. [Trace inspection](wheel-104d81c8-evidence/trace-review.json) distinguishes
+hashes; raw traces and supporting artifacts are retained in its hash-verified
+[archive](wheel-104d81c8-evidence/traces-and-artifacts.tar.gz). [Trace inspection](wheel-104d81c8-evidence/trace-review.json) distinguishes
 22 MCP call/response or client-invocation traces, OpenClaw's weaker successful-tool
 runtime summary, three CSV editing canaries, and one browser/vision canary.
 OpenClaw's CLI returned a logical session key instead of a transcript path;

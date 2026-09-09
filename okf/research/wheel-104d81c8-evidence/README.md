@@ -82,7 +82,13 @@ prove a live cloud job or authenticated grader invocation.
 ## Route acceptance and limits
 
 `manifest.json` binds each fresh successful trial to its result digest and
-retained artifacts. `trace-review.json` describes the manually inspected tool
+retained artifacts. Each `result.json` remains directly readable. Raw traces,
+reward details and output artifacts are retained byte-for-byte in
+[traces-and-artifacts.tar.gz](traces-and-artifacts.tar.gz), with the same relative
+paths used by the manifest and trace-review receipt. The manifest records the
+archive hash; every member was verified against its original file hash. Extract
+the archive beside the manifest to inspect those files. The two browser check
+screenshots also remain directly readable. `trace-review.json` describes the manually inspected tool
 or browser evidence, including OpenClaw's raw-transcript gap. Aider, Deerflow,
 and Trae have CSV editing proofs, not MCP support claims. The browser check
 uses screenshots and a click-revealed code. None of these narrow canaries is a
