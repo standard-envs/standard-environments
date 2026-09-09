@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-09-09T20:58:14Z"
+timestamp: "2026-09-09T21:38:57Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
@@ -22,8 +22,8 @@ sources:
   - resource: "services/api/src/ge_api/services/task_runtime_backfill.py"
 verified:
   by: "claude/lane-233a-provenance"
-  at: "2026-09-09T20:58:14Z"
-  method: "233a: runner image bakes ge.source_commit, ge.source_branch, ge.built_at and ge.ge_core_version; GCP and AWS runners surface them in runner_image_info and log one WARNING when the image commit is proven not an ancestor of the worker's (never a refusal); build refuses a dirty tree unless --allow-dirty (test_build_info.py, test_build_batch_runner_image_script.py, test_gcp_batch_registry.py); then as before: 229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
+  at: "2026-09-09T21:38:57Z"
+  method: "233a round one: one image-config fetch per digest, BotoCoreError fails open, per-digest warning gate, per-region provenance, cached off-loop git probes; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -167,3 +167,19 @@ regrades.
 1. **Strict Credential Segregation**: The Agent VM is architecturally denied access to verifier tokens, rubric definitions, and gold solutions.
 2. **Log and Output Scrubbing**: All stdout/stderr streams and captured artifacts pass through regex-based credential scrubbers removing all tokens matching `*KEY*`, `*TOKEN*`, `*SECRET*`, or `*AUTH*`.
 3. **Evidence Attestation**: Successful two-VM runs produce an attestation record marked `_ge_evidence_authority = "batch_attested"`, ensuring verification integrity cannot be forged.
+
+## Per-task source builds (GE-265)
+
+For `[metadata.ge] image_policy = "on_demand"`, each phase builds its recipe
+closure locally using an isolated BuildKit builder. The grader rebuilds any agent
+image dependency from source on the grader VM; task images are neither pushed to a
+registry nor transferred from the agent VM. This policy does not bake task images
+into boot disks or export a persistent build cache. Source builds also use the shared
+AWS phase runner while preserving separate agent and grader allocations.
+
+The nullable `runtime_image_policy` index is populated during ingestion/backfill.
+Deploy migration `265a1b2c3d4e` and runner images carrying
+`PhaseManifest.source_build_protocol = 1` before launching opted-in tasks. The
+compatibility hash rejects older runner images. Local Docker tests establish build,
+trial isolation, cancellation, timeout, and cleanup behavior; actual Terminal Bench
+2 then 4 cloud runs remain separate acceptance work.

@@ -72,6 +72,7 @@ from ge_api.services.task_taxonomy import (
     resolve_taxonomy,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.harbor.scaffold import instruction_has_canary
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.task import TaskProvenance
@@ -300,6 +301,7 @@ class BundleMetadata:
     verifier_docker_image: str | None = None
     runtime_verifier_environment_mode: str = "shared"
     runtime_has_explicit_steps: bool = False
+    runtime_image_policy: str | None = None
     runtime_image_references: list[str] = field(default_factory=list)
 
     # --- gate inputs, answered from the bundle alone ----------------------
@@ -364,7 +366,10 @@ def parse_bundle(
     }
     taxonomy = extract_taxonomy(raw, dataset, readmes, dataset_id)
 
-    runtime = inspect_task_runtime(root)
+    try:
+        runtime = inspect_task_runtime(root)
+    except ImageSourceError as exc:
+        raise BundleError(f"invalid task image source: {exc}") from exc
     return BundleMetadata(
         org=org,
         name=name,
@@ -390,6 +395,7 @@ def parse_bundle(
         runtime_verifier_environment_mode=runtime.verifier_environment_mode,
         runtime_has_explicit_steps=runtime.has_explicit_steps,
         runtime_image_references=list(runtime.image_references),
+        runtime_image_policy=runtime.image_policy,
         canary_present=canary_present,
         schema_valid=not errors,
         schema_errors=errors,
@@ -622,6 +628,7 @@ async def index_prepared_bundle(
         )
         existing.runtime_has_explicit_steps = metadata.runtime_has_explicit_steps
         existing.runtime_image_references = metadata.runtime_image_references
+        existing.runtime_image_policy = metadata.runtime_image_policy
         gate = await session.get(ValidityGateResult, existing.task_id)
         if gate is None:  # pragma: no cover -- ingest always writes one
             gate = await _write_gate(session, existing, metadata)
@@ -673,6 +680,7 @@ async def index_prepared_bundle(
         runtime_verifier_environment_mode=(metadata.runtime_verifier_environment_mode),
         runtime_has_explicit_steps=metadata.runtime_has_explicit_steps,
         runtime_image_references=metadata.runtime_image_references,
+        runtime_image_policy=metadata.runtime_image_policy,
         forked_from_digest=forked_from_digest,
         **({} if provenance is None else {"provenance": provenance}),
     )

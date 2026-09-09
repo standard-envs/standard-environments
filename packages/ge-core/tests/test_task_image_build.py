@@ -1,0 +1,352 @@
+import json
+from pathlib import Path
+
+import pytest
+from test_image_sources import source_task
+
+from ge_core.harbor.image_build import TaskImageBuilder, TaskImageBuildError
+from ge_core.harbor.image_sources import inspect_image_sources
+
+
+@pytest.mark.docker
+@pytest.mark.asyncio
+async def test_real_verifier_dependency_build_and_cleanup(tmp_path):
+    sources = inspect_image_sources(source_task(tmp_path / "task"))
+    builder = TaskImageBuilder(sources, "tests", tmp_path / "evidence.jsonl")
+    try:
+        images = await builder.build(300)
+        output = await builder.command(
+            "run",
+            "--rm",
+            images["main"],
+            "sh",
+            "-c",
+            "cat /environment-built /tests-built",
+        )
+        assert output == "environment\ntests\n"
+        records = [
+            json.loads(line) for line in builder.evidence.read_text().splitlines()
+        ]
+        assert len([r for r in records if r.get("status") == "built"]) == 2
+    finally:
+        await builder.close()
+    assert not builder.root.exists()
+    assert not (
+        await builder.command("image", "ls", "--quiet", f"{builder.name}:*")
+    ).strip()
+    assert builder.name not in await builder.command(
+        "buildx", "ls", "--format", "{{.Name}}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_build_failure_is_task_scoped_and_does_not_push(tmp_path, monkeypatch):
+    sources = inspect_image_sources(source_task(tmp_path / "task"))
+    one = TaskImageBuilder(sources, "environment", tmp_path / "one.jsonl")
+    two = TaskImageBuilder(sources, "environment", tmp_path / "two.jsonl")
+    calls = []
+
+    async def command(*args, **kwargs):
+        calls.append(args)
+        if args[:2] == ("buildx", "build"):
+            raise TaskImageBuildError("recipe failed")
+        return ""
+
+    monkeypatch.setattr(one, "command", command)
+    try:
+        with pytest.raises(TaskImageBuildError):
+            await one.build(10)
+    finally:
+        await one.close()
+        await two.close()
+    assert one.name != two.name
+    assert not any("--push" in call or "--cache-to" in call for call in calls)
+    assert ("buildx", "rm", "--force", one.name) in calls
+
+
+@pytest.mark.docker
+@pytest.mark.asyncio
+async def test_harbor_environment_uses_built_image(tmp_path):
+    from harbor.models.task.config import EnvironmentConfig
+    from harbor.models.trial.paths import TrialPaths
+
+    from ge_core.harbor.source_environment import SourceDockerEnvironment
+
+    root = source_task(tmp_path / "task")
+    paths = TrialPaths(tmp_path / "trial")
+    paths.trial_dir.mkdir()
+    env = SourceDockerEnvironment(
+        environment_dir=root / "tests",
+        environment_name="ge265-test",
+        session_id="ge265-" + tmp_path.name,
+        trial_paths=paths,
+        task_env_config=EnvironmentConfig(build_timeout_sec=300),
+    )
+    try:
+        await env.start(force_build=False)
+        result = await env.exec("cat /environment-built /tests-built")
+        assert result.stdout == "environment\ntests\n"
+    finally:
+        await env.stop(delete=True)
+    assert not env._source_builder
+
+
+@pytest.mark.asyncio
+async def test_cancelled_build_and_recovery_clean_only_owned_resources(
+    tmp_path, monkeypatch
+):
+    import asyncio
+
+    from ge_core.harbor.image_build import cleanup_image_builds
+
+    sources = inspect_image_sources(source_task(tmp_path / "task"))
+    state = tmp_path / "private-build-state"
+    builder = TaskImageBuilder(sources, "environment", tmp_path / "events.jsonl", state)
+    calls = []
+    building = asyncio.Event()
+
+    async def command(self, *args, **kwargs):
+        calls.append(args)
+        if args[:2] == ("buildx", "build"):
+            building.set()
+            await asyncio.Event().wait()
+        return ""
+
+    monkeypatch.setattr(TaskImageBuilder, "command", command)
+    task = asyncio.create_task(builder.build(30))
+    await building.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await cleanup_image_builds(state)
+    assert not builder.root.exists()
+    assert ("buildx", "rm", "--force", builder.name) in calls
+    assert all("prune" not in call for call in calls)
+    await cleanup_image_builds(state)
+
+
+@pytest.mark.docker
+@pytest.mark.harbor
+@pytest.mark.asyncio
+async def test_harbor_scores_one_task_when_a_sibling_build_fails(tmp_path):
+    import asyncio
+    import sys
+
+    import yaml
+
+    good = source_task(tmp_path / "good")
+    bad = source_task(tmp_path / "bad")
+    for root in (good, bad):
+        (root / "instruction.md").write_text(
+            "Do nothing; this tests environment preparation."
+        )
+        (root / "tests/test.sh").write_text(
+            "#!/bin/bash\nset -eu\ncat /environment-built /tests-built\n"
+            "mkdir -p /logs/verifier\necho 1 > /logs/verifier/reward.txt\n"
+        )
+        with (root / "tests/Dockerfile").open("a") as stream:
+            stream.write("COPY test.sh /tests/test.sh\n")
+    (bad / "environment/Dockerfile").write_text("FROM alpine:3.22\nRUN exit 17\n")
+    config = tmp_path / "job.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "job_name": "source-integration",
+                "jobs_dir": str(tmp_path / "jobs"),
+                "n_concurrent_trials": 2,
+                "agents": [{"name": "nop"}],
+                "tasks": [{"path": str(good)}, {"path": str(bad)}],
+                "environment": {
+                    "type": "docker",
+                    "import_path": (
+                        "ge_core.harbor.source_environment:SourceDockerEnvironment"
+                    ),
+                },
+            }
+        )
+    )
+    process = await asyncio.create_subprocess_exec(
+        str(Path(sys.executable).with_name("harbor")),
+        "run",
+        "-c",
+        str(config),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    try:
+        output, _ = await asyncio.wait_for(process.communicate(), 240)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    results = [
+        json.loads(p.read_text())
+        for p in (tmp_path / "jobs/source-integration").glob("*/result.json")
+    ]
+    assert len(results) == 2, output.decode(errors="replace")
+    good_result = next(r for r in results if r["task_name"] == "good")
+    bad_result = next(r for r in results if r["task_name"] == "bad")
+    assert good_result["exception_info"] is None, good_result
+    assert good_result["verifier_result"]["rewards"] == {"reward": 1.0}
+    assert bad_result["exception_info"]["exception_type"] == "TaskImageBuildError"
+    assert bad_result["verifier_result"] is None
+
+
+@pytest.mark.docker
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupt", ["cancel", "timeout"])
+async def test_real_interrupted_build_removes_builder_and_cache(tmp_path, interrupt):
+    import asyncio
+
+    root = source_task(tmp_path / "task")
+    (root / "environment/Dockerfile").write_text("FROM alpine:3.22\nRUN sleep 60\n")
+    builder = TaskImageBuilder(
+        inspect_image_sources(root), "environment", tmp_path / "build.jsonl"
+    )
+    try:
+        if interrupt == "timeout":
+            with pytest.raises(TaskImageBuildError, match="environment:.*timed out"):
+                await builder.build(3)
+        else:
+            task = asyncio.create_task(builder.build(120))
+            for _ in range(100):
+                if (
+                    builder.evidence.exists()
+                    and '"building"' in builder.evidence.read_text()
+                ):
+                    break
+                await asyncio.sleep(0.1)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    finally:
+        await builder.close()
+    assert not builder.root.exists()
+    assert builder.name not in await builder.command(
+        "buildx", "ls", "--format", "{{.Name}}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_interrupted_journal_replacement_preserves_recoverable_state(
+    tmp_path, monkeypatch
+):
+    builder = TaskImageBuilder(
+        inspect_image_sources(source_task(tmp_path / "task")),
+        "environment",
+        tmp_path / "events.jsonl",
+    )
+    before = builder.journal.read_bytes()
+
+    def interrupted(*args):
+        raise OSError("interrupted before atomic replacement")
+
+    monkeypatch.setattr(Path, "replace", interrupted)
+    try:
+        builder.created = True
+        with pytest.raises(OSError):
+            builder.save()
+        assert builder.journal.read_bytes() == before
+    finally:
+        builder.created = False
+        await builder.close()
+
+
+@pytest.mark.asyncio
+async def test_one_broken_recovery_record_does_not_prevent_sibling_cleanup(tmp_path):
+    import shutil
+
+    from ge_core.harbor.image_build import cleanup_image_builds
+
+    sources = inspect_image_sources(source_task(tmp_path / "task"))
+    state = tmp_path / "state"
+    broken = TaskImageBuilder(sources, "environment", tmp_path / "bad.jsonl", state)
+    good = TaskImageBuilder(sources, "tests", tmp_path / "good.jsonl", state)
+    broken.journal.write_text("{")
+    try:
+        with pytest.raises(TaskImageBuildError, match=broken.name):
+            await cleanup_image_builds(state)
+        assert not good.root.exists()
+    finally:
+        shutil.rmtree(broken.root)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["environment", "tests"])
+async def test_timeout_and_cleanup_errors_keep_phase_classification(
+    tmp_path, monkeypatch, role
+):
+    import asyncio
+
+    from ge_core.harbor.attempt_outcome import (
+        classify_agent_record,
+        classify_verifier_phase,
+    )
+
+    builder = TaskImageBuilder(
+        inspect_image_sources(source_task(tmp_path / "task")),
+        role,
+        tmp_path / "events.jsonl",
+    )
+
+    async def slow(*args, **kwargs):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(builder, "command", slow)
+    with pytest.raises(TaskImageBuildError, match=f"{role}:.*timed out") as error:
+        await builder.build(0.01)
+    record = {
+        "exception_info": {
+            "exception_type": "TaskImageBuildError",
+            "exception_message": str(error.value),
+        }
+    }
+    failure = (
+        classify_agent_record(record)
+        if role == "environment"
+        else classify_verifier_phase(record, None)
+    )
+    assert failure.code == "task_image_build_failed"
+    assert failure.retryable is False
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("cleanup unavailable")
+
+    monkeypatch.setattr(builder, "command", broken)
+    with pytest.raises(TaskImageBuildError, match=f"{role}: task image cleanup failed"):
+        await builder.close()
+    builder.created = False
+    await builder.close()
+
+
+@pytest.mark.asyncio
+async def test_start_preserves_build_error_when_teardown_also_fails(
+    tmp_path, monkeypatch
+):
+    from harbor.models.task.config import EnvironmentConfig
+    from harbor.models.trial.paths import TrialPaths
+
+    from ge_core.harbor.source_environment import SourceDockerEnvironment
+
+    root = source_task(tmp_path / "task")
+    env = SourceDockerEnvironment(
+        environment_dir=root / "environment",
+        environment_name="failure",
+        session_id="test-failure",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(),
+    )
+
+    async def broken_build(*args):
+        raise TaskImageBuildError("environment: Dockerfile failed")
+
+    async def broken_stop(*args, **kwargs):
+        raise RuntimeError("compose teardown failed")
+
+    monkeypatch.setattr(TaskImageBuilder, "build", broken_build)
+    monkeypatch.setattr(env, "stop", broken_stop)
+    try:
+        with pytest.raises(TaskImageBuildError, match="Dockerfile failed"):
+            await env.start(False)
+    finally:
+        await env._source_builder.close()

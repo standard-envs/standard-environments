@@ -3,12 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-09T17:24:14Z"
+timestamp: "2026-09-09T19:20:49Z"
 tags: [workos, identity, sessions, security]
 verified:
-  by: "claude/lane-229d-admission"
-  at: "2026-09-09T17:24:14Z"
-  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: source-inspection and focused pytest runs (services/api/tests/test_api_keys.py, test_cli_users.py, packages/ge-core/tests/test_config.py); PR 275 review round -- corrected the collaborator onboarding section to name the real database variable (GE_API_DATABASE_URL, services/api/src/ge_api/settings.py), split its .env table across the repo-root .env (API/CLI, pydantic-settings) and web/.env.local (the separate Next.js process), and documented exactly how GE_IDENTITY__BACKEND in web/.env.local becomes NEXT_PUBLIC_GE_AUTH_BACKEND (web/next.config.ts) which web/src/lib/api-base.ts branches on to route browser data calls through /api/ge, while web/src/lib/auth-config.ts reads GE_IDENTITY__BACKEND directly at request time -- traced both call sites in source rather than guessing. Also updated the revoke and --expires-in-days steps for their now-idempotent/validated CLI behavior. No .env.example exists at the repo root or in web/ to update. The rest of this runbook's evidence predates this section; re-attested for the 402 post-merge hardening pass -- updated steps 5 and 6 for three new CLI behaviors read from source and covered by the cited focused suites plus test_identity_lifecycle.py and packages/ge-core/tests/test_config_factory.py: set-role/api-key issue now refuse a user_id whose sole WorkOS identity has been tombstoned (checked via the same principal lookup request authentication uses, since reconciliation never clears is_active), set-role to contributor now provisions a missing contributors row exactly like first login, and api-key issue now refuses outright unless GE_IDENTITY__BACKEND=oidc, since build_identity_provider (packages/ge-core/src/ge_core/adapters/factory.py) never wires the key authenticator onto dev_header ticket 403: dev identity now travels via the ge-dev-user cookie through the /api/ge bridge in both identity modes -- the browser never sends X-Dev-User directly, and every web/src/data/*.ts client dropped the dead devUserId argument this runbook's resource list already covered. Local-dev correction (2026-09-09): GE_API_INTERNAL_URL documents and defaults to http://localhost:8001, the `mise run dev` port (web/src/lib/auth-config.ts), after the bridge's 8000 default returned 502 on a fresh machine; verified by curling /api/ge through the running bridge before and after. PR 279 review: the runbook's uvicorn and curl examples now use :8001 as well, matching mise run dev; round two pins proxy discovery to the .env instance and names the real `dev` task. PR 248 (aws-batch, merged origin/main after PR 279): AWS lane beside docker and gcpbatch; this document's evidence otherwise unchanged."
+  by: "codex/ge-265"
+  at: "2026-09-09T19:20:49Z"
+  method: "GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 sources:
   - resource: "services/api/src/ge_api/cli.py"
@@ -297,3 +297,10 @@ automatic login redirect. The built-app regression test now owns that behavior.
 Identity mapping serializes first-login creation but avoids locking every returning
 request; grants and active state are always loaded from GE. No independent review,
 real WorkOS login or production deployment is claimed by this runbook.
+
+## Per-task source builds (GE-265)
+
+The changes to the shared `ge-ingest` CLI concern dataset-image plan/verify output:
+source-built task images report `build_on_run`. The user-management commands and
+WorkOS request/session boundary are unchanged by this patch. This is a source-diff
+check, not additional evidence for the outstanding hosted authentication gates.

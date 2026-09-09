@@ -25,6 +25,7 @@ VERIFIER_NOT_SCORED = "verifier_not_scored"
 JUDGE_CREDENTIAL_UNUSABLE = "judge_credential_unusable"
 ENVIRONMENT_IMAGE_UNAVAILABLE = "environment_image_unavailable"
 AGENT_ENVIRONMENT_ERROR = "agent_environment_error"
+TASK_IMAGE_BUILD_FAILED = "task_image_build_failed"
 #: The verifier's own verdict line when RewardKit could not grade.
 NOT_SCORED_MARK = "[verifier] NOT SCORED"
 _MAX_VERIFIER_STDOUT_BYTES = 256 * 1024
@@ -117,6 +118,10 @@ def classify_agent_record(
     if not isinstance(info, Mapping):
         return None
     message = " ".join(str(info.get("exception_message") or "").split())
+    if info.get("exception_type") == "TaskImageBuildError":
+        return AttemptFailure(
+            "agent", TASK_IMAGE_BUILD_FAILED, message[:MAX_MESSAGE_CHARS], False
+        )
     lowered = message.lower()
     if any(mark in lowered for mark in _IMAGE_PULL_MARKS):
         return AttemptFailure(
@@ -131,6 +136,16 @@ def classify_verifier_phase(
 ) -> AttemptFailure | None:
     """A verifier that reported NOT SCORED graded nothing: the attempt failed in
     the verifier phase. A judge CLI refused for credentials is named as such."""
+    info = trial_result.get("exception_info")
+    if (
+        isinstance(info, Mapping)
+        and info.get("exception_type") == "TaskImageBuildError"
+    ):
+        message = str(info.get("exception_message") or "")
+        if message.startswith("tests:"):
+            return AttemptFailure(
+                "verifier", TASK_IMAGE_BUILD_FAILED, message[:MAX_MESSAGE_CHARS], False
+            )
     if not verifier_stdout or NOT_SCORED_MARK not in verifier_stdout:
         return None
     if trial_result.get("verifier_result") is not None:

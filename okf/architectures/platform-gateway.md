@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-09T20:58:14Z"
+timestamp: "2026-09-09T21:38:57Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -23,8 +23,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "claude/lane-233a-provenance"
-  at: "2026-09-09T20:58:14Z"
-  method: "233a: runner image bakes ge.source_commit, ge.source_branch, ge.built_at and ge.ge_core_version; GCP and AWS runners surface them in runner_image_info and log one WARNING when the image commit is proven not an ancestor of the worker's (never a refusal); build refuses a dirty tree unless --allow-dirty (test_build_info.py, test_build_batch_runner_image_script.py, test_gcp_batch_registry.py); then as before: 229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: PR 239 follow-up (CodeRabbit outside-diff): claim_and_launch rechecks owner suspension right before runner.submit and refuses the unstarted job without charging an attempt (test_job_submission.py); then as before: source-inspection; re-attested for ticket 193, which deleted LiteLlmProxyClient.list_model_ids() (the roster no longer asks the gateway which OpenRouter models it can route; the platform's own live OpenRouter catalog decides) and added a credential-less fetch mode to DirectOpenRouterGateway -- neither changes the LiteLLM gateway's reachability, addresses, or Cloud Run deployment this page documents"
+  at: "2026-09-09T21:38:57Z"
+  method: "233a round one: one image-config fetch per digest, BotoCoreError fails open, per-digest warning gate, per-region provenance, cached off-loop git probes; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -167,3 +167,11 @@ contact that service or mint a key. Harness eligibility still depends on the
 [registry and retained proof](harbor-harness-matrix.md). Job/trial/phase usage
 attribution limitations remain documented in [outcomes](run-outcome-classification.md)
 and private Ticket 177.
+
+## Per-task source builds (GE-265)
+
+`PhaseManifest.source_build_protocol = 1` participates in the runner compatibility
+hash; deploy rebuilt agent and grader runner images with source-build admission.
+Task Dockerfiles build before agent/judge execution. Build subprocesses receive only
+the frozen Docker client environment, not model or judge environment credentials.
+Gateway routing and virtual-key allocation continue through the existing phase flow.
