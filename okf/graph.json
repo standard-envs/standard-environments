@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T15:36:00.802606+00:00",
+    "extracted_at": "2026-09-09T17:14:01.404542+00:00",
     "root_path": ".",
     "node_count": 286,
     "edge_count": 747,
@@ -404,12 +404,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T00:26:00Z",
+      "timestamp": "2026-09-09T17:14:00Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bc25da04f248c51bec193e710034e901c1387eea8fa88fcb5ce0bd71ba5b617d",
+        "sha256": "2d6e481f934a48a2df9f74f643f4da63b5dcd0e4e1bbcef1db624c2450720a35",
         "word_count": 828,
         "verified_count": 1
       }
@@ -555,8 +555,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "739ebe3edfbec12fc7782b1d37ab499608f3386154df247a913e764712a29fb8",
-        "word_count": 1486,
+        "sha256": "fe4b1c665ddd686075d88b356fdf1426312a2120c61bb85f7fc229d51fa5e75b",
+        "word_count": 1695,
         "verified_count": 1
       }
     },
@@ -946,8 +946,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "25414ff572230695245f671a91f176f1d9654931be0348faa20df1818a3f341d",
-        "word_count": 420,
+        "sha256": "60ba3365c97eb04e0bd2d85d3ff9c320b6eebce96fa384df3e4db1b42925733f",
+        "word_count": 497,
         "verified_count": 1
       }
     },
@@ -1526,12 +1526,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-09T00:10:00Z",
+      "timestamp": "2026-09-09T17:14:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c9c76cb112102b9aabdec2c290ea25f27cf1608ca90e41f82ae05b3bf60bfa1b",
+        "sha256": "ab418b52e5de71f83e477096cc861d77d55b6f96720e09dd92c6a57f253ec9b4",
         "word_count": 1013,
         "verified_count": 1
       }
@@ -1578,12 +1578,12 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-08T22:34:41Z",
+      "timestamp": "2026-09-09T17:14:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fbbb047ccf1ee648ef183a18f94b49ca7bed662b70f78d3ec4a4ad058facfe50",
+        "sha256": "b1982177673959a868f316d4b8fd2f5c9f8a524c697ba54e0c0f01f740759dc8",
         "word_count": 773,
         "verified_count": 1
       }
