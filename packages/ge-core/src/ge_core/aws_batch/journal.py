@@ -56,14 +56,21 @@ class S3AllocationJournal:
                     return True
                 return False
 
-        if not all(await asyncio.gather(*(mark(slot) for slot in intent.slot_ids))):
+        results = await asyncio.gather(
+            *(mark(slot) for slot in intent.slot_ids), return_exceptions=True
+        )
+        errors = [result for result in results if isinstance(result, BaseException)]
+        if errors or not all(results):
 
             async def rollback(slot: UUID, raw: bytes | None) -> None:
                 name = f"jobs/{slot}/{intent.phase}/acquisition.json"
+                current, etag = await self.store.read_version(name)
+                if json.loads(current)["allocation_id"] != str(intent.id):
+                    return
                 if raw is None:
-                    await self.store.delete(name)
+                    await self.store.delete(name, etag=etag)
                 else:
-                    await self.store.write(name, raw)
+                    await self.store.replace(name, raw, etag=etag)
 
             slots = list(written)
             # Best-effort: one slot's rollback failing must not stop the
@@ -74,6 +81,8 @@ class S3AllocationJournal:
             for slot, outcome in zip(slots, outcomes, strict=True):
                 if isinstance(outcome, BaseException):
                     logger.warning("rollback failed for slot %s: %s", slot, outcome)
+            if errors:
+                raise errors[0]
             raise ValueError("an execution already has an acquisition intent")
 
     async def settle(self, intent: AllocationIntent) -> None:

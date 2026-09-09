@@ -109,10 +109,17 @@ class S3NamedObjectStore:
                 return False
             raise
 
-    async def delete(self, name: str) -> None:
-        await asyncio.to_thread(
-            self.client.delete_object, Bucket=self.bucket, Key=self.key(name)
-        )
+    async def delete(self, name: str, *, etag: str | None = None) -> None:
+        try:
+            await asyncio.to_thread(
+                self.client.delete_object,
+                Bucket=self.bucket,
+                Key=self.key(name),
+                **({"IfMatch": etag} if etag is not None else {}),
+            )
+        except ClientError as exc:
+            if etag is None or exc.response["Error"]["Code"] != "PreconditionFailed":
+                raise
 
     async def names(self, prefix: str) -> AsyncIterator[str]:
         token = None
