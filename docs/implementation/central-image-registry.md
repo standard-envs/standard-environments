@@ -108,3 +108,51 @@ the task bridge while preserving the trusted runner's `docker0` access.
 Job-definition updates retain earlier revisions (`deregister_on_new_revision =
 false`) because other workers can still hold their exact ARNs. Retirement must
 wait for those consumers to move; an idle estate alone does not prove cutover.
+
+## Live acceptance — 2026-09-09
+
+The additive GCP identity and AWS credential/runtime infrastructure was applied
+in account `076463784618`, region `us-east-2`. The AWS runner is pinned to
+`aws-batch-runner@sha256:6ec2967ded1cdcb63bf6efad0c28dff4375b84cd774b3e6414f9bd06e2546d3f`
+in the central repository; the GCP runner release was unchanged.
+
+An isolated database (`ge_dev_232_registry`) ingested a GCS-sourced AgencyBench
+fixture with metadata/credential probes in both solution and verifier. The
+provider-neutral image publisher recorded existing Artifact Registry digests;
+no AWS image map was supplied. Fixture acceptance was set only in this isolated
+database, so this proves image admission and execution, not the authoring review
+workflow. The API readiness check agreed with submission.
+
+The first run (`70e4372c-7c6b-4736-9e11-8a36aa39214d`) exposed the pre-DNAT
+isolation bug described above and correctly failed without a score. After the
+fix, `0dc4528c-3a04-4092-b9cf-a5e47c75bbb1` and
+`d37f6678-cb15-4588-addc-a9c7892656a6` succeeded through agent and grader phases
+on fresh hosts. Both phases blocked EC2 and ECS metadata access and found no
+pull credentials in the task environment or Docker configuration. The first
+successful trial recorded reward `0.8`, no exception; this is functional registry
+acceptance, not a benchmark performance claim. Hosts terminated and reconcile
+retired the per-job secrets.
+
+The four pinned AMD64 images contain 1,933,248,093 unique compressed layer bytes.
+This is logical payload, not measured network transfer or billed egress. Sampled
+CloudWatch network totals omitted part of the short hosts' startup intervals;
+final EC2 console counters were unavailable after host termination. Neither
+partial capture is reported as complete pull bytes. The PR and private ticket
+track the subsequent direct capture and delayed billing evidence.
+
+Cloud Console Billing baseline, filtered to project and Artifact Registry:
+September 8 internet egress North America to North America (SKU
+`108E-9EAE-92D9`) was 1.54 GiB / $0.16. September 9 had no egress line at the
+last observation; this is pending, not zero. AWS Cost Explorer's ECR storage
+line (`USE2-TimedStorage-ByteHrs`) was $0.0004165085 on September 8 and
+$0.001000264 so far on September 9, both provider-estimated. These are project
+baselines, not charges attributable to the acceptance job. No billing export
+was created or used.
+
+**Cutover remains pending.** Main still consumes ECR images. The initial runtime
+apply retired its old job-definition revisions; equivalent legacy revisions
+were registered, the ignored main configuration updated to their ARNs, and the
+idle main worker restarted. New definitions now retain previous revisions. ECR
+and its permissions remain live until canonical consumers deploy this stack;
+the final removal plan must not be applied beforehand. Future GCP plans must
+include the new registry module/configuration to preserve its live identities.

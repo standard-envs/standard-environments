@@ -12,7 +12,7 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "codex/ticket-232"
-  at: "2026-09-09T21:08:31.340916+00:00"
+  at: "2026-09-09T21:31:00Z"
   method: "232 estate gate: 5751 Python and 1381 web passed; Terraform validates. Linux namespace test fails before and passes after raw PREROUTING block. Live rerun 0dc4528c completed both phases with metadata probes passing; earlier job definitions retained until consumer cutover."
   status: pass
 stale_after: "2027-03-08"
