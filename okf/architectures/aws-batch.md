@@ -12,8 +12,8 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "codex/ticket-232"
-  at: "2026-09-09T20:40:32.336003+00:00"
-  method: "232 estate: 15 focused CLI/config tests passed; AWS global and region Terraform validate passed; ruff clean. Runtime full gate: 5749 Python and 1381 web passed. Final estate pre-push gate and live acceptance pending."
+  at: "2026-09-09T20:59:43.214360+00:00"
+  method: "232 estate gate: 5751 Python and 1381 web passed; both AWS Terraform modules validate. Live probe exposed ECS DNAT bypass; Linux namespace test fails before and passes after raw PREROUTING block. Live rerun pending."
   status: pass
 stale_after: "2027-03-08"
 related:

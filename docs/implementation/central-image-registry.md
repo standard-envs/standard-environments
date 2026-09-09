@@ -97,3 +97,10 @@ regional `images` fields are rejected. Frozen image references on historical
 jobs remain evidence and are not rewritten. A nonempty ECR repository is not
 force-deleted by Terraform: inventory it and drain all consumers before its
 separate destructive cleanup.
+
+The live isolation probe found that ECS redirects `169.254.170.2` to its host
+credential listener before the filter-table Docker chain. Bootstrap therefore
+drops link-local traffic from Harbor bridges in raw `PREROUTING`, before DNAT.
+`infra/awsbatch/tests/registry_metadata_isolation.sh` reproduces this path in
+independent Linux network namespaces: the former rule fails; the new rule blocks
+the task bridge while preserving the trusted runner's `docker0` access.
