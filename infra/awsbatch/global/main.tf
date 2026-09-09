@@ -107,6 +107,10 @@ resource "aws_iam_policy" "worker" {
       "arn:aws:ecs:*:${var.account_id}:cluster/${local.prefix}-*",
       "arn:aws:ecs:*:${var.account_id}:container-instance/${local.prefix}-*/*"
     ] },
+    # ensure_ready() reads the pinned runner image's config label (229a).
+    { Sid      = "ReadRunnerImages", Effect = "Allow", Action = ["ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer"],
+      Resource = "arn:aws:ecr:*:${var.account_id}:repository/ge-awsbatch",
+    Condition = { StringEquals = { "aws:RequestedRegion" = var.regions } } },
     { Sid = "RunPhases", Effect = "Allow", Action = ["batch:SubmitJob", "batch:TerminateJob", "batch:TagResource"], Resource = [
       "arn:aws:batch:*:${var.account_id}:job-queue/${local.prefix}-*",
       "arn:aws:batch:*:${var.account_id}:job-definition/${local.prefix}-*",
@@ -119,7 +123,7 @@ resource "aws_iam_policy" "worker" {
     { Sid = "PhaseSecrets", Effect = "Allow", Action = [
       "secretsmanager:CreateSecret", "secretsmanager:DescribeSecret", "secretsmanager:PutSecretValue",
       "secretsmanager:DeleteSecret", "secretsmanager:TagResource"
-    ], Resource = "arn:aws:secretsmanager:*:${var.account_id}:secret:ge/awsbatch/*",
+      ], Resource = "arn:aws:secretsmanager:*:${var.account_id}:secret:ge/awsbatch/*",
     Condition = { StringEquals = { "aws:RequestedRegion" = var.regions } } },
     { Sid = "EstateBuckets", Effect = "Allow", Action = ["s3:ListBucket", "s3:GetBucketLocation", "s3:ListBucketMultipartUploads"],
     Resource = "arn:aws:s3:::${local.prefix}-${var.account_id}-*" },

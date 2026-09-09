@@ -338,6 +338,74 @@ row. Deferred to ticket 229: mirrored image bytes in the disk reservation, a
 bound on concurrent regional inspections, and starting the startup deadline
 after input staging.
 
+## Follow-on 229a
+
+Eight confirmed PR 248 review findings, each fixed with a red-then-green test.
+
+`_stop` (cancel, fail, and reconcile all route through it) discarded
+`_retire_instance`'s result, so a worker that stopped after AWS aged the
+instance and job records out never recorded a durable terminal state;
+`runtime_state()` returned UNKNOWN forever. `_stop` now persists
+`record.terminated` and, absent a real terminal AWS status, a `STOPPED`
+sentinel added to `_TERMINAL`, and saves the handle itself so every caller's
+next `runtime_state()` read sees it.
+
+`_advance`'s grader admission treated an `unknown` allocation outcome
+(deadline reached before the fleet request settled) the same as a definite
+refusal, failing the job and letting a later retry double-spend the same
+in-flight capacity. It now mirrors the agent path in `submit()`: an unknown,
+`capacity_unavailable` outcome leaves the job nonterminal for reconciliation
+to settle.
+
+`reconcile()`'s per-job sweep (`known - active`) re-ran `_stop` and
+`runtime_state` for every historical job on every tick forever. `AwsBatchHandle`
+gained `reconcile_settled`; `_reconcile_job` sets it once cleanup proves the
+job INACTIVE and skips settled jobs on every later sweep.
+
+`granted_at` was only set once ECS reported the Batch job RUNNING, so
+`sandbox_stage` (services/api, not touched here) showed `acquiring_capacity`
+through the whole PENDING/RUNNABLE/STARTING window even though the fleet had
+already granted a host. `submit()` and `_advance()` now set it the moment the
+allocation resolves to `acquired` with an instance id.
+
+The five-minute startup deadline was anchored to `record.created_at` (the
+moment of fleet acquisition), so a large first-run bundle's `copy_bundle`
+staging time came out of the same budget the submitted Batch job needed to
+boot. `AwsPhaseRecord` gained `staged_at`, set when `submit()`/`_advance()`
+finish staging; every startup-deadline computation in `status()` and
+`runtime_state()` now anchors to `staged_at` when present.
+
+`CapacityAcquirer`'s region tie-break defaulted to a hard-coded `"us-east-2"`
+regardless of the estate's actual `home_region` setting. `admit()` now passes
+`home_region=self.settings.home_region` through explicitly.
+
+`ensure_ready()` never checked the runner image's baked `ge.manifest_schema`
+label the way the GCP lane checks before launch. New
+`ge_core.aws_batch.image_schema.check_manifest_schema` reads the label via
+ECR's `batch_get_image` + `get_download_url_for_layer` (no bearer-token dance
+needed: AWS hands back a presigned S3 URL for the config blob) and refuses a
+genuinely mismatched image; a missing label or an unreadable registry response
+is treated leniently, matching the GCP lane's pre-187 fallback. `ensure_ready()`
+checks the home region's runner image once per runner instance.
+
+`admit()` fanned out one `regional_capacity()` call per region per
+resource-shape group with no bound, so many concurrent groups (heterogeneous
+job specs in one tick) could fire an unbounded number of concurrent AWS API
+calls. The existing per-`admit()` semaphore (sized from `api_concurrency`) now
+also bounds the region inspection fan-out.
+
+`_delete_secrets` (reported by ticket 229c while working the estate/infra
+lane) appended a secret name to its `deleted` list unconditionally, even when
+`delete_secret` raised `ResourceNotFoundException` because a prior sweep had
+already removed it -- every reconcile tick re-reported already-deleted
+secrets as fresh deletions. The append now happens only after a successful
+`delete_secret` call.
+
+Worker policy **v8** (applied 2026-09-09, plan `{"update": 1, "no-op": 8}`): a
+`ReadRunnerImages` statement grants `ecr:BatchGetImage` and
+`ecr:GetDownloadUrlForLayer` on the `ge-awsbatch` repository in the estate
+regions, which `ensure_ready()`'s manifest-schema check needs; without it the
+check logs a warning and proceeds. Simulation: both actions allowed for the worker.
 ## Follow-on 229d
 
 Four PR 248 round-eight and PR 249 findings, fixed with a red-then-green test each:
