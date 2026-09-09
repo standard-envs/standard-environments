@@ -58,7 +58,11 @@ async def runtime_from_storage(
         for path, digest in selected.items()
         if path in COMPOSE_FILES
     ]
-    return inspect_task_runtime_files(task_toml, dockerfiles, compose_files)
+    result = inspect_task_runtime_files(task_toml, dockerfiles, compose_files)
+    if result.image_policy == "on_demand":
+        root = await materialise_bundle(storage, archive_digest, bundle_root)
+        return inspect_task_runtime(root)
+    return result
 
 
 async def backfill_task_runtime(
@@ -118,6 +122,7 @@ async def backfill_task_runtime(
         task.runtime_verifier_environment_mode = result.verifier_environment_mode
         task.runtime_has_explicit_steps = result.has_explicit_steps
         task.runtime_image_references = list(result.image_references)
+        task.runtime_image_policy = result.image_policy
         report.updated += 1
     await session.flush()
     report.last_task_id = tasks[-1].task_id if tasks else None

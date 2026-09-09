@@ -60,6 +60,10 @@ class Task(Base):
 
     __tablename__ = "tasks"
     __table_args__ = (
+        sa.CheckConstraint(
+            "runtime_image_policy IS NULL OR runtime_image_policy = 'on_demand'",
+            name="runtime_image_policy",
+        ),
         sa.UniqueConstraint("org", "name", "version"),
         sa.UniqueConstraint("digest"),
         sa.UniqueConstraint("task_id", "digest", name="uq_tasks_task_id_digest"),
@@ -245,6 +249,7 @@ class Task(Base):
     )
     runtime_verifier_environment_mode: Mapped[str | None] = mapped_column(sa.Text)
     runtime_has_explicit_steps: Mapped[bool | None] = mapped_column(sa.Boolean)
+    runtime_image_policy: Mapped[str | None] = mapped_column(sa.Text)
     runtime_image_references: Mapped[list[str] | None] = mapped_column(ARRAY(sa.Text))
 
     created_at: Mapped[datetime] = created_at()

@@ -185,6 +185,15 @@ variant live trials and additional candidate onboarding in the active goal.
 
 ## Review
 
+PR 294 is now open, regular rather than draft, with no auto-merge. Publish gate
+on `22d78d82` passed 6,019 Python tests (45 skipped, 10 warnings), 1,393 web tests,
+contracts, lint and types. The target-only babysit snapshot emitted a DIRTY
+currency item for main `f8081158`; it was claimed before the local merge. Preview
+and application show only five timestamps and four generated graph conflicts.
+Newer timestamps and both bodies are retained, graphs regenerated. All 119
+migration/native admission checks pass on the combined tree. Merge to main still
+requires Dave's approval; this operation only synchronizes the feature branch.
+
 Full Python gate, 2026-09-09: 6,012 passed, 45 skipped, seven failures. All seven
 reproduced in isolation: three self-hosted API checks exposed omitted nullable
 model fields on custom roster rows; three CLI checks retained the old 41-row

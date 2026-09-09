@@ -56,7 +56,7 @@ supersedes: []
 
 This is a local implementation and sampled live-trial checkpoint, not complete
 benchmark validation or a deployment approval. Work is isolated on
-`feat/benchmark-native-harnesses`, synchronized with main `920f9f75`.
+`feat/benchmark-native-harnesses`, synchronized with main `f8081158`.
 
 The sync preserves main's owner checks and AWS execution splitting alongside
 native preflight. Catalog and paginated roster requests use the authenticated
@@ -64,6 +64,13 @@ same-origin bridge. Fresh checks passed 287 focused Python tests and 111 web
 tests, Python/web type checks and lint; one existing Starlette/httpx warning
 remains. No new live trial or browser acceptance was performed. The requested
 regular PR is a review checkpoint, not approval to merge or enable the ten adapters.
+
+[PR 294](https://github.com/davidbzyk/general-environments/pull/294) is open as a
+regular PR, with auto-merge disabled. The publish gate on `22d78d82` passed 6,019
+Python tests (45 skipped, 10 warnings) and 1,393 web tests, contracts, lint and
+types. A subsequent main-to-feature sync has only timestamp/generated-graph
+conflicts; 119 migration/native admission tests pass on the combined tree.
+That sync still requires its own pre-push gate; no new live qualification is claimed.
 
 ## Implemented
 

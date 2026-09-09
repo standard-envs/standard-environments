@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T21:41:27.284030+00:00",
+    "extracted_at": "2026-09-09T21:53:54.468880+00:00",
     "root_path": ".",
-    "node_count": 409,
-    "edge_count": 1032,
-    "density": 0.006184,
+    "node_count": 410,
+    "edge_count": 1033,
+    "density": 0.00616,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -242,13 +242,13 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-09T18:38:07Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "83eaddfffc884061528d47f9f4ab33d7424d0965d0a3b0764731cf38c11bbc53",
-        "word_count": 915,
+        "sha256": "6886837ae8ab390cd33830e07ffd1a13d90fa2f22bdd25cb7b8441948eebb94a",
+        "word_count": 962,
         "verified_count": 1
       }
     },
@@ -544,8 +544,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "36cfddda1524427e1fa1807e9d884287735d5f41d98351ba1a9c339513c5d7e2",
-        "word_count": 6248,
+        "sha256": "d5346fe716fc692d7e59e01591a60ac3231dd53f33639fd57192a61c7f5dc7de",
+        "word_count": 6311,
         "verified_count": 0,
         "generated": {
           "by": "process:benchmark-native-harness-implementation",
@@ -807,12 +807,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T18:51:16Z",
+      "timestamp": "2026-09-09T20:46:06Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a0e1c50bb6285f64938569d49a695ad6ee445809e90c77489a55078b3e93a3c4",
+        "sha256": "12b288e6f4dc5ae051ff31ef1847d424c2d4d9916efd309b4a09c5ba7abb52f0",
         "word_count": 828,
         "verified_count": 1
       }
@@ -892,17 +892,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c80afa3cb988c2d00969118798fd2a76014569cbca63864bb72c404cf89a3769",
-        "word_count": 3741,
+        "sha256": "3b7646bd56b6d3724c63a1a786ec575c2b78e80998409d8fd1b8daaf9578ee67",
+        "word_count": 3830,
         "verified_count": 1,
         "generated": {
-          "by": "claude/lane-229d-admission",
-          "at": "2026-09-09T17:24:14Z",
+          "by": "codex/ge-265",
+          "at": "2026-09-09T19:20:49Z",
           "tool": null,
           "metadata": {}
         }
@@ -1035,13 +1035,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-09T18:38:07Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "94080a65c28098f9b8550c9395d72965f03109555da772745f16f55fcbcb8dcc",
-        "word_count": 874,
+        "sha256": "a72a620b616c6ee2b8f6d6c19920b7c799e31fb54538ae4362b71c17f1334b13",
+        "word_count": 930,
         "verified_count": 1
       }
     },
@@ -1062,13 +1062,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-09T18:38:07Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6330e8598dd51018080884b5f2f1b5a5ff1f5bd903a52b22214eec433950cbfe",
-        "word_count": 2256,
+        "sha256": "96494f9d81da04cece614447fbdf915dd7fd0927f51cd63c7facf2a2622dd59b",
+        "word_count": 2329,
         "verified_count": 1
       }
     },
@@ -1087,13 +1087,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-09T19:02:45Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "76819efa615f7e6ba26f2210ec33e3d80a2aea5a65f7dcdf6a93287bbba6d19e",
-        "word_count": 1105,
+        "sha256": "81ed58acf39c810eb881b34f917c6131103dd4d4fed6bbce320558f3feb5922e",
+        "word_count": 1168,
         "verified_count": 1
       }
     },
@@ -1206,13 +1206,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2512d4772d840547f6df4b2d6affdec9d80948911799e3d8c33a3a66bb3bcc98",
-        "word_count": 1205,
+        "sha256": "9ce3b2ff41ff273016fef702ae3ac18042674704bf1d73660b11bc1c6a1d05e2",
+        "word_count": 1339,
         "verified_count": 1
       }
     },
@@ -1842,13 +1842,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "69ea5b28b9af4502b3874f3bb9ebc96a56a09675d5d972aa5cc124777fd373c6",
-        "word_count": 595,
+        "sha256": "524900b36979ca2d669a80d8d6afdf68fe880fb36cd24e5b4545cf9db5a83308",
+        "word_count": 771,
         "verified_count": 1
       }
     },
@@ -1955,13 +1955,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-09T19:02:45Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5a5d04602527f20f8d4863ab53644866867f56ddf8a5dd22c34271c274388eb2",
-        "word_count": 1123,
+        "sha256": "bcd876c9926a3f04da2ad31e71ff03e9fbca1eb4f3b5a1d1b70e1023c20dbddb",
+        "word_count": 1210,
         "verified_count": 1
       }
     },
@@ -1981,13 +1981,13 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bea6be5e3fb1de66a4f5fdc43138384c00b1b2fcbb1423c564e709a52b4e3a61",
-        "word_count": 2090,
+        "sha256": "b9a8c9928928b3f4bf33719e5b50731af97db1d7b8934db5c0ca4f9191c30f02",
+        "word_count": 2137,
         "verified_count": 1
       }
     },
@@ -2007,13 +2007,13 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-09T17:14:00Z",
+      "timestamp": "2026-09-09T19:20:49Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b1982177673959a868f316d4b8fd2f5c9f8a524c697ba54e0c0f01f740759dc8",
-        "word_count": 773,
+        "sha256": "306a90e66ea92d8f5925aa87bc5d1ddcd76f3763e33ae6a9ebfed9d0bc06f9e6",
+        "word_count": 821,
         "verified_count": 1
       }
     },
@@ -4104,6 +4104,25 @@
         "legacy"
       ],
       "description": "Referenced target: docs/spike/benchmark-native-free-20260908/preparation-followup.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/davidbzyk/general-environments/pull/294",
+      "label": "https://github.com/davidbzyk/general-environments/pull/294",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/davidbzyk/general-environments/pull/294",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/davidbzyk/general-environments/pull/294",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -12788,6 +12807,20 @@
     },
     {
       "source": "okf/agents/implementation-status.md",
+      "target": "https://github.com/davidbzyk/general-environments/pull/294",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "PR 294",
+        "line_number": 68,
+        "raw_target": "https://github.com/davidbzyk/general-environments/pull/294"
+      }
+    },
+    {
+      "source": "okf/agents/implementation-status.md",
       "target": "docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -12796,7 +12829,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "GUI design",
-        "line_number": 122,
+        "line_number": 129,
         "raw_target": "../../docs/superpowers/specs/2026-09-09-benchmark-native-gui-onboarding-design.md"
       }
     },
@@ -12810,7 +12843,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "implementation plan",
-        "line_number": 122,
+        "line_number": 129,
         "raw_target": "../../docs/superpowers/plans/2026-09-09-native-launch-contracts.md"
       }
     },
@@ -12824,7 +12857,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "integration contract",
-        "line_number": 122,
+        "line_number": 129,
         "raw_target": "integration.md#trusted-launch-profiles",
         "anchor": "trusted-launch-profiles"
       }
@@ -12839,7 +12872,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway integration plan",
-        "line_number": 144,
+        "line_number": 151,
         "raw_target": "../../docs/superpowers/plans/2026-09-09-native-gateway-integration.md"
       }
     },
@@ -12853,7 +12886,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "task-admission plan",
-        "line_number": 167,
+        "line_number": 174,
         "raw_target": "../../docs/superpowers/plans/2026-09-09-native-task-admission.md"
       }
     },
@@ -12867,7 +12900,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "local validation tooling",
-        "line_number": 209,
+        "line_number": 216,
         "raw_target": "../../scripts/agents/README.md"
       }
     },
@@ -12881,7 +12914,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "portable receipt",
-        "line_number": 236,
+        "line_number": 243,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/preparation-followup.json"
       }
     },
@@ -12895,7 +12928,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "portable follow-up receipt",
-        "line_number": 294,
+        "line_number": 301,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/prebuilt-followup.json"
       }
     },
@@ -12909,7 +12942,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "runtime README",
-        "line_number": 364,
+        "line_number": 371,
         "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/README.md"
       }
     },
@@ -12923,7 +12956,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Machine-readable results",
-        "line_number": 491,
+        "line_number": 498,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/summary.json"
       }
     },
@@ -12937,7 +12970,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Follow-up evidence",
-        "line_number": 551,
+        "line_number": 558,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/debug-followup.json"
       }
     },
@@ -12951,7 +12984,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained recovery evidence",
-        "line_number": 638,
+        "line_number": 645,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/recovery-followup.json"
       }
     },
@@ -12965,7 +12998,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "low-cost receipts and rejected-score audit",
-        "line_number": 706,
+        "line_number": 713,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/cheap-followup.json"
       }
     },
@@ -12979,7 +13012,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "delivery trial receipt",
-        "line_number": 745,
+        "line_number": 752,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/delivery-followup.json"
       }
     },
@@ -12993,7 +13026,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "console-delivery receipt",
-        "line_number": 774,
+        "line_number": 781,
         "raw_target": "../../docs/spike/benchmark-native-free-20260908/console-followup.json"
       }
     },

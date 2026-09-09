@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-09T18:38:07Z"
+timestamp: "2026-09-09T19:20:49Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -22,9 +22,9 @@ sources:
   - "services/api/src/ge_api/services/sandbox.py"
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
-  by: "claude/lane-229d-admission"
-  at: "2026-09-09T17:24:13Z"
-  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: merge of main into PR 240 keeping this PR's Auth/BYOK amendment; main's 193 note folded in (LiteLlmProxyClient.list_model_ids deleted, no Cloud Run change); then as before: automated-schema-check plus the ticket-166 lane tests and a live Cloud Run apply; re-attested for ticket 182, which narrowed service.py's terminalization retryability decision and touched none of this ADR's Cloud Run/Cloud SQL gateway subject matter"
+  by: "codex/ge-265"
+  at: "2026-09-09T19:20:49Z"
+  method: "GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -148,3 +148,10 @@ amendment.
   redeploy.
 - A gcpbatch gateway run against an unroutable address now fails at submit or
   claim with the fix named, instead of consuming a VM and reporting a 0.
+
+## Per-task source builds (GE-265)
+
+Source-build admission changes `sandbox.py` image requirements for explicitly
+opted-in task bundles. The Cloud Run gateway deployment, key store, and per-lane
+reachability requirements in this decision remain in force. Build commands receive
+the Docker client environment before execution credentials are passed to Harbor.

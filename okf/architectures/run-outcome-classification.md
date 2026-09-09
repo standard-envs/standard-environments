@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-09T18:38:07Z"
+timestamp: "2026-09-09T19:20:49Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -19,9 +19,9 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "claude/lane-229d-admission"
-  at: "2026-09-09T17:24:14Z"
-  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: ticket 403: services/api/openapi.json regenerated to drop the dev header from the contract (deps.py no longer declares x_dev_user); outcome classification and its schema unchanged; then as before: PR 239 follow-up (CodeRabbit outside-diff): claim_and_launch rechecks owner suspension right before runner.submit and refuses the unstarted job without charging an attempt (test_job_submission.py); then as before: merge of main (193/194) into PR 239; body unchanged by the merge; then as before: PR 194: default automatic-retry budget raised to 1 and the spend ceiling derived from the launch's own per-attempt cost when omitted (services/api/src/ge_api/services/run_groups.py); no change to outcome classification itself; then as before: PR 262 round seven: resolved_model_name passes the run-credential scrubber at persistence; classification unchanged; PR 262 round six: trials.resolved_model_name is bounded to a 200-char model-id shape before persistence; classification unchanged; then as before: re-attested for ticket 191 after rebase onto main (trials.resolved_model_name promoted beside the outcome classification; classification unchanged); then as before: 36 adapter tests; pinned HF source and beast generator chain; real Reward Kit partial-credit arithmetic PR 248 (aws-batch, merged origin/main after PRs 277 and 278): AWS execution lane added beside docker and gcpbatch through the EXECUTION_LANES registry; this document's own evidence otherwise unchanged, re-attested on the merge."
+  by: "codex/ge-265"
+  at: "2026-09-09T19:20:49Z"
+  method: "GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -321,3 +321,12 @@ Sources:
 - https://huggingface.co/datasets/mercor/apex-accounting/blob/bf5e8c99117b7ee763d79ad2c64563ac844d77d2/README.md
 - https://huggingface.co/datasets/mercor/apex-accounting/blob/bf5e8c99117b7ee763d79ad2c64563ac844d77d2/data/dev.jsonl
 - https://github.com/davidbzyk/plugins/blob/ad7bfb2/plugins/archipelago-to-harbor/scoring-fidelity.md
+
+## Per-task source builds (GE-265)
+
+`TaskImageBuildError` is classified as `task_image_build_failed`, with the
+agent/verifier stage retained and automatic retry disabled. It is an execution error,
+not a completed zero reward. Source inspection and builds happen inside Harbor's
+per-trial lifecycle so one invalid recipe does not cancel sibling tasks. The real
+Docker fixture in `test_task_image_build.py` verifies that a good task scores while
+a sibling with a failing Dockerfile has an exception and no verifier result.

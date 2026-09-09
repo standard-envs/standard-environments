@@ -36,12 +36,12 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/inventory/COMPLETED-FEED.md"
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
-  by: "claude/lane-229d-admission"
-  at: "2026-09-09T17:24:14Z"
+  by: "codex/ge-265"
+  at: "2026-09-09T19:20:49Z"
 verified:
-  by: "claude/lane-248-aws"
-  at: "2026-09-08T22:34:41Z"
-  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: PR 248: cli.py's job-submit --sandbox choices now come from the execution-lane registry (run_group_lanes.EXECUTION_LANES); dataset loading unchanged; then as before: re-attested for ticket 192 (settings.py gained a catalog_keys validator dropping empty-string GE_API_CATALOG_KEYS__* values; dataset-loading subject matter unchanged); then as before: re-attested for ticket 191 (cli.py's job-submission call site passes a secret store and refresh interval into build_model_catalog_service(); dataset-loading subject matter unchanged); then as before: source-inspection; runtime not re-executed; re-attested for PR 259 (curate row: a persisted pass report without product metadata is revalidated, not reused), then as before: re-attested for ticket 187 (submit-time runner-image schema preflight in gcp_batch_runner.py/registry.py, dataset-loading subject matter unchanged) and for PR 255 (254-F), which updated the prepare/curate/publish rows of the Stage 5 activity table to describe the run's admission report being validated once and persisted for reuse instead of re-validated per activity -- new documented behaviour, not a re-attestation of unchanged prose; and for PR 257 (254-D), which added the task-tree verification by declared metadata (offset-indexed sidecar, bounded rows, streaming spot checks)."
+  by: "codex/ge-265"
+  at: "2026-09-09T19:20:49Z"
+  method: "GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -300,3 +300,14 @@ covering every real-agent evidence task. Full-inventory coverage is not required
 Evidence digests and the separate real-agent admission checks still apply. This
 updates the platform validator contract; the Stage 2 external receipt-builder
 observations above remain the historical inspection, not a new builder audit.
+
+## Per-task source builds (GE-265)
+
+Task bundles explicitly opt in through `[metadata.ge] image_policy = "on_demand"`.
+The dataset lane must package every local build context under the immutable task
+bundle and regenerate admission evidence for those bytes. Ingestion and runtime
+backfill promote the marker into nullable `tasks.runtime_image_policy`.
+`dataset-images plan` and `verify` report source outputs as `build_on_run`; publishing
+excludes those outputs. Image-only services still require registry mappings.
+Terminal Bench 2 verified is the first dataset handoff, followed by Terminal Bench 4.
+Cloud acceptance awaits the packaged bundles and compatible deployed runners.
