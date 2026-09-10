@@ -623,6 +623,7 @@ async def test_task_scoped_batch_images_are_frozen_without_blocking_multi_task_g
             for task in tasks
         ]
 
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
     monkeypatch.setattr(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes",
         task_scoped_sandboxes,
@@ -5710,6 +5711,7 @@ async def test_group_freezes_resolved_credential_target_and_sandbox(
             for _task in tasks
         ]
 
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
     monkeypatch.setattr(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes",
         resolved_sandboxes,
@@ -6285,6 +6287,7 @@ async def test_aws_slots_get_distinct_physical_jobs(
             for _ in tasks
         ]
 
+    _stub_lane_reasons(monkeypatch, "awsbatch", [])
     monkeypatch.setattr(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolve
     )
@@ -6366,6 +6369,7 @@ async def test_aws_waves_are_explicit_and_capacity_retries_follow_group_budget(
             for _ in tasks
         ]
 
+    _stub_lane_reasons(monkeypatch, "awsbatch", [])
     monkeypatch.setattr(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolve
     )
@@ -7022,6 +7026,7 @@ async def test_aws_physical_slots_are_capped_by_the_lane_ceiling(
 ):
     """Codex security review PR 248: NULL parallelism made a 480-task group with
     n_attempts=8 create 3,840 hosts; the ceiling is GE_AWSBATCH__MAX_GROUP_SLOTS."""
+    _stub_lane_reasons(monkeypatch, "awsbatch", [])
     monkeypatch.setattr(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes", _aws_resolver
     )
@@ -7093,6 +7098,7 @@ async def test_aws_explicit_estimate_is_prorated_across_physical_slots(
 ):
     """Codex PR 248: the per-task estimate was copied to every slot, multiplying
     the reserved spend by the fan-out."""
+    _stub_lane_reasons(monkeypatch, "awsbatch", [])
     monkeypatch.setattr(
         "ge_api.routers.run_groups.resolve_run_group_sandboxes", _aws_resolver
     )

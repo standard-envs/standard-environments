@@ -2556,6 +2556,9 @@ async def test_tick_bounds_cancellation_work(session, users, worker_settings) ->
     touched = await service.tick()
     await _drain_live_previews(service)
 
+    # The idle build poll rolls back and expires this fixture's shared session.
+    for job in jobs:
+        await session.refresh(job)
     assert touched == 2
     assert sum(job.status is RunStatus.CANCELLED for job in jobs) == 2
     assert sum(job.status is RunStatus.RUNNING for job in jobs) == 3
@@ -3061,6 +3064,8 @@ async def test_worker_sweeps_preview_state_after_another_worker_finishes_job(
     await service_b.tick()
     await _drain_live_previews(service_b)
 
+    # The idle build poll rolls back and expires this fixture's shared session.
+    await session.refresh(job)
     assert watcher_b.retired == [Path(job.output_dir)]
 
 

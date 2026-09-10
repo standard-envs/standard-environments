@@ -760,9 +760,10 @@ async def test_failed_recovery_page_does_not_starve_later_stream(
     from ge_worker import image_build as worker_image_build
 
     publish_terminal = worker_image_build.finish_image_build_progress
+    target_id = target.job_id
 
     def fail_broken_publications(job, *, watcher, state):
-        if job.job_id != target.job_id:
+        if job.job_id != target_id:
             return False
         return publish_terminal(job, watcher=watcher, state=state)
 
