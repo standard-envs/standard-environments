@@ -11,9 +11,13 @@ resource "aws_iam_role" "execution" {
 }
 resource "aws_iam_role_policy" "registry_execution" {
   role = aws_iam_role.execution.id
-  policy = jsonencode({ Version = "2012-10-17", Statement = [{
-    Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = [aws_secretsmanager_secret.registry.arn]
-  }] })
+  policy = jsonencode({ Version = "2012-10-17", Statement = concat([
+    { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = [aws_secretsmanager_secret.registry.arn] },
+    { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = ["${aws_cloudwatch_log_group.jobs.arn}:*"] }
+    ], var.runner_image == null ? [
+    { Effect = "Allow", Action = ["ecr:GetAuthorizationToken"], Resource = ["*"] },
+    { Effect = "Allow", Action = ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"], Resource = ["arn:aws:ecr:${var.region}:${var.account_id}:repository/ge-awsbatch"] }
+  ] : []) })
 }
 output "registry_secret_arn" { value = aws_secretsmanager_secret.registry.arn }
 

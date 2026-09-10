@@ -10,6 +10,7 @@ from pathlib import Path
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.models.task.config import EnvironmentConfig
 
+from ge_core.harbor.compose_networks import validate_compose_networks
 from ge_core.harbor.image_build import TaskImageBuilder
 from ge_core.harbor.image_sources import inspect_image_sources
 
@@ -36,6 +37,12 @@ class SourceDockerEnvironment(DockerEnvironment):
         return [*paths, self._source_overlay] if self._source_overlay else paths
 
     async def start(self, force_build: bool) -> None:
+        for path in [
+            self.environment_dir / "docker-compose.yaml",
+            self.environment_dir / "docker-compose.yml",
+            *self.extra_docker_compose_paths,
+        ]:
+            validate_compose_networks(path)
         root = self.environment_dir.parent
         if not (root / "task.toml").is_file():
             await super().start(force_build)
