@@ -313,3 +313,17 @@ async def test_a_token_failure_during_tag_resolution_is_an_image_resolve_error()
 
     with pytest.raises(ImageResolveError, match="token"):
         await RegistryImageResolver(token=broken_token).digest_for(REF)
+
+
+def test_forget_drops_only_the_named_tag_resolution() -> None:
+    from ge_core.gcp_batch.registry import RegistryImageResolver
+
+    async def token() -> str:
+        return "t"
+
+    resolver = RegistryImageResolver(token=token)
+    resolver._cache["reg/p/a:main"] = (1e12, "reg/p/a@sha256:" + "1" * 64)
+    resolver._cache["reg/p/b:main"] = (1e12, "reg/p/b@sha256:" + "2" * 64)
+    resolver.forget("reg/p/a:main")
+    resolver.forget("reg/p/missing:main")
+    assert list(resolver._cache) == ["reg/p/b:main"]

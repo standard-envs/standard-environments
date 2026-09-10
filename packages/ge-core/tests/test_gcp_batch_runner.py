@@ -5419,3 +5419,27 @@ async def test_a_probe_setup_failure_surfaces_as_a_readiness_reason_not_a_crash(
     assert reason is not None
     assert reason.startswith("gcpbatch_probe_failed: ValueError")
     assert "malformed JSON" in reason
+
+
+def test_reset_contract_cache_also_forgets_the_resolver_tag_entry() -> None:
+    """Round 2: the resolver caches the tag for 300 s; a rebuilt tag must re-resolve."""
+    from ge_core.adapters import gcp_batch_runner as module
+
+    class _Images:
+        forgotten: list[str] = []
+
+        def forget(self, reference: str) -> None:
+            self.forgotten.append(reference)
+
+    class _Clients:
+        images = _Images()
+
+    runner = object.__new__(module.GcpBatchRunner)
+    runner._contract_reason_cache = (1.0, "stale")
+    runner._clients = _Clients()
+    runner._settings = type("S", (), {"runner_image": "reg/proj/batch-runner:main"})()
+
+    runner.reset_contract_cache()
+
+    assert runner._contract_reason_cache is None
+    assert _Images.forgotten == ["reg/proj/batch-runner:main"]

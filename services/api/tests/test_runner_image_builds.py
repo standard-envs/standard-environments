@@ -223,13 +223,15 @@ async def test_refresh_heartbeat_updates_the_row(session: AsyncSession) -> None:
         session, contract_digest=DIGEST, executor="beast_ssh"
     )
     await claim_next_pending_build(session, executors=["beast_ssh"])
+    build.heartbeat_at = datetime.now(UTC) - timedelta(seconds=60)
+    await session.flush()
     original = build.heartbeat_at
 
     await refresh_heartbeat(session, build.id)
     await session.refresh(build)
 
     assert build.heartbeat_at is not None
-    assert build.heartbeat_at >= (original or datetime.min.replace(tzinfo=UTC))
+    assert original is not None and build.heartbeat_at > original
 
 
 async def test_record_build_succeeded_stores_the_command_and_digest(
@@ -264,3 +266,49 @@ def test_rebuilding_message_names_the_digest_and_start_time() -> None:
         f"runner image is being rebuilt for contract {DIGEST}, "
         "started 2026-09-09T00:00:00+00:00"
     )
+
+
+async def test_a_swept_build_cannot_be_completed_by_its_expired_worker(
+    session: AsyncSession,
+) -> None:
+    """Round 2 fencing: the sweeper failed the row; the late worker's result is discarded."""
+    build = await ensure_runner_image_build(
+        session, contract_digest=DIGEST, executor="beast_ssh"
+    )
+    claimed = await claim_next_pending_build(session, executors=["beast_ssh"])
+    assert claimed is not None
+    build.heartbeat_at = datetime.now(UTC) - timedelta(seconds=3600)
+    await session.flush()
+    assert await sweep_stale_running_builds(session, lease_seconds=120) == 1
+
+    recorded = await record_build_succeeded(
+        session, build, pushed_digest="sha256:" + "a" * 64, argv=["x"], env_keys=[]
+    )
+
+    assert recorded is False
+    await session.refresh(build)
+    assert build.status is RunStatus.FAILED
+    assert build.error == "worker lost"
+    assert build.pushed_digest is None
+
+
+async def test_claim_takes_the_advisory_lock(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 2: the running-count check and the claim are one locked step."""
+    import ge_api.services.runner_image_builds as module
+
+    statements: list[str] = []
+    real_execute = session.execute
+
+    async def spy(statement, *args, **kwargs):  # noqa: ANN001,ANN002,ANN003
+        statements.append(str(statement))
+        return await real_execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", spy)
+    await ensure_runner_image_build(
+        session, contract_digest=DIGEST, executor="beast_ssh"
+    )
+    await claim_next_pending_build(session, executors=["beast_ssh"])
+    assert any("pg_advisory_xact_lock" in s for s in statements), statements
+    assert module.CLAIM_LOCK_KEY == "runner_image_builds:claim"

@@ -100,11 +100,38 @@ async def build_status_note(session: AsyncSession, contract_digest: str) -> str 
     return None
 
 
+CLAIM_LOCK_KEY = "runner_image_builds:claim"
+
+
+async def _finish_running_build(
+    session: AsyncSession, build: RunnerImageBuild, values: dict[str, object]
+) -> bool:
+    """Round 2 fencing: apply only while the row is still RUNNING, so a worker
+    whose lease was swept cannot overwrite the recovery state."""
+    result = await session.execute(
+        sa.update(RunnerImageBuild)
+        .where(
+            RunnerImageBuild.id == build.id,
+            RunnerImageBuild.status == RunStatus.RUNNING,
+        )
+        .values(**values)
+    )
+    await session.flush()
+    await session.refresh(build)
+    return bool(result.rowcount)
+
+
 async def claim_next_pending_build(
     session: AsyncSession, *, executors: Sequence[str]
 ) -> RunnerImageBuild | None:
     """Oldest pending row this worker's `executors` can run, or `None` while
     *any* row is running -- concurrent builds all push the mutable `:main` tag."""
+    # Round 2: the count and the SKIP LOCKED select are two statements; the
+    # transaction-scoped advisory lock makes them one claim across workers.
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": CLAIM_LOCK_KEY},
+    )
     any_running = await session.scalar(
         sa.select(sa.func.count())
         .select_from(RunnerImageBuild)
@@ -169,13 +196,18 @@ async def record_build_succeeded(
     pushed_digest: str,
     argv: list[str],
     env_keys: list[str],
-) -> None:
-    build.status = RunStatus.SUCCEEDED
-    build.finished_at = datetime.now(UTC)
-    build.pushed_digest = pushed_digest
-    build.build_command = shlex.join(argv)
-    build.build_env_keys = env_keys
-    await session.flush()
+) -> bool:
+    return await _finish_running_build(
+        session,
+        build,
+        {
+            "status": RunStatus.SUCCEEDED,
+            "finished_at": datetime.now(UTC),
+            "pushed_digest": pushed_digest,
+            "build_command": shlex.join(argv),
+            "build_env_keys": env_keys,
+        },
+    )
 
 
 async def record_build_failed(
@@ -185,15 +217,17 @@ async def record_build_failed(
     error: str,
     argv: list[str] | None = None,
     env_keys: list[str] | None = None,
-) -> None:
-    build.status = RunStatus.FAILED
-    build.finished_at = datetime.now(UTC)
-    build.error = error
+) -> bool:
+    values: dict[str, object] = {
+        "status": RunStatus.FAILED,
+        "finished_at": datetime.now(UTC),
+        "error": error,
+    }
     if argv is not None:
-        build.build_command = shlex.join(argv)
+        values["build_command"] = shlex.join(argv)
     if env_keys is not None:
-        build.build_env_keys = env_keys
-    await session.flush()
+        values["build_env_keys"] = env_keys
+    return await _finish_running_build(session, build, values)
 
 
 __all__ = [

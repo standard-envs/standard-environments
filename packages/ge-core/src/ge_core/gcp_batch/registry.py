@@ -117,6 +117,10 @@ class RegistryImageResolver:
 
         return token
 
+    def forget(self, reference: str) -> None:
+        """Drop the cached tag resolution (233c-2: a rebuilt tag must re-resolve)."""
+        self._cache.pop(reference, None)
+
     async def digest_for(self, reference: str) -> str:
         if "@sha256:" in reference:
             return reference

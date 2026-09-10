@@ -74,7 +74,6 @@ async def advance_runner_image_builds(
     task = asyncio.create_task(
         _run_runner_image_build(sessionmaker, build.id, services)
     )
-    await task  # TEMP: simulate the old blocking behavior for red-check
     return touched + 1, task
 
 
@@ -84,8 +83,11 @@ async def _heartbeat_loop(
     """Proves the worker is still alive; cancelled once the build finishes."""
     while True:
         await asyncio.sleep(_HEARTBEAT_INTERVAL_SECONDS)
-        async with sessionmaker() as session:
-            await refresh_heartbeat(session, build_id)
+        try:
+            async with sessionmaker() as session:
+                await refresh_heartbeat(session, build_id)
+        except Exception as exc:  # round 2: one DB blip must not end the lease
+            logger.warning("runner image build %s heartbeat failed: %s", build_id, exc)
 
 
 async def _run_runner_image_build(
@@ -143,7 +145,7 @@ async def _build_and_record(
             logger.info("runner image build failed: id=%s %s", build_id, outcome.error)
             return
         assert outcome.pushed_digest is not None
-        await record_build_succeeded(
+        recorded = await record_build_succeeded(
             session,
             build,
             pushed_digest=outcome.pushed_digest,
@@ -151,6 +153,11 @@ async def _build_and_record(
             env_keys=outcome.env_keys,
         )
         await session.commit()
+    if not recorded:  # swept as lost meanwhile: a replacement owns the digest now
+        logger.warning(
+            "runner image build %s finished after its lease expired", build_id
+        )
+        return
     _bust_contract_caches(services)
     logger.info(
         "runner image build finished: id=%s pushed=%s", build_id, outcome.pushed_digest
