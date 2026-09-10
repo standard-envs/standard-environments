@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-09-06T03:35:10Z"
+timestamp: "2026-09-10T01:10:00Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,9 +18,9 @@ sources:
   - "packages/ge-core/src/ge_core/retry_policy.py"
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
-  by: "claude/single-admission-validation"
-  at: "2026-09-07T18:20:00Z"
-  method: "source-inspection; runtime not re-executed; re-attested for PR 259 (dataset_activities.py cached-report reuse now refuses a pass report with no product metadata; no workflow or queue change) and for PR 255 (254-F), which changed dataset_activities.py's prepare/curate/publish internals (the admission report is now validated once and persisted for reuse) but registered no new workflow, changed no queue semantics, and changed no retry authority -- none of this page's subject matter; full detail in dataset-loading-pipeline.md's prepare row; re-attested for ticket 182 and 180/183 prior to this"
+  by: "codex/ticket-232-source-review-followup"
+  at: "2026-09-10T01:10:00Z"
+  method: "Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -63,6 +63,11 @@ execution lineage. The worker coordinates durable execution and bounded retry
 reconciliation; Harbor remains the authority for numeric evaluation metrics.
 Agent and verifier failures have different recovery paths. A valid low score is
 not an infrastructure retry reason.
+Source builder creation and bootstrap failures use `task_image_build_setup_failed`,
+registered as `SANDBOX_STARTUP_LOSS` for both agent and grader stages. The existing
+retry count, spend ceiling, credential identity, and execution lineage bound these
+replacements. Recipe failures remain non-retryable. Ordinary evaluation retries
+continue through the PostgreSQL worker; no Temporal workflow registration changes.
 
 See [run submission](run-submission.md), [outcomes](run-outcome-classification.md),
 and the [worker runbook](../runbooks/worker-loop.md) for the active execution path.

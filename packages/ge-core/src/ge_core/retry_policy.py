@@ -7,7 +7,12 @@ from decimal import Decimal
 from enum import StrEnum
 
 RETRYABLE_GRADING_EXCEPTIONS = frozenset(
-    {"VerifierTimeoutError", "VerifierTransportError", "ApiUsageLimitError"}
+    {
+        "VerifierTimeoutError",
+        "VerifierTransportError",
+        "ApiUsageLimitError",
+        "TaskImageBuildSetupError",
+    }
 )
 NONRETRYABLE_AGENT_EXCEPTIONS = frozenset(
     {"AgentAuthenticationError", "AgentSafetyRefusalError", "ModelNotFoundError"}
@@ -309,6 +314,11 @@ RETRY_POLICY_REGISTRY: dict[str, RetryPolicyRow] = {
     # budget bounds automatic retries, then the operator decides.
     "grader_capacity_unavailable": RetryPolicyRow(
         SystemErrorKind.CAPACITY_UNAVAILABLE, frozenset({"grader"}), automatic=True
+    ),
+    "task_image_build_setup_failed": RetryPolicyRow(
+        SystemErrorKind.SANDBOX_STARTUP_LOSS,
+        frozenset({"agent", "grader"}),
+        automatic=True,
     ),
     "startup_timeout": RetryPolicyRow(
         SystemErrorKind.SANDBOX_STARTUP_LOSS,
