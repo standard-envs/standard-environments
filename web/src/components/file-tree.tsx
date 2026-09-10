@@ -46,7 +46,19 @@ function ancestorsOpen(path: string, open: ReadonlySet<string>): boolean {
   return true;
 }
 
-export function FileTree({ entries }: { entries: readonly ManifestEntry[] }) {
+interface FileTreeProps {
+  readonly entries: readonly ManifestEntry[];
+  readonly selectedPath?: string | null;
+  readonly onSelectFile?: (entry: ManifestEntry) => void;
+  readonly compact?: boolean;
+}
+
+export function FileTree({
+  entries,
+  selectedPath,
+  onSelectFile,
+  compact = false,
+}: FileTreeProps) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const rows = ordered(entries);
   const files = rows.filter((entry) => !entry.directory);
@@ -79,7 +91,7 @@ export function FileTree({ entries }: { entries: readonly ManifestEntry[] }) {
       <table className="w-full border-collapse text-[12.5px]">
         <thead>
           <tr className="border-b border-border-soft text-left">
-            {["Path", "Mode", "Size", "Digest"].map((heading) => (
+            {(compact ? ["File", "Size"] : ["Path", "Mode", "Size", "Digest"]).map((heading) => (
               <th key={heading} className="section-label px-3.5 py-2 font-semibold">
                 {heading}
               </th>
@@ -109,6 +121,18 @@ export function FileTree({ entries }: { entries: readonly ManifestEntry[] }) {
                       {basename(entry.path)}/
                     </span>
                   </button>
+                ) : onSelectFile ? (
+                  <button
+                    type="button"
+                    aria-current={selectedPath === entry.path ? "true" : undefined}
+                    onClick={() => onSelectFile(entry)}
+                    className={`block w-full rounded px-1 py-0.5 text-left font-mono text-[12px] transition-colors ${selectedPath === entry.path ? "bg-accent-dim text-accent" : "hover:text-accent"}`}
+                    style={{ paddingLeft: `${depthOf(entry.path) * 14}px` }}
+                    title={entry.path}
+                  >
+                    <span className="mr-1.5 text-faint">·</span>
+                    <span>{basename(entry.path)}</span>
+                  </button>
                 ) : (
                   <span
                     className="font-mono text-[12px]"
@@ -120,19 +144,19 @@ export function FileTree({ entries }: { entries: readonly ManifestEntry[] }) {
                   </span>
                 )}
               </td>
-              <td className="px-3.5 py-1.5 font-mono text-[11px] text-faint">
+              {!compact ? <td className="px-3.5 py-1.5 font-mono text-[11px] text-faint">
                 {entry.mode ?? "—"}
-              </td>
+              </td> : null}
               <td className="px-3.5 py-1.5 text-right font-mono text-[11px] text-muted">
                 {entry.sizeBytes === null ? "—" : formatBytes(entry.sizeBytes)}
               </td>
-              <td className="px-3.5 py-1.5 font-mono text-[11px] text-faint">
+              {!compact ? <td className="px-3.5 py-1.5 font-mono text-[11px] text-faint">
                 {entry.digest ? (
                   <span title={entry.digest}>{entry.digest.slice(0, 13)}…</span>
                 ) : (
                   "—"
                 )}
-              </td>
+              </td> : null}
             </tr>
           ))}
         </tbody>

@@ -1182,6 +1182,16 @@ class TaskTreeRead(BaseModel):
     offset: int
 
 
+class TaskFileRead(ORMModel):
+    """One verified text file from a published task's immutable bundle."""
+
+    path: str
+    content: str
+    digest: str
+    size_bytes: int
+    mode: str
+
+
 # --------------------------------------------------------------------------
 # canonical dataset publications (ticket 116 M2, read side)
 # --------------------------------------------------------------------------
