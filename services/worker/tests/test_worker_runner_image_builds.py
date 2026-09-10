@@ -107,7 +107,9 @@ async def test_a_successful_build_records_the_digest_and_busts_both_caches(
     factory = async_sessionmaker(engine, expire_on_commit=False)
     build = await _create_build(factory)
 
-    async def fake_build(digest: str, settings: object) -> _Outcome:
+    async def fake_build(
+        digest: str, settings: object, provider: str = "gcpbatch"
+    ) -> _Outcome:
         assert digest == DIGEST
         return _Outcome(pushed_digest="ge/batch-runner@sha256:" + "c" * 64)
 
@@ -146,7 +148,9 @@ async def test_a_failed_build_records_the_error_and_never_busts_caches(
     factory = async_sessionmaker(engine, expire_on_commit=False)
     build = await _create_build(factory)
 
-    async def fake_build(digest: str, settings: object) -> _Outcome:
+    async def fake_build(
+        digest: str, settings: object, provider: str = "gcpbatch"
+    ) -> _Outcome:
         return _Outcome(error="ssh: connection refused")
 
     monkeypatch.setitem(
@@ -183,7 +187,9 @@ async def test_an_executor_exception_is_recorded_rather_than_raised(
     factory = async_sessionmaker(engine, expire_on_commit=False)
     build = await _create_build(factory)
 
-    async def fake_build(digest: str, settings: object) -> _Outcome:
+    async def fake_build(
+        digest: str, settings: object, provider: str = "gcpbatch"
+    ) -> _Outcome:
         raise RuntimeError("boom")
 
     monkeypatch.setitem(
@@ -245,7 +251,9 @@ async def test_advance_returns_a_task_without_awaiting_the_build(
     build = await _create_build(factory)
     unblock = asyncio.Event()
 
-    async def slow_build(digest: str, settings: object) -> _Outcome:
+    async def slow_build(
+        digest: str, settings: object, provider: str = "gcpbatch"
+    ) -> _Outcome:
         await unblock.wait()
         return _Outcome(pushed_digest="ge/batch-runner@sha256:" + "e" * 64)
 
@@ -304,7 +312,9 @@ async def test_tick_does_not_block_on_a_slow_runner_image_build(
     build = await _create_build(factory)
     unblock = asyncio.Event()
 
-    async def slow_build(digest: str, settings: object) -> _Outcome:
+    async def slow_build(
+        digest: str, settings: object, provider: str = "gcpbatch"
+    ) -> _Outcome:
         await unblock.wait()
         return _Outcome(pushed_digest="ge/batch-runner@sha256:" + "f" * 64)
 
@@ -375,7 +385,9 @@ async def test_no_session_is_held_while_the_executor_runs(
 
     seen_during_build: list[int] = []
 
-    async def probe_build(digest: str, settings: object) -> _Outcome:
+    async def probe_build(
+        digest: str, settings: object, provider: str = "gcpbatch"
+    ) -> _Outcome:
         seen_during_build.append(open_sessions[0])
         return _Outcome(pushed_digest="ge/batch-runner@sha256:" + "d" * 64)
 
@@ -412,7 +424,9 @@ async def test_bounded_heartbeat_loss_stops_the_build(
     cancelled = asyncio.Event()
     started = asyncio.Event()
 
-    async def never_finishes(digest: str, settings: object) -> _Outcome:
+    async def never_finishes(
+        digest: str, settings: object, provider: str = "gcpbatch"
+    ) -> _Outcome:
         started.set()
         try:
             await asyncio.sleep(60)
@@ -474,7 +488,7 @@ async def test_a_transient_terminal_write_failure_is_retried(
         "beast_ssh",
         SimpleNamespace(
             name="beast_ssh",
-            build=lambda d, s: _outcome_coro("ge/batch-runner@sha256:" + "e" * 64),
+            build=lambda d, s, p: _outcome_coro("ge/batch-runner@sha256:" + "e" * 64),
         ),
     )
     try:
@@ -495,3 +509,41 @@ async def test_a_transient_terminal_write_failure_is_retried(
 
 async def _outcome_coro(pushed: str) -> _Outcome:
     return _Outcome(pushed_digest=pushed)
+
+
+async def test_background_detection_enqueues_both_providers_without_a_launch(
+    engine, monkeypatch
+):
+    from ge_api.services.run_group_lanes import LaneStatus, lane_for
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    monkeypatch.setattr(poller_module, "worker_runner_contract_digest", lambda: DIGEST)
+
+    async def stale(services, session):
+        return [
+            LaneStatus(lane_for(provider), ["runner_image_behind_contract: stale"])
+            for provider in ("gcpbatch", "awsbatch")
+        ]
+
+    monkeypatch.setattr(poller_module, "lane_readiness", stale)
+    services = SimpleNamespace(
+        settings=SimpleNamespace(runner_image_build_executor="beast_ssh")
+    )
+    ids = []
+    try:
+        async with factory() as session:
+            await poller_module.reconcile_runner_images(session, services)
+            await poller_module.reconcile_runner_images(session, services)
+            rows = list(
+                await session.scalars(
+                    sa.select(RunnerImageBuild).where(
+                        RunnerImageBuild.contract_digest == DIGEST
+                    )
+                )
+            )
+            ids = [row.id for row in rows]
+            assert sorted(row.provider for row in rows) == ["awsbatch", "gcpbatch"]
+            assert all(row.status is RunStatus.PENDING for row in rows)
+    finally:
+        for id in ids:
+            await _delete(engine, id)

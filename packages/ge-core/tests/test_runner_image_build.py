@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 import pytest
 
 from ge_core import runner_image_build
@@ -37,6 +39,17 @@ def _matching_checkout_digest(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         runner_image_build, "runner_contract_digest", lambda root: _MATCHING_DIGEST
     )
+
+    async def verified(*args):
+        return None
+
+    monkeypatch.setattr(runner_image_build, "_verify_pushed_image", verified)
+
+    @asynccontextmanager
+    async def snapshot(root):
+        yield root
+
+    monkeypatch.setattr(runner_image_build, "_build_checkout", snapshot)
 
 
 def test_registry_and_repository_split_on_the_last_slash() -> None:
@@ -139,6 +152,8 @@ async def test_beast_ssh_build_invokes_the_exact_command_and_records_the_digest(
         "us-east1-docker.pkg.dev/proj/ge",
         "--repository",
         "batch-runner",
+        "--provider",
+        "gcpbatch",
         "--image-version",
         "main",  # round 4: the configured tag is published, not the script default
     ]
@@ -176,6 +191,8 @@ async def test_beast_ssh_build_invokes_a_custom_repository_name(
         "registry/project",
         "--repository",
         "custom-runner",
+        "--provider",
+        "gcpbatch",
         "--image-version",
         "main",
     ]

@@ -153,6 +153,7 @@ async def claim(
                 .where(
                     RunnerImageBuild.contract_digest
                     == JobSubmission.runner_contract_digest,
+                    RunnerImageBuild.provider == JobSubmission.environment,
                     RunnerImageBuild.status == RunStatus.SUCCEEDED,
                 )
                 .exists(),

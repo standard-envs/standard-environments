@@ -537,6 +537,30 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit.mock.calls[0]?.[0].run.sandbox).toBe(provider);
   });
 
+  it("queues a stale GCP image for automatic preparation and hides other lane errors", async () => {
+    const readiness = laneReadiness({
+      gcpbatch: "runner_image_behind_contract: old manifest schema",
+      awsbatch: "AWS unrelated error",
+    });
+    vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness).mockResolvedValue({
+      lanes: readiness.lanes.map((lane) => ({ ...lane, rebuildRequired: lane.provider === "gcpbatch" })),
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup({ environment: "gcpbatch" }));
+    const user = userEvent.setup();
+    await renderLauncher(DATASET_ID, "dev-contributor", false);
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
+    await user.click(screen.getByRole("radio", { name: "GCP Batch" }));
+    expect(screen.queryByText("AWS unrelated error")).not.toBeInTheDocument();
+    expect(screen.getByText(/Runner image preparation starts automatically/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run.sandbox).toBe("gcpbatch");
+  });
+
   it("rechecks readiness after an unavailable lane recovers", async () => {
     vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness)
       .mockResolvedValueOnce(laneReadiness({ docker: "Start Docker" }))

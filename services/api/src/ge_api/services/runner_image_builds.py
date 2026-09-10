@@ -25,12 +25,13 @@ _TERMINAL_STATUSES = (RunStatus.SUCCEEDED, RunStatus.FAILED)
 
 
 async def _active_build(
-    session: AsyncSession, contract_digest: str
+    session: AsyncSession, contract_digest: str, provider: str = "gcpbatch"
 ) -> RunnerImageBuild | None:
     return await session.scalar(
         sa.select(RunnerImageBuild)
         .where(
             RunnerImageBuild.contract_digest == contract_digest,
+            RunnerImageBuild.provider == provider,
             RunnerImageBuild.status.in_(_ACTIVE_STATUSES),
         )
         .order_by(RunnerImageBuild.requested_at.desc())
@@ -39,7 +40,7 @@ async def _active_build(
 
 
 async def _latest_terminal_build(
-    session: AsyncSession, contract_digest: str
+    session: AsyncSession, contract_digest: str, provider: str = "gcpbatch"
 ) -> RunnerImageBuild | None:
     """233c-2 review finding 7: the *latest* succeeded-or-failed row by
     `finished_at` -- a stale failure must not outrank a later success."""
@@ -47,6 +48,7 @@ async def _latest_terminal_build(
         sa.select(RunnerImageBuild)
         .where(
             RunnerImageBuild.contract_digest == contract_digest,
+            RunnerImageBuild.provider == provider,
             RunnerImageBuild.status.in_(_TERMINAL_STATUSES),
         )
         .order_by(RunnerImageBuild.finished_at.desc())
@@ -60,21 +62,25 @@ async def ensure_runner_image_build(
     contract_digest: str,
     executor: str,
     requested_by: str | None = None,
+    provider: str = "gcpbatch",
 ) -> RunnerImageBuild:
     """The pending/running row for `contract_digest`, or a new one; a concurrent
     loser of the partial unique index re-reads and joins the winner."""
-    existing = await _active_build(session, contract_digest)
+    existing = await _active_build(session, contract_digest, provider)
     if existing is not None:
         return existing
     build = RunnerImageBuild(
-        contract_digest=contract_digest, executor=executor, requested_by=requested_by
+        contract_digest=contract_digest,
+        executor=executor,
+        requested_by=requested_by,
+        provider=provider,
     )
     try:
         async with session.begin_nested():
             session.add(build)
             await session.flush()
     except IntegrityError:
-        existing = await _active_build(session, contract_digest)
+        existing = await _active_build(session, contract_digest, provider)
         if existing is None:
             raise
         return existing
@@ -88,13 +94,15 @@ def rebuilding_message(build: RunnerImageBuild) -> str:
     )
 
 
-async def build_status_note(session: AsyncSession, contract_digest: str) -> str | None:
+async def build_status_note(
+    session: AsyncSession, contract_digest: str, provider: str = "gcpbatch"
+) -> str | None:
     """Note appended to the `runner_image_behind_contract` readiness reason;
     read-only, `None` when there is no build news."""
-    active = await _active_build(session, contract_digest)
+    active = await _active_build(session, contract_digest, provider)
     if active is not None:
         return f" (rebuild in progress since {active.requested_at.isoformat()})"
-    terminal = await _latest_terminal_build(session, contract_digest)
+    terminal = await _latest_terminal_build(session, contract_digest, provider)
     if terminal is not None and terminal.status is RunStatus.FAILED:
         finished = (
             terminal.finished_at.isoformat() if terminal.finished_at else "unknown"
@@ -190,24 +198,79 @@ async def sweep_stale_running_builds(
         .values(
             status=RunStatus.FAILED, finished_at=datetime.now(UTC), error="worker lost"
         )
-        .returning(RunnerImageBuild.id, RunnerImageBuild.contract_digest)
+        .returning(
+            RunnerImageBuild.id,
+            RunnerImageBuild.contract_digest,
+            RunnerImageBuild.provider,
+        )
     )
     swept = result.all()
-    for _build_id, digest in swept:  # 233c-2b: waiting jobs learn the build died
-        await fail_jobs_awaiting_build(session, contract_digest=digest)
+    for (
+        _build_id,
+        digest,
+        provider,
+    ) in swept:  # 233c-2b: waiting jobs learn the build died
+        await fail_jobs_awaiting_build(
+            session, contract_digest=digest, provider=provider
+        )
     await session.flush()
     return len(swept)
 
 
 async def latest_succeeded_finished_at(
-    session: AsyncSession, contract_digest: str
+    session: AsyncSession, contract_digest: str, provider: str = "gcpbatch"
 ) -> datetime | None:
     """When the newest successful build for `contract_digest` finished (round 3 #2)."""
     return await session.scalar(
         sa.select(sa.func.max(RunnerImageBuild.finished_at)).where(
             RunnerImageBuild.contract_digest == contract_digest,
+            RunnerImageBuild.provider == provider,
             RunnerImageBuild.status == RunStatus.SUCCEEDED,
         )
+    )
+
+
+async def latest_succeeded_build(
+    session: AsyncSession, contract_digest: str, provider: str
+) -> RunnerImageBuild | None:
+    return await session.scalar(
+        sa.select(RunnerImageBuild)
+        .where(
+            RunnerImageBuild.contract_digest == contract_digest,
+            RunnerImageBuild.provider == provider,
+            RunnerImageBuild.status == RunStatus.SUCCEEDED,
+        )
+        .order_by(RunnerImageBuild.finished_at.desc())
+        .limit(1)
+    )
+
+
+async def ensure_detected_runner_build(
+    session: AsyncSession, *, contract_digest: str, provider: str, executor: str
+) -> RunnerImageBuild | None:
+    """Detection permits three attempts per contract, five minutes apart."""
+    active = await _active_build(session, contract_digest, provider)
+    if active is not None:
+        return active
+    failed = list(
+        await session.scalars(
+            sa.select(RunnerImageBuild)
+            .where(
+                RunnerImageBuild.contract_digest == contract_digest,
+                RunnerImageBuild.provider == provider,
+                RunnerImageBuild.status == RunStatus.FAILED,
+            )
+            .order_by(RunnerImageBuild.finished_at.desc())
+        )
+    )
+    if len(failed) >= 3 or (
+        failed
+        and failed[0].finished_at is not None
+        and failed[0].finished_at > datetime.now(UTC) - timedelta(minutes=5)
+    ):
+        return None
+    return await ensure_runner_image_build(
+        session, contract_digest=contract_digest, provider=provider, executor=executor
     )
 
 
@@ -233,7 +296,7 @@ async def record_build_succeeded(
 
 
 async def fail_jobs_awaiting_build(
-    session: AsyncSession, *, contract_digest: str
+    session: AsyncSession, *, contract_digest: str, provider: str = "gcpbatch"
 ) -> int:
     """233c-2b: a build that will never succeed must not leave its admission-
     gated jobs queued forever -- fails every PENDING one, non-retryable."""
@@ -243,6 +306,7 @@ async def fail_jobs_awaiting_build(
             sa.select(JobSubmission)
             .where(
                 JobSubmission.runner_contract_digest == contract_digest,
+                JobSubmission.environment == provider,
                 JobSubmission.status == RunStatus.PENDING,
                 JobSubmission.terminal_status.is_(None),
                 JobSubmission.cancel_requested_at.is_(None),
@@ -283,7 +347,7 @@ async def record_build_failed(
         # A later successful build for this digest must not resurrect these --
         # only a fresh launch (a new PENDING row) opens a new admission wait.
         failed = await fail_jobs_awaiting_build(
-            session, contract_digest=build.contract_digest
+            session, contract_digest=build.contract_digest, provider=build.provider
         )
         if failed:
             logger.info(

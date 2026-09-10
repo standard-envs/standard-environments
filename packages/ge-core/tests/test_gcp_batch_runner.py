@@ -5108,11 +5108,10 @@ async def test_contract_reason_is_none_on_a_matching_contract(
     assert await h.runner.contract_reason() is None
 
 
-async def test_contract_reason_is_none_when_the_schema_check_refuses(
+async def test_schema_mismatch_requests_a_rebuild_before_launch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A schema mismatch names its own reason; `contract_reason()` must not
-    also report on an image whose provenance was never read."""
+    """An incompatible manifest must enter the same rebuild gate as runtime drift."""
     monkeypatch.setattr(
         "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
         lambda: "worker-contract",
@@ -5121,7 +5120,14 @@ async def test_contract_reason_is_none_when_the_schema_check_refuses(
     h = Harness(tmp_path, settings=_settings(runner_image=tag))
     h.images = FakeImages("sha256:" + "e" * 64, schema_hash="stale-hash")
 
-    assert await h.runner.contract_reason() is None
+    reason = await h.runner.contract_reason()
+
+    assert reason is not None
+    assert reason.startswith("runner_image_behind_contract:")
+    assert "stale-hash" in reason
+    assert manifest_schema_hash() in reason
+    with pytest.raises(GcpBatchRefused, match="different manifest schema"):
+        await h.runner.submit(h.spec())
 
 
 async def test_contract_reason_is_cached_within_the_ttl_and_refreshes_after(

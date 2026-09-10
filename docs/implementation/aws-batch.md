@@ -166,6 +166,14 @@ yet, so that worker skips the comparison entirely; a deploy that ships no
 `.git` must set this env var itself from the commit it packaged, the same way
 it already sets other baked-in facts, before the worker starts.
 
+2026-09-10: the current recovery flow supersedes the launch-only trigger below.
+The worker detects incompatible images automatically, builds the provider's target
+on Beast from a clean committed snapshot, verifies the published image, and adopts
+its digest without editing environment settings. Builds and admission are keyed by
+provider plus contract. See [automatic recovery](../../okf/runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10)
+for migration, retry and operational details. The former launch-only design follows
+as historical context.
+
 233c-2: build on demand. When a launch (233c-2b, follow-on PR) finds the
 target lane behind-contract, the API enqueues one `runner_image_builds` row
 keyed by the wanted digest (`ge_api.services.runner_image_builds`); a second

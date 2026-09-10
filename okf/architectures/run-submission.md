@@ -237,3 +237,19 @@ Exact-reference inspection evidence is retained across registry-copy RepoDigest
 differences; repository/alias fallback requires matching the pulled digest.
 Duplicate content sizes use the maximum once, and unrelated mutable aliases remain
 restricted to the accepted task's bindings.
+
+
+## Automatic runner image recovery (2026-09-10)
+
+A schema-incompatible GCP image now reports repairable image drift at readiness,
+so admission queues the run behind a rebuild instead of reporting ready and
+failing at worker launch. `rebuild_required` is a server-owned readiness field;
+only image incompatibility may defer admission, while unrelated refusals remain.
+The launcher polls readiness, shows the selected lane's preparation message,
+permits queued submission, and retains the rebuild notice.
+
+The background worker also detects incompatibility without a launch. Builds,
+failure propagation and the claim gate are provider-scoped: a GCP build cannot
+release AWS work. Before dispatch, the worker adopts the latest successful
+immutable reference for the selected provider and contract. See [worker recovery](../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10)
+for Beast execution, verification, bounded retries, migration and evidence limits.

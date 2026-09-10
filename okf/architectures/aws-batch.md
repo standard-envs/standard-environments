@@ -286,3 +286,12 @@ two AWS submissions to overlap while those other-lane limits are one, and checks
 resources plus persisted admission. A separate real-SQL test selects one or 500
 candidates from 501 pending rows, preserving the AWS batch-size boundary without
 repeating 500 full submit/poll/terminalize lifecycles for the same lane contract.
+
+
+## Automatic image preparation (2026-09-10)
+
+Schema and runtime-contract incompatibility trigger provider-scoped background
+builds on Beast. Published images are verified before success is recorded; API
+and workers adopt the retained immutable reference automatically, including
+AWS region pins and fresh processes. See [worker recovery](../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10)
+for detection cadence, bounded retries, migration ordering and evidence limits.

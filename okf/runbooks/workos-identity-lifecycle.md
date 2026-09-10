@@ -136,3 +136,10 @@ The schema readiness head advances from `a5b4c3d2e106` to `265a1b2c3d4e` for the
 nullable, constrained task `runtime_image_policy` column. Apply that migration before
 running the new API build. It adds no identity tables and changes no reconciliation
 or owner-mapping behavior; existing lifecycle deployment gates remain outstanding.
+
+
+## Runner recovery schema follow-up (2026-09-10)
+
+The schema readiness head advances to `98bf4c72d1a0` for provider-scoped
+runner image builds. Apply it before restarting API and workers. Identity
+tables, tombstones and owner mapping retain their existing contracts.

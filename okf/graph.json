@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T15:59:53.328328+00:00",
+    "extracted_at": "2026-09-10T17:51:08.728388+00:00",
     "root_path": ".",
     "node_count": 326,
-    "edge_count": 810,
-    "density": 0.007645,
+    "edge_count": 813,
+    "density": 0.007673,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -409,8 +409,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "702007e0409a3ff35288e3eecb9d4071ba8794258489fe9b663ef79cca38cfb8",
-        "word_count": 2044,
+        "sha256": "18283152d887e82ec589d89920a61a9452e34b68f69d6d569ddc588e79b5788a",
+        "word_count": 2096,
         "verified_count": 1
       }
     },
@@ -689,8 +689,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d92abfae00a2789fcb2d355d80acebca8e725486f50c1f47f4d528f8553c659c",
-        "word_count": 1510,
+        "sha256": "b2f8b79de0dea4c56afcda3ff7070d1093fe4aa12843c305eb191138030fc13f",
+        "word_count": 1632,
         "verified_count": 1
       }
     },
@@ -808,8 +808,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "84a919818fcee0080046faddf2048e3b92fa059ca1a18e1e30f7bea708d4c8b8",
-        "word_count": 1729,
+        "sha256": "2e410cf25f614ec4e9b45553c34fa8428776799f8b4daa9042b3aa6caa200a73",
+        "word_count": 1781,
         "verified_count": 1
       }
     },
@@ -918,8 +918,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "70d435bba20af1ccba00e599486b7e528ee4334621543b5f58367b42219f729d",
-        "word_count": 580,
+        "sha256": "3280ec80f7fd5282d98d4618a972c6ef4c5164d2af5cc1af0ade9b2a081b6145",
+        "word_count": 617,
         "verified_count": 1
       }
     },
@@ -1557,8 +1557,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "99272d77e1ea0b7c7a8ac0d52f21dc275ed3e7f71ea5afe3d0a793760d10d581",
-        "word_count": 1953,
+        "sha256": "89b226b22cafdbfd15366d4794de051c0342f9c1a5166d9978f8afe7a06c4438",
+        "word_count": 2220,
         "verified_count": 1
       }
     },
@@ -1609,8 +1609,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f6adaf869cad839235601588589e686bd28589079e51dc5cba6de5721b4c8f1f",
-        "word_count": 821,
+        "sha256": "f31241030777d5f473a48884667cdbed25e13c966dce2f92780522baaac9f11f",
+        "word_count": 856,
         "verified_count": 1
       }
     },
@@ -9844,6 +9844,21 @@
       }
     },
     {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "okf/runbooks/worker-loop.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "worker recovery",
+        "line_number": 293,
+        "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
+        "anchor": "automatic-runner-image-recovery-2026-09-10"
+      }
+    },
+    {
       "source": "okf/architectures/content-addressed-storage.md",
       "target": "okf/adrs/adr-0002-content-addressed-task-store.md",
       "relation": "depends_on",
@@ -11481,7 +11496,8 @@
       "metadata": {
         "text": "Worker operations",
         "line_number": 138,
-        "raw_target": "../runbooks/worker-loop.md"
+        "raw_target": "../runbooks/worker-loop.md",
+        "reference_count": 2
       }
     },
     {
@@ -12589,6 +12605,21 @@
       }
     },
     {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "okf/runbooks/worker-loop.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "worker recovery",
+        "line_number": 236,
+        "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
+        "anchor": "automatic-runner-image-recovery-2026-09-10"
+      }
+    },
+    {
       "source": "okf/architectures/ui-lab-consoles.md",
       "target": "okf/architectures/conversion-import-boundary.md",
       "relation": "depends_on",
@@ -13114,6 +13145,21 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/datasets/benchmark-suites.md"
+      }
+    },
+    {
+      "source": "okf/datasets/dataset-taxonomy-publication.md",
+      "target": "okf/architectures/run-submission.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "run submission",
+        "line_number": 133,
+        "raw_target": "../architectures/run-submission.md#automatic-runner-image-recovery-2026-09-10",
+        "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
     },
     {

@@ -262,7 +262,7 @@ async def test_reset_if_rebuilt_uses_equality_so_clock_skew_cannot_hide_a_build(
     monkeypatch.setattr(lanes, "worker_runner_contract_digest", lambda: "d1")
     finished = datetime.now(UTC) - timedelta(hours=5)  # "older" than any local reset
 
-    async def latest(session, digest):  # noqa: ANN001
+    async def latest(session, digest, provider="gcpbatch"):  # noqa: ANN001
         return finished
 
     monkeypatch.setattr(lanes, "latest_succeeded_finished_at", latest)

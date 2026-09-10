@@ -12,8 +12,10 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import RunnerImageBuild
+from ge_api.services.run_group_lanes import lane_readiness, requires_runner_rebuild
 from ge_api.services.runner_image_builds import (
     claim_next_pending_build,
+    ensure_detected_runner_build,
     record_build_failed,
     record_build_succeeded,
     refresh_heartbeat,
@@ -23,6 +25,7 @@ from ge_core.adapters.aws_batch_runner import AwsBatchRunner
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
 from ge_core.config import RunnerEnvironment
+from ge_core.runner_contract import worker_runner_contract_digest
 from ge_core.runner_image_build import RUNNER_IMAGE_BUILD_EXECUTORS
 
 logger = logging.getLogger(__name__)
@@ -45,6 +48,26 @@ def _bust_contract_caches(services: Services) -> None:
         runner = services.runner_for(environment)
         if isinstance(runner, (GcpBatchRunner, AwsBatchRunner)):
             runner.reset_contract_cache()
+
+
+async def reconcile_runner_images(session: AsyncSession, services: Services) -> int:
+    """Adopt builds and detect incompatible images without waiting for a run."""
+    digest = await asyncio.to_thread(worker_runner_contract_digest)
+    if digest is None:
+        return 0
+    touched = 0
+    for status in await lane_readiness(services, session):
+        if not requires_runner_rebuild(status.reasons):
+            continue
+        build = await ensure_detected_runner_build(
+            session,
+            contract_digest=digest,
+            provider=status.lane.provider,
+            executor=services.settings.runner_image_build_executor,
+        )
+        touched += int(build is not None)
+    await session.commit()
+    return touched
 
 
 async def advance_runner_image_builds(
@@ -176,7 +199,11 @@ async def _build_and_record(
         build = await session.get(RunnerImageBuild, build_id)
         if build is None:
             return
-        digest, executor_name = build.contract_digest, build.executor
+        digest, executor_name, provider = (
+            build.contract_digest,
+            build.executor,
+            build.provider,
+        )
     executor = RUNNER_IMAGE_BUILD_EXECUTORS.get(executor_name)
     if executor is None:
         await _record_failure(
@@ -186,7 +213,7 @@ async def _build_and_record(
         )
         return
     try:
-        outcome = await executor.build(digest, services.settings)
+        outcome = await executor.build(digest, services.settings, provider)
     except Exception as exc:  # never let a bad build crash the background task
         await _record_failure(sessionmaker, build_id, f"{type(exc).__name__}: {exc}")
         return

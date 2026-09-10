@@ -8178,6 +8178,11 @@
             ],
             "title": "Reason"
           },
+          "rebuild_required": {
+            "default": false,
+            "title": "Rebuild Required",
+            "type": "boolean"
+          },
           "supports_parallelism": {
             "title": "Supports Parallelism",
             "type": "boolean"
