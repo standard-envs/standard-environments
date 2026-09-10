@@ -151,6 +151,8 @@ class AwsBatchRunner:
         #: own read-only probe -- a readiness poll must not add a per-request
         #: registry round trip.
         self._contract_reasons_cache: tuple[float, list[str]] | None = None
+        #: `finished_at` of the newest succeeded build the API side has applied.
+        self.contract_cache_marker: datetime | None = None
         self.registry_credentials = (
             RegistryCredentials(
                 self.clients,
@@ -370,6 +372,13 @@ class AwsBatchRunner:
         reasons = await self._probe_contract_reasons()
         self._contract_reasons_cache = (now + READINESS_CACHE_TTL_SECONDS, reasons)
         return reasons
+
+    def reset_contract_cache(self) -> None:
+        """233c-2: called once a runner-image build succeeds. Clears the
+        readiness cache *and* the one-shot `ensure_ready()` schema gate (233a/
+        229a) so a rebuilt image is re-read without a worker restart."""
+        self._contract_reasons_cache = None
+        self._schema_checked = False
 
     async def _probe_contract_reasons(self) -> list[str]:
         """One label read per distinct digest via the Artifact Registry

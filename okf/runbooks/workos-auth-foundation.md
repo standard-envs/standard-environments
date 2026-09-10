@@ -3,12 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-09T19:20:49Z"
+timestamp: "2026-09-10T01:44:20Z"
 tags: [workos, identity, sessions, security]
 verified:
-  by: "codex/ge-265"
-  at: "2026-09-09T19:20:49Z"
-  method: "GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "controller"
+  at: "2026-09-10T01:44:20Z"
+  method: "Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 sources:
   - resource: "services/api/src/ge_api/cli.py"

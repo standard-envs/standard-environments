@@ -5304,6 +5304,33 @@ async def test_contract_reason_resets_on_a_new_digest(
     assert h.runner.runner_image_info["contract_mismatch"] is None
 
 
+async def test_reset_contract_cache_forces_a_fresh_registry_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """233c-2: a successful runner-image build must flip readiness without a
+    worker restart -- `reset_contract_cache()` is what the build poller calls."""
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: "worker-contract",
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages(
+        "sha256:" + "a" * 64,
+        schema_hash=manifest_schema_hash(),
+        labels={RUNNER_CONTRACT_LABEL: "image-contract"},
+    )
+    assert await h.runner.contract_reason() is not None
+    reads_before = len(h.images.asked)
+
+    h.images.labels = {RUNNER_CONTRACT_LABEL: "worker-contract"}
+    assert await h.runner.contract_reason() is not None  # still cached, stale
+
+    h.runner.reset_contract_cache()
+    assert await h.runner.contract_reason() is None  # re-read, now matches
+    assert len(h.images.asked) == reads_before + 1
+
+
 async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -5392,3 +5419,27 @@ async def test_a_probe_setup_failure_surfaces_as_a_readiness_reason_not_a_crash(
     assert reason is not None
     assert reason.startswith("gcpbatch_probe_failed: ValueError")
     assert "malformed JSON" in reason
+
+
+def test_reset_contract_cache_also_forgets_the_resolver_tag_entry() -> None:
+    """Round 2: the resolver caches the tag for 300 s; a rebuilt tag must re-resolve."""
+    from ge_core.adapters import gcp_batch_runner as module
+
+    class _Images:
+        forgotten: list[str] = []
+
+        def forget(self, reference: str) -> None:
+            self.forgotten.append(reference)
+
+    class _Clients:
+        images = _Images()
+
+    runner = object.__new__(module.GcpBatchRunner)
+    runner._contract_reason_cache = (1.0, "stale")
+    runner._clients = _Clients()
+    runner._settings = type("S", (), {"runner_image": "reg/proj/batch-runner:main"})()
+
+    runner.reset_contract_cache()
+
+    assert runner._contract_reason_cache is None
+    assert _Images.forgotten == ["reg/proj/batch-runner:main"]

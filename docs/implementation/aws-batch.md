@@ -125,13 +125,31 @@ DOCKER_HOST=ssh://beast uv run python scripts/build_batch_runner_image.py \
 
 233c: the image's `ge.runner_contract` label is compared to the worker's own
 `runner_contract_digest()` at readiness (`GcpBatchRunner.contract_reason()`,
-`AwsBatchRunner.contract_reasons()`), never at launch. TODO (233c-2): a
-checkout-less worker's own digest via `GE_RUNNER_CONTRACT` is unwired -- no
-deploy sets it yet, so that worker skips the comparison entirely. TODO
-(233c-2): AWS's `ensure_ready()` gates the ECR read behind `_schema_checked`,
-a one-shot-per-process flag from 229a/233a; a rebuilt image will not flip
-readiness until the process restarts, so 233c-2's rebuild-triggering must
-bust this cache.
+`AwsBatchRunner.contract_reasons()`), never at launch. TODO: a checkout-less
+worker's own digest via `GE_RUNNER_CONTRACT` is unwired -- no deploy sets it
+yet, so that worker skips the comparison entirely; a deploy that ships no
+`.git` must set this env var itself from the commit it packaged, the same way
+it already sets other baked-in facts, before the worker starts.
+
+233c-2: build on demand. When a launch (233c-2b, follow-on PR) finds the
+target lane behind-contract, the API enqueues one `runner_image_builds` row
+keyed by the wanted digest (`ge_api.services.runner_image_builds`); a second
+request for the same digest joins it via a partial unique index, never a
+second build. `RUNNER_IMAGE_BUILD_EXECUTORS` (`ge_core.runner_image_build`) is
+a registry keyed by `Settings.runner_image_build_executor`: `beast_ssh` runs
+`scripts/build_batch_runner_image.py` locally with `DOCKER_HOST=ssh://beast`,
+deriving `--registry` from `GE_GCPBATCH__RUNNER_IMAGE` the way the Makefile's
+`build-batch-runner` target does. **TODO: `cloud_build` executor.** For a
+GCP-hosted worker with no SSH path to a build host: a Cloud Build step
+(`cloudbuild.yaml` invoking the same `build_batch_runner_image.py` staging)
+pushing to Artifact Registry, never Docker Hub. The row exists
+(`RUNNER_IMAGE_BUILD_EXECUTORS["cloud_build"]`) and raises `NotImplementedError`
+today; adding it is a new adapter function plus wiring its GCP project/trigger
+into `GcpBatchSettings`, not a branch in the launch path. On success, the
+worker's own poller (`ge_worker.runner_image_builds.poll_runner_image_builds`)
+calls `reset_contract_cache()` on both runners, which now also clears AWS's
+`_schema_checked` one-shot flag -- a rebuilt image flips readiness without a
+worker restart.
 
 ## Live acceptance (2026-09-08)
 

@@ -311,6 +311,9 @@ class GcpBatchRunner:
         #: 233c: (expiry, reason) for `contract_reason()` -- a readiness poll
         #: must not add a registry round trip per call.
         self._contract_reason_cache: tuple[float, str | None] | None = None
+        self.contract_cache_reset_at: datetime | None = None
+        #: `finished_at` of the newest succeeded build the API side has applied.
+        self.contract_cache_marker: datetime | None = None
         #: 233a: {digest, source_commit, source_branch, built_at,
         #: contract_mismatch} of the last runner image resolved -- read-only
         #: introspection, not a gate.
@@ -472,6 +475,16 @@ class GcpBatchRunner:
             reason = f"gcpbatch_probe_failed: {type(exc).__name__}: {exc}"
         self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
         return reason
+
+    def reset_contract_cache(self) -> None:
+        """233c-2: called once a runner-image build succeeds, so the next
+        readiness poll re-reads labels instead of the stale cached reason."""
+        self._contract_reason_cache = None
+        self.contract_cache_reset_at = datetime.now(UTC)
+        clients = self._clients
+        forget = getattr(getattr(clients, "images", None), "forget", None)
+        if forget is not None:  # round 2: the resolver caches the tag for 300 s too
+            forget(self._settings.runner_image)
 
     async def _check_manifest_schema(self, reference: str, digest: str) -> bool:
         """`False` when the registry read itself failed (an outage, not just

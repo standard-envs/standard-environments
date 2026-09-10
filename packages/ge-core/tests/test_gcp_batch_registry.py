@@ -313,3 +313,44 @@ async def test_a_token_failure_during_tag_resolution_is_an_image_resolve_error()
 
     with pytest.raises(ImageResolveError, match="token"):
         await RegistryImageResolver(token=broken_token).digest_for(REF)
+
+
+def test_forget_drops_only_the_named_tag_resolution() -> None:
+    from ge_core.gcp_batch.registry import RegistryImageResolver
+
+    async def token() -> str:
+        return "t"
+
+    resolver = RegistryImageResolver(token=token)
+    resolver._cache["reg.io/p/a:main"] = (1e12, "reg.io/p/a@sha256:" + "1" * 64)
+    resolver._cache["reg/p/b:main"] = (1e12, "reg/p/b@sha256:" + "2" * 64)
+    resolver.forget("reg.io/p/a:main")
+    resolver.forget("reg/p/missing:main")
+    assert list(resolver._cache) == ["reg/p/b:main"]
+
+
+async def test_forget_during_an_in_flight_lookup_is_not_repopulated() -> None:
+    """Round 4: a lookup started before forget() must not write the old digest back."""
+    import asyncio
+
+    from ge_core.gcp_batch.registry import RegistryImageResolver
+
+    async def token() -> str:
+        return "t"
+
+    resolver = RegistryImageResolver(token=token)
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_head(host: str, path: str, tag: str) -> str:
+        started.set()
+        await release.wait()
+        return "sha256:" + "0" * 64
+
+    resolver._head = slow_head  # type: ignore[method-assign]
+    lookup = asyncio.create_task(resolver.digest_for("reg.io/p/a:main"))
+    await started.wait()
+    resolver.forget("reg.io/p/a:main")
+    release.set()
+    assert await lookup == "reg.io/p/a@sha256:" + "0" * 64
+    assert "reg.io/p/a:main" not in resolver._cache

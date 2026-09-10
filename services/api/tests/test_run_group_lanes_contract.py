@@ -1,6 +1,11 @@
 """233c: the readiness-only `runner_image_behind_contract` surfacing in
 `_gcpbatch_reasons`/`_awsbatch_reasons` -- unit-tested against duck-typed
 `Services` stand-ins, no HTTP client or database needed.
+
+233c-2: the same reason gets a rebuild-status note appended
+(`_annotate_contract_reason`); `build_status_note` itself is DB-backed and
+tested separately in `test_runner_image_builds.py` -- here it is monkeypatched
+so this file keeps needing no database.
 """
 
 from __future__ import annotations
@@ -10,6 +15,8 @@ from types import SimpleNamespace
 import pytest
 
 from ge_api.services.run_group_lanes import _awsbatch_reasons, _gcpbatch_reasons
+
+_FAKE_SESSION = object()  # never touched once build_status_note is monkeypatched
 
 
 def _gcp_services(runner: object | None) -> SimpleNamespace:
@@ -50,6 +57,23 @@ def _fake_runner_types(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "ge_api.services.run_group_lanes.AwsBatchRunner", _FakeAwsRunner
     )
+    # 233c-2: a fixed digest and a no-news note by default -- individual
+    # tests override `build_status_note` to check the annotation itself.
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.worker_runner_contract_digest",
+        lambda: "deadbeef",
+    )
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.build_status_note",
+        _async_return(None),
+    )
+
+
+def _async_return(value: object):
+    async def _inner(*_args: object, **_kwargs: object) -> object:
+        return value
+
+    return _inner
 
 
 async def test_gcpbatch_reasons_surfaces_a_live_contract_mismatch(
@@ -61,7 +85,7 @@ async def test_gcpbatch_reasons_surfaces_a_live_contract_mismatch(
     runner = _FakeGcpRunner("runner_image_behind_contract: x")
     services = _gcp_services(runner)
 
-    reasons = await _gcpbatch_reasons(services)
+    reasons = await _gcpbatch_reasons(services, _FAKE_SESSION)
 
     assert reasons == ["runner_image_behind_contract: x"]
     assert runner.calls == 1
@@ -76,7 +100,7 @@ async def test_gcpbatch_reasons_is_unchanged_when_the_contract_matches(
     runner = _FakeGcpRunner(None)
     services = _gcp_services(runner)
 
-    reasons = await _gcpbatch_reasons(services)
+    reasons = await _gcpbatch_reasons(services, _FAKE_SESSION)
 
     assert reasons == []
     assert runner.calls == 1
@@ -94,7 +118,7 @@ async def test_gcpbatch_reasons_skips_the_live_check_when_settings_already_refus
     runner = _FakeGcpRunner("should never be read")
     services = _gcp_services(runner)
 
-    reasons = await _gcpbatch_reasons(services)
+    reasons = await _gcpbatch_reasons(services, _FAKE_SESSION)
 
     assert reasons == ["GE_GCPBATCH__PROJECT is unset"]
     assert runner.calls == 0
@@ -108,7 +132,7 @@ async def test_gcpbatch_reasons_tolerates_no_runner_registered(
     )
     services = _gcp_services(None)
 
-    assert await _gcpbatch_reasons(services) == []
+    assert await _gcpbatch_reasons(services, _FAKE_SESSION) == []
 
 
 async def test_awsbatch_reasons_surfaces_live_contract_mismatches() -> None:
@@ -118,7 +142,7 @@ async def test_awsbatch_reasons_surfaces_live_contract_mismatches() -> None:
     )
     services = SimpleNamespace(settings=settings, runner_for=lambda env: runner)
 
-    reasons = await _awsbatch_reasons(services)
+    reasons = await _awsbatch_reasons(services, _FAKE_SESSION)
 
     assert reasons == [
         "runner_image_behind_contract: a",
@@ -136,7 +160,7 @@ async def test_awsbatch_reasons_skips_the_live_check_when_settings_already_refus
     runner = _FakeAwsRunner(["should never be read"])
     services = SimpleNamespace(settings=settings, runner_for=lambda env: runner)
 
-    reasons = await _awsbatch_reasons(services)
+    reasons = await _awsbatch_reasons(services, _FAKE_SESSION)
 
     assert reasons == ["GE_AWSBATCH__ENABLED is false"]
     assert runner.calls == 0
@@ -146,4 +170,103 @@ async def test_awsbatch_reasons_tolerates_no_runner_registered() -> None:
     settings = SimpleNamespace(awsbatch=SimpleNamespace(missing=lambda: []))
     services = SimpleNamespace(settings=settings, runner_for=lambda env: None)
 
-    assert await _awsbatch_reasons(services) == []
+    assert await _awsbatch_reasons(services, _FAKE_SESSION) == []
+
+
+async def test_gcpbatch_reasons_appends_the_rebuild_status_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """233c-2 review adjustment 1: a pending/running or last-failed build for
+    the worker's own digest is named in the readiness reason."""
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.preflight_reasons", lambda *a, **k: []
+    )
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.build_status_note",
+        _async_return(" (rebuild in progress since 2026-09-09T00:00:00+00:00)"),
+    )
+    runner = _FakeGcpRunner("runner_image_behind_contract: x")
+    services = _gcp_services(runner)
+
+    reasons = await _gcpbatch_reasons(services, _FAKE_SESSION)
+
+    assert reasons == [
+        "runner_image_behind_contract: x "
+        "(rebuild in progress since 2026-09-09T00:00:00+00:00)"
+    ]
+
+
+async def test_gcpbatch_reasons_leaves_unrelated_reasons_unannotated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a `runner_image_behind_contract` reason is annotated -- a plain
+    settings refusal never reaches `build_status_note`."""
+    called = False
+
+    async def _fail_if_called(*_a: object, **_k: object) -> None:
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.preflight_reasons",
+        lambda *a, **k: ["GE_GCPBATCH__PROJECT is unset"],
+    )
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.build_status_note", _fail_if_called
+    )
+    services = _gcp_services(_FakeGcpRunner("should never be read"))
+
+    reasons = await _gcpbatch_reasons(services, _FAKE_SESSION)
+
+    assert reasons == ["GE_GCPBATCH__PROJECT is unset"]
+    assert called is False
+
+
+async def test_gcpbatch_reasons_tolerates_a_raising_build_status_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """233c-2 review finding 8: red before -- a DB error inside
+    `build_status_note` would otherwise 500 the whole readiness endpoint."""
+
+    async def _raise(*_a: object, **_k: object) -> str | None:
+        raise RuntimeError("connection reset")
+
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.preflight_reasons", lambda *a, **k: []
+    )
+    monkeypatch.setattr("ge_api.services.run_group_lanes.build_status_note", _raise)
+    runner = _FakeGcpRunner("runner_image_behind_contract: x")
+    services = _gcp_services(runner)
+
+    reasons = await _gcpbatch_reasons(services, _FAKE_SESSION)
+
+    assert reasons == ["runner_image_behind_contract: x"]
+
+
+async def test_reset_if_rebuilt_uses_equality_so_clock_skew_cannot_hide_a_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Round 4: an older-looking finished_at (skewed worker clock) still resets once."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_api.services import run_group_lanes as lanes
+
+    class _Runner:
+        resets = 0
+        contract_cache_marker = None
+
+        def reset_contract_cache(self) -> None:
+            self.resets += 1
+
+    runner = _Runner()
+    monkeypatch.setattr(lanes, "worker_runner_contract_digest", lambda: "d1")
+    finished = datetime.now(UTC) - timedelta(hours=5)  # "older" than any local reset
+
+    async def latest(session, digest):  # noqa: ANN001
+        return finished
+
+    monkeypatch.setattr(lanes, "latest_succeeded_finished_at", latest)
+    await lanes._reset_if_rebuilt(runner, session=None)  # type: ignore[arg-type]
+    await lanes._reset_if_rebuilt(runner, session=None)  # type: ignore[arg-type]
+    assert runner.resets == 1
+    assert runner.contract_cache_marker == finished

@@ -591,6 +591,9 @@ class Settings(BaseSettings):
     gcpbatch: GcpBatchSettings = Field(default_factory=GcpBatchSettings)
     awsbatch: AwsBatchSettings = Field(default_factory=AwsBatchSettings)
     relay: RelaySettings = Field(default_factory=RelaySettings)
+    #: 233c-2: selects a row in `RUNNER_IMAGE_BUILD_EXECUTORS` (ge_core);
+    #: `beast_ssh` is implemented, `cloud_build` is a documented TODO.
+    runner_image_build_executor: str = "beast_ssh"
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.
     openrouter_base_url: str | None = None

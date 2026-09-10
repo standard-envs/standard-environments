@@ -94,6 +94,9 @@ class RegistryImageResolver:
         self._ttl = ttl_seconds
         self._clock = clock
         self._cache: dict[str, tuple[float, str]] = {}
+        self._generation: dict[
+            str, int
+        ] = {}  # bumped by forget(); fences in-flight lookups
         #: 187/233a: OCI config labels per resolved digest reference, cached
         #: forever -- a digest is content-addressed, so labels never change.
         self._label_cache: dict[str, dict[str, str]] = {}
@@ -117,6 +120,11 @@ class RegistryImageResolver:
 
         return token
 
+    def forget(self, reference: str) -> None:
+        """Drop the cached tag resolution (233c-2: a rebuilt tag must re-resolve)."""
+        self._cache.pop(reference, None)
+        self._generation[reference] = self._generation.get(reference, 0) + 1
+
     async def digest_for(self, reference: str) -> str:
         if "@sha256:" in reference:
             return reference
@@ -125,12 +133,14 @@ class RegistryImageResolver:
             cached = self._cache.get(reference)
             if cached is not None and cached[0] > self._clock():
                 return cached[1]
+            generation = self._generation.get(reference, 0)
         # The HEAD runs outside the lock: one slow registry answer must not
         # hold every other launch, cache hits included.
         digest = await self._head(host, path, tag)
         resolved = f"{host}/{path}@{digest}"
         async with self._lock:
-            self._cache[reference] = (self._clock() + self._ttl, resolved)
+            if self._generation.get(reference, 0) == generation:
+                self._cache[reference] = (self._clock() + self._ttl, resolved)
         return resolved
 
     async def _bearer(self, what: str) -> str:

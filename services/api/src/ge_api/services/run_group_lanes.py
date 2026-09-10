@@ -5,12 +5,19 @@ EXECUTION_LANES is the one row per provider (rule 13, PR 248); API, CLI, web der
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import shutil
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from ge_api.services.jobs import JobSubmissionRefused
+from ge_api.services.runner_image_builds import (
+    build_status_note,
+    latest_succeeded_finished_at,
+)
 from ge_core.adapters.aws_batch_runner import AwsBatchRunner
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
@@ -18,6 +25,9 @@ from ge_core.config import RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.models.sandbox_images import ImagePullPolicy
+from ge_core.runner_contract import worker_runner_contract_digest
+
+logger = logging.getLogger(__name__)
 
 _DOCKER_TIMEOUT_SECONDS = 5.0
 
@@ -73,7 +83,30 @@ async def require_docker_lane(services: Services) -> None:
     await require_local_docker()
 
 
-async def _docker_reasons(services: Services) -> list[str]:
+_CONTRACT_REASON_PREFIX = "runner_image_behind_contract"
+
+
+async def _annotate_contract_reason(session: AsyncSession, reason: str) -> str:
+    """233c-2 review adjustment 1: append rebuild-in-progress/last-failed
+    news from `runner_image_builds` to the readiness reason -- read-only,
+    fails open like the rest of readiness by leaving the reason unchanged."""
+    if not reason.startswith(_CONTRACT_REASON_PREFIX):
+        return reason
+    digest = await asyncio.to_thread(worker_runner_contract_digest)
+    if digest is None:
+        return reason
+    try:
+        note = await build_status_note(session, digest)
+    except Exception as exc:  # review finding 8: a DB error must not 500 readiness
+        logger.warning(
+            "runner image build status note failed: %s: %s", type(exc).__name__, exc
+        )
+        return reason
+    return reason if note is None else reason + note
+
+
+async def _docker_reasons(services: Services, session: AsyncSession) -> list[str]:
+    del session
     try:
         await require_docker_lane(services)
     except JobSubmissionRefused as exc:
@@ -81,7 +114,26 @@ async def _docker_reasons(services: Services) -> list[str]:
     return []
 
 
-async def _gcpbatch_reasons(services: Services) -> list[str]:
+async def _reset_if_rebuilt(
+    runner: GcpBatchRunner | AwsBatchRunner, session: AsyncSession
+) -> None:
+    """The API process never sees the worker's cache bust: when the newest
+    succeeded build differs from the one last applied here, reset (round 3/4)."""
+    try:
+        digest = await asyncio.to_thread(worker_runner_contract_digest)
+        if digest is None:
+            return
+        finished = await latest_succeeded_finished_at(session, digest)
+    except Exception as exc:  # readiness must not 500 on this lookup
+        logger.warning("rebuild lookup failed: %s: %s", type(exc).__name__, exc)
+        return
+    # Equality, not ordering: clock skew between worker and API cannot hide a build.
+    if finished is not None and finished != runner.contract_cache_marker:
+        runner.reset_contract_cache()
+        runner.contract_cache_marker = finished
+
+
+async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[str]:
     settings = services.settings
     task_cas = (
         CasLocation(bucket=settings.storage.bucket, project=settings.storage.project)
@@ -101,20 +153,28 @@ async def _gcpbatch_reasons(services: Services) -> list[str]:
     # 233c: skip the live contract check when settings already refuse the
     # lane -- a readiness poll must not add a registry call to a dead lane.
     runner = services.runner_for(RunnerEnvironment.GCPBATCH.value)
+    if not reasons and isinstance(runner, GcpBatchRunner):
+        await _reset_if_rebuilt(runner, session)
     if (
         not reasons
         and isinstance(runner, GcpBatchRunner)
         and (reason := await runner.contract_reason()) is not None
     ):
-        reasons.append(reason)
+        reasons.append(await _annotate_contract_reason(session, reason))
     return reasons
 
 
-async def _awsbatch_reasons(services: Services) -> list[str]:
+async def _awsbatch_reasons(services: Services, session: AsyncSession) -> list[str]:
     reasons = services.settings.awsbatch.missing()
     runner = services.runner_for(RunnerEnvironment.AWSBATCH.value)
     if not reasons and isinstance(runner, AwsBatchRunner):
-        reasons.extend(await runner.contract_reasons())
+        await _reset_if_rebuilt(runner, session)
+        reasons.extend(
+            [
+                await _annotate_contract_reason(session, reason)
+                for reason in await runner.contract_reasons()
+            ]
+        )
     return reasons
 
 
@@ -125,7 +185,7 @@ class ExecutionLane:
     description: str
     #: `run.parallelism` (explicit waves) is an AWS run-group control (229).
     supports_parallelism: bool
-    readiness: Callable[[Services], Awaitable[list[str]]]
+    readiness: Callable[[Services, AsyncSession], Awaitable[list[str]]]
     images: ImagePullPolicy
     #: Most physical executions one group may create; None leaves it to the worker caps.
     slot_ceiling: Callable[[Settings], int | None] = lambda settings: None
@@ -187,8 +247,9 @@ class LaneStatus:
         return not self.reasons
 
 
-async def lane_readiness(services: Services) -> list[LaneStatus]:
+async def lane_readiness(services: Services, session: AsyncSession) -> list[LaneStatus]:
     """Every registered lane with the reasons it cannot run right now."""
     return [
-        LaneStatus(lane, await lane.readiness(services)) for lane in EXECUTION_LANES
+        LaneStatus(lane, await lane.readiness(services, session))
+        for lane in EXECUTION_LANES
     ]
