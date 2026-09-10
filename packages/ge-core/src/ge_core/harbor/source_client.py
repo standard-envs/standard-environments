@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 
 from ge_core.harbor.provider_liveness import docker_client_environment
+from ge_core.source_token_channel import read_source_token_channel
 
 
 async def build_client_environment(
@@ -128,6 +129,19 @@ async def refresh_gcp_registry_auth(root: Path, host: str | None) -> None:
     if host is None:
         return
     token = await asyncio.to_thread(_gcp_access_token)
+    _write_registry_auth(root, host, token)
+
+
+def refresh_channel_registry_auth(
+    root: Path, path: Path | None, registry_hosts: tuple[str, ...]
+) -> None:
+    if path is None:
+        return
+    host, token = read_source_token_channel(path, registry_hosts)
+    _write_registry_auth(root, host, token.value)
+
+
+def _write_registry_auth(root: Path, host: str, token: str) -> None:
     config = root / "docker-client/config.json"
     settings = json.loads(config.read_text(encoding="utf-8"))
     settings.setdefault("auths", {})[host] = {

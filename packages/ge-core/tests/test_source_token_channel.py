@@ -111,7 +111,9 @@ async def test_cancellation_during_refresh_cannot_recreate_channel():
 )
 async def test_initial_invalid_grant_cleans_private_directory(value):
     channel = SourceTokenChannel(HOST, AsyncMock(return_value=value), clock=lambda: NOW)
-    with pytest.raises(RuntimeError, match="insufficient lifetime"):
+    with pytest.raises(
+        RuntimeError, match="cannot refresh source registry authentication"
+    ):
         await channel.__aenter__()
     assert channel.path is not None and not channel.path.parent.exists()
 

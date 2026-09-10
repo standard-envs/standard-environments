@@ -243,6 +243,7 @@ class LocalHarborRunner:
         source_build_images: dict[str, str] | None = None,
         source_build_registry_hosts: list[str] | None = None,
         source_build_gcp_registry_host: str | None = None,
+        source_build_registry_token_path: str | None = None,
     ) -> None:
         # The launch supervisor changes cwd to the job directory. Pin the
         # configured root once so handoff/output paths cannot be reinterpreted
@@ -261,6 +262,7 @@ class LocalHarborRunner:
         self._source_build_images = source_build_images
         self._source_build_registry_hosts = list(source_build_registry_hosts or [])
         self._source_build_gcp_registry_host = source_build_gcp_registry_host
+        self._source_build_registry_token_path = source_build_registry_token_path
         self._bootstrap_env: dict[str, str] | None = None
         self._runtime_lock = threading.Lock()
         self._environment = environment
@@ -444,6 +446,9 @@ class LocalHarborRunner:
                 "source_build_images": self._source_build_images,
                 "source_build_registry_hosts": self._source_build_registry_hosts,
                 "source_build_gcp_registry_host": self._source_build_gcp_registry_host,
+                "source_build_registry_token_path": (
+                    self._source_build_registry_token_path
+                ),
             }
         config["environment"] = environment
         if self._n_concurrent_trials is not None:

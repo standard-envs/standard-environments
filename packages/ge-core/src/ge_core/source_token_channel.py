@@ -69,14 +69,21 @@ class SourceTokenChannel:
 
     async def __aenter__(self) -> SourceTokenChannel:
         # The platform temp directory is outside every uploaded runner tree.
-        self._directory = tempfile.TemporaryDirectory(prefix="ge-source-token-")
+        self._directory = tempfile.TemporaryDirectory(
+            prefix="ge-source-token-", dir="/tmp"
+        )
         self.path = Path(self._directory.name) / "pull.json"
         try:
             token = await self._refresh()
             self._task = asyncio.create_task(self._maintain(token))
-        except BaseException:
+        except asyncio.CancelledError:
             self._directory.cleanup()
             raise
+        except Exception:
+            self._directory.cleanup()
+            raise RuntimeError(
+                "cannot refresh source registry authentication"
+            ) from None
         return self
 
     async def __aexit__(self, *_: object) -> None:

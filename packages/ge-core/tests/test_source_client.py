@@ -43,6 +43,7 @@ def test_task_kwargs_cannot_expand_trusted_registry_credentials(tmp_path, grant)
         source_image_builds=True,
         source_build_registry_hosts=["trusted.test"],
         source_build_gcp_registry_host=grant,
+        source_build_registry_token_path=grant,
     )
     spec = JobSpec(
         job_id=uuid4(),
@@ -51,6 +52,7 @@ def test_task_kwargs_cannot_expand_trusted_registry_credentials(tmp_path, grant)
                 "kwargs": {
                     "source_build_registry_hosts": ["evil.test"],
                     "source_build_gcp_registry_host": "evil.test",
+                    "source_build_registry_token_path": "/attacker/token.json",
                 }
             }
         },
@@ -61,6 +63,7 @@ def test_task_kwargs_cannot_expand_trusted_registry_credentials(tmp_path, grant)
     ]
 
     assert config["environment"]["kwargs"]["source_build_gcp_registry_host"] == grant
+    assert config["environment"]["kwargs"]["source_build_registry_token_path"] == grant
 
 
 async def test_gcp_auth_refresh_rotates_only_the_granted_private_token(
@@ -335,3 +338,67 @@ def test_metadata_refresh_uses_fixed_transport_and_rejects_redirects(
         ),
         "closed",
     ]
+
+
+async def test_each_build_imports_current_channel_token_without_cloud_environment(
+    tmp_path, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+
+    from ge_core.aws_batch.registry_credentials import PullToken
+    from ge_core.source_token_channel import SourceTokenChannel
+
+    value = "first"
+
+    async def mint():
+        return PullToken(value, datetime.now(UTC) + timedelta(hours=1))
+
+    async with SourceTokenChannel("docker.io", mint) as channel:
+        builder = TaskImageBuilder(
+            inspect_image_sources(source_task(tmp_path / "task")),
+            "environment",
+            tmp_path / "receipt.jsonl",
+            state=tmp_path / "state",
+            registry_hosts=("docker.io",),
+            registry_token_path=str(channel.path),
+        )
+        private = builder.root / "docker-client"
+        private.mkdir()
+        (private / "config.json").write_text(json.dumps({"auths": {}}))
+        seen = []
+
+        async def environment(*_):
+            return {"DOCKER_CONFIG": str(private), "BUILDKIT_NO_CLIENT_TOKEN": "true"}
+
+        class Process:
+            returncode = 0
+            stdout = None
+
+            async def read(self, size):
+                return b""
+
+            async def wait(self):
+                return 0
+
+        async def spawn(*args, **kwargs):
+            settings = json.loads((private / "config.json").read_text())
+            seen.append(
+                base64.b64decode(settings["auths"]["docker.io"]["auth"]).decode()
+            )
+            assert not any(key.startswith("AWS_") for key in kwargs["env"])
+            assert kwargs["env"]["BUILDKIT_NO_CLIENT_TOKEN"] == "true"
+            process = Process()
+            process.stdout = process
+            return process
+
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "must-not-forward")
+        monkeypatch.setattr(
+            "ge_core.harbor.image_build.build_client_environment", environment
+        )
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+        await builder.command("buildx", "build")
+        value = "rotated"
+        await channel._refresh()
+        await builder.command("buildx", "build")
+        assert seen == ["oauth2accesstoken:first", "oauth2accesstoken:rotated"]
+        assert "rotated" not in builder.evidence.read_text()

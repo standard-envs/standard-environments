@@ -22,6 +22,7 @@ from ge_core.harbor.source_approval import (
 )
 from ge_core.harbor.source_client import (
     build_client_environment,
+    refresh_channel_registry_auth,
     refresh_gcp_registry_auth,
 )
 from ge_core.harbor.source_network import (
@@ -53,6 +54,7 @@ class TaskImageBuilder:
         memory_mb: int | None = None,
         registry_hosts: tuple[str, ...] = (),
         gcp_registry_host: str | None = None,
+        registry_token_path: str | None = None,
     ) -> None:
         self.sources, self.role = sources, role
         if sources.task_root is None:
@@ -73,6 +75,11 @@ class TaskImageBuilder:
         )
         self.gcp_registry_host = (
             gcp_registry_host if gcp_registry_host in self.registry_hosts else None
+        )
+        self.registry_token_path = (
+            Path(registry_token_path)
+            if registry_token_path and self.registry_hosts
+            else None
         )
         self.cpus, self.memory_mb = cpus, memory_mb
         self.name = "ge-task-build-" + uuid4().hex
@@ -121,6 +128,11 @@ class TaskImageBuilder:
                     self.root, getattr(self, "registry_hosts", ())
                 )
                 if args[:2] == ("buildx", "build"):
+                    refresh_channel_registry_auth(
+                        self.root,
+                        getattr(self, "registry_token_path", None),
+                        getattr(self, "registry_hosts", ()),
+                    )
                     await refresh_gcp_registry_auth(
                         self.root, getattr(self, "gcp_registry_host", None)
                     )

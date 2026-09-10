@@ -74,7 +74,15 @@ settings are excluded. Before every recipe or image-only import, GCP source buil
 refresh the VM access token for the exact registry already authorized by the runner
 when that host is also an approved platform dependency. Refresh uses the fixed
 metadata endpoint without environment proxies or redirects; cleanup needs no token.
-AWS and local builds retain their existing scoped authentication behavior.
+AWS phases keep their ECS/WIF identity in the trusted phase process. When an
+approved dependency uses the bootstrap registry origin, that process maintains an
+owner-private expiring pull-token file outside uploaded artifacts. Each recipe or
+image-only import reads a fresh, exact-host token into its private Docker config.
+Renewal failure retires the file and cancels Harbor with a failed phase receipt;
+submit failure, cancellation, and normal completion remove the channel. Refresh
+requests have a ten-second transport timeout and a sixty-second mint deadline.
+Shared, scratch, and public-only source phases do not create a token channel.
+Local builds retain their existing scoped authentication behavior.
 Authenticated third-party registries outside that platform
 origin have no source-build credential grant. The trusted Docker endpoint and TLS
 transport are preserved, and client credentials are never mounted into the proxy,

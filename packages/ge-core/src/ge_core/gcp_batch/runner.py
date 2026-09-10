@@ -21,6 +21,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Iterable
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,7 @@ from uuid import UUID
 from pydantic import TypeAdapter, ValidationError
 
 from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.aws_batch.registry_credentials import PullToken
 from ge_core.bundle import bundle_path, materialise_bundle
 from ge_core.gcp_batch.client import WORK_DIR
 from ge_core.gcp_batch.manifest import (
@@ -49,6 +51,7 @@ from ge_core.harbor.image_build import cleanup_image_builds
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.ports.storage import ObjectStorage
+from ge_core.source_token_channel import SourceTokenChannel
 
 logger = logging.getLogger(__name__)
 
@@ -168,6 +171,7 @@ async def run_phase(
     stop: asyncio.Event | None = None,
     runner_image: str | None = None,
     source_build_gcp_registry_host: str | None = None,
+    source_build_token_source: Callable[[], Awaitable[PullToken]] | None = None,
     collect_image_digests: Callable[[Path, Iterable[str]], dict[str, str]] = (
         image_digests
     ),
@@ -197,6 +201,7 @@ async def run_phase(
     approvals = []
     shared_tasks = False
     source_registry_hosts: list[str] = []
+    dependency_hosts: set[str] = set()
     for digest in manifest.task_archive_digests:
         task_root = await materialise_bundle(task_cas, digest, bundle_root)
         sources = inspect_image_sources(task_root)
@@ -208,6 +213,7 @@ async def run_phase(
                 approved_source_images(task_root, sources), manifest.images
             )
             approvals.append({"task_archive_digest": digest, "images": images})
+            dependency_hosts.update(ref.split("/", 1)[0] for ref in images.values())
         else:
             shared_tasks = True
     staged_images = manifest.images
@@ -242,45 +248,64 @@ async def run_phase(
     # Task source dependencies are fetched only inside the isolated builder.
     await asyncio.to_thread(stage, staged_images)
 
-    runner = LocalHarborRunner(
-        work / "runner",
-        harbor_bin=harbor_bin,
-        environment="docker",
-        n_concurrent_trials=manifest.n_concurrent_trials,
-        # The VM is ours: no Docker Hub probe of a kernel we already know.
-        assume_egress_kernel_support=True,
-        source_image_builds=True,
-        source_build_images=manifest.images,
-        source_build_registry_hosts=source_registry_hosts,
-        source_build_gcp_registry_host=source_build_gcp_registry_host,
+    token_channel = (
+        SourceTokenChannel(source_registry_hosts[0], source_build_token_source)
+        if source_build_token_source is not None
+        and dependency_hosts.intersection(source_registry_hosts)
+        else None
     )
-    if before_submit is not None:
-        await before_submit()
-    handle: RunHandle = await runner.submit(spec)
     cleanup_error: str | None = None
-    try:
-        if on_started is not None:
-            try:
-                await on_started(handle)
-            except BaseException:
-                await runner.cancel(handle)
-                raise
-        while handle.status not in _TERMINAL:
-            if stop is not None and stop.is_set():
-                handle = await runner.cancel(handle)
-                if handle.status in _TERMINAL:
-                    break
-            await asyncio.sleep(poll_seconds)
-            handle = await runner.status(handle)
-    finally:
-        # Only the role-credential material goes; the evidence state dir is
-        # part of the receipt and must ship (`discard_secrets` would GC it).
+    async with token_channel if token_channel is not None else nullcontext() as channel:
+        runner = LocalHarborRunner(
+            work / "runner",
+            harbor_bin=harbor_bin,
+            environment="docker",
+            n_concurrent_trials=manifest.n_concurrent_trials,
+            # The VM is ours: no Docker Hub probe of a kernel we already know.
+            assume_egress_kernel_support=True,
+            source_image_builds=True,
+            source_build_images=manifest.images,
+            source_build_registry_hosts=source_registry_hosts,
+            source_build_gcp_registry_host=source_build_gcp_registry_host,
+            source_build_registry_token_path=str(channel.path) if channel else None,
+        )
+        if before_submit is not None:
+            await before_submit()
+        handle: RunHandle = await runner.submit(spec)
         try:
-            await cleanup_image_builds(work / "runner" / ".image-builds" / str(job_id))
-        except Exception as exc:
-            cleanup_error = f"task image cleanup failed: {exc}"
-            logger.exception("task image cleanup failed")
-        shutil.rmtree(runner.job_dir(job_id) / "secrets", ignore_errors=True)
+            if on_started is not None:
+                try:
+                    await on_started(handle)
+                except BaseException:
+                    await runner.cancel(handle)
+                    raise
+            while handle.status not in _TERMINAL:
+                if channel is not None and channel.failed:
+                    cleanup_error = "source registry authentication renewal failed"
+                    handle = await runner.cancel(handle)
+                    if handle.status in _TERMINAL:
+                        break
+                if stop is not None and stop.is_set():
+                    handle = await runner.cancel(handle)
+                    if handle.status in _TERMINAL:
+                        break
+                await asyncio.sleep(poll_seconds)
+                handle = await runner.status(handle)
+            if channel is not None and channel.failed:
+                cleanup_error = "source registry authentication renewal failed"
+        finally:
+            # Only the role-credential material goes; the evidence state dir is
+            # part of the receipt and must ship (`discard_secrets` would GC it).
+            try:
+                await cleanup_image_builds(
+                    work / "runner" / ".image-builds" / str(job_id)
+                )
+            except Exception as exc:
+                cleanup_error = "; ".join(
+                    filter(None, (cleanup_error, f"task image cleanup failed: {exc}"))
+                )
+                logger.exception("task image cleanup failed")
+            shutil.rmtree(runner.job_dir(job_id) / "secrets", ignore_errors=True)
 
     job_dir = runner.job_dir(job_id)
     if approvals:
@@ -295,7 +320,11 @@ async def run_phase(
         phase=phase,
         status=(
             RunStatus.FAILED
-            if cleanup_error and handle.status is RunStatus.SUCCEEDED
+            if cleanup_error
+            and (
+                handle.status is RunStatus.SUCCEEDED
+                or (token_channel is not None and token_channel.failed)
+            )
             else handle.status
         ),
         harbor_exit_code=code,
