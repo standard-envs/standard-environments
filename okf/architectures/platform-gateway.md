@@ -11,12 +11,13 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-10T22:15:02Z"
+timestamp: "2026-09-10T23:43:23Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
   - resource: "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
   - resource: "packages/ge-core/src/ge_core/adapters/cheaperinference_sync.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/cheaperinference_sync_cli.py"
   - resource: "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
   - resource: "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py"
   - resource: "services/worker/src/ge_worker/service.py"
@@ -25,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-10T22:15:02Z"
-  method: "Registered CheaperInference as a provider-qualified platform route, synchronized 60 catalog rows into the live LiteLLM database, and completed a 13-token paid canary through Cloud Run revision ge-litellm-poc-00002-wkd. Provider billing settled at $0.000001 while LiteLLM recorded a $0.000001615 estimate. No Harbor task or cloud execution-lane acceptance is claimed."
+  at: "2026-09-10T23:43:23Z"
+  method: "Registered CheaperInference as a provider-qualified route, synchronized 60 rows, and completed a paid canary. Added the scheduled catalog job with an 8-add-only apply; direct execution mdnwl and Scheduler OAuth execution qvt6z passed, with qvt6z upserting 60 and retiring 0. No Harbor task or execution-lane acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -148,6 +149,12 @@ chat models, and retires only stale rows tagged
 the gateway-proven roster; a provider-qualified model remains unambiguous at
 job admission and is forwarded through the same per-job virtual key.
 
+A digest-pinned `catalogsync` image runs the same operation as a Cloud Run Job
+every six hours. Its execution identity reads only the LiteLLM master key and
+CheaperInference key; a separate Scheduler identity has only `run.invoker` on
+that job. The interval provides four normal attempts before the API's 24-hour
+freshness boundary, with bounded retries at both Scheduler and task layers.
+
 Catalog prices are discovery and budget estimates. CheaperInference's settled
 `billed_cost_usd` is authoritative because market routing can settle below the
 catalog ceiling. The model registration's
@@ -193,6 +200,11 @@ eligibility still depends on the
 [registry and retained proof](harbor-harness-matrix.md). Job/trial/phase usage
 attribution limitations remain documented in [outcomes](run-outcome-classification.md)
 and private Ticket 177.
+
+The first direct scheduled-job execution completed in 40.45 seconds. A second
+execution triggered through Cloud Scheduler OAuth completed in 32.56 seconds,
+upserted 60 models, and retired none; the schedule reported `ENABLED` with a
+successful last-attempt timestamp.
 
 ## Per-task source builds (GE-265)
 

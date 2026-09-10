@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-10T22:15:02Z"
+timestamp: "2026-09-10T23:43:23Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/config.py"
 verified:
   by: "controller"
-  at: "2026-09-10T22:15:02Z"
-  method: "Created the three CheaperInference Secret Manager resources with a targeted Terraform apply, deployed Cloud Run revision ge-litellm-poc-00002-wkd at 100% traffic, synchronized 60 models twice, and completed a paid 13-token request. Unrelated pending Cloud SQL hardening was deliberately not applied."
+  at: "2026-09-10T23:43:23Z"
+  method: "Created the CheaperInference secrets and gateway revision, synchronized 60 models, completed a paid request, then added the scheduled catalog job with a creation-only targeted apply. Direct execution mdnwl and Scheduler OAuth execution qvt6z both completed successfully; the latter upserted 60 and retired 0. Unrelated pending Cloud SQL hardening was deliberately not applied."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"
@@ -161,6 +161,13 @@ and 2 completion tokens. Upstream request
 `beac0407-ff60-4b0f-9a9a-60690cc52ddd` settled at $0.000001; LiteLLM request
 `gen_01M26P5ECBRR7N3A4KE13VJX7V` recorded the conservative $0.000001615
 estimate. This proves the gateway path, not a Harbor task or Batch lane.
+
+The catalog scheduler was applied from an inspected `8 add, 0 change, 0
+destroy` targeted plan. Direct execution `ge-litellm-poc-catalog-sync-mdnwl`
+completed in 40.45 seconds. Scheduler-triggered execution
+`ge-litellm-poc-catalog-sync-qvt6z` then completed in 32.56 seconds and logged
+`provider_models=60`, `upserted=60`, `retired=0`. The schedule reported
+`ENABLED`, `17 */6 * * *`, UTC, with its OAuth service account and empty status.
 
 ## 4. Interim: laptop gateway plus tunnel
 
