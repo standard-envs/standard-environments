@@ -1,0 +1,85 @@
+"""`mise run migrate:status` lists the chain and marks what the database has applied."""
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "migrations_report.py"
+REAL_VERSIONS = Path(__file__).resolve().parents[1] / "migrations" / "versions"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("migrations_report", SCRIPT)
+    assert spec is not None and spec.loader is not None, SCRIPT
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses resolve annotations via sys.modules
+    spec.loader.exec_module(module)
+    return module
+
+
+# The header shape every file under migrations/versions carries (see 20260909_265_*.py).
+def _write(dir_: Path, name: str, rev: str, down: str | None, doc: str) -> None:
+    down_src = f'"{down}"' if down else "None"
+    dir_.joinpath(name).write_text(
+        f'"""{doc}"""\n\nfrom alembic import op\nimport sqlalchemy as sa\n\n'
+        f'revision = "{rev}"\ndown_revision = {down_src}\nbranch_labels = None\n'
+        "depends_on = None\n\n\ndef upgrade() -> None:\n    pass\n\n\n"
+        "def downgrade() -> None:\n    pass\n"
+    )
+
+
+@pytest.fixture
+def tree(tmp_path: Path) -> Path:
+    # Filenames deliberately out of chain order: the pointer, not the name, orders them.
+    versions = tmp_path / "versions"
+    versions.mkdir()
+    _write(versions, "20260903_c.py", "c3", "b2", "Third.")
+    _write(versions, "20260901_a.py", "a1", None, "First.")
+    _write(versions, "20260902_b.py", "b2", "a1", "Second.")
+    return versions
+
+
+def test_the_chain_is_ordered_by_down_revision_not_filename(tree: Path) -> None:
+    m = _load()
+    ordered = m.chain(m.script_directory(tree))
+    assert [x.revision for x in ordered] == ["a1", "b2", "c3"]
+    assert ordered[0].summary == "First."
+
+
+def test_two_heads_are_reported_by_file(tree: Path) -> None:
+    m = _load()
+    _write(tree, "20260903_d.py", "d4", "b2", "Sibling of c3.")
+    with pytest.raises(ValueError, match=r"found 2.*20260903_[cd]\.py"):
+        m.chain(m.script_directory(tree))
+
+
+def test_applied_rows_are_the_database_revision_and_its_ancestors(tree: Path) -> None:
+    m = _load()
+    scripts = m.script_directory(tree)
+    ordered = m.chain(scripts)
+    assert m.applied_revisions(scripts, None) == set()
+    assert m.applied_revisions(scripts, "b2") == {"a1", "b2"}
+    out = m.render(ordered, {"a1", "b2"})
+    assert "  2  applied  b2" in out and "  3  PENDING  c3" in out
+    assert out.endswith("3 migrations, head c3, 1 pending")
+
+
+def test_a_database_revision_outside_the_chain_is_an_error(tree: Path) -> None:
+    m = _load()
+    with pytest.raises(ValueError, match="zz9 is not in the migration chain"):
+        m.applied_revisions(m.script_directory(tree), "zz9")
+
+
+def test_the_real_tree_has_one_head_matching_the_schema_constant() -> None:
+    from ge_api.db.schema_revision import ALEMBIC_HEAD
+
+    m = _load()
+    scripts = m.script_directory(REAL_VERSIONS)
+    ordered = m.chain(scripts)
+    assert ordered[-1].revision == ALEMBIC_HEAD
+    files = [p for p in REAL_VERSIONS.glob("*.py") if p.name != "__init__.py"]
+    assert len(ordered) == len(files)
+    merges = [x.revision for x in ordered if "+" in x.down_revision]
+    assert merges == ["149a1b2c3d4e"]  # ticket 149's merge revision, the only one
