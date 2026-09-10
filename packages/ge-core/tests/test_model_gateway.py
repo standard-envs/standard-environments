@@ -687,6 +687,7 @@ def test_gateway_enqueue_agrees_with_the_pinned_harness_support_table() -> None:
     from harbor.agents.factory import AgentFactory
 
     from ge_core.adapters.direct_openrouter_gateway import _harbor_compatible
+    from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
     from ge_core.harbor.provider_support import (
         PINNED_HARNESS_PROVIDER_SUPPORT,
         harness_accepts_provider,
@@ -695,7 +696,7 @@ def test_gateway_enqueue_agrees_with_the_pinned_harness_support_table() -> None:
 
     assert set(PINNED_HARNESS_PROVIDER_SUPPORT) == {
         name.value for name in AgentFactory._AGENT_MAP
-    }
+    } | {binding.name for binding in CUSTOM_AGENT_BINDINGS}
 
     disagreements = []
     for harness in sorted(PINNED_HARNESS_PROVIDER_SUPPORT):

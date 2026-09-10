@@ -380,12 +380,20 @@ _NOT_EXTERNAL_CLIS = {"oracle", "nop", "terminus-2", "computer-1", "dspy-rlm"}
 
 def test_every_external_cli_has_exactly_one_gateway_verdict() -> None:
     """Source-proven route or one precise blocker, never neither nor both."""
+    from harbor.agents.factory import AgentFactory
+
+    from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+
     snapshot = discover_harness_registry(
         generated_at=datetime(2026, 9, 2, 12, tzinfo=UTC)
     )
     external = [row for row in snapshot["harnesses"] if row["external_cli"]]
 
-    assert len(external) == 36
+    builtins = {name.value for name in AgentFactory._AGENT_MAP}
+    direct = {binding.name for binding in CUSTOM_AGENT_BINDINGS}
+    assert len(snapshot["harnesses"]) == len(builtins | direct)
+    assert {row["name"] for row in snapshot["harnesses"]} == builtins | direct
+    assert {row["name"] for row in external} == builtins - _NOT_EXTERNAL_CLIS
     for row in external:
         proven = row["gateway_protocol"] != "unproven"
         blocked = row["gateway_blocker"] is not None
@@ -396,13 +404,12 @@ def test_every_external_cli_has_exactly_one_gateway_verdict() -> None:
     for row in snapshot["harnesses"]:
         if not row["external_cli"]:
             assert row["gateway_blocker"] is None, row["name"]
-            assert row["name"] in {
-                "oracle",
-                "nop",
-                "terminus-2",
-                "computer-1",
-                "dspy-rlm",
-            }
+            assert row["name"] in _NOT_EXTERNAL_CLIS | direct
+            if row["name"] in direct:
+                assert row["gateway_protocol"] == "openai_compatible"
+                assert row["gateway_channel"] is not None
+                assert row["classification"] == "shared-routing"
+                assert row["routing_mechanism"] == "resolved_model_connection"
 
 
 def test_gateway_blockers_are_dropped_when_their_source_evidence_moves(
