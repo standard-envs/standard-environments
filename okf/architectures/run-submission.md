@@ -263,9 +263,15 @@ not require a Trial row. GCP and AWS reads use the phase output manifest and
 configured cloud estate; the local lane reads the fixed runner log path.
 No caller may select arbitrary paths, buckets or content digests.
 
-Reads are bounded to a 16 MiB manifest and 256 KiB log preview. Complete reads
-verify content addresses; oversized log prefixes are labelled truncated.
-Credential-shaped text is scrubbed. Missing artifacts and retrieval failures
-remain distinct states, and agent/grader phases remain separate. This endpoint
-reads retained output, not a live cloud stdout stream: the phase output digest
-must have been recorded. It neither creates a trial nor changes job status.
+Reads are bounded to a 16 MiB manifest and 32 MiB source log. The complete
+bounded log is verified and scrubbed before returning its final 256 KiB, so
+truncation cannot expose credentials spanning the preview boundary and late
+errors remain visible. Larger sources return an explicit `too_large` state.
+Missing artifacts and retrieval failures remain distinct states.
+
+GCP reads honor the configured worker credential through the shared factory
+loader; AWS reads use the configured profile and phase-specific CAS prefix.
+Completed agent/grader digests can be read from the current durable handle while
+the job is still running, without waiting for terminal phase-table projection.
+This is retained output, not live cloud stdout streaming. Reading logs neither
+creates a trial nor changes job status.

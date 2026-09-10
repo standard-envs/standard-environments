@@ -1492,7 +1492,7 @@ export async function certifyEndpointJudge(
 const jobLogSchema = z.object({
   phase: z.string(),
   path: z.string(),
-  status: z.enum(["available", "missing", "unavailable"]),
+  status: z.enum(["available", "missing", "unavailable", "too_large"]),
   content: z.string().nullable(),
   truncated: z.boolean(),
 });

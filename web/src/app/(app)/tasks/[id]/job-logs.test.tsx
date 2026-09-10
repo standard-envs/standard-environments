@@ -21,3 +21,11 @@ it("exposes retrieval failure and a refresh control", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load execution logs");
   expect(screen.getByRole("button", { name: "Refresh logs" })).toBeEnabled();
 });
+
+it("explains oversized preview refusal", async () => {
+  vi.spyOn(api, "fetchJobLogs").mockResolvedValue([{
+    phase: "agent", path: "harbor.log", status: "too_large", content: null, truncated: false,
+  }]);
+  render(<QueryClientProvider client={new QueryClient()}><JobLogs jobId="job" terminal /></QueryClientProvider>);
+  expect(await screen.findByText("This log exceeds the 32 MiB preview limit.")).toBeInTheDocument();
+});

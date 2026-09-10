@@ -11,50 +11,63 @@ from typing import Literal
 from pydantic import BaseModel
 
 from ge_api.db.tables import JobProviderPhase, JobSubmission
+from ge_core.adapters.factory import load_gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.adapters.s3_storage import S3Storage
+from ge_core.aws_batch.client import AwsClients
 from ge_core.config import Settings
 from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
+from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 MAX_LOG_BYTES = 256 * 1024
+MAX_SOURCE_BYTES = 32 * 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 
 
 class JobLogRead(BaseModel):
     phase: str
     path: str = "harbor.log"
-    status: Literal["available", "missing", "unavailable"]
+    status: Literal["available", "missing", "unavailable", "too_large"]
     content: str | None = None
     truncated: bool = False
 
 
 async def retained_log(storage: ObjectStorage, digest: str, phase: str) -> JobLogRead:
     raw = await storage.get_prefix(digest, MAX_MANIFEST_BYTES + 1)
-    if len(raw) > MAX_MANIFEST_BYTES or digest_bytes(raw) != digest:
+    if (
+        len(raw) > MAX_MANIFEST_BYTES
+        or await asyncio.to_thread(digest_bytes, raw) != digest
+    ):
         raise ValueError("invalid output manifest")
-    entries = decode_layer_manifest(raw)
+    entries = await asyncio.to_thread(decode_layer_manifest, raw)
     entry = next(
         (e for e in entries if e.path == "harbor.log" and not e.directory), None
     )
     if entry is None or entry.digest is None:
         return JobLogRead(phase=phase, status="missing")
-    data = await storage.get_prefix(entry.digest, MAX_LOG_BYTES + 1)
-    truncated = len(data) > MAX_LOG_BYTES
-    if not truncated and digest_bytes(data) != entry.digest:
+    data = await storage.get_prefix(entry.digest, MAX_SOURCE_BYTES + 1)
+    if len(data) > MAX_SOURCE_BYTES:
+        return JobLogRead(phase=phase, status="too_large")
+    if await asyncio.to_thread(digest_bytes, data) != entry.digest:
         raise ValueError("invalid log digest")
+    return await asyncio.to_thread(log_tail, data, phase)
+
+
+def log_tail(data: bytes, phase: str) -> JobLogRead:
+    text = scrub(data.decode("utf-8", errors="replace")).encode("utf-8")
     return JobLogRead(
         phase=phase,
         status="available",
-        truncated=truncated,
-        content=scrub(data[:MAX_LOG_BYTES].decode("utf-8", errors="replace")),
+        truncated=len(text) > MAX_LOG_BYTES,
+        content=text[-MAX_LOG_BYTES:].decode("utf-8", errors="ignore"),
     )
 
 
-def phase_storage(
-    settings: Settings, job: JobSubmission, phase: str
+async def phase_storage(
+    settings: Settings, secrets: SecretStore, job: JobSubmission, phase: str
 ) -> GcsStorage | S3Storage:
     reference = json.loads(job.external_ref or "{}")
     if job.environment == "gcpbatch":
@@ -66,10 +79,19 @@ def phase_storage(
             raise ValueError("phase storage does not match configured estate")
         if not estate.bucket or not estate.project:
             raise ValueError("GCP storage is not configured")
-        return GcsStorage(estate.bucket, project=estate.project)
-    if job.environment == "awsbatch":
-        import boto3
+        from google.cloud import storage as gcs
 
+        _, credentials = await load_gcp_worker_credentials(settings, secrets)
+        client = await asyncio.to_thread(
+            gcs.Client, project=estate.project, credentials=credentials
+        )
+        return GcsStorage(
+            estate.bucket,
+            project=estate.project,
+            client=client,
+            credentials=credentials,
+        )
+    if job.environment == "awsbatch":
         ref = reference.get(phase) or {}
         region = next(
             (
@@ -81,9 +103,10 @@ def phase_storage(
         )
         if region is None:
             raise ValueError("phase storage does not match configured estate")
-        return S3Storage(
-            region.bucket, client=boto3.client("s3", region_name=region.region)
+        client = await asyncio.to_thread(
+            AwsClients(settings.awsbatch).get, "s3", region.region
         )
+        return S3Storage(region.bucket, client=client, prefix=phase)
     raise ValueError("no remote phase storage for this lane")
 
 
@@ -101,19 +124,19 @@ def local_log(job: JobSubmission) -> JobLogRead:
         raise ValueError("log cannot be a symlink")
     try:
         with path.open("rb") as stream:
-            data = stream.read(MAX_LOG_BYTES + 1)
+            data = stream.read(MAX_SOURCE_BYTES + 1)
     except FileNotFoundError:
         return JobLogRead(phase="execution", status="missing")
-    return JobLogRead(
-        phase="execution",
-        status="available",
-        content=scrub(data[:MAX_LOG_BYTES].decode("utf-8", errors="replace")),
-        truncated=len(data) > MAX_LOG_BYTES,
-    )
+    if len(data) > MAX_SOURCE_BYTES:
+        return JobLogRead(phase="execution", status="too_large")
+    return log_tail(data, "execution")
 
 
 async def read_job_logs(
-    job: JobSubmission, phases: list[JobProviderPhase], settings: Settings
+    job: JobSubmission,
+    phases: list[JobProviderPhase],
+    settings: Settings,
+    secrets: SecretStore,
 ) -> list[JobLogRead]:
     if job.environment not in {"gcpbatch", "awsbatch"}:
         try:
@@ -121,20 +144,29 @@ async def read_job_logs(
         except (OSError, ValueError):
             logger.exception("Cannot read local job log job=%s", job.job_id)
             return [JobLogRead(phase="execution", status="unavailable")]
+    digests = {phase.phase: phase.output_digest for phase in phases}
+    try:
+        reference = json.loads(job.external_ref or "{}")
+        for name in ("agent", "grader"):
+            record = reference.get(name)
+            if isinstance(record, dict) and not digests.get(name):
+                digests[name] = record.get("output_digest")
+    except (ValueError, TypeError, AttributeError):
+        logger.warning("Cannot decode job handle job=%s", job.job_id)
     result = []
-    for phase in sorted(phases, key=lambda p: p.phase):
-        if not phase.output_digest:
-            result.append(JobLogRead(phase=phase.phase, status="missing"))
+    for phase, digest in sorted(digests.items()):
+        if not digest:
+            result.append(JobLogRead(phase=phase, status="missing"))
             continue
         storage = None
         try:
-            storage = await asyncio.to_thread(phase_storage, settings, job, phase.phase)
-            result.append(await retained_log(storage, phase.output_digest, phase.phase))
+            storage = await phase_storage(settings, secrets, job, phase)
+            result.append(await retained_log(storage, digest, phase))
         except Exception:
             logger.exception(
-                "Cannot read retained job log job=%s phase=%s", job.job_id, phase.phase
+                "Cannot read retained job log job=%s phase=%s", job.job_id, phase
             )
-            result.append(JobLogRead(phase=phase.phase, status="unavailable"))
+            result.append(JobLogRead(phase=phase, status="unavailable"))
         finally:
             if storage is not None:
                 await storage.close()

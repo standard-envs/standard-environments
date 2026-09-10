@@ -66,7 +66,9 @@ async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, s
         user_id="owner" if owner else "other", is_admin=admin
     )
     app.dependency_overrides[get_session] = lambda: session
-    app.dependency_overrides[get_services] = lambda: SimpleNamespace(settings=None)
+    app.dependency_overrides[get_services] = lambda: SimpleNamespace(
+        settings=None, secrets=None
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="http://test"
     ) as client:
@@ -102,3 +104,186 @@ def test_local_log_supports_runner_and_snapshot_layouts(tmp_path, snapshot):
     log = local_log(SimpleNamespace(job_id=job_id, output_dir=str(output)))
     assert log.status == "available"
     assert log.content == "retained local failure"
+
+
+@pytest.mark.anyio
+async def test_scrub_before_tail_retains_final_error_without_partial_pem(tmp_path):
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    pem = "-----BEGIN PRIVATE KEY-----\n" + "PRIVATEKEYDATA" * 20
+    payload = (
+        "x" * (MAX_LOG_BYTES - 100) + pem + "\n-----END PRIVATE KEY-----\nfinal failure"
+    )
+    (output / "harbor.log").write_text(payload)
+    stored = await storage.put_dir_layered(output)
+    remote = await retained_log(storage, stored.digest, "agent")
+    local = local_log(SimpleNamespace(job_id=uuid4(), output_dir=str(output)))
+    for log in (remote, local):
+        assert log.content.endswith("final failure")
+        assert "PRIVATEKEYDATA" not in log.content
+        assert len(log.content.encode()) <= MAX_LOG_BYTES
+
+
+@pytest.mark.anyio
+async def test_source_limit_is_explicit_for_local_and_remote(tmp_path, monkeypatch):
+    from ge_api.services import job_logs
+
+    monkeypatch.setattr(job_logs, "MAX_SOURCE_BYTES", 100)
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "harbor.log").write_text("x" * 101)
+    stored = await storage.put_dir_layered(output)
+    assert (await retained_log(storage, stored.digest, "agent")).status == "too_large"
+    assert (
+        local_log(SimpleNamespace(job_id=uuid4(), output_dir=str(output))).status
+        == "too_large"
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("partial_rows", [False, True])
+async def test_running_handle_exposes_retained_phase_before_metadata_rows(
+    tmp_path, monkeypatch, partial_rows
+):
+    import json
+
+    from ge_api.services import job_logs
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "harbor.log").write_text("agent completed; grader pending")
+    stored = await storage.put_dir_layered(output)
+    factory = AsyncMock(
+        return_value=SimpleNamespace(get_prefix=storage.get_prefix, close=AsyncMock())
+    )
+    monkeypatch.setattr(job_logs, "phase_storage", factory)
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        environment="gcpbatch",
+        external_ref=json.dumps(
+            {
+                "agent": {"output_digest": stored.digest},
+                "grader": {"output_digest": None},
+            }
+        ),
+    )
+    phases = (
+        [SimpleNamespace(phase="agent", output_digest=None)] if partial_rows else []
+    )
+    logs = await job_logs.read_job_logs(job, phases, None, None)
+    assert [(log.phase, log.status) for log in logs] == [
+        ("agent", "available"),
+        ("grader", "missing"),
+    ]
+    assert logs[0].content == "agent completed; grader pending"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("phase", ["agent", "grader"])
+async def test_aws_log_reads_configured_profile_and_phase_keys(
+    tmp_path, monkeypatch, phase
+):
+    import io
+    import json
+    from unittest.mock import Mock
+
+    from ge_api.services.job_logs import phase_storage
+    from ge_core.adapters.s3_storage import key_for
+    from ge_core.layer_manifest import digest_bytes
+
+    source = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    payload = b"retained AWS failure"
+    (output / "harbor.log").write_bytes(payload)
+    manifest = await source.put_dir_layered(output)
+    raw = await source.get_bytes(manifest.digest)
+    objects = {
+        f"{phase}/{key_for(manifest.digest)}": raw,
+        f"{phase}/{key_for(digest_bytes(payload))}": payload,
+    }
+    client = Mock()
+    client.get_object.side_effect = lambda **kwargs: {
+        "Body": io.BytesIO(objects[kwargs["Key"]])
+    }
+    session = Mock()
+    session.client.return_value = client
+    session_factory = Mock(return_value=session)
+    monkeypatch.setattr("boto3.Session", session_factory)
+    region = SimpleNamespace(region="us-east-1", bucket="logs")
+    settings = SimpleNamespace(
+        awsbatch=SimpleNamespace(
+            profile="configured-worker", regions=[region], api_concurrency=4
+        )
+    )
+    job = SimpleNamespace(
+        environment="awsbatch",
+        external_ref=json.dumps(
+            {phase: {"region": region.region, "bucket": region.bucket}}
+        ),
+    )
+    storage = await phase_storage(settings, None, job, phase)
+    try:
+        assert (
+            await retained_log(storage, manifest.digest, phase)
+        ).content == payload.decode()
+    finally:
+        await storage.close()
+    session_factory.assert_called_once_with(profile_name="configured-worker")
+    assert all(
+        call.kwargs["Bucket"] == "logs" for call in client.get_object.call_args_list
+    )
+
+
+@pytest.mark.anyio
+async def test_gcp_log_client_uses_vault_worker_credential(monkeypatch):
+    import json
+    from unittest.mock import Mock
+
+    from ge_api.services.job_logs import phase_storage
+
+    info = {"client_email": "worker@example.test"}
+    secrets = SimpleNamespace(get=AsyncMock(return_value=json.dumps(info)))
+    credentials = Mock()
+    loader = Mock(return_value=credentials)
+    monkeypatch.setattr(
+        "google.oauth2.service_account.Credentials.from_service_account_info", loader
+    )
+    client = Mock()
+    constructor = Mock(return_value=client)
+    monkeypatch.setattr("google.cloud.storage.Client", constructor)
+    settings = SimpleNamespace(
+        gcpbatch=SimpleNamespace(
+            project="project", bucket="logs", worker_credential_ref="worker-secret"
+        )
+    )
+    job = SimpleNamespace(
+        environment="gcpbatch",
+        external_ref=json.dumps({"project": "project", "bucket": "logs"}),
+    )
+    storage = await phase_storage(settings, secrets, job, "agent")
+    await storage.close()
+    secrets.get.assert_awaited_once_with("worker-secret")
+    loader.assert_called_once_with(
+        info, scopes=("https://www.googleapis.com/auth/cloud-platform",)
+    )
+    constructor.assert_called_once_with(project="project", credentials=credentials)
+
+
+@pytest.mark.anyio
+async def test_oversized_log_keeps_final_failure_in_both_lanes(tmp_path):
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "harbor.log").write_text("old output " * MAX_LOG_BYTES + "FINAL FAILURE")
+    stored = await storage.put_dir_layered(output)
+    for log in (
+        await retained_log(storage, stored.digest, "agent"),
+        local_log(SimpleNamespace(job_id=uuid4(), output_dir=str(output))),
+    ):
+        assert log.truncated
+        assert log.content.endswith("FINAL FAILURE")
+        assert len(log.content.encode()) <= MAX_LOG_BYTES

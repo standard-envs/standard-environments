@@ -475,4 +475,4 @@ async def get_job_logs(
             sa.select(JobProviderPhase).where(JobProviderPhase.job_id == job_id)
         )
     )
-    return await read_job_logs(job, phases, services.settings)
+    return await read_job_logs(job, phases, services.settings, services.secrets)

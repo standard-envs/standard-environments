@@ -357,8 +357,11 @@ creating a trial. Terminal jobs no longer promise that execution details will
 appear later. Runs with retained trials also expose execution logs in a separate
 expandable panel; success, failure and cancellation do not gate access to them.
 
+Draft run controls expose the same panel and preserve the exact job in the URL.
+Reload verifies the job belongs to the selected draft revision before showing it.
+
 The log panel polls while active and supports explicit refresh after termination.
-It distinguishes missing output from a read failure, labels truncated previews,
+It distinguishes missing output, oversized sources and read failures, labels tail previews,
 and keeps agent/grader logs separate. The API authorizes submitter/admin access.
 Reading these logs does not synthesize trials, infer scores, or rewrite historical
 results. The GDP-PDF preflight failure reported in PR334 retained an agent log

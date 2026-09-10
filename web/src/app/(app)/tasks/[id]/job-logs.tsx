@@ -22,12 +22,12 @@ export function JobLogs({ jobId, terminal }: { jobId: string; terminal: boolean 
           <h3 className="text-xs text-muted">{log.phase} / {log.path}</h3>
           {log.status === "available" ? (
             <>
-              {log.truncated ? <p>Showing the first 256 KiB of this log.</p> : null}
+              {log.truncated ? <p>Showing the last 256 KiB of this log.</p> : null}
               <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-panel p-3 text-xs">
                 {log.content || "Log is empty."}
               </pre>
             </>
-          ) : <p>{log.status === "missing" ? "No retained log for this phase yet." : "This phase’s retained log could not be read."}</p>}
+          ) : <p>{log.status === "too_large" ? "This log exceeds the 32 MiB preview limit." : log.status === "missing" ? "No retained log for this phase yet." : "This phase’s retained log could not be read."}</p>}
         </div>
       ))}
       <button type="button" className="mt-3 text-xs underline"
