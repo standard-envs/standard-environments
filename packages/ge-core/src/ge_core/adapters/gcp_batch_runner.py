@@ -432,10 +432,8 @@ class GcpBatchRunner:
     async def _contract_mismatch(
         self, digest: str, labels: dict[str, str], source_commit: str | None
     ) -> str | None:
-        """233c: `runner_image_behind_contract`, or `None` -- also logs once
-        per digest which side was unknown, when neither can be compared.
-        233a review #5's rule applies here too: hashing the checkout is a
-        blocking subprocess, kept off the event loop."""
+        """233c: `runner_image_behind_contract`, or `None`; logs the unknown
+        side once per digest. Hashing the checkout stays off the event loop."""
         image_contract = labels.get(RUNNER_CONTRACT_LABEL)
         worker_contract = await asyncio.to_thread(worker_runner_contract_digest)
         side = contract_unknown_side(
@@ -450,6 +448,8 @@ class GcpBatchRunner:
             worker_contract=worker_contract,
             source_commit=source_commit,
             built_at=labels.get(BUILT_AT_LABEL),
+            configured_reference=self._settings.runner_image,
+            reference_setting="GE_GCPBATCH__RUNNER_IMAGE",
         )
 
     async def contract_reason(self) -> str | None:

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 from pathlib import Path
 
 import pytest
 
+from ge_core import runner_contract
 from ge_core.runner_contract import (
     CONTRACT_PATHS,
     contract_mismatch_reason,
@@ -133,6 +135,7 @@ def test_contract_mismatch_reason_names_both_digests_commit_and_built_at() -> No
         worker_contract="new-contract",
         source_commit="abc1234",
         built_at="2026-09-01T00:00:00Z",
+        configured_reference="repo:main",
     )
     assert reason is not None
     assert "runner_image_behind_contract" in reason
@@ -160,3 +163,35 @@ def test_contract_unknown_side_is_none_when_both_are_known() -> None:
     assert (
         contract_unknown_side(image_contract="abc123", worker_contract="abc123") is None
     )
+
+
+def test_contract_mismatch_reason_tells_a_digest_pinned_setting_to_repoint() -> None:
+    common = dict(
+        image_digest="repo@sha256:" + "e" * 64,
+        image_contract="old-contract",
+        worker_contract="new-contract",
+        source_commit="abc1234",
+        built_at="2026-09-01T00:00:00Z",
+        reference_setting="GE_GCPBATCH__RUNNER_IMAGE",
+    )
+    pinned = contract_mismatch_reason(
+        configured_reference="repo@sha256:" + "e" * 64, **common
+    )
+    tagged = contract_mismatch_reason(configured_reference="repo:main", **common)
+    assert pinned is not None and tagged is not None
+    assert "then point GE_GCPBATCH__RUNNER_IMAGE at the newly pushed image" in pinned
+    assert "then point" not in tagged
+
+
+def test_worker_digest_is_unknown_when_a_contract_path_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.delenv("GE_RUNNER_CONTRACT", raising=False)
+    monkeypatch.setattr(runner_contract, "repo_root", lambda cwd=None: tmp_path)
+    runner_contract._INCOMPLETE_LOGGED.clear()
+    with caplog.at_level(logging.INFO, logger="ge_core.runner_contract"):
+        assert worker_runner_contract_digest() is None
+        assert worker_runner_contract_digest() is None
+    unknown = [r for r in caplog.records if "runner contract unknown" in r.message]
+    assert len(unknown) == 1
+    assert "images/batch-runner/Dockerfile" in unknown[0].message

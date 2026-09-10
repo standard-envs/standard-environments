@@ -87,6 +87,11 @@ class ReconcileReport:
 
 
 logger = logging.getLogger(__name__)
+#: Where a region\'s digest-pinned runner image is configured (233c-1 review #5).
+_AWS_RUNNER_IMAGE_SETTING = (
+    "the region's runner_image in GE_AWSBATCH (regenerate with "
+    "`scripts/aws_batch_estate.py outputs`)"
+)
 
 
 def _digest_of(image: str) -> str:
@@ -350,13 +355,14 @@ class AwsBatchRunner:
                 worker_contract=worker_contract,
                 source_commit=image_commit,
                 built_at=built_at,
+                configured_reference=image,
+                reference_setting=_AWS_RUNNER_IMAGE_SETTING,
             ),
         }
 
     async def contract_reasons(self) -> list[str]:
-        """233c review round 1 #1: the API process never calls `ensure_ready()`,
-        so this runs its own read-only probe -- cached `READINESS_CACHE_TTL_SECONDS`,
-        never the account check or `registry_credentials.ensure()` a launch needs."""
+        """The API never calls `ensure_ready()`, so readiness runs its own
+        read-only probe, cached `READINESS_CACHE_TTL_SECONDS` (round 1 #1)."""
         now = _monotonic()
         cached = self._contract_reasons_cache
         if cached is not None and cached[0] > now:
@@ -366,9 +372,8 @@ class AwsBatchRunner:
         return reasons
 
     async def _probe_contract_reasons(self) -> list[str]:
-        """One `read_runner_image_labels` per distinct digest, through the
-        post-289 Artifact Registry resolver; fail-open on any setup or
-        transport error (Codex review round 1 #2: readiness must not 500)."""
+        """One label read per distinct digest via the Artifact Registry
+        resolver; fail-open on any setup or transport error (round 1 #2)."""
         if self.settings.registry is None:
             return []
         try:
@@ -405,6 +410,8 @@ class AwsBatchRunner:
                         labels.get(SOURCE_COMMIT_LABEL)
                     ),
                     built_at=labels.get(BUILT_AT_LABEL),
+                    configured_reference=runner_image,
+                    reference_setting=_AWS_RUNNER_IMAGE_SETTING,
                 )
                 if reason is not None:
                     reasons.append(reason)

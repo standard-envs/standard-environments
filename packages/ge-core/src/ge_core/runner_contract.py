@@ -5,6 +5,7 @@ at readiness; a checkout-less worker's `GE_RUNNER_CONTRACT` ships in 233c-2.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import subprocess
 from pathlib import Path
@@ -20,6 +21,9 @@ READINESS_CACHE_TTL_SECONDS = 60.0
 #: Set by a deploy for a worker with no checkout to hash from (233c-2).
 _CONTRACT_ENV = "GE_RUNNER_CONTRACT"
 _GIT_TIMEOUT_SECONDS = 5.0
+logger = logging.getLogger(__name__)
+#: Checkouts already reported as missing a contract path (INFO once each).
+_INCOMPLETE_LOGGED: set[str] = set()
 
 #: Content-hashed, relative to the repo root. `manifest.py`'s own object-path
 #: helpers (`manifest_object` et al.) aren't covered by `manifest_schema_hash()`.
@@ -80,7 +84,13 @@ def worker_runner_contract_digest() -> str | None:
     root = repo_root()
     if root is None:
         return None
-    return runner_contract_digest(root)
+    try:
+        return runner_contract_digest(root)
+    except OSError as exc:  # sparse or foreign checkout: unknown, never a refusal
+        if str(root) not in _INCOMPLETE_LOGGED:
+            _INCOMPLETE_LOGGED.add(str(root))
+            logger.info("runner contract unknown: %s lacks %s", root, exc.filename)
+        return None
 
 
 def contract_unknown_side(
@@ -102,9 +112,11 @@ def contract_mismatch_reason(
     worker_contract: str | None,
     source_commit: str | None,
     built_at: str | None,
+    configured_reference: str | None = None,
+    reference_setting: str | None = None,
 ) -> str | None:
-    """`runner_image_behind_contract`, or `None` -- unknown, a pre-233c image
-    missing the label, and a match are all `None`, never a refusal."""
+    """`runner_image_behind_contract`, or `None`; a digest-pinned reference
+    also names the setting to repoint, since a rebuild alone won't repair it."""
     if (
         worker_contract is None
         or image_contract is None
@@ -116,6 +128,11 @@ def contract_mismatch_reason(
         f"{image_contract} (commit {source_commit or 'unknown'}, built "
         f"{built_at or 'unknown'}), worker wants {worker_contract}; "
         "rebuild with `make build-batch-runner`"
+        + (
+            f"; then point {reference_setting} at the newly pushed image"
+            if configured_reference and "@sha256:" in configured_reference
+            else ""
+        )
     )
 
 
