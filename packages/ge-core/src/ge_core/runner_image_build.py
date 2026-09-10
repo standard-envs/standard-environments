@@ -1,5 +1,5 @@
-"""233c-2: build the batch-runner image on demand; `Settings.runner_image_build_executor`
-keys `RUNNER_IMAGE_BUILD_EXECUTORS` (data, never an if-chain)."""
+"""233c-2: build the batch-runner image on demand; the executor setting keys
+`RUNNER_IMAGE_BUILD_EXECUTORS` (data, never an if-chain)."""
 
 from __future__ import annotations
 
