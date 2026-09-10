@@ -220,3 +220,24 @@ async def test_gcpbatch_reasons_leaves_unrelated_reasons_unannotated(
 
     assert reasons == ["GE_GCPBATCH__PROJECT is unset"]
     assert called is False
+
+
+async def test_gcpbatch_reasons_tolerates_a_raising_build_status_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """233c-2 review finding 8: red before -- a DB error inside
+    `build_status_note` would otherwise 500 the whole readiness endpoint."""
+
+    async def _raise(*_a: object, **_k: object) -> str | None:
+        raise RuntimeError("connection reset")
+
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.preflight_reasons", lambda *a, **k: []
+    )
+    monkeypatch.setattr("ge_api.services.run_group_lanes.build_status_note", _raise)
+    runner = _FakeGcpRunner("runner_image_behind_contract: x")
+    services = _gcp_services(runner)
+
+    reasons = await _gcpbatch_reasons(services, _FAKE_SESSION)
+
+    assert reasons == ["runner_image_behind_contract: x"]

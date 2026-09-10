@@ -28,6 +28,7 @@ it is the only point at which we can still say no (SPEC 5.5, 8.7 item 4).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import logging
 import shutil
@@ -155,7 +156,7 @@ from ge_worker.image_build import (
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
 from ge_worker.placement_observer import PlacementDecisionObserver
-from ge_worker.runner_image_builds import poll_runner_image_builds
+from ge_worker.runner_image_builds import advance_runner_image_builds
 from ge_worker.schema_gate import (
     WorkerFailFast,
     WorkerRestartRequired,
@@ -460,6 +461,9 @@ class JobService:
         self._preview_tasks: dict[UUID, asyncio.Task[None]] = {}
         self._preview_outputs: dict[UUID, Path] = {}
         self._retiring_previews: set[UUID] = set()
+        #: 233c-2 review finding 1: one background build at a time, tracked so
+        #: `close()` can wait for it instead of leaving it orphaned.
+        self._runner_image_build_task: asyncio.Task[None] | None = None
         self._last_runner_unavailable_warning_at: float | None = None
         self._last_aws_runner_unavailable_warning_at: float | None = None
         self._last_capacity_exhausted_warning_at: float | None = None
@@ -3124,9 +3128,19 @@ class JobService:
                 await session.commit()
                 touched += indexed
             # 233c-2: outside the Harbor job-claim/lease path entirely; the
-            # function commits its own state transitions as it goes, since a
-            # build can run for minutes.
-            touched += await poll_runner_image_builds(session, self._services)
+            # build itself runs as a tracked background task (review finding
+            # 1) so a slow build never blocks cancellation or launches below.
+            (
+                build_touched,
+                self._runner_image_build_task,
+            ) = await advance_runner_image_builds(
+                session,
+                self._sessionmaker,
+                self._services,
+                executors=self._settings.runner_image_build_executors,
+                current_task=self._runner_image_build_task,
+            )
+            touched += build_touched
             if IMAGE_BUILD_KIND in self._settings.kinds:
                 recovered_streams = await recover_terminal_image_build_progress(
                     session,
@@ -3498,6 +3512,11 @@ class JobService:
                 continue
 
     async def close(self) -> None:
+        # 233c-2 review finding 1: never leave the tracked background build
+        # orphaned -- wait for it (it always records its own outcome first).
+        if self._runner_image_build_task is not None:
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._runner_image_build_task
         runners = {id(self._services.runner): self._services.runner}
         runners.update(
             {id(runner): runner for runner in self._services.runners.values()}

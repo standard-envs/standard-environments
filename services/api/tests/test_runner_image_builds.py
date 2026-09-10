@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import sqlalchemy as sa
@@ -17,6 +17,8 @@ from ge_api.services.runner_image_builds import (
     rebuilding_message,
     record_build_failed,
     record_build_succeeded,
+    refresh_heartbeat,
+    sweep_stale_running_builds,
 )
 from ge_core.ports.runner import RunStatus
 
@@ -117,29 +119,115 @@ async def test_build_status_note_is_none_with_no_history(
     assert await build_status_note(session, "never-requested") is None
 
 
-async def test_claim_next_pending_build_skips_non_pending_rows(
+async def test_build_status_note_is_none_after_a_failure_is_later_fixed(
     session: AsyncSession,
 ) -> None:
-    running = RunnerImageBuild(
-        contract_digest="other-digest", executor="beast_ssh", status=RunStatus.RUNNING
+    """233c-2 review finding 7: red before -- a stale failure must not
+    outrank a later success for the same digest."""
+    first = await ensure_runner_image_build(
+        session, contract_digest=DIGEST, executor="beast_ssh"
     )
-    session.add(running)
-    await session.flush()
+    await record_build_failed(session, first, error="ssh: connection refused")
+    second = await ensure_runner_image_build(
+        session, contract_digest=DIGEST, executor="beast_ssh"
+    )
+    await record_build_succeeded(
+        session,
+        second,
+        pushed_digest="ge/batch-runner@sha256:" + "d" * 64,
+        argv=["uv"],
+        env_keys=[],
+    )
 
-    assert await claim_next_pending_build(session) is None
+    assert await build_status_note(session, DIGEST) is None
 
+
+async def test_claim_next_pending_build_claims_the_oldest_allowed_row(
+    session: AsyncSession,
+) -> None:
     pending = await ensure_runner_image_build(
         session, contract_digest=DIGEST, executor="beast_ssh"
     )
 
-    claimed = await claim_next_pending_build(session)
+    claimed = await claim_next_pending_build(session, executors=["beast_ssh"])
 
     assert claimed is not None
     assert claimed.id == pending.id
     assert claimed.status is RunStatus.RUNNING
     assert claimed.started_at is not None
+    assert claimed.heartbeat_at is not None
     # Claimed rows are running, not pending -- claiming again finds nothing.
-    assert await claim_next_pending_build(session) is None
+    assert await claim_next_pending_build(session, executors=["beast_ssh"]) is None
+
+
+async def test_claim_next_pending_build_refuses_while_any_row_is_running(
+    session: AsyncSession,
+) -> None:
+    """233c-2 review finding 4: red before -- concurrent builds for different
+    digests both push the mutable `:main` tag."""
+    running = RunnerImageBuild(
+        contract_digest="other-digest", executor="beast_ssh", status=RunStatus.RUNNING
+    )
+    session.add(running)
+    await ensure_runner_image_build(
+        session, contract_digest=DIGEST, executor="beast_ssh"
+    )
+    await session.flush()
+
+    assert await claim_next_pending_build(session, executors=["beast_ssh"]) is None
+
+
+async def test_claim_next_pending_build_skips_a_row_this_worker_cannot_run(
+    session: AsyncSession,
+) -> None:
+    """233c-2 review finding 6: red before -- a worker with no SSH path to
+    beast would still claim (and fail) a `beast_ssh` row."""
+    await ensure_runner_image_build(
+        session, contract_digest=DIGEST, executor="beast_ssh"
+    )
+
+    assert await claim_next_pending_build(session, executors=["cloud_build"]) is None
+
+
+async def test_sweep_stale_running_builds_fails_a_lost_worker_but_not_a_fresh_one(
+    session: AsyncSession,
+) -> None:
+    """233c-2 review finding 2: red before -- a crashed worker's row stays
+    `running` forever and blocks every future claim."""
+    stale = await ensure_runner_image_build(
+        session, contract_digest=DIGEST, executor="beast_ssh"
+    )
+    fresh = await ensure_runner_image_build(
+        session, contract_digest="other-digest", executor="beast_ssh"
+    )
+    stale.status = RunStatus.RUNNING
+    stale.heartbeat_at = datetime.now(UTC) - timedelta(seconds=200)
+    fresh.status = RunStatus.RUNNING
+    fresh.heartbeat_at = datetime.now(UTC)
+    await session.flush()
+
+    swept = await sweep_stale_running_builds(session, lease_seconds=120)
+
+    assert swept == 1
+    await session.refresh(stale)
+    await session.refresh(fresh)
+    assert stale.status is RunStatus.FAILED
+    assert stale.error == "worker lost"
+    assert fresh.status is RunStatus.RUNNING
+
+
+async def test_refresh_heartbeat_updates_the_row(session: AsyncSession) -> None:
+    build = await ensure_runner_image_build(
+        session, contract_digest=DIGEST, executor="beast_ssh"
+    )
+    await claim_next_pending_build(session, executors=["beast_ssh"])
+    original = build.heartbeat_at
+
+    await refresh_heartbeat(session, build.id)
+    await session.refresh(build)
+
+    assert build.heartbeat_at is not None
+    assert build.heartbeat_at >= (original or datetime.min.replace(tzinfo=UTC))
 
 
 async def test_record_build_succeeded_stores_the_command_and_digest(

@@ -35,6 +35,12 @@ class RunnerImageBuild(Base):
             "requested_at",
             postgresql_where=sa.text("status = 'pending'::run_status"),
         ),
+        # The stale-running sweep (finding 2) scans this set every tick.
+        sa.Index(
+            "ix_runner_image_builds_running",
+            "heartbeat_at",
+            postgresql_where=sa.text("status = 'running'::run_status"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -53,6 +59,8 @@ class RunnerImageBuild(Base):
     )
     started_at: Mapped[datetime | None] = mapped_column(Timestamp)
     finished_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Refreshed every ~30s while running; a stale one is swept as `worker lost`.
+    heartbeat_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: Set on success: the registry@digest the build pushed.
     pushed_digest: Mapped[str | None] = mapped_column(sa.Text)
     error: Mapped[str | None] = mapped_column(sa.Text)

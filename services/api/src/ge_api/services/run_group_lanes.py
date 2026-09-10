@@ -5,6 +5,7 @@ EXECUTION_LANES is the one row per provider (rule 13, PR 248); API, CLI, web der
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import shutil
 from collections.abc import Awaitable, Callable
@@ -22,6 +23,8 @@ from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.models.sandbox_images import ImagePullPolicy
 from ge_core.runner_contract import worker_runner_contract_digest
+
+logger = logging.getLogger(__name__)
 
 _DOCKER_TIMEOUT_SECONDS = 5.0
 
@@ -89,7 +92,13 @@ async def _annotate_contract_reason(session: AsyncSession, reason: str) -> str:
     digest = await asyncio.to_thread(worker_runner_contract_digest)
     if digest is None:
         return reason
-    note = await build_status_note(session, digest)
+    try:
+        note = await build_status_note(session, digest)
+    except Exception as exc:  # review finding 8: a DB error must not 500 readiness
+        logger.warning(
+            "runner image build status note failed: %s: %s", type(exc).__name__, exc
+        )
+        return reason
     return reason if note is None else reason + note
 
 

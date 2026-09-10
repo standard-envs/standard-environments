@@ -4,7 +4,9 @@ the launch-path hook that triggers it is 233c-2b."""
 from __future__ import annotations
 
 import shlex
-from datetime import UTC, datetime
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
@@ -14,6 +16,7 @@ from ge_api.db.tables import RunnerImageBuild
 from ge_core.ports.runner import RunStatus
 
 _ACTIVE_STATUSES = (RunStatus.PENDING, RunStatus.RUNNING)
+_TERMINAL_STATUSES = (RunStatus.SUCCEEDED, RunStatus.FAILED)
 
 
 async def _active_build(
@@ -30,14 +33,16 @@ async def _active_build(
     )
 
 
-async def _latest_failed_build(
+async def _latest_terminal_build(
     session: AsyncSession, contract_digest: str
 ) -> RunnerImageBuild | None:
+    """233c-2 review finding 7: the *latest* succeeded-or-failed row by
+    `finished_at` -- a stale failure must not outrank a later success."""
     return await session.scalar(
         sa.select(RunnerImageBuild)
         .where(
             RunnerImageBuild.contract_digest == contract_digest,
-            RunnerImageBuild.status == RunStatus.FAILED,
+            RunnerImageBuild.status.in_(_TERMINAL_STATUSES),
         )
         .order_by(RunnerImageBuild.finished_at.desc())
         .limit(1)
@@ -84,29 +89,75 @@ async def build_status_note(session: AsyncSession, contract_digest: str) -> str 
     active = await _active_build(session, contract_digest)
     if active is not None:
         return f" (rebuild in progress since {active.requested_at.isoformat()})"
-    failed = await _latest_failed_build(session, contract_digest)
-    if failed is not None:
-        finished = failed.finished_at.isoformat() if failed.finished_at else "unknown"
-        return f" (last rebuild failed {finished}: {failed.error})"
+    terminal = await _latest_terminal_build(session, contract_digest)
+    if terminal is not None and terminal.status is RunStatus.FAILED:
+        finished = (
+            terminal.finished_at.isoformat() if terminal.finished_at else "unknown"
+        )
+        return f" (last rebuild failed {finished}: {terminal.error})"
     return None
 
 
-async def claim_next_pending_build(session: AsyncSession) -> RunnerImageBuild | None:
-    """FOR UPDATE SKIP LOCKED claim of the oldest pending row, for the worker
-    poller -- deliberately outside the Harbor job-claim/lease path."""
+async def claim_next_pending_build(
+    session: AsyncSession, *, executors: Sequence[str]
+) -> RunnerImageBuild | None:
+    """Oldest pending row this worker's `executors` can run, or `None` while
+    *any* row is running -- concurrent builds all push the mutable `:main` tag."""
+    any_running = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(RunnerImageBuild)
+        .where(RunnerImageBuild.status == RunStatus.RUNNING)
+    )
+    if any_running:
+        return None
     build = await session.scalar(
         sa.select(RunnerImageBuild)
-        .where(RunnerImageBuild.status == RunStatus.PENDING)
+        .where(
+            RunnerImageBuild.status == RunStatus.PENDING,
+            RunnerImageBuild.executor.in_(executors),
+        )
         .order_by(RunnerImageBuild.requested_at.asc())
         .limit(1)
         .with_for_update(skip_locked=True)
     )
     if build is None:
         return None
+    now = datetime.now(UTC)
     build.status = RunStatus.RUNNING
-    build.started_at = datetime.now(UTC)
+    build.started_at = now
+    build.heartbeat_at = now
     await session.flush()
     return build
+
+
+async def refresh_heartbeat(session: AsyncSession, build_id: UUID) -> None:
+    """233c-2 review finding 2: called every ~30s by the running build's own
+    background task, on its own session -- proves the worker is still alive."""
+    await session.execute(
+        sa.update(RunnerImageBuild)
+        .where(RunnerImageBuild.id == build_id)
+        .values(heartbeat_at=datetime.now(UTC))
+    )
+    await session.commit()
+
+
+async def sweep_stale_running_builds(
+    session: AsyncSession, *, lease_seconds: float
+) -> int:
+    """Fails a `running` row whose heartbeat is older than `lease_seconds` --
+    a crashed worker's build otherwise blocks every future claim forever."""
+    cutoff = datetime.now(UTC) - timedelta(seconds=lease_seconds)
+    stale = (
+        await session.scalars(
+            sa.select(RunnerImageBuild).where(
+                RunnerImageBuild.status == RunStatus.RUNNING,
+                RunnerImageBuild.heartbeat_at < cutoff,
+            )
+        )
+    ).all()
+    for build in stale:
+        await record_build_failed(session, build, error="worker lost")
+    return len(stale)
 
 
 async def record_build_succeeded(
@@ -150,4 +201,6 @@ __all__ = [
     "rebuilding_message",
     "record_build_failed",
     "record_build_succeeded",
+    "refresh_heartbeat",
+    "sweep_stale_running_builds",
 ]

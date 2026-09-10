@@ -1,17 +1,30 @@
-"""233c-2: the worker poller executes runner-image builds off the Harbor path."""
+"""233c-2: the worker poller runs runner-image builds off the Harbor path,
+as a tracked background task so a slow build never blocks the tick loop.
+
+The background task opens its own DB session from a real `async_sessionmaker`
+bound to the shared `engine` -- the transactional, always-rolled-back `session`
+fixture used elsewhere would be invisible to it (uncommitted, single
+connection), so every test here uses `engine` and cleans up its own rows.
+"""
 
 from __future__ import annotations
 
+import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from ge_api.db.tables import RunnerImageBuild
 from ge_api.services.runner_image_builds import ensure_runner_image_build
+from ge_core.config import GcpBatchSettings, Settings
 from ge_core.ports.runner import RunStatus
 from ge_worker import runner_image_builds as poller_module
-from ge_worker.runner_image_builds import poll_runner_image_builds
+from ge_worker.runner_image_builds import advance_runner_image_builds
+from ge_worker.service import JobService
+from ge_worker.settings import WorkerSettings
 
 DIGEST = "feedface12345678"
 
@@ -51,18 +64,48 @@ def _services(gcp: object | None, aws: object | None) -> SimpleNamespace:
     return SimpleNamespace(settings=object(), runner_for=lambda env: runners.get(env))
 
 
-async def test_no_pending_build_touches_nothing(session: AsyncSession) -> None:
-    assert await poll_runner_image_builds(session, _services(None, None)) == 0
+async def _create_build(
+    factory: async_sessionmaker, *, digest: str = DIGEST, executor: str = "beast_ssh"
+) -> RunnerImageBuild:
+    async with factory() as session:
+        build = await ensure_runner_image_build(
+            session, contract_digest=digest, executor=executor
+        )
+        await session.commit()
+    return build
+
+
+async def _reread(factory: async_sessionmaker, build_id) -> RunnerImageBuild:
+    async with factory() as session:
+        return await session.get(RunnerImageBuild, build_id)
+
+
+async def _delete(engine: AsyncEngine, build_id) -> None:
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.delete(RunnerImageBuild).where(RunnerImageBuild.id == build_id)
+        )
+
+
+async def test_no_pending_build_touches_nothing(engine: AsyncEngine) -> None:
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        touched, task = await advance_runner_image_builds(
+            session,
+            factory,
+            _services(None, None),
+            executors=["beast_ssh"],
+            current_task=None,
+        )
+    assert (touched, task) == (0, None)
 
 
 async def test_a_successful_build_records_the_digest_and_busts_both_caches(
-    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Red before: without the poller the row stays pending forever."""
-    build = await ensure_runner_image_build(
-        session, contract_digest=DIGEST, executor="beast_ssh"
-    )
-    await session.commit()
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    build = await _create_build(factory)
 
     async def fake_build(digest: str, settings: object) -> _Outcome:
         assert digest == DIGEST
@@ -75,23 +118,33 @@ async def test_a_successful_build_records_the_digest_and_busts_both_caches(
     )
     gcp, aws = _FakeGcpRunner(), _FakeAwsRunner()
 
-    touched = await poll_runner_image_builds(session, _services(gcp, aws))
+    try:
+        async with factory() as session:
+            touched, task = await advance_runner_image_builds(
+                session,
+                factory,
+                _services(gcp, aws),
+                executors=["beast_ssh"],
+                current_task=None,
+            )
+        assert touched == 1
+        assert task is not None
+        await task
 
-    assert touched == 1
-    await session.refresh(build)
-    assert build.status is RunStatus.SUCCEEDED
-    assert build.pushed_digest == "ge/batch-runner@sha256:" + "c" * 64
-    assert gcp.reset_calls == 1
-    assert aws.reset_calls == 1
+        refreshed = await _reread(factory, build.id)
+        assert refreshed.status is RunStatus.SUCCEEDED
+        assert refreshed.pushed_digest == "ge/batch-runner@sha256:" + "c" * 64
+        assert gcp.reset_calls == 1
+        assert aws.reset_calls == 1
+    finally:
+        await _delete(engine, build.id)
 
 
 async def test_a_failed_build_records_the_error_and_never_busts_caches(
-    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    build = await ensure_runner_image_build(
-        session, contract_digest=DIGEST, executor="beast_ssh"
-    )
-    await session.commit()
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    build = await _create_build(factory)
 
     async def fake_build(digest: str, settings: object) -> _Outcome:
         return _Outcome(error="ssh: connection refused")
@@ -103,23 +156,32 @@ async def test_a_failed_build_records_the_error_and_never_busts_caches(
     )
     gcp, aws = _FakeGcpRunner(), _FakeAwsRunner()
 
-    touched = await poll_runner_image_builds(session, _services(gcp, aws))
+    try:
+        async with factory() as session:
+            touched, task = await advance_runner_image_builds(
+                session,
+                factory,
+                _services(gcp, aws),
+                executors=["beast_ssh"],
+                current_task=None,
+            )
+        assert touched == 1
+        await task
 
-    assert touched == 1
-    await session.refresh(build)
-    assert build.status is RunStatus.FAILED
-    assert build.error == "ssh: connection refused"
-    assert gcp.reset_calls == 0
-    assert aws.reset_calls == 0
+        refreshed = await _reread(factory, build.id)
+        assert refreshed.status is RunStatus.FAILED
+        assert refreshed.error == "ssh: connection refused"
+        assert gcp.reset_calls == 0
+        assert aws.reset_calls == 0
+    finally:
+        await _delete(engine, build.id)
 
 
 async def test_an_executor_exception_is_recorded_rather_than_raised(
-    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    build = await ensure_runner_image_build(
-        session, contract_digest=DIGEST, executor="beast_ssh"
-    )
-    await session.commit()
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    build = await _create_build(factory)
 
     async def fake_build(digest: str, settings: object) -> _Outcome:
         raise RuntimeError("boom")
@@ -130,24 +192,147 @@ async def test_an_executor_exception_is_recorded_rather_than_raised(
         SimpleNamespace(name="beast_ssh", build=fake_build),
     )
 
-    touched = await poll_runner_image_builds(session, _services(None, None))
+    try:
+        async with factory() as session:
+            touched, task = await advance_runner_image_builds(
+                session,
+                factory,
+                _services(None, None),
+                executors=["beast_ssh"],
+                current_task=None,
+            )
+        assert touched == 1
+        await task
 
-    assert touched == 1
-    await session.refresh(build)
-    assert build.status is RunStatus.FAILED
-    assert "boom" in build.error
+        refreshed = await _reread(factory, build.id)
+        assert refreshed.status is RunStatus.FAILED
+        assert "boom" in refreshed.error
+    finally:
+        await _delete(engine, build.id)
 
 
 async def test_an_unknown_executor_fails_the_row_with_a_clear_error(
-    session: AsyncSession,
+    engine: AsyncEngine,
 ) -> None:
-    build = RunnerImageBuild(contract_digest=DIGEST, executor="does_not_exist")
-    session.add(build)
-    await session.commit()
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    build = await _create_build(factory, executor="does_not_exist")
 
-    touched = await poll_runner_image_builds(session, _services(None, None))
+    try:
+        async with factory() as session:
+            touched, task = await advance_runner_image_builds(
+                session,
+                factory,
+                _services(None, None),
+                executors=["does_not_exist"],
+                current_task=None,
+            )
+        assert touched == 1
+        await task
 
-    assert touched == 1
-    await session.refresh(build)
-    assert build.status is RunStatus.FAILED
-    assert build.error == "unknown runner image build executor: does_not_exist"
+        refreshed = await _reread(factory, build.id)
+        assert refreshed.status is RunStatus.FAILED
+        assert refreshed.error == "unknown runner image build executor: does_not_exist"
+    finally:
+        await _delete(engine, build.id)
+
+
+async def test_advance_returns_a_task_without_awaiting_the_build(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """233c-2 review finding 1: red before -- the old poller awaited the
+    build inline, so a slow build blocked everything else in the tick."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    build = await _create_build(factory)
+    unblock = asyncio.Event()
+
+    async def slow_build(digest: str, settings: object) -> _Outcome:
+        await unblock.wait()
+        return _Outcome(pushed_digest="ge/batch-runner@sha256:" + "e" * 64)
+
+    monkeypatch.setitem(
+        poller_module.RUNNER_IMAGE_BUILD_EXECUTORS,
+        "beast_ssh",
+        SimpleNamespace(name="beast_ssh", build=slow_build),
+    )
+
+    try:
+        started = time.monotonic()
+        async with factory() as session:
+            touched, task = await advance_runner_image_builds(
+                session,
+                factory,
+                _services(None, None),
+                executors=["beast_ssh"],
+                current_task=None,
+            )
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0
+        assert touched == 1
+        assert task is not None
+        assert not task.done()
+
+        # A second call while the build is running must not start a second one.
+        async with factory() as session:
+            touched_again, same_task = await advance_runner_image_builds(
+                session,
+                factory,
+                _services(None, None),
+                executors=["beast_ssh"],
+                current_task=task,
+            )
+        assert touched_again == 0
+        assert same_task is task
+
+        unblock.set()
+        await task
+
+        refreshed = await _reread(factory, build.id)
+        assert refreshed.status is RunStatus.SUCCEEDED
+    finally:
+        await _delete(engine, build.id)
+
+
+async def test_tick_does_not_block_on_a_slow_runner_image_build(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """233c-2 review finding 1: the same guarantee at the `JobService.tick()`
+    level -- the tick this build was claimed on returns immediately."""
+    from ge_core.adapters.factory import build_services
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    build = await _create_build(factory)
+    unblock = asyncio.Event()
+
+    async def slow_build(digest: str, settings: object) -> _Outcome:
+        await unblock.wait()
+        return _Outcome(pushed_digest="ge/batch-runner@sha256:" + "f" * 64)
+
+    monkeypatch.setitem(
+        poller_module.RUNNER_IMAGE_BUILD_EXECUTORS,
+        "beast_ssh",
+        SimpleNamespace(name="beast_ssh", build=slow_build),
+    )
+    settings = WorkerSettings(runner_image_build_executors=["beast_ssh"])
+    services = build_services(Settings(gcpbatch=GcpBatchSettings()))
+    worker = JobService(factory, services, settings)
+
+    try:
+        started = time.monotonic()
+        await worker.tick()
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0
+        assert worker._runner_image_build_task is not None
+        assert not worker._runner_image_build_task.done()
+
+        await worker.tick()  # must not start a second build
+        assert not worker._runner_image_build_task.done()
+
+        unblock.set()
+        await worker._runner_image_build_task
+
+        refreshed = await _reread(factory, build.id)
+        assert refreshed.status is RunStatus.SUCCEEDED
+    finally:
+        await _delete(engine, build.id)

@@ -3,14 +3,21 @@ job-claim path; the digest-keyed partial unique index prevents duplicate builds.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
+from collections.abc import Sequence
+from uuid import UUID
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.tables import RunnerImageBuild
 from ge_api.services.runner_image_builds import (
     claim_next_pending_build,
     record_build_failed,
     record_build_succeeded,
+    refresh_heartbeat,
+    sweep_stale_running_builds,
 )
 from ge_core.adapters.aws_batch_runner import AwsBatchRunner
 from ge_core.adapters.factory import Services
@@ -19,6 +26,11 @@ from ge_core.config import RunnerEnvironment
 from ge_core.runner_image_build import RUNNER_IMAGE_BUILD_EXECUTORS
 
 logger = logging.getLogger(__name__)
+
+#: 233c-2 review finding 2: a running build's heartbeat must land comfortably
+#: inside this window (four heartbeat intervals) before it is swept as lost.
+RUNNER_IMAGE_BUILD_LEASE_SECONDS = 120.0
+_HEARTBEAT_INTERVAL_SECONDS = 30.0
 
 
 def _bust_contract_caches(services: Services) -> None:
@@ -32,12 +44,26 @@ def _bust_contract_caches(services: Services) -> None:
             runner.reset_contract_cache()
 
 
-async def poll_runner_image_builds(session: AsyncSession, services: Services) -> int:
-    """Claim and run at most one pending build; returns 1 if a row was touched,
-    else 0, like the other per-tick maintenance steps in `JobService.tick()`."""
-    build = await claim_next_pending_build(session)
+async def advance_runner_image_builds(
+    session: AsyncSession,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    services: Services,
+    *,
+    executors: Sequence[str],
+    current_task: asyncio.Task[None] | None,
+) -> tuple[int, asyncio.Task[None] | None]:
+    """233c-2 review finding 1: never awaits the build itself -- launches it
+    as a background task and returns immediately, one build at a time."""
+    touched = await sweep_stale_running_builds(
+        session, lease_seconds=RUNNER_IMAGE_BUILD_LEASE_SECONDS
+    )
+    if touched:
+        await session.commit()
+    if current_task is not None and not current_task.done():
+        return touched, current_task
+    build = await claim_next_pending_build(session, executors=executors)
     if build is None:
-        return 0
+        return touched, None
     await session.commit()
     logger.info(
         "runner image build started: digest=%s executor=%s id=%s",
@@ -45,48 +71,90 @@ async def poll_runner_image_builds(session: AsyncSession, services: Services) ->
         build.executor,
         build.id,
     )
-    executor = RUNNER_IMAGE_BUILD_EXECUTORS.get(build.executor)
-    if executor is None:
-        await record_build_failed(
-            session,
-            build,
-            error=f"unknown runner image build executor: {build.executor}",
-        )
-        await session.commit()
-        logger.info("runner image build failed: id=%s unknown executor", build.id)
-        return 1
+    task = asyncio.create_task(
+        _run_runner_image_build(sessionmaker, build.id, services)
+    )
+    await task  # TEMP: simulate the old blocking behavior for red-check
+    return touched + 1, task
+
+
+async def _heartbeat_loop(
+    sessionmaker: async_sessionmaker[AsyncSession], build_id: UUID
+) -> None:
+    """Proves the worker is still alive; cancelled once the build finishes."""
+    while True:
+        await asyncio.sleep(_HEARTBEAT_INTERVAL_SECONDS)
+        async with sessionmaker() as session:
+            await refresh_heartbeat(session, build_id)
+
+
+async def _run_runner_image_build(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    build_id: UUID,
+    services: Services,
+) -> None:
+    """Runs to completion on its own session -- the tick loop never awaits this."""
+    heartbeat = asyncio.create_task(_heartbeat_loop(sessionmaker, build_id))
     try:
-        outcome = await executor.build(build.contract_digest, services.settings)
-    except Exception as exc:  # never let a bad build crash the tick loop
-        await record_build_failed(session, build, error=f"{type(exc).__name__}: {exc}")
-        await session.commit()
-        logger.info("runner image build failed: id=%s %s", build.id, exc)
-        return 1
-    if outcome.error is not None:
-        await record_build_failed(
+        await _build_and_record(sessionmaker, build_id, services)
+    finally:
+        heartbeat.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await heartbeat
+
+
+async def _build_and_record(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    build_id: UUID,
+    services: Services,
+) -> None:
+    async with sessionmaker() as session:
+        build = await session.get(RunnerImageBuild, build_id)
+        if build is None:
+            return
+        executor = RUNNER_IMAGE_BUILD_EXECUTORS.get(build.executor)
+        if executor is None:
+            await record_build_failed(
+                session,
+                build,
+                error=f"unknown runner image build executor: {build.executor}",
+            )
+            await session.commit()
+            logger.info("runner image build failed: id=%s unknown executor", build_id)
+            return
+        try:
+            outcome = await executor.build(build.contract_digest, services.settings)
+        except Exception as exc:  # never let a bad build crash the background task
+            await record_build_failed(
+                session, build, error=f"{type(exc).__name__}: {exc}"
+            )
+            await session.commit()
+            logger.info("runner image build failed: id=%s %s", build_id, exc)
+            return
+        if outcome.error is not None:
+            await record_build_failed(
+                session,
+                build,
+                error=outcome.error,
+                argv=outcome.argv,
+                env_keys=outcome.env_keys,
+            )
+            await session.commit()
+            logger.info("runner image build failed: id=%s %s", build_id, outcome.error)
+            return
+        assert outcome.pushed_digest is not None
+        await record_build_succeeded(
             session,
             build,
-            error=outcome.error,
+            pushed_digest=outcome.pushed_digest,
             argv=outcome.argv,
             env_keys=outcome.env_keys,
         )
         await session.commit()
-        logger.info("runner image build failed: id=%s %s", build.id, outcome.error)
-        return 1
-    assert outcome.pushed_digest is not None
-    await record_build_succeeded(
-        session,
-        build,
-        pushed_digest=outcome.pushed_digest,
-        argv=outcome.argv,
-        env_keys=outcome.env_keys,
-    )
-    await session.commit()
     _bust_contract_caches(services)
     logger.info(
-        "runner image build finished: id=%s pushed=%s", build.id, outcome.pushed_digest
+        "runner image build finished: id=%s pushed=%s", build_id, outcome.pushed_digest
     )
-    return 1
 
 
-__all__ = ["poll_runner_image_builds"]
+__all__ = ["RUNNER_IMAGE_BUILD_LEASE_SECONDS", "advance_runner_image_builds"]

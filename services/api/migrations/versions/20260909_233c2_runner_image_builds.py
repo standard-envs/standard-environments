@@ -46,6 +46,9 @@ def upgrade() -> None:
         ),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True),
+        #: 233c-2 review finding 2: refreshed every ~30s while running; a
+        #: running row whose heartbeat goes stale is swept as `worker lost`.
+        sa.Column("heartbeat_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("pushed_digest", sa.Text(), nullable=True),
         sa.Column("error", sa.Text(), nullable=True),
         #: 233c-2 review adjustment 3: the exact argv and env *keys* (never
@@ -84,9 +87,19 @@ def upgrade() -> None:
         ["requested_at"],
         postgresql_where=sa.text("status = 'pending'::run_status"),
     )
+    # The stale-running sweep (finding 2) scans this set every tick.
+    op.create_index(
+        "ix_runner_image_builds_running",
+        "runner_image_builds",
+        ["heartbeat_at"],
+        postgresql_where=sa.text("status = 'running'::run_status"),
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("ix_runner_image_builds_running", table_name="runner_image_builds")
     op.drop_index("ix_runner_image_builds_claimable", table_name="runner_image_builds")
-    op.drop_index("ix_runner_image_builds_digest_active", table_name="runner_image_builds")
+    op.drop_index(
+        "ix_runner_image_builds_digest_active", table_name="runner_image_builds"
+    )
     op.drop_table("runner_image_builds")
