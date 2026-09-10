@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-10T01:00:29Z"
+timestamp: "2026-09-10T01:10:00Z"
 status: stable
 verified:
   by: "codex/ticket-232-source-review-followup"
-  at: "2026-09-10T01:00:29Z"
-  method: "Merged main 82257d9e into source review follow-up: immutable source approvals and BuildKit source policy are retained with cleanup checkpoints, setup retry classification, and accepted draft policy. Validation passed 393 core/API tests, 216 AWS/GCP runner tests, and 2 bounded group-retry regressions; Ruff and mypy passed. The earlier controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
+  at: "2026-09-10T01:10:00Z"
+  method: "Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/review.py"
@@ -198,3 +198,18 @@ Missing, foreign, mutable, or unavailable digests produce named admission
 refusals; source dependency failures never trigger per-task image publishing.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
+
+
+## Isolated source-build networking (GE-265A)
+
+On-demand admission now requires metadata.ge.build_network and a pinned trusted egress helper independently of runtime networking. Runtime phases validate policy again before staging, reject mixed source/shared manifests, and stage only trusted bootstrap images. Task-controlled dependency pulls run inside the build boundary.
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.
+
+For long GCP phases, every source recipe/import refreshes the private client token
+for the exact registry authorized by the GCP runner, intersected with approved
+platform dependency hosts. The fixed metadata request bypasses environment proxies
+and rejects redirects; task kwargs cannot grant this capability, and cleanup does
+not depend on metadata. AWS and local authentication behavior remains unchanged.

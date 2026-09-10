@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - postgres-lease
-timestamp: "2026-09-10T01:00:29Z"
+timestamp: "2026-09-10T01:10:00Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -17,8 +17,8 @@ sources:
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
 verified:
   by: "codex/ticket-232-source-review-followup"
-  at: "2026-09-10T01:00:29Z"
-  method: "Merged main 82257d9e into source review follow-up: immutable source approvals and BuildKit source policy are retained with cleanup checkpoints, setup retry classification, and accepted draft policy. Validation passed 393 core/API tests, 216 AWS/GCP runner tests, and 2 bounded group-retry regressions; Ruff and mypy passed. The earlier controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
+  at: "2026-09-10T01:10:00Z"
+  method: "Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -187,14 +187,16 @@ environment builds on its execution VM before starting services. A recipe failur
 belongs to that trial and leaves sibling trials runnable. Inspect the trial's
 `image-build-environment.jsonl` or `image-build-tests.jsonl` for scrubbed build output.
 The phase runner retries cleanup from private journals after Harbor exits.
-Successful builder and image removals are journaled before proceeding to later
+Successful builder, network, and image removals are journaled before proceeding to later
 resources. Recovery accepts an already-removed builder only after a successful
 builder inventory confirms its absence; failed inventory retains pending cleanup.
 Cleanup failure is reported alongside the original error while retaining uploaded
 evidence and any existing failure/cancellation status.
 
-Builder creation and explicit bootstrap failures or timeouts produce retryable
-`task_image_build_setup_failed` outcomes. Recipe failures and recipe execution
+Network initialization, builder creation, and explicit bootstrap failures or
+timeouts produce retryable `task_image_build_setup_failed` outcomes. Scoped client
+and registry-token setup before any later recipe has the same classification,
+including a deadline expiring during that setup. Recipe failures and recipe execution
 timeouts remain non-retryable `task_image_build_failed` outcomes. Both preserve
 the execution phase; the shared retry registry bounds eligible replacements.
 
@@ -233,4 +235,25 @@ archive digest and approved dependencies; build receipts retain local image IDs.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
 
-A new runner refuses protocol 1 after materializing an on-demand source task, before image staging or Harbor. Shared-image protocol-1 jobs can finish. Drain legacy source jobs before deploying this upgrade because their frozen older runner images cannot gain the new controls through a worker update.
+A new runner refuses protocols 1 and 2 after materializing an on-demand source task, before image staging or Harbor. Shared-image protocol-1 and protocol-2 jobs can finish. Drain legacy source jobs before deploying this upgrade because their frozen older runner images cannot gain the new controls through a worker update.
+
+
+## Isolated source-build networking (GE-265A)
+
+A source builder records network_created before any helper/network allocation. Cleanup removes BuildKit first, then its owned namespace/proxy/network, and retries partial startup through the private journal. Network setup failure stays a named, retryable infrastructure error; cleanup failure preserves evidence and the original phase failure/cancellation. No global Docker prune is involved.
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.
+
+For long GCP phases, every source recipe/import refreshes the private client token
+for the exact registry authorized by the GCP runner, intersected with approved
+platform dependency hosts. The fixed metadata request bypasses environment proxies
+and rejects redirects; task kwargs cannot grant this capability, and cleanup does
+not depend on metadata. AWS source phases refresh repository pull tokens through a private expiring file
+owned by the trusted phase process; ECS/WIF credentials do not enter Harbor.
+Only approved dependencies at the bootstrap registry origin enable this channel.
+Every recipe/import validates its host and expiry before copying the token into
+the private Docker config. Renewal failure cancels Harbor and fails the phase;
+all exit paths remove the file outside uploaded artifacts. Shared, scratch and
+public-only tasks create no channel. Local authentication remains unchanged.

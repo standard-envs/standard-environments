@@ -12,6 +12,15 @@ from ge_core.harbor.image_build import (
 from ge_core.harbor.image_sources import inspect_image_sources
 
 
+def network_command_result(args):
+    if args[:2] == ("image", "inspect"):
+        return "sha256:" + "a" * 64
+    if args[0] == "inspect":
+        name = args[-1].removesuffix("-proxy").removesuffix("-netns")
+        return json.dumps({name + "-network": {"IPAddress": "172.18.0.2"}})
+    return ""
+
+
 @pytest.mark.docker
 @pytest.mark.asyncio
 async def test_real_verifier_dependency_build_and_cleanup(tmp_path):
@@ -54,7 +63,7 @@ async def test_build_failure_is_task_scoped_and_does_not_push(tmp_path, monkeypa
         calls.append(args)
         if args[:2] == ("buildx", "build"):
             raise TaskImageBuildError("recipe failed")
-        return ""
+        return network_command_result(args)
 
     monkeypatch.setattr(one, "command", command)
     try:
@@ -114,11 +123,11 @@ async def test_cancelled_build_and_recovery_clean_only_owned_resources(
         if args[:2] == ("buildx", "build"):
             building.set()
             await asyncio.Event().wait()
-        return ""
+        return network_command_result(args)
 
     monkeypatch.setattr(TaskImageBuilder, "command", command)
     task = asyncio.create_task(builder.build(30))
-    await building.wait()
+    await asyncio.wait_for(building.wait(), 5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -297,7 +306,7 @@ async def test_timeout_and_cleanup_errors_keep_phase_classification(
     async def slow(*args, **kwargs):
         if args[:2] == ("buildx", stage):
             await asyncio.Event().wait()
-        return ""
+        return network_command_result(args)
 
     monkeypatch.setattr(builder, "command", slow)
     expected = TaskImageBuildSetupError if stage != "build" else TaskImageBuildError
@@ -551,7 +560,7 @@ async def test_builder_stage_failure_has_correct_retry_disposition(
     async def subprocess(*args, **kwargs):
         commands.append(args)
         output = asyncio.StreamReader()
-        output.feed_data(b"synthetic Docker failure")
+        output.feed_data(network_command_result(args[1:]).encode())
         output.feed_eof()
 
         async def wait():
@@ -559,6 +568,10 @@ async def test_builder_stage_failure_has_correct_retry_disposition(
 
         return SimpleNamespace(stdout=output, wait=wait, returncode=await wait())
 
+    async def client(*args):
+        return {}
+
+    monkeypatch.setattr("ge_core.harbor.image_build.build_client_environment", client)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", subprocess)
     with pytest.raises(RuntimeError) as raised:
         await builder.build(10)
@@ -607,3 +620,46 @@ async def test_cleanup_does_not_forget_builder_when_absence_is_unproven(
     with pytest.raises(TaskImageBuildError, match="cleanup failed"):
         await builder.close()
     assert json.loads(builder.journal.read_text())["created"] is True
+
+
+@pytest.mark.docker
+@pytest.mark.asyncio
+async def test_image_only_verifier_is_imported_without_host_pull(tmp_path, monkeypatch):
+    root = source_task(tmp_path / "task")
+    (root / "tests/Dockerfile").unlink()
+    with (root / "task.toml").open("a") as stream:
+        stream.write('[verifier.environment]\ndocker_image="alpine:3.22"\n')
+    builder = TaskImageBuilder(
+        inspect_image_sources(root), "tests", tmp_path / "images.jsonl"
+    )
+    command = builder.command
+
+    async def forbid_host_pull(*args, **kwargs):
+        assert args[0] != "pull", "source image imports must use isolated BuildKit"
+        return await command(*args, **kwargs)
+
+    monkeypatch.setattr(builder, "command", forbid_host_pull)
+    try:
+        images = await builder.build(180)
+        assert images["main"].startswith(builder.name + ":")
+        assert (
+            await builder.command(
+                "run", "--rm", images["main"], "cat", "/etc/alpine-release"
+            )
+        ).startswith("3.22.")
+    finally:
+        await builder.close()
+
+
+def test_missing_build_network_fails_before_allocating_resources(tmp_path):
+    root = source_task(tmp_path / "task")
+    task = root / "task.toml"
+    raw = task.read_text()
+    start, end = raw.index("[metadata.ge.build_network]"), raw.index("[environment]")
+    task.write_text(raw[:start] + raw[end:])
+    state = tmp_path / "state"
+    with pytest.raises(TaskImageBuildError, match="build_network"):
+        TaskImageBuilder(
+            inspect_image_sources(root), "environment", tmp_path / "log", state
+        )
+    assert not state.exists()

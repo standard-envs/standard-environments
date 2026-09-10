@@ -22,9 +22,9 @@ sources:
   - "services/api/src/ge_api/services/sandbox.py"
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
-  by: "codex/ge-265b"
-  at: "2026-09-09T19:20:49Z"
-  method: "GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/ge-265a"
+  at: "2026-09-10T00:30:26Z"
+  method: "PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP token refresh: 46 focused tests and the real Docker hostile token-realm regression passed; no live cloud claim. Previous evidence: GE-265A: 143 focused core tests and real Docker network/token-realm probes passed against the existing GE GOST 3.2.6 amd64 bootstrap; cloud acceptance remains pending. Previous evidence: GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -158,3 +158,18 @@ This does not change gateway identity or credential custody; build-time network
 isolation remains the separate GE-265A acceptance gate.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
+
+
+## Isolated source-build networking (GE-265A)
+
+Source builds now require an explicit build-network policy separate from runtime egress. Both BuildKit daemon fetches and nested RUN traffic are constrained before untrusted work starts; only the owned allowlisted proxy can leave the namespace. Gateway/model/judge credentials are not build inputs. See [source build networking](../../docs/source-build-network.md).
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.
+
+For long GCP phases, every source recipe/import refreshes the private client token
+for the exact registry authorized by the GCP runner, intersected with approved
+platform dependency hosts. The fixed metadata request bypasses environment proxies
+and rejects redirects; task kwargs cannot grant this capability, and cleanup does
+not depend on metadata. AWS and local authentication behavior remains unchanged.

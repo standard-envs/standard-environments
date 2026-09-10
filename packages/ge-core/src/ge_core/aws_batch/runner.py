@@ -16,7 +16,11 @@ import boto3
 from ge_core.adapters.s3_storage import S3Storage
 from ge_core.aws_batch.image_staging import stage_registry_images
 from ge_core.aws_batch.objects import S3NamedObjectStore
-from ge_core.aws_batch.registry_credentials import phase_credentials
+from ge_core.aws_batch.registry_credentials import (
+    PullToken,
+    phase_credentials,
+    refresh_token,
+)
 from ge_core.gcp_batch.manifest import BatchPhase, CasLocation, SecretPayload
 from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.gcp_batch.runner import run_phase
@@ -89,6 +93,9 @@ async def execute(args) -> None:
         session, args.registry_audience, args.registry_puller
     )
 
+    async def source_token() -> PullToken:
+        return await asyncio.to_thread(refresh_token, credentials, request_timeout=10)
+
     def stage(images: dict[str, str]) -> None:
         stage_registry_images(
             images, credentials=credentials, repository=args.registry_repository
@@ -137,6 +144,7 @@ async def execute(args) -> None:
         runner_image=args.runner_image,
         stop=stop,
         stage=stage,
+        source_build_token_source=source_token,
         before_submit=before_submit,
         on_started=on_started,
     )

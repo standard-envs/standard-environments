@@ -10,7 +10,7 @@ tags:
   - orchestration
   - distributed-systems
   - retry-policy
-timestamp: "2026-09-10T01:00:29Z"
+timestamp: "2026-09-10T01:10:00Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -19,8 +19,8 @@ sources:
   - ".notes/tickets/functional/cancelled/154-multi-task-run-groups.md"
 verified:
   by: "codex/ticket-232-source-review-followup"
-  at: "2026-09-10T01:00:29Z"
-  method: "Merged main 82257d9e into source review follow-up: immutable source approvals and BuildKit source policy are retained with cleanup checkpoints, setup retry classification, and accepted draft policy. Validation passed 393 core/API tests, 216 AWS/GCP runner tests, and 2 bounded group-retry regressions; Ruff and mypy passed. The earlier controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
+  at: "2026-09-10T01:10:00Z"
+  method: "Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
   status: pass
 stale_after: "2027-08-29"
 related:

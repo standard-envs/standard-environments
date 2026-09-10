@@ -254,3 +254,24 @@ def test_phase_credentials_constructs_with_default_google_sts_endpoint(monkeypat
     headers = {item["key"]: item["value"] for item in subject["headers"]}
     assert headers["x-goog-cloud-target-resource"] == audience
     assert headers["x-amz-security-token"] == "test-session"
+
+
+def test_source_token_transport_caps_each_refresh_request(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from ge_core.aws_batch.registry_credentials import refresh_token
+
+    request = Mock()
+    monkeypatch.setattr(
+        "ge_core.aws_batch.registry_credentials.Request", lambda: request
+    )
+
+    def refresh(transport):
+        transport(url="https://sts.googleapis.com/v1/token", method="POST")
+
+    credentials = SimpleNamespace(
+        refresh=refresh, token="synthetic", expiry=datetime.now(UTC)
+    )
+    assert refresh_token(credentials, request_timeout=10).value == "synthetic"
+    assert request.call_args.kwargs["timeout"] == 10

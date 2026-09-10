@@ -107,7 +107,11 @@ def test_literal_syntax_directive_in_heredoc_is_not_executed(tmp_path):
     }
 
 
-async def test_image_only_role_uses_approved_digest(tmp_path, monkeypatch):
+async def test_image_only_role_imports_approved_digest_inside_builder(
+    tmp_path, monkeypatch
+):
+    from test_task_image_build import network_command_result
+
     from ge_core.harbor.image_build import TaskImageBuilder
 
     root = source_task(tmp_path, approved=False)
@@ -122,12 +126,16 @@ async def test_image_only_role_uses_approved_digest(tmp_path, monkeypatch):
 
     async def command(*args, **kwargs):
         calls.append(args)
-        return ""
+        return network_command_result(args)
 
     monkeypatch.setattr(builder, "command", command)
     try:
-        assert await builder.build(10) == {"main": BASE}
-        assert ("pull", BASE) in calls
+        assert await builder.build(10) == {"main": builder.images["tests/main"]}
+        assert not any(call[0] == "pull" for call in calls)
+        assert (
+            builder.root / "import-tests-main/Dockerfile"
+        ).read_text() == f"FROM {BASE}\n"
+        assert any(call[:2] == ("buildx", "build") for call in calls)
         assert not any("shared-verifier:latest" in call for call in calls)
     finally:
         await builder.close()
@@ -143,7 +151,7 @@ async def test_real_policy_checks_hidden_inherited_onbuild_image(tmp_path, appro
         TaskImageBuilder,
         TaskImageBuildError,
     )
-    from ge_core.harbor.provider_liveness import docker_client_environment
+    from ge_core.harbor.source_client import build_client_environment
 
     root = source_task(tmp_path / "task")
     builder = TaskImageBuilder(
@@ -178,7 +186,7 @@ async def test_real_policy_checks_hidden_inherited_onbuild_image(tmp_path, appro
             "--output",
             f"type=oci,dest={layout},tar=false",
             str(fixture),
-            env=docker_client_environment(),
+            env=await build_client_environment(builder.root),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )

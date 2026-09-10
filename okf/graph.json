@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T01:00:30.303634+00:00",
+    "extracted_at": "2026-09-10T01:10:00.487174+00:00",
     "root_path": ".",
-    "node_count": 323,
-    "edge_count": 805,
-    "density": 0.00774,
+    "node_count": 324,
+    "edge_count": 807,
+    "density": 0.007711,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -247,8 +247,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "eaf42df37522b019040e9f28018e58026ee02ad6db7527bd8b660a8bf4b0c952",
-        "word_count": 967,
+        "sha256": "dfacb6e1ee7a456a57d101842024792fb40616f14beeff5216ffe9ba33e26ba7",
+        "word_count": 1107,
         "verified_count": 1
       }
     },
@@ -297,12 +297,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-10T01:00:29Z",
+      "timestamp": "2026-09-10T01:10:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5a1d2dd2ed017db5b11b51b067336afd8d280a730b3f43050dfc71629b8a390e",
+        "sha256": "d638a2b8e7abf75402b0076b70b88b16346791e5ac5c0d3b61dc1389a1dd6544",
         "word_count": 739,
         "verified_count": 1
       }
@@ -409,8 +409,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d7538340ceff625622ecb062b6268ee3589bc9f1b167b2cad17ba0afca159c17",
-        "word_count": 1059,
+        "sha256": "5acc04cf54c16afc85e11d108778c8e792389d6097a7ae2eadc9fc3ce0b0d570",
+        "word_count": 1277,
         "verified_count": 1
       }
     },
@@ -637,8 +637,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "29726f0b396d386ec3a6bac1ef73a9be07a9044376831e28f33633415c555363",
-        "word_count": 954,
+        "sha256": "d2413a6100f98119756feea435906836f5efeacd7e7c47fe4e1741805fc641bc",
+        "word_count": 1090,
         "verified_count": 1
       }
     },
@@ -659,13 +659,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-10T01:00:29Z",
+      "timestamp": "2026-09-10T01:10:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "67fd01e9ce146e6dcc887f508e38ac83f7994c388c017502c63f0113a75bb9a8",
-        "word_count": 2332,
+        "sha256": "09fbeed2da51f752e2e8fe4a920cadbfe9e3542b555a4eb578d3aab4922681c7",
+        "word_count": 2351,
         "verified_count": 1
       }
     },
@@ -684,13 +684,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-10T01:00:29Z",
+      "timestamp": "2026-09-10T01:10:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "66809e9aa31e7f5ff76a26e0cc31291ab812e4314ba0248370b6271b2e1c34b0",
-        "word_count": 1201,
+        "sha256": "e04c7ec339a2292e04fcec393c515f631cc04ac64ed823e2a6885fa51c387ab2",
+        "word_count": 1336,
         "verified_count": 1
       }
     },
@@ -775,12 +775,12 @@
       ],
       "description": "Current Temporal dataset workflows and the separate PostgreSQL evaluation-worker queue.",
       "resource": "services/orchestrator/src/ge_orchestrator/main.py",
-      "timestamp": "2026-09-10T01:00:29Z",
+      "timestamp": "2026-09-10T01:10:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ded5240abec87aa5485fd88b920554252cd73960c36349fbee1ba14f29061175",
+        "sha256": "1e7a8defccd2157c74d7634992d1eb921564b046584b34a04272f814b0f11430",
         "word_count": 305,
         "verified_count": 1
       }
@@ -808,8 +808,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "047f9bd1fd6f72e69a29c3927ae632587d370bfc34203f548705567e1c7003af",
-        "word_count": 1392,
+        "sha256": "d2a508dc9e4767675ec05a591fab31ea51276b54a21ca321c0971e14a287658c",
+        "word_count": 1612,
         "verified_count": 1
       }
     },
@@ -1444,8 +1444,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "aa8b056b8eb9a393715f83668665d1dac399465088ed84874fe499f09d282ce7",
-        "word_count": 1022,
+        "sha256": "a3d947a23fabce633d769e3d34629438ceb308066a793f331a590cf57025158b",
+        "word_count": 1163,
         "verified_count": 1
       }
     },
@@ -1552,13 +1552,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-10T01:00:29Z",
+      "timestamp": "2026-09-10T01:10:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a171ab417ad5a97b227a3f67752a67e19211c78c922fe6920fcec5d2ce167ad3",
-        "word_count": 1511,
+        "sha256": "f275c595dd113438abdd9b397d6e6b158bd532585d679018a4ad6cabe1543200",
+        "word_count": 1755,
         "verified_count": 1
       }
     },
@@ -2409,6 +2409,25 @@
         ".."
       ],
       "description": "Referenced target: ../../docs/source-image-approval.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "../../docs/source-build-network.md",
+      "label": "Source Build Network",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "..",
+      "source_file": "../../docs/source-build-network.md",
+      "status": "unverified",
+      "tags": [
+        ".."
+      ],
+      "description": "Referenced target: ../../docs/source-build-network.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -8789,6 +8808,20 @@
       }
     },
     {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "../../docs/source-build-network.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source build networking",
+        "line_number": 165,
+        "raw_target": "../../docs/source-build-network.md"
+      }
+    },
+    {
       "source": "okf/adrs/adr-0008-platform-owned-subscription-refresh.md",
       "target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
       "relation": "depends_on",
@@ -9740,7 +9773,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 163,
+        "line_number": 164,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15400,6 +15433,20 @@
       }
     },
     {
+      "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": "../../docs/source-build-network.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source build networking",
+        "line_number": 162,
+        "raw_target": "../../docs/source-build-network.md"
+      }
+    },
+    {
       "source": "okf/runbooks/isolated-worktree-dev-stack.md",
       "target": "web/next.config.ts",
       "relation": "implements_resource",
@@ -15863,7 +15910,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 230,
+        "line_number": 232,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

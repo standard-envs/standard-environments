@@ -36,6 +36,7 @@ from ge_core.harbor.image_sources import (
     inspect_image_sources,
 )
 from ge_core.harbor.source_approval import approved_mirrors, approved_source_images
+from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
@@ -88,7 +89,10 @@ def local_image_references(root: Path) -> list[str]:
 
 def _admission_sources(root: Path, provider: str) -> ImageSources | None:
     try:
-        return inspect_image_sources(root)
+        sources = inspect_image_sources(root)
+        if sources is not None:
+            read_build_network_policy(root)
+        return sources
     except ImageSourceError as exc:
         raise JobSubmissionRefused(
             f"{provider} refused at submit: invalid task image source: {exc}"
@@ -126,6 +130,13 @@ async def _live_source_images(
             f"source image approval is no longer available: {', '.join(stale)}"
         )
     return live
+
+
+def _require_source_build_bootstrap(settings: Settings) -> None:
+    if not settings.gcpbatch.egress_sidecar_image:
+        raise JobSubmissionRefused(
+            "gcpbatch source builds require a configured trusted egress sidecar"
+        )
 
 
 async def registry_image_map(
@@ -243,6 +254,7 @@ async def resolve_sandbox(
             kwargs["images"] = await _live_source_images(
                 _approved_sources(root, sources, task, GCPBATCH), image_liveness
             )
+            _require_source_build_bootstrap(settings)
         local_refs = [] if sources is not None else local_image_references(root)
         if local_refs and session is None:
             reasons.append("image mapping needs a database session")
@@ -361,6 +373,7 @@ async def resolve_run_group_sandboxes(
                 task_images[task.archive_digest] = await _live_source_images(
                     _approved_sources(root, sources, task, GCPBATCH), image_liveness
                 )
+                _require_source_build_bootstrap(settings)
         elif getattr(task, "runtime_image_policy", None) == "on_demand":
             raise JobSubmissionRefused(
                 "source image approval requires the immutable stored bundle"

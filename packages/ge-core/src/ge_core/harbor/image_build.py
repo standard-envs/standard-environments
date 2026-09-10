@@ -20,6 +20,16 @@ from ge_core.harbor.source_approval import (
     approved_source_images,
     build_source_policy,
 )
+from ge_core.harbor.source_client import (
+    build_client_environment,
+    refresh_channel_registry_auth,
+    refresh_gcp_registry_auth,
+)
+from ge_core.harbor.source_network import (
+    BuildNetwork,
+    BuildNetworkPolicy,
+    read_build_network_policy,
+)
 from ge_core.scrubber import scrub
 
 BUILDKIT_IMAGE = (
@@ -46,17 +56,35 @@ class TaskImageBuilder:
         registry_images: dict[str, str] | None = None,
         cpus: int | None = None,
         memory_mb: int | None = None,
+        registry_hosts: tuple[str, ...] = (),
+        gcp_registry_host: str | None = None,
+        registry_token_path: str | None = None,
     ) -> None:
         self.sources, self.role = sources, role
         if sources.task_root is None:
             raise TaskImageBuildError(f"{role}: source approval has no task bundle")
         try:
+            policy = read_build_network_policy(sources.task_root)
             approved = approved_source_images(sources.task_root, sources)
             self.registry_images = approved_mirrors(
                 approved, approved if registry_images is None else registry_images
             )
         except ImageSourceError as exc:
-            raise TaskImageBuildError(f"{role}: source image approval: {exc}") from exc
+            raise TaskImageBuildError(f"{role}: source image policy: {exc}") from exc
+        self.registry_hosts = tuple(
+            sorted(
+                set(registry_hosts)
+                & {ref.split("/", 1)[0] for ref in self.registry_images.values()}
+            )
+        )
+        self.gcp_registry_host = (
+            gcp_registry_host if gcp_registry_host in self.registry_hosts else None
+        )
+        self.registry_token_path = (
+            Path(registry_token_path)
+            if registry_token_path and self.registry_hosts
+            else None
+        )
         self.cpus, self.memory_mb = cpus, memory_mb
         self.name = "ge-task-build-" + uuid4().hex
         self.root = (
@@ -69,6 +97,9 @@ class TaskImageBuilder:
         self.images: dict[str, str] = {}
         self.layouts: dict[str, Path] = {}
         self.created = False
+        self.network_created = False
+        self._client_setup_pending = False
+        self.network = BuildNetwork(self.name, self.root, policy)
         self.journal = self.root / "state.json"
         self.save()
 
@@ -82,6 +113,7 @@ class TaskImageBuilder:
                     "evidence": str(self.evidence),
                     "images": self.images,
                     "created": self.created,
+                    "network_created": self.network_created,
                 }
             )
         )
@@ -95,6 +127,26 @@ class TaskImageBuilder:
 
     async def command(self, *args: str, timeout: float = 120) -> str:
         environment = docker_client_environment()
+        if args[0] == "buildx" and self.root.exists():
+            self._client_setup_pending = True
+            try:
+                environment = await build_client_environment(
+                    self.root, getattr(self, "registry_hosts", ())
+                )
+                if args[:2] == ("buildx", "build"):
+                    refresh_channel_registry_auth(
+                        self.root,
+                        getattr(self, "registry_token_path", None),
+                        getattr(self, "registry_hosts", ()),
+                    )
+                    await refresh_gcp_registry_auth(
+                        self.root, getattr(self, "gcp_registry_host", None)
+                    )
+            except Exception as exc:
+                raise TaskImageBuildSetupError(
+                    f"{self.role}: source build client setup failed"
+                ) from exc
+            self._client_setup_pending = False
         if args[:2] == ("buildx", "build"):
             environment["EXPERIMENTAL_BUILDKIT_SOURCE_POLICY"] = str(
                 self.root / "source-policy.json"
@@ -138,6 +190,9 @@ class TaskImageBuilder:
         setup_complete = False
         try:
             async with asyncio.timeout(timeout):
+                self.network_created = True
+                self.save()
+                await self.network.start(self.command)
                 self.created = True
                 self.save()
                 limits = []
@@ -160,6 +215,7 @@ class TaskImageBuilder:
                         "docker-container",
                         "--driver-opt",
                         f"image={BUILDKIT_IMAGE}",
+                        *self.network.driver_options(),
                         *limits,
                     )
                     await self.command("buildx", "inspect", "--bootstrap", self.name)
@@ -176,13 +232,39 @@ class TaskImageBuilder:
                         key.startswith(self.role + "/")
                         and alias not in self.sources.aliases
                     ):
-                        await self.command(
-                            "pull", self.registry_images[alias], timeout=timeout
+                        context = self.root / ("import-" + key.replace("/", "-"))
+                        context.mkdir()
+                        dockerfile = context / "Dockerfile"
+                        target = self.registry_images[alias]
+                        dockerfile.write_text(f"FROM {target}\n", encoding="utf-8")
+                        await self.build_recipe(
+                            ImageRecipe(
+                                key=key,
+                                role=self.role,
+                                service=key.split("/", 1)[1],
+                                context=context,
+                                dockerfile=dockerfile,
+                                alias=None,
+                                dependencies=(target,),
+                                platform=self.sources.image_service_platforms.get(key),
+                            ),
+                            timeout,
                         )
         except TimeoutError as exc:
-            error = TaskImageBuildError if setup_complete else TaskImageBuildSetupError
+            error = (
+                TaskImageBuildError
+                if setup_complete and not self._client_setup_pending
+                else TaskImageBuildSetupError
+            )
             raise error(
                 f"{self.role}: task image build timed out after {timeout}s; "
+                f"see {self.evidence.name}"
+            ) from exc
+        except Exception as exc:
+            if setup_complete or isinstance(exc, TaskImageBuildSetupError):
+                raise
+            raise TaskImageBuildSetupError(
+                f"{self.role}: task image builder setup failed; "
                 f"see {self.evidence.name}"
             ) from exc
         images = {
@@ -199,7 +281,7 @@ class TaskImageBuilder:
                     self.sources.aliases[alias].key
                 ]
             else:
-                images[key.split("/", 1)[1]] = self.registry_images[alias]
+                images[key.split("/", 1)[1]] = self.images[key]
         return images
 
     async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
@@ -257,6 +339,7 @@ class TaskImageBuilder:
             args.extend(["--target", recipe.target])
         if recipe.platform:
             args.extend(["--platform", recipe.platform])
+        args.extend(self.network.build_args())
         args.append(str(recipe.context))
         try:
             await self.command(*args, timeout=timeout)
@@ -298,6 +381,13 @@ class TaskImageBuilder:
                 self.save()
             except Exception as exc:
                 errors.append(str(exc))
+        if self.network_created:
+            try:
+                await self.network.close(self.command)
+                self.network_created = False
+                self.save()
+            except Exception as exc:
+                errors.append(str(exc))
         for key, image in list(self.images.items()):
             try:
                 found = await self.command("image", "ls", "--quiet", image)
@@ -332,6 +422,10 @@ async def cleanup_image_builds(state: Path) -> None:
             builder.name, builder.role = record["name"], record["role"]
             builder.evidence = Path(record["evidence"])
             builder.images, builder.created = record["images"], record["created"]
+            builder.network_created = record.get("network_created", False)
+            builder.network = BuildNetwork(
+                builder.name, builder.root, BuildNetworkPolicy("none")
+            )
             await builder.close()
         except Exception as exc:
             errors.append(f"{journal.parent.name}: {exc}")
