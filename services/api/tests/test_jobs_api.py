@@ -739,7 +739,7 @@ async def test_explicit_litellm_gateway_refuses_an_unscoped_legacy_model(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "platform gateway model must be an openrouter/<provider>/<model> route"
+        "provider model id must be bounded non-space ASCII"
     )
 
 
@@ -774,6 +774,40 @@ async def test_explicit_litellm_gateway_canonicalizes_a_provider_model(
     assert job is not None
     assert job.harbor_job_config["agents"] == [
         {"name": "goose", "model_name": "openai/openrouter/openai/gpt-4.1"}
+    ]
+
+
+async def test_explicit_litellm_gateway_accepts_cheaperinference_model(
+    client, api_app, session, task, tmp_path
+) -> None:
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["goose"],
+            "models": ["cheaperinference/gpt-5.4-mini"],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+    assert route is not None
+    assert route.model == "cheaperinference/gpt-5.4-mini"
+    assert route.protocol == GatewayProtocol.OPENAI_COMPATIBLE.value
+    assert response.json()["estimated_usd"] == route.max_budget_usd
+    job = await session.get(JobSubmission, route.job_id)
+    assert job is not None
+    assert job.harbor_job_config["agents"] == [
+        {"name": "goose", "model_name": "openai/cheaperinference/gpt-5.4-mini"}
     ]
 
 

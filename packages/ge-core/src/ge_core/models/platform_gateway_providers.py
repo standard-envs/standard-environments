@@ -1,0 +1,98 @@
+"""Operator-funded providers routed through the platform LiteLLM gateway."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from types import MappingProxyType
+
+__all__ = [
+    "DEFAULT_PLATFORM_GATEWAY_PROVIDER",
+    "PLATFORM_GATEWAY_PROVIDERS",
+    "PlatformGatewayProvider",
+    "gateway_provider_for_model",
+    "is_platform_gateway_model",
+    "normalize_platform_gateway_model",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class PlatformGatewayProvider:
+    id: str
+    api_base: str
+    api_key_env: str
+    upstream_model_prefix: str
+    catalog_path: str
+    minimum_model_segments: int = 1
+
+    def __post_init__(self) -> None:
+        if not self.id.isascii() or not self.id or "/" in self.id:
+            raise ValueError("platform provider id must be bounded ASCII")
+        if not self.api_base.startswith("https://"):
+            raise ValueError("platform provider API must use HTTPS")
+        if not self.api_key_env.isascii() or not self.api_key_env.isupper():
+            raise ValueError("platform provider key env must be uppercase ASCII")
+        if not self.catalog_path.startswith("/"):
+            raise ValueError("platform provider catalog path must be absolute")
+        if self.minimum_model_segments < 1:
+            raise ValueError("platform provider model segments must be positive")
+
+    def model_name(self, provider_model_id: str) -> str:
+        if (
+            not provider_model_id.isascii()
+            or not 1 <= len(provider_model_id) <= 200
+            or any(character.isspace() for character in provider_model_id)
+            or len(provider_model_id.split("/")) < self.minimum_model_segments
+        ):
+            raise ValueError("provider model id must be bounded non-space ASCII")
+        return f"{self.id}/{provider_model_id}"
+
+
+PLATFORM_GATEWAY_PROVIDERS: Mapping[str, PlatformGatewayProvider] = MappingProxyType(
+    {
+        provider.id: provider
+        for provider in (
+            PlatformGatewayProvider(
+                id="openrouter",
+                api_base="https://openrouter.ai/api/v1",
+                api_key_env="OPENROUTER_API_KEY",
+                upstream_model_prefix="openrouter",
+                catalog_path="/models",
+                minimum_model_segments=2,
+            ),
+            PlatformGatewayProvider(
+                id="cheaperinference",
+                api_base="https://api.cheaperinference.com/v1",
+                api_key_env="CI_API_KEY",
+                upstream_model_prefix="openai",
+                catalog_path="/models",
+            ),
+        )
+    }
+)
+DEFAULT_PLATFORM_GATEWAY_PROVIDER = PLATFORM_GATEWAY_PROVIDERS["openrouter"]
+
+
+def gateway_provider_for_model(model: str) -> PlatformGatewayProvider:
+    provider_id, separator, provider_model_id = model.partition("/")
+    provider = PLATFORM_GATEWAY_PROVIDERS.get(provider_id)
+    if provider is None or not separator:
+        raise ValueError("model is not qualified by a platform gateway provider")
+    provider.model_name(provider_model_id)
+    return provider
+
+
+def is_platform_gateway_model(model: str) -> bool:
+    try:
+        gateway_provider_for_model(model)
+    except ValueError:
+        return False
+    return True
+
+
+def normalize_platform_gateway_model(model: str) -> str:
+    provider_id = model.partition("/")[0]
+    if provider_id in PLATFORM_GATEWAY_PROVIDERS:
+        gateway_provider_for_model(model)
+        return model
+    return DEFAULT_PLATFORM_GATEWAY_PROVIDER.model_name(model)

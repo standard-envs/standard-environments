@@ -69,6 +69,7 @@ from ge_core.harbor_runtime import (
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.models.model_shapes import is_self_hosted_alias, is_self_hosted_judge_route
+from ge_core.models.platform_gateway_providers import is_platform_gateway_model
 from ge_core.ports.gateway_route import (
     GatewayChannel,
     GatewayProtocol,
@@ -743,7 +744,7 @@ class LocalHarborRunner:
             gateway_model = (
                 model.removeprefix(f"{prefix}/") if prefix is not None else model
             )
-            reviewed = gateway_model.startswith("openrouter/") or is_self_hosted_alias(
+            reviewed = is_platform_gateway_model(gateway_model) or is_self_hosted_alias(
                 gateway_model
             )
             if not reviewed or channel.harbor_model(gateway_model) != model:

@@ -32,6 +32,10 @@ from ge_core.harbor.provider_support import (
 )
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
 from ge_core.models.model_shapes import is_self_hosted_alias
+from ge_core.models.platform_gateway_providers import (
+    PLATFORM_GATEWAY_PROVIDERS,
+    gateway_provider_for_model,
+)
 from ge_core.ports.gateway_route import (
     GatewayChannel,
     GatewayProtocol,
@@ -66,11 +70,13 @@ class HarnessRegistryRefresh:
 #: Proof providers: OpenRouter routes carry the exact model; a self-hosted
 #: proof certifies the harness transport through the gateway alias shape.
 SELF_HOSTED_PROVIDER = "self-hosted"
-GATEWAY_SMOKE_PROVIDERS = frozenset({"openrouter", SELF_HOSTED_PROVIDER})
+GATEWAY_SMOKE_PROVIDERS = frozenset({*PLATFORM_GATEWAY_PROVIDERS, SELF_HOSTED_PROVIDER})
 
 
 def smoke_provider_for(gateway_model: str) -> str:
-    return SELF_HOSTED_PROVIDER if is_self_hosted_alias(gateway_model) else "openrouter"
+    if is_self_hosted_alias(gateway_model):
+        return SELF_HOSTED_PROVIDER
+    return gateway_provider_for_model(gateway_model).id
 
 
 @dataclass(frozen=True)
@@ -92,11 +98,14 @@ class GatewaySmokeProof:
         if self.recorded_at.tzinfo is None or self.recorded_at.utcoffset() is None:
             raise ValueError("gateway smoke timestamp must be timezone-aware")
         if self.provider not in GATEWAY_SMOKE_PROVIDERS:
-            raise ValueError("gateway smoke provider must be openrouter or self-hosted")
-        if self.provider == "openrouter" and not self.gateway_model.startswith(
-            "openrouter/"
-        ):
-            raise ValueError("gateway smoke model must be an OpenRouter route")
+            raise ValueError("gateway smoke provider is not registered")
+        if self.provider in PLATFORM_GATEWAY_PROVIDERS:
+            try:
+                model_provider = gateway_provider_for_model(self.gateway_model)
+            except ValueError:
+                model_provider = None
+            if model_provider is None or model_provider.id != self.provider:
+                raise ValueError("gateway smoke model must match its platform provider")
         if self.provider == SELF_HOSTED_PROVIDER and not is_self_hosted_alias(
             self.gateway_model
         ):
@@ -619,8 +628,7 @@ def _apply_gateway_smoke_proofs(
         matches = [
             proof
             for proof in admissible
-            if proof.provider == "openrouter"
-            and proof.gateway_model.startswith("openrouter/")
+            if proof.provider in PLATFORM_GATEWAY_PROVIDERS
         ]
         if matches:
             newest = max(matches, key=lambda proof: proof.recorded_at)
