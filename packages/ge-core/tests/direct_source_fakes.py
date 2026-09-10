@@ -1,0 +1,39 @@
+from types import SimpleNamespace
+from typing import Literal
+
+import pytest
+from harbor.agents.base import BaseAgent
+
+import ge_core.harbor.custom_agents as custom_agents
+from ge_core.harbor import source_identity as source
+from ge_core.harbor.custom_agents import CustomAgentBinding
+from ge_core.ports.gateway_route import (
+    GatewayProtocol,
+    gateway_protocol_definition,
+)
+
+
+def bind_source(
+    monkeypatch: pytest.MonkeyPatch,
+    agent_class: type[BaseAgent],
+    *,
+    operation: Literal["chat_completions", "responses"] = "chat_completions",
+) -> SimpleNamespace:
+    probe = SimpleNamespace(digest="a" * 64, harbor=source.current_harbor_source())
+    binding = CustomAgentBinding(
+        name=agent_class.name(),
+        import_path=agent_class.import_path(),
+        upstream_revision="test-source",
+        direct_source_paths=(),
+        model_api_operation=operation,
+        gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+        gateway_channel=gateway_protocol_definition(GatewayProtocol.OPENAI_COMPATIBLE),
+        admission_blocker="test-only blocked binding",
+    )
+    probe.binding = binding
+    monkeypatch.setattr(custom_agents, "CUSTOM_AGENT_BINDINGS", (binding,))
+    monkeypatch.setattr(
+        source, "custom_agent_source_sha256", lambda binding: probe.digest
+    )
+    monkeypatch.setattr(source, "current_harbor_source", lambda: dict(probe.harbor))
+    return probe
