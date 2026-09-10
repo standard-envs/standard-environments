@@ -18,10 +18,23 @@ Install the repository hooks once per clone:
 make install-hooks
 ```
 
-The pre-push hook selects the impacted test surface and serializes database gates
-across this clone. Shared changes run `make contracts check`; `make check-full` is
-an alias for `make check`. Python tests use a unique PostgreSQL test database per
-worktree and Vitest runs component and unit tests without a browser server.
+The pre-push hook runs static/contract checks and the PR's touched test surfaces,
+using the diff from the remote default branch's merge base. API-only changes run
+API tests; worker-only changes run worker tests; core-only changes run core tests.
+Mixed changes combine those surfaces in one Python invocation. Web changes run
+Vitest. Test-only changes use the exact tests. Shared Python dependencies or root
+fixtures select all Python surfaces; unmapped paths get static checks with CI
+providing complete behavioral coverage. An unavailable base stops scoped selection.
+
+The complete local suite is optional:
+
+```bash
+make check                        # full Python + Vitest + static checks
+GE_PRE_PUSH_FULL=1 git push        # full contracts/check gate before this push
+```
+
+`make check-full` aliases `make check`. Python gates are serialized and use a
+unique PostgreSQL test database per worktree. Vitest runs without a browser server.
 
 GitHub CI runs the complete retained suites on every PR: four Python partitions,
 Vitest, and contracts/static checks in parallel. Required repository checks have a

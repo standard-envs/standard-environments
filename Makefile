@@ -1,7 +1,7 @@
 # Local and CI gates cover Python and Vitest; expensive live suites are explicit.
 #
 # `check` is the full Python + web unit gate. The pre-push hook selects focused
-# test targets from the pushed diff; cross-cutting changes fall back to `check`.
+# PR surfaces; GE_PRE_PUSH_FULL=1 opts into the complete gate before a push.
 .PHONY: check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live test-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
 
 check: lint test

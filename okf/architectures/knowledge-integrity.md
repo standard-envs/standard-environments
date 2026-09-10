@@ -98,7 +98,7 @@ that public documentation or a hosted service rollout is complete.
 
 ## CI test audit (2026-09-10)
 
-Required CI now runs four complete, disjoint Python partitions, Vitest, and the
+Required CI now runs five complete, disjoint Python partitions, Vitest, and the
 existing contracts/static checks in parallel. The `full-tests` result aggregates
 all test partitions and refuses failure, cancellation or skipped dependencies.
 Nine-minute job limits and bounded test commands leave room for the aggregate
@@ -109,4 +109,6 @@ Playwright and its launch/build tooling are retired. `make check-full` aliases
 `make check`; touched-test dispatch supports Python and Vitest. The existing OKF
 validation, merge-base freshness and impact policy remain in the static job.
 See `docs/testing/test-suite-audit.md` for the disposition inventory, measured
-validation and the separate GitHub billing block on hosted acceptance.
+validation and hosted acceptance evidence. Local pre-push checks use the complete
+PR diff and run the union of touched surfaces; CI owns downstream compatibility.
+The full local contracts/check gate remains opt-in with `GE_PRE_PUSH_FULL=1`.

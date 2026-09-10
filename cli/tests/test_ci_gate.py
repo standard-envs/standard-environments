@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts.ci_test_paths import shard_paths
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -25,10 +27,23 @@ def test_python_shards_cover_every_configured_suite_exactly_once():
         step["run"] for step in job["steps"] if step.get("name") == "Python tests"
     )
     assert "pytest -c pyproject.toml " in command
-    paths = [Path(p) for shard in matrix for p in shard["paths"].split()]
-    for root in roots:
-        assert sum(Path(root).is_relative_to(p) for p in paths) == 1, root
-    assert all(any(Path(root).is_relative_to(p) for root in roots) for p in paths)
+    expected = {
+        str(path)
+        for root in roots
+        for pattern in ("test_*.py", "*_test.py")
+        for path in Path(root).rglob(pattern)
+    }
+    selected = []
+    for shard in matrix:
+        selected.extend(
+            shard_paths(
+                shard["paths"].split(),
+                shard.get("shard", 0),
+                2 if "shard" in shard else 1,
+            )
+        )
+    assert set(selected) == expected
+    assert len(selected) == len(set(selected))
 
 
 @pytest.mark.parametrize(

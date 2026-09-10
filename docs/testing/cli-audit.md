@@ -71,3 +71,28 @@ cases. Changes to benchmark grading would require their own authoring work.
 Focused pre-push pytest commands explicitly select the repository configuration
 with `-c pyproject.toml`. A package-local config otherwise skips root environment
 isolation; the existing command-execution tests assert the actual emitted argv.
+
+## PR-surface pre-push policy
+
+The principal refined the local gate after the first publication: use the surfaces
+touched by the entire PR, with the complete local gate as an explicit choice.
+Each pushed head is compared with the remote default branch's merge base, so a
+later push does not forget a surface changed earlier in the PR. API, worker, core,
+web and independent package suites are selected by ownership; mixed Python roots
+run together once. API changes no longer fan out to worker/orchestrator, and core
+changes no longer imply every downstream Python suite. CI retains that coverage.
+
+Test-only changes retain exact-file/support-root selection. Shared Python config,
+fixtures and dependency changes select all Python roots. Gate tooling selects CLI
+tests and static checks; unknown paths receive static checks and an explicit CI
+coverage notice. Missing base identity stops scoped selection.
+`GE_PRE_PUSH_FULL=1 git push` chooses the complete local contracts/check gate,
+including on metadata-only pushes; `make check` remains available directly.
+
+The revised hook keeps exact pushed-tree execution, safe path parsing, merge-base
+identity, failure propagation and clone/machine lock ownership. Validation of the
+new selector passed **74 tooling tests in 56.61s**. A final cross-language lint
+correction passed its six affected cases in 5.99s (76 cases now collected).
+The command tests cover API/core ownership, Python-root union, complete PR diff
+on later pushes, explicit full mode, missing-base refusal, both lint languages,
+non-current refs and lock retention after the hook is killed.

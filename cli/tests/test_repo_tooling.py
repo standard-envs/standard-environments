@@ -195,6 +195,12 @@ def _hook_make_calls_for_change(
     expect_success: bool = True,
     extra_base_paths: tuple[str, ...] = (),
     append_paths: tuple[str, ...] = (),
+    environment: dict[str, str] | None = None,
+    missing_remote_base: bool = False,
+    earlier_pr_path: str | None = None,
+    fail_command: str | None = None,
+    overlap_during: str | None = None,
+    crash_hook: bool = False,
 ) -> tuple[list[str], str]:
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -227,12 +233,24 @@ def _hook_make_calls_for_change(
     base = subprocess.check_output(
         ["git", "rev-parse", "HEAD"], cwd=repo, text=True
     ).strip()
-    if new_branch:
+    if not missing_remote_base:
         subprocess.run(
             ["git", "update-ref", "refs/remotes/origin/main", base],
             cwd=repo,
             check=True,
         )
+    remote_tip = base
+    if earlier_pr_path:
+        earlier_file = repo / earlier_pr_path
+        earlier_file.parent.mkdir(parents=True, exist_ok=True)
+        earlier_file.write_text("EARLIER = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=repo, check=True)
+        subprocess.run(
+            ["git", "commit", "-qm", "earlier PR change"], cwd=repo, check=True
+        )
+        remote_tip = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=repo, text=True
+        ).strip()
     renamed_sources = {old for old, _new in renames}
     for relative_path, changed_file in zip(paths, changed_files, strict=True):
         if relative_path in delete_paths:
@@ -272,30 +290,86 @@ def _hook_make_calls_for_change(
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     command_log = tmp_path / "commands.log"
+    gate_ready = tmp_path / "gate-ready"
+    gate_release = tmp_path / "gate-release"
     for command in ("make", "uv", "pnpm"):
         fake_command = bin_dir / command
         fake_command.write_text(
             "#!/usr/bin/env python3\n"
             "import json, sys\n"
             f"with open({str(command_log)!r}, 'a') as stream:\n"
-            f"    stream.write(json.dumps([{command!r}, *sys.argv[1:]]) + '\\n')\n",
+            f"    stream.write(json.dumps([{command!r}, *sys.argv[1:]]) + '\\n')\n"
+            + ("raise SystemExit(7)\n" if fail_command == command else "")
+            + (
+                "import pathlib, time\n"
+                f"pathlib.Path({str(gate_ready)!r}).touch()\n"
+                f"while not pathlib.Path({str(gate_release)!r}).exists():\n"
+                "    time.sleep(0.02)\n"
+                if overlap_during == command
+                else ""
+            ),
             encoding="utf-8",
         )
         fake_command.chmod(0o755)
-    update = (
-        f"refs/heads/topic {head} refs/heads/topic {'0' * 40 if new_branch else base}\n"
-    )
+    previous = "0" * 40 if new_branch else remote_tip
+    update = f"refs/heads/topic {head} refs/heads/topic {previous}\n"
     if second_head is not None:
         update += f"refs/heads/other {second_head} refs/heads/other {head}\n"
-    result = subprocess.run(
-        [str(hook), "origin", "unused"],
-        cwd=repo,
-        env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
-        input=update * (2 if repeat_update else 1),
-        capture_output=True,
-        text=True,
-        timeout=5,
+    hook_env = (
+        os.environ
+        | {"PATH": f"{bin_dir}:{os.environ['PATH']}", "GE_PRE_PUSH_FULL": "0"}
+        | (environment or {})
     )
+    hook_input = update * (2 if repeat_update else 1)
+    if overlap_during:
+        owner = subprocess.Popen(
+            [str(hook), "origin", "unused"],
+            cwd=repo,
+            env=hook_env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        try:
+            assert owner.stdin is not None
+            owner.stdin.write(hook_input)
+            owner.stdin.close()
+            owner.stdin = None
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not gate_ready.exists():
+                time.sleep(0.02)
+            assert gate_ready.exists(), "selected gate stage never started"
+            if crash_hook:
+                owner.kill()
+                owner.wait(timeout=5)
+            overlapping = subprocess.run(
+                [str(hook), "origin", "unused"],
+                cwd=repo,
+                env=hook_env,
+                input=hook_input,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            assert overlapping.returncode == 1
+            assert "another verification gate is already running" in overlapping.stderr
+        finally:
+            gate_release.touch()
+            stdout, stderr = owner.communicate(timeout=5)
+        result = subprocess.CompletedProcess(
+            owner.args, owner.returncode, stdout, stderr
+        )
+    else:
+        result = subprocess.run(
+            [str(hook), "origin", "unused"],
+            cwd=repo,
+            env=hook_env,
+            input=hook_input,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
     raw_calls = (
         [json.loads(line) for line in command_log.read_text().splitlines()]
         if command_log.exists()
@@ -418,7 +492,7 @@ def test_pre_push_runs_the_destination_of_a_renamed_test_file(tmp_path: Path):
     )
 
 
-def test_pre_push_preserves_production_mapping_for_source_to_test_rename(
+def test_pre_push_keeps_the_source_surface_for_source_to_test_rename(
     tmp_path: Path,
 ):
     calls, output = _hook_make_calls_for_change(
@@ -430,10 +504,13 @@ def test_pre_push_preserves_production_mapping_for_source_to_test_rename(
                 "packages/ge-core/tests/test_legacy.py",
             ),
         ),
+        capture_all=True,
     )
 
-    assert calls == ["contracts check-py"]
-    assert "full Python surface" in output
+    assert calls[0] == "make <contracts> <lint-py> <type-py>"
+    assert "<packages/ge-core/tests>" in calls[-1]
+    assert "<packages/ge-core/tests/test_legacy.py>" not in calls[-1]
+    assert "packages/ge-core/tests" in output
 
 
 def test_pre_push_passes_test_paths_as_shell_safe_arguments(tmp_path: Path):
@@ -444,17 +521,21 @@ def test_pre_push_passes_test_paths_as_shell_safe_arguments(tmp_path: Path):
     assert not (tmp_path / "repo" / "SHOULD_NOT_EXIST.py").exists()
 
 
-def test_pre_push_mixed_production_and_tests_keep_production_mapping(tmp_path: Path):
+def test_pre_push_mixed_production_and_tests_runs_the_union(tmp_path: Path):
     calls, output = _hook_make_calls_for_change(
         tmp_path,
         (
             "services/api/src/ge_api/routers/tasks.py",
             "packages/ge-core/tests/test_models.py",
         ),
+        capture_all=True,
     )
-
-    assert calls == ["contracts lint-py type-py test-api test-worker test-orchestrator"]
-    assert "API + worker + orchestrator Python test surface" in output
+    assert calls[0] == "make <contracts> <lint-py> <type-py>"
+    assert calls[-1].endswith(
+        "<pytest> <-c> <pyproject.toml> <services/api/tests> "
+        "<packages/ge-core/tests/test_models.py> <-q> <-n> <auto> <--dist> <loadfile>"
+    )
+    assert "services/worker/tests" not in output
 
 
 @pytest.mark.parametrize(
@@ -559,164 +640,295 @@ def test_pre_push_skips_application_gate_for_repository_metadata(tmp_path: Path)
     assert "no application test surface" in output
 
 
-def test_pre_push_runs_only_web_gate_for_web_change(tmp_path: Path):
-    """A web-only push must not enter the Python database gate."""
-    calls, output = _hook_make_calls_for_change(tmp_path, "web/src/screen.tsx")
-    assert calls == ["lint-web test-web"]
-    assert "web verification surface" in output
-
-
-def test_pre_push_scopes_worker_change_to_worker_tests(tmp_path: Path):
-    """A worker-only push runs the worker suite rather than every Python test."""
-    calls, output = _hook_make_calls_for_change(
-        tmp_path, "services/worker/src/service.py"
-    )
-    assert calls == ["contracts lint-py type-py test-worker"]
-    assert "worker Python test surface" in output
-
-
-def test_pre_push_scopes_api_change_to_api_tests(tmp_path: Path):
-    calls, output = _hook_make_calls_for_change(
-        tmp_path, "services/api/src/ge_api/routers/tasks.py"
-    )
-    assert calls == ["contracts lint-py type-py test-api test-worker test-orchestrator"]
-    assert "API + worker + orchestrator Python test surface" in output
-
-
-def test_pre_push_unions_api_and_worker_test_surfaces(tmp_path: Path):
-    calls, output = _hook_make_calls_for_change(
-        tmp_path,
-        (
-            "services/api/src/ge_api/routers/tasks.py",
-            "services/worker/src/ge_worker/service.py",
-        ),
-    )
-    assert calls == ["contracts lint-py type-py test-api test-worker test-orchestrator"]
-    assert "API + worker + orchestrator Python test surface" in output
-
-
-def test_pre_push_unions_api_and_web_test_surfaces(tmp_path: Path):
-    calls, output = _hook_make_calls_for_change(
-        tmp_path,
-        (
-            "services/api/src/ge_api/routers/tasks.py",
-            "web/src/app/tasks/page.tsx",
-        ),
-    )
-    assert calls == [
-        "contracts lint-py type-py test-api test-worker test-orchestrator "
-        "lint-web test-web"
-    ]
-    assert "API + worker + orchestrator Python + web test surface" in output
-
-
 @pytest.mark.parametrize(
-    ("path", "target", "label"),
+    ("path", "root"),
     (
-        ("cli/src/ge_cli/main.py", "test-cli", "CLI"),
+        ("services/api/src/ge_api/routers/tasks.py", "services/api/tests"),
+        ("services/worker/src/ge_worker/service.py", "services/worker/tests"),
         (
             "services/orchestrator/src/ge_orchestrator/service.py",
-            "test-orchestrator",
-            "orchestrator",
+            "services/orchestrator/tests",
         ),
+        ("packages/ge-core/src/ge_core/models/task.py", "packages/ge-core/tests"),
         (
             "packages/ge-criteria/src/ge_criteria/criteria.py",
-            "test-criteria",
-            "criteria",
+            "packages/ge-criteria/tests",
         ),
         (
             "packages/ge-adapter-apex/src/ge_adapter_apex/adapter.py",
-            "test-adapter-apex",
-            "APEX adapter",
+            "packages/ge-adapter-apex/tests",
         ),
-        ("packages/ge-okf/src/ge_okf/impact.py", "test-okf", "OKF"),
+        ("packages/ge-okf/src/ge_okf/impact.py", "packages/ge-okf/tests"),
+        ("cli/src/ge_cli/main.py", "cli/tests"),
     ),
 )
-def test_pre_push_scopes_independent_python_surfaces(
-    tmp_path: Path, path: str, target: str, label: str
+def test_pre_push_runs_only_the_owning_python_surface(
+    tmp_path: Path, path: str, root: str
 ):
-    calls, output = _hook_make_calls_for_change(tmp_path, path)
-    assert calls == [f"contracts lint-py type-py {target}"]
-    assert f"{label} Python test surface" in output
+    calls, _output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+    assert calls == [
+        "make <contracts> <lint-py> <type-py>",
+        "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
+        f"<-c> <pyproject.toml> <{root}> <-q> <-n> <auto> <--dist> <loadfile>",
+    ]
 
 
-def test_pre_push_runs_core_and_dependents_for_core_change(tmp_path: Path):
-    calls, output = _hook_make_calls_for_change(
-        tmp_path, "packages/ge-core/src/ge_core/models/task.py"
+def test_pre_push_runs_web_static_and_vitest_without_python(tmp_path: Path):
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path, "web/src/screen.tsx", capture_all=True
     )
-    assert calls == ["contracts check-py"]
-    assert "full Python surface" in output
+    assert calls == [
+        "make <lint-web>",
+        "pnpm <--dir> <web> <install> <--frozen-lockfile>",
+        "pnpm <--dir> <web> <exec> <vitest> <run>",
+    ]
 
 
-def test_pre_push_runs_full_gate_for_unclassified_application_change(tmp_path: Path):
-    calls, output = _hook_make_calls_for_change(tmp_path, "scripts/new_tool.py")
-    assert calls == ["contracts check"]
-    assert "full Python + web surface" in output
-
-
-def test_pre_push_runs_full_gate_for_core_and_unclassified_change(tmp_path: Path):
-    calls, output = _hook_make_calls_for_change(
-        tmp_path,
-        ("packages/ge-core/src/ge_core/models/task.py", "scripts/new_tool.py"),
-    )
-    assert calls == ["contracts check"]
-    assert "full Python + web surface" in output
-
-
-def test_pre_push_runs_full_gate_for_makefile_change(tmp_path: Path):
-    calls, output = _hook_make_calls_for_change(tmp_path, "Makefile")
-    assert calls == ["contracts check"]
-    assert "full Python + web surface" in output
-
-
-def test_pre_push_scopes_hook_change_to_cli_tests(tmp_path: Path):
-    calls, output = _hook_make_calls_for_change(tmp_path, ".githooks/pre-commit")
-    assert calls == ["contracts lint-py type-py test-cli"]
-    assert "repository tooling Python test surface" in output
-
-
-def test_pre_push_scopes_ci_workflow_change_to_repository_tooling(tmp_path: Path):
-    calls, output = _hook_make_calls_for_change(tmp_path, ".github/workflows/ci.yml")
-
-    assert calls == ["contracts lint-py type-py test-cli"]
-    assert "repository tooling Python test surface" in output
-
-
-def test_pre_push_unions_okf_and_ci_tooling_surfaces(tmp_path: Path):
-    calls, output = _hook_make_calls_for_change(
+def test_pre_push_combines_python_roots_and_deduplicates_contained_tests(
+    tmp_path: Path,
+):
+    calls, _output = _hook_make_calls_for_change(
         tmp_path,
         (
-            "packages/ge-okf/src/ge_okf/impact.py",
-            "okf/graph.json",
-            ".github/workflows/ci.yml",
+            "services/api/src/ge_api/main.py",
+            "services/worker/src/ge_worker/service.py",
+            "services/api/tests/test_tasks.py",
         ),
+        capture_all=True,
+    )
+    assert len(calls) == 2
+    assert calls[-1].endswith(
+        "<pyproject.toml> <services/api/tests> <services/worker/tests> "
+        "<-q> <-n> <auto> <--dist> <loadfile>"
     )
 
-    assert calls == ["contracts lint-py type-py test-cli test-okf"]
-    assert "OKF + repository tooling Python test surface" in output
+
+def test_pre_push_combines_python_and_web_surfaces(tmp_path: Path):
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        (
+            "services/api/src/ge_api/main.py",
+            "web/src/screen.tsx",
+            "web/src/screen.test.tsx",
+        ),
+        capture_all=True,
+    )
+    assert calls[0] == "make <contracts> <lint>"
+    assert len([call for call in calls if "<pytest>" in call]) == 1
+    assert "<services/api/tests>" in calls[-2]
+    assert calls[-1] == "pnpm <--dir> <web> <exec> <vitest> <run>"
 
 
-def test_pre_push_scopes_gate_classifier_change_to_repository_tooling(tmp_path: Path):
+@pytest.mark.parametrize("path", ("pyproject.toml", "uv.lock", "conftest.py"))
+def test_pre_push_shared_python_configuration_selects_all_python(
+    tmp_path: Path, path: str
+):
+    calls, _output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+    assert calls[0] == "make <contracts> <lint-py> <type-py>"
+    assert calls[-1].endswith(
+        "<pyproject.toml> <packages> <services> <cli> "
+        "<-q> <-n> <auto> <--dist> <loadfile>"
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "Makefile",
+        ".githooks/pre-commit",
+        ".github/workflows/ci.yml",
+        "scripts/new_tool.py",
+    ),
+)
+def test_pre_push_shared_tooling_selects_cli_and_both_static_surfaces(
+    tmp_path: Path, path: str
+):
+    calls, _output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
+    assert calls[0] == "make <contracts> <lint>"
+    assert calls[-1].endswith(
+        "<pyproject.toml> <cli/tests> <-q> <-n> <auto> <--dist> <loadfile>"
+    )
+
+
+def test_pre_push_unmapped_path_reports_ci_coverage_without_forcing_full_gate(
+    tmp_path: Path,
+):
     calls, output = _hook_make_calls_for_change(
+        tmp_path, "new-surface/input.data", capture_all=True
+    )
+    assert calls == ["make <contracts> <lint>"]
+    assert "complete behavioral coverage runs in CI" in output
+
+
+def test_pre_push_classifier_change_keeps_tooling_coverage(tmp_path: Path):
+    calls, _output = _hook_make_calls_for_change(
         tmp_path,
         "scripts/run_touched_tests.py",
         append_paths=("scripts/run_touched_tests.py",),
+        capture_all=True,
     )
+    assert calls[0] == "make <contracts> <lint>"
+    assert "<cli/tests>" in calls[-1]
 
-    assert calls == ["contracts lint-py type-py test-cli"], output
-    assert "repository tooling Python test surface" in output
+
+@pytest.mark.parametrize(
+    ("source", "test_path", "expected_lint"),
+    (
+        (
+            "services/api/src/ge_api/main.py",
+            "web/src/component.test.tsx",
+            "pnpm <--dir> <web> <exec> <eslint> <--> <src/component.test.tsx>",
+        ),
+        (
+            "web/src/component.tsx",
+            "cli/tests/test_changed.py",
+            "uv <run> <ruff> <check> <--> <cli/tests/test_changed.py>",
+        ),
+    ),
+)
+def test_pre_push_lints_changed_tests_outside_the_production_static_surface(
+    tmp_path: Path,
+    source: str,
+    test_path: str,
+    expected_lint: str,
+):
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path, (source, test_path), capture_all=True
+    )
+    assert expected_lint in calls
 
 
-def test_pre_push_includes_web_for_cross_cutting_mixed_change(tmp_path: Path):
+def test_pre_push_mixed_support_file_uses_its_owner_alongside_production(
+    tmp_path: Path,
+):
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        ("services/worker/src/ge_worker/service.py", "services/api/tests/helpers.py"),
+        capture_all=True,
+        extra_base_paths=("services/api/tests/test_owner.py",),
+    )
+    assert "<services/worker/tests> <services/api/tests>" in calls[-1]
+    assert "<services/api/tests/helpers.py>" not in calls[-1]
+
+
+def test_pre_push_mixed_diff_tests_the_exact_pushed_tree(tmp_path: Path):
+    test_path = "cli/tests/test_pushed.py"
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        ("services/api/src/ge_api/main.py", test_path),
+        capture_all=True,
+        remove_paths_before_hook=(test_path,),
+    )
+    assert calls[0] == "make <contracts> <lint-py> <type-py>"
+    assert f"<{test_path}>" in calls[-1]
+
+
+def test_pre_push_uses_the_entire_pr_not_only_the_latest_push(tmp_path: Path):
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        "cli/tests/test_changed.py",
+        earlier_pr_path="services/api/src/ge_api/main.py",
+        capture_all=True,
+    )
+    assert calls[0] == "make <contracts> <lint-py> <type-py>"
+    assert "<services/api/tests> <cli/tests/test_changed.py>" in calls[-1]
+
+
+@pytest.mark.parametrize(
+    "path",
+    ("README.md", "services/api/src/ge_api/main.py", "cli/tests/test_changed.py"),
+)
+def test_pre_push_full_gate_is_explicit_and_includes_metadata(
+    tmp_path: Path, path: str
+):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path, path, environment={"GE_PRE_PUSH_FULL": "1"}, capture_all=True
+    )
+    assert calls == ["make <contracts> <check>"]
+    assert "optional full gate" in output
+
+
+@pytest.mark.parametrize("value", ("", "true", "yes", "2", "1;touch BAD"))
+def test_pre_push_rejects_invalid_full_gate_values(tmp_path: Path, value: str):
     calls, output = _hook_make_calls_for_change(
         tmp_path,
-        (
-            "pyproject.toml",
-            "web/src/app/tasks/page.tsx",
-        ),
+        "README.md",
+        environment={"GE_PRE_PUSH_FULL": value},
+        expect_success=False,
+    )
+    assert calls == []
+    assert "GE_PRE_PUSH_FULL must be 0 or 1" in output
+
+
+def test_pre_push_missing_pr_base_requires_an_explicit_full_gate(tmp_path: Path):
+    calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "cli/tests/test_changed.py",
+        missing_remote_base=True,
+        expect_success=False,
+    )
+    assert calls == []
+    assert "cannot establish the PR base" in output
+    assert "GE_PRE_PUSH_FULL=1" in output
+
+
+def test_pre_push_explicit_full_gate_handles_missing_base(tmp_path: Path):
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        "cli/tests/test_changed.py",
+        missing_remote_base=True,
+        environment={"GE_PRE_PUSH_FULL": "1"},
     )
     assert calls == ["contracts check"]
-    assert "full Python + web surface" in output
+
+
+def test_pre_push_static_failure_prevents_behavioral_checks(tmp_path: Path):
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/api/src/ge_api/main.py",
+        capture_all=True,
+        fail_command="make",
+        expect_success=False,
+    )
+    assert calls == ["make <contracts> <lint-py> <type-py>"]
+
+
+def test_pre_push_selected_test_failure_rejects_push(tmp_path: Path):
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/api/src/ge_api/main.py",
+        capture_all=True,
+        fail_command="uv",
+        expect_success=False,
+    )
+    assert len(calls) == 2
+    assert "<pytest>" in calls[-1]
+
+
+@pytest.mark.parametrize("stage", ("make", "uv"))
+def test_pre_push_clone_lock_covers_static_and_selected_test_stages(
+    tmp_path: Path, stage: str
+):
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/api/src/ge_api/main.py",
+        capture_all=True,
+        overlap_during=stage,
+    )
+    assert calls[0] == "make <contracts> <lint-py> <type-py>"
+    assert len(calls) == 2
+
+
+def test_pre_push_clone_lock_survives_hook_crash_during_selected_tests(tmp_path: Path):
+    calls, _output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/api/src/ge_api/main.py",
+        capture_all=True,
+        overlap_during="uv",
+        crash_hook=True,
+        expect_success=False,
+    )
+    assert len(calls) == 2
 
 
 def test_pre_push_scopes_first_push_against_remote_main(tmp_path: Path):
@@ -746,7 +958,7 @@ def test_pre_push_lock_rejects_overlap_and_recovers_stale_owner(tmp_path: Path):
     fake_make.chmod(0o755)
     env = os.environ | {
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "PLAYWRIGHT_PORT": "32123",
+        "GE_PRE_PUSH_FULL": "1",
         "GIT_DIR": str(repo / ".git"),
         "GIT_WORK_TREE": str(repo),
     }
@@ -863,7 +1075,7 @@ def test_pre_push_shlock_follows_the_running_gate_after_hook_crash(tmp_path: Pat
     stop_file = tmp_path / "gate.stop"
     env = os.environ | {
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
-        "PLAYWRIGHT_PORT": "32123",
+        "GE_PRE_PUSH_FULL": "1",
         "GE_GATE_PID_FILE": str(pid_file),
         "GE_GATE_STOP_FILE": str(stop_file),
         "GIT_DIR": str(repo / ".git"),
@@ -909,7 +1121,7 @@ def test_pre_push_shlock_follows_the_running_gate_after_hook_crash(tmp_path: Pat
             env=os.environ
             | {
                 "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                "PLAYWRIGHT_PORT": "32123",
+                "GE_PRE_PUSH_FULL": "1",
             },
             capture_output=True,
             text=True,

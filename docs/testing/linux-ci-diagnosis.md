@@ -64,3 +64,28 @@ A separate Linux probe ran the CI-style `timeout --signal=TERM --kill-after=...`
 This proves cleanup of descendants in the command's process group. It does not prove cleanup of deliberately detached process groups; their ownership protocols and hosted runner teardown remain separate boundaries.
 
 The Linux container is a useful reproduction environment, not hosted-run acceptance evidence. Hosted runner setup, architecture, resources, caches, and billing still determine whether the required checks meet the ten-minute budget.
+
+## First hosted follow-up
+
+Run `34486540397` on `a8cae24c` completed tools in 100s, Vitest in 153s, core in
+155s and lint in 216s including runner setup. Worker exposed a cancellation handoff
+race and an unnecessarily expensive 500-job dispatch test; corrections and focused
+evidence are recorded in [the Python audit](python-audit.md).
+
+API reached 87% about 348 seconds into its test step, then stopped reporting. Its
+final cancellation arrived 14 minutes after runner startup: the configured
+nine-minute limit plus GitHub's cancellation grace. No final API logs or artifact
+were available. The last visible OpenAPI contract test is not proven responsible.
+
+An isolated Linux ARM64 probe at the same revision shared two CPU cores between
+Python and PostgreSQL, capped Python at 7 GiB and PostgreSQL at 768 MiB, and passed
+**2,708 tests with 2 skips in 139.13s**. External cgroup monitoring measured a
+**2.633 GiB peak and zero OOM events**. The last hosted OpenAPI node passed in
+0.396s. Detached uvicorn children used pytest capture files and no test descendants
+remained after success. This does not reproduce the hosted stall: it used ARM64
+and file redirection, while hosted execution uses x64 and a tee pipeline.
+
+The final matrix splits API files deterministically across two jobs to provide
+headroom under the existing limits. Every retained test remains selected once;
+API shard manifests are included in diagnostic artifacts. Hosted success and timing
+remain acceptance requirements, not conclusions drawn from this local probe.

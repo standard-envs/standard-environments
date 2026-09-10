@@ -37,23 +37,27 @@ retry, persistence, cancellation or concurrency guarantee was retired for speed.
 
 ## CI behavior
 
-Four Python jobs own disjoint test roots: API, worker, core, and remaining packages
-plus orchestrator/CLI. Each uses two xdist workers and its own PostgreSQL service;
+Five Python jobs own disjoint tests: two deterministic API file shards, worker,
+core, and remaining packages plus orchestrator/CLI. A coverage check requires every
+configured Python test file to occur exactly once across the matrix. Each uses two xdist workers and its own PostgreSQL service;
 xdist isolates the per-worker databases. Vitest and static/contracts jobs run in
 parallel. Python no longer installs frontend dependencies before starting.
 
 Each test job has a nine-minute ceiling. Test commands have a 390-second process
 group timeout with ten seconds for forced shutdown, leaving time for diagnostics.
-Python additionally has a 60-second per-test timeout with thread stack dumps and
-no worker restart, so hung tests fail visibly. Logs and JUnit files are retained
+Python additionally has a 60-second per-test timeout and no worker restart, so
+hung tests fail with the active node identified. An abruptly terminated xdist
+worker may lose its captured traceback; a worker crash is never a successful test. Logs and JUnit files are retained
 for fourteen days. A missing XML after forced termination is not treated as success.
 The `full-tests` aggregate runs after both test dependencies and accepts only
 success; failure, cancellation and skipped jobs all fail it. Static checks remain
 a separate `lint` job. Superseded PR runs are cancelled; main pushes are not.
 
 `make check-full` aliases `make check`; `make test-e2e` and Playwright dispatch are
-retired. Pre-push still selects impacted surfaces and keeps lock, pushed-tree,
-rename and shell-safe-path protections. Hermetic Python tests ignore implicit
+retired. Pre-push selects the entire PR's touched surfaces, unions Python roots
+into one run and keeps lock, pushed-tree, rename and shell-safe-path protections.
+The complete local gate is opt-in via `GE_PRE_PUSH_FULL=1 git push` or `make check`;
+CI always runs the full retained suite. Hermetic Python tests ignore implicit
 operator dotenv files; explicit fixture dotenv files and opt-in live gates work.
 
 ## Validation status
@@ -74,13 +78,16 @@ operator dotenv files; explicit fixture dotenv files and opt-in live gates work.
 - Final Linux matrix on the rebased implementation: **6,352 passed, 5 skipped**.
   The longest surface completed in **170 seconds wall time**; dependency and
   hosted runner setup are excluded. Full measurements are in the
-  [Linux diagnosis](linux-ci-diagnosis.md). The pre-push hook runs the full local
-  gate on the committed branch before publication.
+  [Linux diagnosis](linux-ci-diagnosis.md). That published revision passed its then-required full local gate before publication.
 
-Hosted acceptance still requires three successful runs on the final revision,
-including one cold-cache run, all inside the budget. Billing must be restored by
-the account owner before those runs can execute; local Linux results do not
-substitute for hosted acceptance.
+Hosted acceptance requires three successful runs on the final revision, including
+one cold-cache run, all inside the budget. The account owner topped up billing and
+[PR #309](https://github.com/davidbzyk/general-environments/pull/309) now starts
+hosted jobs. Local Linux results do not substitute for those hosted measurements.
+
+The first published revision also passed the full local pre-push gate: **6,354
+Python tests in 154.43s**, **1,377 Vitest tests in 23.75s**, all contracts and static
+checks. Total gate and push wall time was **3m20s**.
 
 ## Review
 
