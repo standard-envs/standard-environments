@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T02:57:17.155566+00:00",
+    "extracted_at": "2026-09-10T03:42:15.859575+00:00",
     "root_path": ".",
     "node_count": 326,
     "edge_count": 810,
@@ -297,12 +297,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-10T01:10:00Z",
+      "timestamp": "2026-09-10T03:42:13Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d638a2b8e7abf75402b0076b70b88b16346791e5ac5c0d3b61dc1389a1dd6544",
+        "sha256": "62bdad479dc7846474c9022cc7e44cfb19ee8e18cf9148dcdb9c7980da244b0f",
         "word_count": 739,
         "verified_count": 1
       }
@@ -325,12 +325,12 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-10T01:44:21Z",
+      "timestamp": "2026-09-10T03:42:14Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9f49e98968f841b968c42844a87c966e0c3361a9711af5fed37355c6259627a4",
+        "sha256": "173a14e723a6aa95e16b0f09bd658232e99992cf11fbe5904a24bffeab8c70c9",
         "word_count": 4890,
         "verified_count": 1
       }
@@ -351,12 +351,12 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-10T01:44:21Z",
+      "timestamp": "2026-09-10T03:42:14Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3bf73640a252521d7c4cd62baf3994b10e1555327073340ef8d860bc45f0f6fe",
+        "sha256": "c518308843e03410647468ba8f1e84e4f903eecaa3b4e377104ae7f70e24f5e2",
         "word_count": 762,
         "verified_count": 1
       }
@@ -377,12 +377,12 @@
       ],
       "description": "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation.",
       "resource": null,
-      "timestamp": "2026-09-10T01:44:21Z",
+      "timestamp": "2026-09-10T03:42:14Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "52c8fafd506a019eb7b1158bb36e042ec57b910e7b91cb01c1e4fa4ed40dd365",
+        "sha256": "7bcd4b87d7662100a769886803fb8c742afec0141068f8b75031913eff9df31a",
         "word_count": 1851,
         "verified_count": 1
       }
@@ -404,12 +404,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-10T02:54:42Z",
+      "timestamp": "2026-09-10T03:42:13Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "931af951d2ee43e24b7f6454471cb44cfc7f4a491f292a08f451a8c52ac9bb84",
+        "sha256": "a100b6abb8821555cf6bfbcc73ac4cbe00f0a6ccfa40dbd0bd5107dcd971d9a8",
         "word_count": 1849,
         "verified_count": 1
       }
@@ -684,12 +684,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-10T01:54:21Z",
+      "timestamp": "2026-09-10T03:42:13Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7446a2dd9038599c4e43bf7dedde5d556fbc6d2c1d65a66cc3ca3f30362f647f",
+        "sha256": "d92abfae00a2789fcb2d355d80acebca8e725486f50c1f47f4d528f8553c659c",
         "word_count": 1510,
         "verified_count": 1
       }
@@ -913,12 +913,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-10T03:42:13Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "effea199194dd059887c4a2f096cce60b5dbdddc2fecf473fbb2675e9be9c519",
+        "sha256": "70d435bba20af1ccba00e599486b7e528ee4334621543b5f58367b42219f729d",
         "word_count": 580,
         "verified_count": 1
       }
@@ -1552,12 +1552,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-10T01:54:22Z",
+      "timestamp": "2026-09-10T03:42:13Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ffdcddb94536db5b2e570a3a8f98024cfdb5ca89cb8a9514b730820a17c6d247",
+        "sha256": "942abfd95b2a5ef367e3c7f65deafa957c6a3f9bf4094667add6093f0d51cc71",
         "word_count": 1772,
         "verified_count": 1
       }
@@ -1604,12 +1604,12 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-10T01:44:20Z",
+      "timestamp": "2026-09-10T03:42:13Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6f98f1a520650bf0b85ef083a61e3bd95c7aee89ec340f5aaf947a6492b206c0",
+        "sha256": "f6adaf869cad839235601588589e686bd28589079e51dc5cba6de5721b4c8f1f",
         "word_count": 821,
         "verified_count": 1
       }
