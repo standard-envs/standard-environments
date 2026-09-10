@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-10T23:43:23Z"
+timestamp: "2026-09-10T23:56:46Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-10T23:43:23Z"
-  method: "Registered CheaperInference as a provider-qualified route, synchronized 60 rows, and completed a paid canary. Added the scheduled catalog job with an 8-add-only apply; direct execution mdnwl and Scheduler OAuth execution qvt6z passed, with qvt6z upserting 60 and retiring 0. No Harbor task or execution-lane acceptance is claimed."
+  at: "2026-09-10T23:56:46Z"
+  method: "Registered CheaperInference as a provider-qualified route, synchronized 60 rows, and completed a paid canary. Added the scheduled catalog job with an 8-add-only apply; direct and Scheduler OAuth executions passed. Review-hardened image b64f2648 then passed execution xffq4 with 60 upserts and 0 retirements. No Harbor task or execution-lane acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -209,6 +209,8 @@ The first direct scheduled-job execution completed in 40.45 seconds. A second
 execution triggered through Cloud Scheduler OAuth completed in 32.56 seconds,
 upserted 60 models, and retired none; the schedule reported `ENABLED` with a
 successful last-attempt timestamp.
+Review-hardened digest `sha256:b64f2648…53c81` was then deployed and execution
+`ge-litellm-poc-catalog-sync-xffq4` completed with 60 upserts and no retirements.
 
 ## Per-task source builds (GE-265)
 
