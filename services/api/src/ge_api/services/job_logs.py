@@ -26,7 +26,7 @@ from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import Scrubber, is_sensitive_key, scrub
+from ge_core.scrubber import Scrubber, has_credential_shape, is_sensitive_key, scrub
 
 logger = logging.getLogger(__name__)
 MAX_LOG_BYTES = 256 * 1024
@@ -113,7 +113,12 @@ async def credential_scrubber(
                 pending.extend(value.items())
             elif isinstance(value, list):
                 pending.extend((key, item) for item in value)
-            elif isinstance(value, str) and key and is_sensitive_key(key) and value:
+            elif (
+                isinstance(value, str)
+                and key
+                and is_sensitive_key(key)
+                and has_credential_shape(value)
+            ):
                 scrubber.register(value)
     fingerprint = digest_bytes(json.dumps(sorted(set(materials))).encode())
     return scrubber, fingerprint

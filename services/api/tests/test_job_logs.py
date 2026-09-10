@@ -320,10 +320,14 @@ async def test_log_route_masks_opaque_owner_credentials_or_refuses(
 
     job_id, credential_id = uuid4(), uuid4()
     opaque = "vendoropaque-7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
-    token_json = json.dumps({"tokens": {"access_token": opaque}})
+    token_json = json.dumps(
+        {"tokens": {"access_token": opaque, "refresh_token": "rt-old"}}
+    )
     output = tmp_path / "snapshot"
     output.mkdir()
-    (output / "harbor.log").write_text("failed with " + opaque)
+    (output / "harbor.log").write_text(
+        "failed with " + opaque + ' {"refresh_token":"rt-old"}'
+    )
     credential = SimpleNamespace(user_id="owner", secret_ref="bound")
     job = SimpleNamespace(
         job_id=job_id,
@@ -360,6 +364,7 @@ async def test_log_route_masks_opaque_owner_credentials_or_refuses(
         response = await client.get(f"/jobs/{job_id}/logs")
     assert response.status_code == 200
     assert opaque not in response.text
+    assert "rt-old" not in response.text
     assert response.json()[0]["status"] == ("available" if available else "unavailable")
     if available:
         assert "failed with" in response.json()[0]["content"]
