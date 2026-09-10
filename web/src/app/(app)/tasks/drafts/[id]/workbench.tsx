@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
@@ -246,6 +247,7 @@ function DraftRunControls({
   const { identity, capabilities } = useIdentity();
   const executionLanes = useExecutionLanes(identity.userId);
   const queryClient = useQueryClient();
+  const router = useRouter();
   const refreshedJobState = useRef<string | null>(null);
   const setup = useRunSetupController(
     { draftId: workspace.draftId, revisionId: workspace.revisionId },
@@ -314,6 +316,11 @@ function DraftRunControls({
       <div className="flex items-center gap-2 px-3 pt-3">
         <span className="section-label">Run authored revision</span>
         <div className="flex-1" />
+        {initialJobId ? (
+          <Button variant="ghost" onClick={() => router.replace(`/tasks/drafts/${workspace.draftId}`)}>
+            New run
+          </Button>
+        ) : null}
         {active ? (
           <Button
             variant="danger"

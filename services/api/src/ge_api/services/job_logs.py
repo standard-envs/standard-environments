@@ -5,21 +5,25 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobProviderPhase, JobSubmission
+from ge_api.db.tables import JobProviderPhase, JobSubmission, UserCredential
+from ge_api.services.credentials import live_secrets
 from ge_core.adapters.factory import load_gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.adapters.s3_storage import S3Storage
 from ge_core.aws_batch.client import AwsClients
 from ge_core.config import Settings
 from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
+from ge_core.models.credential import CredentialRole
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import scrub
+from ge_core.scrubber import Scrubber, is_sensitive_key, scrub
 
 logger = logging.getLogger(__name__)
 MAX_LOG_BYTES = 256 * 1024
@@ -35,7 +39,45 @@ class JobLogRead(BaseModel):
     truncated: bool = False
 
 
-async def retained_log(storage: ObjectStorage, digest: str, phase: str) -> JobLogRead:
+async def credential_scrubber(
+    session: AsyncSession, store: SecretStore, job: JobSubmission
+) -> Scrubber:
+    ids = {value for role in CredentialRole if (value := job.credential_for(role))}
+    if not job.submitted_by:
+        if ids:
+            raise ValueError("bound credentials have no owner")
+        return Scrubber()
+    materials = await live_secrets(
+        session, store, user_id=job.submitted_by, include_revoked=True
+    )
+    for credential_id in ids:
+        credential = await session.get(UserCredential, credential_id)
+        if credential is None or credential.user_id != job.submitted_by:
+            raise ValueError("bound credential is unavailable")
+        materials.append(await store.get(credential.secret_ref))
+    scrubber = Scrubber(materials)
+    for material in materials:
+        try:
+            pending: list[tuple[str | None, object]] = [(None, json.loads(material))]
+        except ValueError:
+            continue
+        while pending:
+            key, value = pending.pop()
+            if isinstance(value, dict):
+                pending.extend(value.items())
+            elif isinstance(value, list):
+                pending.extend((key, item) for item in value)
+            elif isinstance(value, str) and key and is_sensitive_key(key) and value:
+                scrubber.register(value)
+    return scrubber
+
+
+async def retained_log(
+    storage: ObjectStorage,
+    digest: str,
+    phase: str,
+    scrub_log: Callable[[str], str] = scrub,
+) -> JobLogRead:
     raw = await storage.get_prefix(digest, MAX_MANIFEST_BYTES + 1)
     if (
         len(raw) > MAX_MANIFEST_BYTES
@@ -53,11 +95,11 @@ async def retained_log(storage: ObjectStorage, digest: str, phase: str) -> JobLo
         return JobLogRead(phase=phase, status="too_large")
     if await asyncio.to_thread(digest_bytes, data) != entry.digest:
         raise ValueError("invalid log digest")
-    return await asyncio.to_thread(log_tail, data, phase)
+    return await asyncio.to_thread(log_tail, data, phase, scrub_log)
 
 
-def log_tail(data: bytes, phase: str) -> JobLogRead:
-    text = scrub(data.decode("utf-8", errors="replace")).encode("utf-8")
+def log_tail(data: bytes, phase: str, scrub_log: Callable[[str], str]) -> JobLogRead:
+    text = scrub_log(data.decode("utf-8", errors="replace")).encode("utf-8")
     return JobLogRead(
         phase=phase,
         status="available",
@@ -110,7 +152,9 @@ async def phase_storage(
     raise ValueError("no remote phase storage for this lane")
 
 
-def local_log(job: JobSubmission) -> JobLogRead:
+def local_log(
+    job: JobSubmission, scrub_log: Callable[[str], str] = scrub
+) -> JobLogRead:
     if not job.output_dir:
         return JobLogRead(phase="execution", status="missing")
     output = Path(job.output_dir)
@@ -129,7 +173,7 @@ def local_log(job: JobSubmission) -> JobLogRead:
         return JobLogRead(phase="execution", status="missing")
     if len(data) > MAX_SOURCE_BYTES:
         return JobLogRead(phase="execution", status="too_large")
-    return log_tail(data, "execution")
+    return log_tail(data, "execution", scrub_log)
 
 
 async def read_job_logs(
@@ -137,10 +181,11 @@ async def read_job_logs(
     phases: list[JobProviderPhase],
     settings: Settings,
     secrets: SecretStore,
+    scrub_log: Callable[[str], str],
 ) -> list[JobLogRead]:
     if job.environment not in {"gcpbatch", "awsbatch"}:
         try:
-            return [await asyncio.to_thread(local_log, job)]
+            return [await asyncio.to_thread(local_log, job, scrub_log)]
         except (OSError, ValueError):
             logger.exception("Cannot read local job log job=%s", job.job_id)
             return [JobLogRead(phase="execution", status="unavailable")]
@@ -161,7 +206,7 @@ async def read_job_logs(
         storage = None
         try:
             storage = await phase_storage(settings, secrets, job, phase)
-            result.append(await retained_log(storage, digest, phase))
+            result.append(await retained_log(storage, digest, phase, scrub_log))
         except Exception:
             logger.exception(
                 "Cannot read retained job log job=%s phase=%s", job.job_id, phase

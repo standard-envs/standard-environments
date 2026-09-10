@@ -21,6 +21,7 @@ This is the opposite direction, and the two are deliberately not the same verb.
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from typing import cast
 from uuid import UUID
@@ -60,7 +61,7 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
-from ge_api.services.job_logs import JobLogRead, read_job_logs
+from ge_api.services.job_logs import JobLogRead, credential_scrubber, read_job_logs
 from ge_api.services.jobs import (
     ActiveJobInvariantError,
     DraftRunSubject,
@@ -475,4 +476,13 @@ async def get_job_logs(
             sa.select(JobProviderPhase).where(JobProviderPhase.job_id == job_id)
         )
     )
-    return await read_job_logs(job, phases, services.settings, services.secrets)
+    try:
+        scrub_log = await credential_scrubber(session, services.secrets, job)
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "Job log credentials unavailable job=%s", job_id
+        )
+        return [JobLogRead(phase="execution", status="unavailable")]
+    return await read_job_logs(
+        job, phases, services.settings, services.secrets, scrub_log
+    )

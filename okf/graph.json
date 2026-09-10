@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T20:58:30.755205+00:00",
+    "extracted_at": "2026-09-10T21:18:47.190885+00:00",
     "root_path": ".",
     "node_count": 326,
     "edge_count": 813,
@@ -659,13 +659,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-10T20:46:48.262505Z",
+      "timestamp": "2026-09-10T21:17:33.415462Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7337e249e75952c47de370e474f18811149e1017254476e5d15d6652b05a583f",
-        "word_count": 2633,
+        "sha256": "e0b8f89b34008b23f78e2a3ec001249c61ac35b8b830efa56b2d7bdac9b8cc2d",
+        "word_count": 2672,
         "verified_count": 1
       }
     },
@@ -684,13 +684,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-10T20:46:48.262505Z",
+      "timestamp": "2026-09-10T21:17:33.415462Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d92afc0f8a0d1721b948be621653d45fc594a9b6d667cb24829e80c0a6c25ce2",
-        "word_count": 1817,
+        "sha256": "cfd1204440b5eb55d25796cde170626e7b0b7730fd2ab9cb3a113264319dcd9f",
+        "word_count": 1827,
         "verified_count": 1
       }
     },

@@ -9,6 +9,9 @@ import { apiUrl } from "@/data/test-support";
 
 import { DraftWorkbench } from "./workbench";
 
+const replaceRoute = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: replaceRoute }) }));
+
 const DRAFT_ID = "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd";
 
 function wrapper() {
@@ -259,6 +262,8 @@ describe("DraftWorkbench", () => {
     expect(await screen.findByText("draft failed before trial creation")).toBeInTheDocument();
     expect(active).not.toHaveBeenCalled();
     expect(new URL(window.location.href).searchParams.get("job")).toBe(job.id);
+    fireEvent.click(screen.getByRole("button", { name: "New run" }));
+    expect(replaceRoute).toHaveBeenCalledWith(`/tasks/drafts/${DRAFT_ID}`);
   });
 
   it("enables submission when the tracked authored run completes", async () => {

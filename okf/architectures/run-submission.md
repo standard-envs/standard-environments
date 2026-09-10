@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-10T20:46:48.262505Z"
+timestamp: "2026-09-10T21:17:33.415462Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-10T20:46:48.262505Z"
-  method: "PR334 retained job logs: 2722 API tests (one skipped), 1384 web tests and shared static checks passed. A read-only GCP probe for job d9d7825c-bfd4-4cdc-939b-639199138597 retrieved its pretrial Harbor error directly from the retained phase manifest. No API/web deployment or live AWS validation claimed."
+  at: "2026-09-10T21:17:33.415462Z"
+  method: "PR334 retained job logs: commit f8ad1b2e passed 5235 Python tests (one skipped), 1387 web tests and shared static checks. A read-only GCP probe for job d9d7825c-bfd4-4cdc-939b-639199138597 retrieved its pretrial Harbor error directly from the retained phase manifest. No API/web deployment or live AWS validation claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -264,7 +264,8 @@ configured cloud estate; the local lane reads the fixed runner log path.
 No caller may select arbitrary paths, buckets or content digests.
 
 Reads are bounded to a 16 MiB manifest and 32 MiB source log. The complete
-bounded log is verified and scrubbed before returning its final 256 KiB, so
+bounded log is verified and scrubbed against submitter credential values as well
+as recognized token patterns before returning its final 256 KiB, so
 truncation cannot expose credentials spanning the preview boundary and late
 errors remain visible. Larger sources return an explicit `too_large` state.
 Missing artifacts and retrieval failures remain distinct states.

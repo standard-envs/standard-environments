@@ -12,6 +12,7 @@ from ge_api.deps import get_current_user, get_services, get_session
 from ge_api.routers.jobs import router
 from ge_api.services.job_logs import MAX_LOG_BYTES, local_log, retained_log
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.scrubber import scrub
 
 
 @pytest.mark.anyio
@@ -54,6 +55,7 @@ async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, s
     job = SimpleNamespace(
         job_id=job_id,
         submitted_by="owner",
+        credential_for=lambda role: None,
         environment="docker",
         output_dir=str(root / "jobs" / str(job_id)),
     )
@@ -173,7 +175,7 @@ async def test_running_handle_exposes_retained_phase_before_metadata_rows(
     phases = (
         [SimpleNamespace(phase="agent", output_digest=None)] if partial_rows else []
     )
-    logs = await job_logs.read_job_logs(job, phases, None, None)
+    logs = await job_logs.read_job_logs(job, phases, None, None, scrub)
     assert [(log.phase, log.status) for log in logs] == [
         ("agent", "available"),
         ("grader", "missing"),
@@ -288,3 +290,80 @@ async def test_oversized_log_keeps_final_failure_in_both_lanes(tmp_path):
         assert log.truncated
         assert log.content.endswith("FINAL FAILURE")
         assert len(log.content.encode()) <= MAX_LOG_BYTES
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("admin", [False, True])
+@pytest.mark.parametrize("available", [False, True])
+@pytest.mark.parametrize("subscription", [False, True])
+async def test_log_route_masks_opaque_owner_credentials_or_refuses(
+    tmp_path, admin, available, subscription
+):
+    import json
+
+    from ge_api.db.tables import JobSubmission, UserCredential
+    from ge_core.models.credential import CredentialRole
+    from ge_core.ports.secrets import SecretNotFound
+
+    job_id, credential_id = uuid4(), uuid4()
+    opaque = "vendoropaque-7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    token_json = json.dumps({"tokens": {"access_token": opaque}})
+    output = tmp_path / "snapshot"
+    output.mkdir()
+    (output / "harbor.log").write_text("failed with " + opaque)
+    credential = SimpleNamespace(user_id="owner", secret_ref="bound")
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="owner",
+        environment="docker",
+        output_dir=str(output),
+        credential_for=lambda role: (
+            credential_id if role == CredentialRole.JUDGE else None
+        ),
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(
+            side_effect=lambda model, key: job if model is JobSubmission else credential
+        ),
+        scalars=AsyncMock(side_effect=[[], [credential]]),
+    )
+    store = SimpleNamespace(
+        get=AsyncMock(return_value=token_json if subscription else opaque)
+    )
+    if not available:
+        store.get.side_effect = SecretNotFound("bound")
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        user_id="admin" if admin else "owner", is_admin=admin
+    )
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[get_services] = lambda: SimpleNamespace(
+        settings=None, secrets=store
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        response = await client.get(f"/jobs/{job_id}/logs")
+    assert response.status_code == 200
+    assert opaque not in response.text
+    assert response.json()[0]["status"] == ("available" if available else "unavailable")
+    if available:
+        assert "failed with" in response.json()[0]["content"]
+    session.get.assert_any_await(UserCredential, credential_id)
+
+
+@pytest.mark.anyio
+async def test_remote_log_uses_registered_opaque_scrubber(tmp_path):
+    from ge_core.scrubber import Scrubber
+
+    opaque = "vendoropaque-7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "harbor.log").write_text("remote failure: " + opaque)
+    stored = await storage.put_dir_layered(output)
+    log = await retained_log(storage, stored.digest, "agent", Scrubber([opaque]))
+    assert log.status == "available"
+    assert "remote failure:" in log.content
+    assert opaque not in log.content

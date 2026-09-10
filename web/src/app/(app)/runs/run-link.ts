@@ -18,3 +18,10 @@ export function runHref(run: Run, viewerUserId: string): string | null {
   }
   return null;
 }
+
+/** Logs stay owner-scoped even when a completed trial is public. */
+export function runLogsHref(run: Run, viewerUserId: string): string | null {
+  return isOwnRun(run, viewerUserId) && run.taskId !== null
+    ? `/tasks/${run.taskId}?job=${encodeURIComponent(run.jobId)}`
+    : null;
+}

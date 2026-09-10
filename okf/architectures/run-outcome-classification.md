@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-10T20:46:48.262505Z"
+timestamp: "2026-09-10T21:17:33.415462Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-10T20:46:48.262505Z"
-  method: "PR334 retained job logs: 2722 API tests (one skipped), 1384 web tests and shared static checks passed. A read-only GCP probe for job d9d7825c-bfd4-4cdc-939b-639199138597 retrieved its pretrial Harbor error directly from the retained phase manifest. No API/web deployment or live AWS validation claimed."
+  at: "2026-09-10T21:17:33.415462Z"
+  method: "PR334 retained job logs: commit f8ad1b2e passed 5235 Python tests (one skipped), 1387 web tests and shared static checks. A read-only GCP probe for job d9d7825c-bfd4-4cdc-939b-639199138597 retrieved its pretrial Harbor error directly from the retained phase manifest. No API/web deployment or live AWS validation claimed."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -356,9 +356,13 @@ The exact-run workbench displays retained job logs even when Harbor exits before
 creating a trial. Terminal jobs no longer promise that execution details will
 appear later. Runs with retained trials also expose execution logs in a separate
 expandable panel; success, failure and cancellation do not gate access to them.
+Completed Runs entries preserve their trial link and provide a separate owner log
+link carrying the exact task and job identity.
 
 Draft run controls expose the same panel and preserve the exact job in the URL.
 Reload verifies the job belongs to the selected draft revision before showing it.
+A New run action exits that exact-job view so a completed run does not permanently
+disable submission controls.
 
 The log panel polls while active and supports explicit refresh after termination.
 It distinguishes missing output, oversized sources and read failures, labels tail previews,

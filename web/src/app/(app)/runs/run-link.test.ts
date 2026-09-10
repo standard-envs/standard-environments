@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Run } from "@/data/runs-client";
 
-import { isOwnRun, runHref } from "./run-link";
+import { isOwnRun, runHref, runLogsHref } from "./run-link";
 
 const VIEWER = "dev-contributor";
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
@@ -108,4 +108,11 @@ describe("runHref", () => {
       runHref(run({ submittedBy: null, status: "running", trialIds: [] }), VIEWER),
     ).toBeNull();
   });
+});
+
+it("keeps successful run logs reachable only for their owner", () => {
+  expect(runLogsHref(run(), VIEWER)).toBe(`/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`);
+  expect(runLogsHref(run({ submittedBy: "other" }), VIEWER)).toBeNull();
+  expect(runLogsHref(run({ submittedBy: null }), VIEWER)).toBeNull();
+  expect(runLogsHref(run({ taskId: null }), VIEWER)).toBeNull();
 });
