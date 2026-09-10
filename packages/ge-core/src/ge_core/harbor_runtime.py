@@ -47,6 +47,25 @@ class LaunchIntent:
     created_at: float
 
 
+def process_is_alive(pid: int) -> bool:
+    """Check process liveness without treating an unreaped Linux exit as work."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    if sys.platform.startswith("linux"):
+        try:
+            text = Path(f"/proc/{pid}/stat").read_text()
+            state = text[text.rfind(")") + 2 :].split()[0]
+            if state in {"Z", "X"}:
+                return False
+        except (OSError, UnicodeError, IndexError):
+            pass  # Missing process-state evidence must remain fail-closed.
+    return True
+
+
 def process_start_identity(pid: int) -> str | None:
     """Return a kernel-backed identity that changes when a pid is reused."""
     if pid <= 0:
@@ -377,7 +396,9 @@ def runtime_state(
             except (OSError, UnicodeError, ValueError):
                 return RuntimeState.UNKNOWN
             current_identity = process_start_identity(intent.owner_pid)
-            if current_identity == intent.owner_start_identity:
+            if current_identity == intent.owner_start_identity and process_is_alive(
+                intent.owner_pid
+            ):
                 return RuntimeState.UNKNOWN
             if time.time() - intent.created_at < launch_intent_timeout_seconds:
                 return RuntimeState.UNKNOWN

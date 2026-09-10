@@ -270,3 +270,9 @@ Early cancellation removes role credential channels before its terminal receipt.
 Cleanup runs under the owned launch lock; a deletion failure preserves the intent
 for retry and does not publish cancellation. The supervisor is still signalled,
 and evidence files remain available for the receipt.
+
+On Linux, an unreaped supervisor exit is not live work. A dead launch owner
+expires through the existing nonce fence after the launch grace period; its
+kernel start identity remains available to protect process-group signalling.
+A missing exit receipt is reported as failure only after the runtime is proven
+inactive, and role credentials are removed before that terminal result.

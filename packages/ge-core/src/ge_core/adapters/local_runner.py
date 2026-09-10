@@ -62,6 +62,7 @@ from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.harbor_runtime import (
     abandon_launch_intent,
     abandon_owned_launch_intent,
+    process_is_alive,
     read_runtime_record,
     signal_runtime,
     write_launch_intent,
@@ -1363,6 +1364,7 @@ class LocalHarborRunner:
         # No exit code and no process: the child was killed before its wrapper
         # could record anything. Report it rather than leaving the job RUNNING
         # forever -- a stuck job nobody can see is worse than a failed one.
+        self._discard_credential_channels(handle.job_id)
         persisted.status = RunStatus.FAILED
         persisted.finished_at = datetime.now(UTC)
         persisted.error = "harbor process disappeared without an exit code"
@@ -1461,13 +1463,7 @@ class LocalHarborRunner:
 
 
 def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True  # exists, owned by someone else
-    return True
+    return process_is_alive(pid)
 
 
 def _read_exit_code(path: Path) -> int:

@@ -213,7 +213,10 @@ def _write_pipe_closing_harbor(
                         os.write(fd, b"x" * 4096)
                     except BlockingIOError:
                         break
-                pathlib.Path({str(ready)!r}).write_text(str(os.getpid()))
+                ready_path = pathlib.Path({str(ready)!r})
+                pending_ready = ready_path.with_suffix(".pending")
+                pending_ready.write_text(str(os.getpid()))
+                pending_ready.replace(ready_path)
                 while not pathlib.Path({str(block_failure_log_until)!r}).exists():
                     time.sleep(0.01)
                 while True:

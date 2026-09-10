@@ -12,15 +12,74 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
+
 from ge_core.harbor_runtime import (
     RuntimeRecord,
     _write_record,
+    claim_launch_intent,
+    process_is_alive,
     process_start_identity,
     runtime_state,
     signal_runtime,
     write_launch_intent,
 )
-from ge_core.ports.runner import RuntimeState
+from ge_core.ports.runner import RunHandle, RunStatus, RuntimeState
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux /proc proof")
+def test_unreaped_launch_owner_expires_without_reaping_its_identity(
+    tmp_path: Path,
+) -> None:
+    from ge_core.adapters.local_runner import LocalHarborRunner
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    path = job_dir / "runtime.json"
+    secrets = job_dir / "secrets"
+    secrets.mkdir(mode=0o700)
+    (secrets / "agent.json").write_text("synthetic-credential")
+    run_id = str(uuid4())
+    child = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "from pathlib import Path; from ge_core.harbor_runtime import "
+            "write_launch_intent; import sys; "
+            "write_launch_intent(Path(sys.argv[1]), sys.argv[2])",
+            str(path),
+            run_id,
+        ]
+    )
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            stat_text = Path(f"/proc/{child.pid}/stat").read_text()
+            if stat_text[stat_text.rfind(")") + 2 :].split()[0] == "Z":
+                break
+            time.sleep(0.01)
+        assert not process_is_alive(child.pid)
+        # Group identity must still be available for any surviving descendants.
+        assert process_start_identity(child.pid) is not None
+        assert (
+            runtime_state(path, launch_intent_timeout_seconds=0)
+            is RuntimeState.INACTIVE
+        )
+        assert not claim_launch_intent(path, run_id)
+        handle = RunHandle(
+            job_id=job_id, status=RunStatus.RUNNING, external_ref=str(child.pid)
+        )
+        runner._write_handle(handle)
+        assert runner._status_sync(handle).status is RunStatus.FAILED
+        assert not secrets.exists()
+    finally:
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait(timeout=5)
 
 
 def test_launch_intent_is_owner_only_fsynced_unknown_state(
