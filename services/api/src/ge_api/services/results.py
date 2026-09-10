@@ -44,6 +44,7 @@ of `TrialLock.task.digest`. Joining on it would silently never match.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import json
 import logging
@@ -1509,12 +1510,13 @@ async def prelock_trial_identities(
     *,
     scrub: Callable[[str], str] = shape_scrub,
 ) -> None:
-    """Intern shared identities in deterministic agent-then-model lock order."""
-    agents: dict[tuple[str, str], dict[str, Any]] = {}
-    models: dict[tuple[str, str], dict[str, Any]] = {}
+    """Lock shared identities in deterministic agent-then-model order."""
+    agents: set[tuple[str, str]] = set()
+    models: set[tuple[str, str]] = set()
     for trial_result in trial_results:
         try:
-            scrubbed_trial = _scrubbed(trial_result, scrub)
+            stripped_trial = strip_reserved_fields(trial_result)
+            scrubbed_trial = _scrubbed(stripped_trial, scrub)
         except (TypeError, ValueError, OverflowError, RecursionError):
             continue
         if not isinstance(scrubbed_trial, dict):
@@ -1526,7 +1528,7 @@ async def prelock_trial_identities(
         if isinstance(name, str) and name:
             version = agent_info.get("version") or "unknown"
             if isinstance(version, str):
-                agents.setdefault((name, version), agent_info)
+                agents.add((name, version))
         model_info = agent_info.get("model_info")
         if not isinstance(model_info, dict):
             continue
@@ -1534,12 +1536,31 @@ async def prelock_trial_identities(
         if isinstance(model_name, str) and model_name:
             provider = model_info.get("provider") or UNKNOWN_PROVIDER
             if isinstance(provider, str):
-                models.setdefault((model_name, provider), model_info)
+                models.add((model_name, provider))
 
     for identity in sorted(agents):
-        await _intern_agent(session, agents[identity])
+        await _lock_runtime_identity(session, "agent", identity)
     for identity in sorted(models):
-        await _intern_model(session, models[identity])
+        await _lock_runtime_identity(session, "model", identity)
+
+
+def _runtime_identity_lock_key(kind: str, identity: tuple[str, str]) -> int:
+    material = json.dumps(
+        ["ge-runtime-identity-v1", kind, *identity],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode()
+    return int.from_bytes(hashlib.sha256(material).digest()[:8], "big", signed=True)
+
+
+async def _lock_runtime_identity(
+    session: AsyncSession, kind: str, identity: tuple[str, str]
+) -> None:
+    await session.execute(
+        sa.select(
+            sa.func.pg_advisory_xact_lock(_runtime_identity_lock_key(kind, identity))
+        )
+    )
 
 
 async def _intern_model(

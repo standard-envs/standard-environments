@@ -62,28 +62,11 @@ async def test_prelock_trial_identities_has_one_order_for_reversed_datasets(
 ) -> None:
     calls: list[tuple[str, str, str]] = []
 
-    async def intern_agent(session, agent_info):
+    async def lock_identity(session, kind, identity):
         del session
-        calls.append(
-            (
-                "agent",
-                str(agent_info.get("name")),
-                str(agent_info.get("version") or "unknown"),
-            )
-        )
+        calls.append((kind, *identity))
 
-    async def intern_model(session, model_info):
-        del session
-        calls.append(
-            (
-                "model",
-                str(model_info.get("name")),
-                str(model_info.get("provider") or "unknown"),
-            )
-        )
-
-    monkeypatch.setattr(results, "_intern_agent", intern_agent)
-    monkeypatch.setattr(results, "_intern_model", intern_model)
+    monkeypatch.setattr(results, "_lock_runtime_identity", lock_identity)
     alpha = {
         "agent_info": {
             "name": "agy",
@@ -118,6 +101,27 @@ async def test_prelock_trial_identities_has_one_order_for_reversed_datasets(
             ("model", "gpt-5.5", "openai"),
         )
     )
+
+    reserved_cycle: dict[str, object] = {}
+    reserved_cycle["self"] = reserved_cycle
+    calls.clear()
+    await results.prelock_trial_identities(  # type: ignore[arg-type]
+        object(), [{**alpha, "_ge_excessive": reserved_cycle}]
+    )
+    assert calls == [
+        ("agent", "agy", "2"),
+        ("model", "gpt-5.5", "openai"),
+    ]
+
+
+def test_runtime_identity_lock_keys_are_stable_and_domain_separated() -> None:
+    identity = ("agy", "2")
+
+    agent_key = results._runtime_identity_lock_key("agent", identity)
+
+    assert agent_key == results._runtime_identity_lock_key("agent", identity)
+    assert agent_key != results._runtime_identity_lock_key("model", identity)
+    assert -(2**63) <= agent_key < 2**63
 
 
 @pytest.mark.parametrize(
@@ -557,20 +561,37 @@ async def test_reversed_dataset_identity_orders_do_not_deadlock(
         publication_dataset_id=second_dataset_id,
     )
 
-    first_upserts = asyncio.Barrier(2)
-    calls_by_task: dict[object, int] = {}
+    first_locks = asyncio.Barrier(2)
+    unordered_upserts = asyncio.Barrier(2)
+    lock_calls_by_task: dict[object, int] = {}
+    intern_calls_by_task: dict[object, int] = {}
+    prelocked_tasks: set[object] = set()
+    original_lock_identity = results._lock_runtime_identity
     original_intern_agent = results._intern_agent
 
-    async def synchronize_first_agent_upsert(session, agent_info):
+    async def synchronize_first_identity_lock(session, kind, identity):
         task = asyncio.current_task()
         assert task is not None
-        call_count = calls_by_task.get(task, 0)
-        calls_by_task[task] = call_count + 1
+        prelocked_tasks.add(task)
+        call_count = lock_calls_by_task.get(task, 0)
+        lock_calls_by_task[task] = call_count + 1
         if call_count == 0:
-            await asyncio.wait_for(first_upserts.wait(), timeout=5)
+            await asyncio.wait_for(first_locks.wait(), timeout=5)
+        return await original_lock_identity(session, kind, identity)
+
+    async def synchronize_unordered_agent_upsert(session, agent_info):
+        task = asyncio.current_task()
+        assert task is not None
+        call_count = intern_calls_by_task.get(task, 0)
+        intern_calls_by_task[task] = call_count + 1
+        if task not in prelocked_tasks and call_count == 0:
+            await asyncio.wait_for(unordered_upserts.wait(), timeout=5)
         return await original_intern_agent(session, agent_info)
 
-    monkeypatch.setattr(results, "_intern_agent", synchronize_first_agent_upsert)
+    monkeypatch.setattr(
+        results, "_lock_runtime_identity", synchronize_first_identity_lock
+    )
+    monkeypatch.setattr(results, "_intern_agent", synchronize_unordered_agent_upsert)
 
     async def apply_and_commit(inventory: DatasetRunInventory, root: Path):
         async with factory() as session:
@@ -633,6 +654,89 @@ async def test_reversed_dataset_identity_orders_do_not_deadlock(
                 .where(Model.name.in_((f"model-{alpha}", f"model-{beta}")))
             )
             == 2
+        )
+
+
+async def test_quarantined_trial_does_not_leave_prelocked_identities(
+    isolated_engine, tmp_path: Path
+) -> None:
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    suffix = uuid4().hex[:12]
+    agent_name = f"quarantined-agent-{suffix}"
+    model_name = f"quarantined-model-{suffix}"
+    artifact = _inventory(tmp_path / "quarantine").trials[0]
+    candidate = (
+        _with_runtime_identities(
+            replace(
+                _inventory(tmp_path / "candidate"),
+                trials=(artifact,),
+            ),
+            (agent_name,),
+        )
+        .trials[0]
+        .trial_candidate
+    )
+    payload = dict(candidate.result)
+    credential_bearing_digest = _digest(f"credential-bearing-{suffix}")
+    payload["_lock_task_digest"] = credential_bearing_digest
+    candidate = replace(candidate, result=payload)
+    job_id = uuid4()
+
+    async with factory() as setup:
+        setup.add(
+            User(
+                user_id=ADMIN.user_id,
+                role=ADMIN.role,
+                display_name="CLI quarantine admin",
+            )
+        )
+        setup.add(
+            cli_run_import._submission(
+                job_id=job_id,
+                kind=HARBOR_RUN_KIND,
+                task_id=None,
+                payload=artifact.job_payload,
+                principal=ADMIN,
+                status=RunStatus.SUCCEEDED,
+            )
+        )
+        await setup.commit()
+
+    def redact_digest(value: str) -> str:
+        return "[redacted:credential]" if value == credential_bearing_digest else value
+
+    async with factory() as session:
+        summary = await results.ingest_job_result(
+            session,
+            job_id,
+            artifact.job_payload,
+            submitted_by=ADMIN.user_id,
+            scrub=redact_digest,
+            _trial_candidates=[candidate],
+            _record_harbor_job_id=False,
+        )
+        await session.commit()
+
+    assert summary.n_trials == 0
+    assert summary.n_quarantined == 1
+    async with factory() as reader:
+        assert (
+            await reader.scalar(
+                sa.select(sa.func.count())
+                .select_from(Agent)
+                .where(Agent.name == agent_name)
+            )
+            == 0
+        )
+        assert (
+            await reader.scalar(
+                sa.select(sa.func.count())
+                .select_from(Model)
+                .where(Model.name == model_name)
+            )
+            == 0
         )
 
 

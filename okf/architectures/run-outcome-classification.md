@@ -21,7 +21,7 @@ sources:
 verified:
   by: "controller"
   at: "2026-09-10T19:24:43Z"
-  method: "Confirmed batch result ingestion and concurrent historical CLI imports pre-intern agent and model identities in one deterministic order before projecting trials. Two-session PostgreSQL regressions cover reversed CLI/CLI and CLI/ordinary-batch trial orders, complete both imports, and converge on unique identities; focused API tests, Ruff, mypy, strict OKF validation, and impact validation passed. No production import was run."
+  method: "Confirmed batch result ingestion and concurrent historical CLI imports acquire transaction-scoped advisory locks for agent and model identities in one deterministic order before projecting trials. Two-session PostgreSQL regressions cover reversed CLI/CLI and CLI/ordinary-batch trial orders, complete both imports, converge on unique identities, and leave no identities for quarantined trials; focused API tests, Ruff, mypy, strict OKF validation, and impact validation passed. No production import was run."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -141,15 +141,15 @@ row with its credentials and gateway route in a single awaited query, so an expi
 identity-map instance never lazy-refreshes under asyncpg (PR 238). A gateway-routed
 source job is reported `unsupported_route`; a job without a retained model, `model_unknown`.
 
-Batch result ingestion scrubs and deduplicates its agent and model identities,
-then interns all agents and all models in sorted identity order before projecting
-trials. Historical CLI-run backfills apply the same protocol across every pending
-trial and analysis before their per-dataset transaction begins projection.
-Concurrent paths therefore acquire shared unique-key locks in the same order even
-when their source trials list those identities in opposite orders. The normal
-per-trial upserts still return the existing identity, malformed trials retain their
-quarantine behavior, and later conflicts roll pre-interning back with the caller's
-transaction.
+Batch result ingestion strips reserved fields, scrubs, and deduplicates its agent
+and model identities, then takes transaction-scoped advisory locks for all agents
+and all models in sorted identity order before projecting trials. Historical
+CLI-run backfills apply the same protocol across every pending trial and analysis
+before their per-dataset transaction begins projection. Concurrent paths therefore
+acquire the same stable, domain-separated identity locks in the same order even
+when source trials reverse those identities. The normal per-trial upserts stay
+inside each trial savepoint, so malformed trials retain quarantine behavior without
+leaving orphan identity rows.
 
 ## Backfill
 
