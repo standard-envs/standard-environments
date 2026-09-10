@@ -462,3 +462,21 @@ async def test_unready_aws_profile_leaves_pending_jobs_unclaimed(isolated_engine
         assert job.status == RunStatus.PENDING
         assert job.attempts == 0
         assert job.lease_token is None
+
+
+def test_invalid_aws_configuration_is_not_a_served_worker_lane(tmp_path):
+    from unittest.mock import Mock
+
+    from ge_core.adapters.factory import build_services
+    from ge_core.config import Settings
+    from ge_worker.service import JobService
+
+    settings = Settings(
+        _env_file=None,
+        data_dir=tmp_path,
+        awsbatch={"enabled": True, "regions": [{"images": {}}]},
+    )
+    services = build_services(settings)
+    worker = JobService(Mock(), services, WorkerSettings(_env_file=None))
+    assert worker._served_environments() == ["docker"]
+    assert worker._remote_environments() == []

@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from ge_core.models.sandbox_images import CENTRAL_REPOSITORY, require_registry_digest
 
@@ -86,7 +86,20 @@ class AwsBatchSettings(BaseModel):
     profile: str | None = None
     enabled: bool = False
 
+    _configuration_invalid: bool = PrivateAttr(default=False)
+
+    @classmethod
+    def unavailable_configuration(cls) -> AwsBatchSettings:
+        settings = cls()
+        settings._configuration_invalid = True
+        return settings
+
     def missing(self) -> list[str]:
+        if self._configuration_invalid:
+            return [
+                "AWS Batch configuration is invalid; validate the estate settings "
+                "and re-export GE_AWSBATCH with scripts/aws_batch_estate.py outputs"
+            ]
         reasons = []
         if self.registry is None:
             reasons.append("AWS central registry credential configuration is missing")

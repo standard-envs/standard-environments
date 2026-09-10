@@ -48,6 +48,35 @@ region requests. From this lane on (principal, 2026-09-08):
 - Frozen task/Compose CPU and memory needs, minimum 100 GiB disk; agent and
   grader each get a fresh, single-use host and separate credential channels.
 
+## AWS configuration isolation
+
+Shared `Settings` isolates AWS schema validation after environment and dotenv
+sources decode and merge. A legacy regional `images` map or another invalid AWS
+field makes the AWS lane unavailable, whether its supplied `enabled` value is
+true or false. The API still starts and unrelated settings retain their normal
+validation. Direct `AwsBatchSettings` and `RegionConfig` callers remain strict;
+valid AWS settings and nested environment overrides retain their behavior.
+
+The unavailable state discards the rejected payload and retains a private invalid
+marker. Readiness returns a fixed explanation without input values or validation
+errors. The factory registers no AWS runner, the worker omits AWS from served
+lanes, and admission/direct runner submission refuse before AWS allocation or
+storage work. Restart after correcting the configuration to load the repaired
+estate. Validate deployed outputs and registry credentials, then use
+`scripts/aws_batch_estate.py outputs` with the required registry configuration to
+refresh `GE_AWSBATCH`; this command exports existing Terraform outputs and does
+not update infrastructure by itself.
+
+This boundary does **not** catch malformed JSON syntax in `GE_AWSBATCH` or its
+nested environment values: settings-source decoding occurs earlier and can still
+prevent startup. It also does not suppress validation errors in other providers.
+
+Code evidence on 2026-09-10: 113 focused tests passed, including API lifespan and
+health, AWS readiness/submit refusal before I/O, worker served lanes, strict direct
+models, and valid nested overrides. Twelve isolation cases failed before the fix.
+Ruff and targeted source mypy passed. This evidence establishes application
+behavior only; deployment and live cutover evidence are recorded separately.
+
 ## Estate
 
 Provisioned with `scripts/aws_batch_estate.py`; the account is read from STS and

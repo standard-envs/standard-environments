@@ -39,8 +39,8 @@ generated:
   at: "2026-09-10T01:54:21Z"
 verified:
   by: "codex/ge-265-gcp-auth-host"
-  at: "2026-09-10T01:40:00Z"
-  method: "Re-attested after merging main into 233c-2a; then as before: PR303 main-conflict integration: mechanical Ruff line wrapping in API settings and dataset activities preserves identical Python ASTs; import sorting only in the dataset import test. Ruff passes. Prior evidence: Re-attested after 233c-1 runner-contract digest and the 232/289 main merge; runner code unchanged in behaviour; then as before: 233a round one: one image-config fetch per digest, BotoCoreError fails open, per-digest warning gate, per-region provenance, cached off-loop git probes; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  at: "2026-09-10T13:47:30Z"
+  method: "Reviewed shared Settings diff for AWS-only schema isolation; dataset loading and workflow settings are unchanged. Focused config regressions passed. No workflow or deployment acceptance claimed. Prior evidence: Re-attested after merging main into 233c-2a; then as before: PR303 main-conflict integration: mechanical Ruff line wrapping in API settings and dataset activities preserves identical Python ASTs; import sorting only in the dataset import test. Ruff passes. Prior evidence: Re-attested after 233c-1 runner-contract digest and the 232/289 main merge; runner code unchanged in behaviour; then as before: 233a round one: one image-config fetch per digest, BotoCoreError fails open, per-digest warning gate, per-region provenance, cached off-loop git probes; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -57,6 +57,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
+timestamp: "2026-09-10T13:47:30Z"
 ---
 
 # Dataset Loading Pipeline Architecture
