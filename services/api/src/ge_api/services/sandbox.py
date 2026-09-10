@@ -426,7 +426,7 @@ async def _unmapped_reasons(
 
 
 async def _recorded_image_bytes(
-    session: AsyncSession | None, references: Sequence[str]
+    session: AsyncSession | None, references: Sequence[str], *, task_id: UUID
 ) -> int:
     """Sum this task's images' recorded sizes (best-effort; 0 for the unknown),
     so the AWS disk reservation covers what the host will actually pull."""
@@ -437,6 +437,10 @@ async def _recorded_image_bytes(
         .where(
             EnvironmentImage.reference.in_(references),
             EnvironmentImage.size_bytes.is_not(None),
+            sa.exists().where(
+                TaskEnvironmentImage.task_id == task_id,
+                TaskEnvironmentImage.image_id == EnvironmentImage.image_id,
+            ),
         )
         .order_by(
             EnvironmentImage.resolved_at.desc().nulls_last(),
@@ -490,7 +494,10 @@ async def resolve_aws_sandbox(
         size_refs = list(
             dict.fromkeys([*all_refs, *(sources.base_images if sources else ())])
         )
-        image_bytes = await _recorded_image_bytes(session, size_refs)
+        assert task.task_id is not None
+        image_bytes = await _recorded_image_bytes(
+            session, size_refs, task_id=task.task_id
+        )
         resources = task_resources(root, image_bytes=image_bytes)
     except ValueError as exc:
         raise JobSubmissionRefused(f"awsbatch resources: {exc}") from exc

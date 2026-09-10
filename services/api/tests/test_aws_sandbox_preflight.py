@@ -535,3 +535,42 @@ async def test_task_sidecar_alias_collision_refuses_before_catalog_lookup(
             bundle_root=tmp_path / "bundles",
             gateway=None,
         )
+
+
+@pytest.mark.parametrize("host_disk", [100, 200])
+async def test_disk_size_uses_older_task_bound_digest(tmp_path, session, host_disk):
+    from datetime import UTC, datetime
+
+    storage, task = await task_bundle(tmp_path)
+    await seed_images(session, 50 * 1024**3, task=task)
+    session.add(
+        EnvironmentImage(
+            reference="env:test",
+            repository="us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/env",
+            tag="newer",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest="sha256:" + "b" * 64,
+            resolved_at=datetime.now(UTC),
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+            size_bytes=1024,
+        )
+    )
+    await session.flush()
+    settings = configured()
+    settings.awsbatch.regions[0].disk_gib = host_disk
+    call = resolve_aws_sandbox(
+        settings=settings,
+        storage=storage,
+        task=task,
+        bundle_root=tmp_path / "bundles",
+        gateway=None,
+        session=session,
+    )
+    if host_disk == 100:
+        with pytest.raises(JobSubmissionRefused, match="disk host class"):
+            await call
+    else:
+        _, values = await call
+        assert values["resources"]["disk_gib"] == 120
+        assert values["images"]["env:test"].endswith("a" * 64)
