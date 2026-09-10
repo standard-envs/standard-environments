@@ -162,11 +162,10 @@ class HarborTaskTools:
 
     async def list_tools(self) -> list[dict[str, Any]]:
         self._require_active()
-        if self._tools is None:
-            catalog = await self._request({"op": "list"})
-            if not isinstance(catalog, list):
-                raise TaskToolError("Malformed task tool catalog")
-            self._tools, self._mapping = self._public_catalog(catalog)
+        catalog = await self._request({"op": "list"})
+        if not isinstance(catalog, list):
+            raise TaskToolError("Malformed task tool catalog")
+        self._tools, self._mapping = self._public_catalog(catalog)
         return copy.deepcopy(self._tools)
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -194,13 +193,34 @@ class HarborTaskTools:
         payload = json.dumps(request, ensure_ascii=False, separators=(",", ":"))
         if len(payload.encode("utf-8")) > MAX_REQUEST:
             raise TaskToolError("Task tool request exceeds 64 KiB argument-size limit")
-        command = shlex.join(
-            ["python3", self._helper_path, "request", self._socket_path, payload]
-        )
+        payload_path = f"{self._remote_dir}/request-{uuid4().hex}.json"
         try:
-            result = await self._exec(
-                command, timeout_sec=math.ceil(self._timeout_sec) + 5
-            )
+            try:
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as source:
+                    source.write(payload)
+                    source.flush()
+                    await self._environment.upload_file(Path(source.name), payload_path)
+                command = shlex.join(
+                    [
+                        "python3",
+                        self._helper_path,
+                        "request",
+                        self._socket_path,
+                        payload_path,
+                    ]
+                )
+                result = await self._exec(
+                    command, timeout_sec=math.ceil(self._timeout_sec) + 5
+                )
+            finally:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(
+                        self._environment.exec(
+                            command=shlex.join(["rm", "-f", "--", payload_path]),
+                            timeout_sec=3,
+                        ),
+                        timeout=3,
+                    )
         except asyncio.CancelledError:
             await self._cleanup_bounded()
             raise

@@ -71,6 +71,8 @@ class ServerSession:
         self._next_id = 1
         self._lock = asyncio.Lock()
         self._broken = False
+        self._reader_task: asyncio.Task[None] | None = None
+        self._pending: tuple[int, float, asyncio.Future[dict[str, Any]]] | None = None
 
     async def start(self) -> None:
         deadline = time.monotonic() + self.timeout
@@ -85,6 +87,7 @@ class ServerSession:
                 limit=MAX_RESPONSE,
             )
             self.process_identity = _process_identity(self.process.pid)
+            self._reader_task = asyncio.create_task(self._read_messages())
             if self.process.stdin is not None:
                 self.process.stdin.transport.set_write_buffer_limits(
                     high=4096, low=1024
@@ -129,6 +132,10 @@ class ServerSession:
             self._next_id += 1
             if deadline is None:
                 deadline = time.monotonic() + self.timeout
+            response: asyncio.Future[dict[str, Any]] = (
+                asyncio.get_running_loop().create_future()
+            )
+            self._pending = (request_id, deadline, response)
             try:
                 await self._write(
                     {
@@ -139,15 +146,29 @@ class ServerSession:
                     },
                     deadline,
                 )
-                return await self._read_response(request_id, deadline)
+                try:
+                    return await asyncio.wait_for(
+                        response, max(0, deadline - time.monotonic())
+                    )
+                except AsyncioTimeoutError as error:
+                    raise TransportFailure("mcp_timeout") from error
             except asyncio.CancelledError:
                 self._broken = True
                 await self.stop()
                 raise
-            except BaseException:
+            except BaseException as error:
+                if (
+                    isinstance(error, TransportFailure)
+                    and error.category == "mcp_json_rpc_failure"
+                ):
+                    raise
                 self._broken = True
                 await self.stop()
                 raise
+            finally:
+                self._pending = None
+                if response.done() and not response.cancelled():
+                    response.exception()
 
     async def list_tools(
         self, *, deadline: float | None = None
@@ -156,7 +177,12 @@ class ServerSession:
             deadline = time.monotonic() + self.timeout
         try:
             return await self._list_tools(deadline)
-        except BaseException:
+        except BaseException as error:
+            if (
+                isinstance(error, TransportFailure)
+                and error.category == "mcp_json_rpc_failure"
+            ):
+                raise
             self._broken = True
             await self.stop()
             raise
@@ -206,18 +232,24 @@ class ServerSession:
         except (BrokenPipeError, ConnectionResetError) as error:
             raise TransportFailure("mcp_eof") from error
 
-    async def _read_response(self, request_id: int, deadline: float) -> dict[str, Any]:
+    async def _read_messages(self) -> None:
+        try:
+            await self._read_messages_until_failure()
+        except asyncio.CancelledError:
+            raise
+        except BaseException as error:
+            self._broken = True
+            if self._pending is not None and not self._pending[2].done():
+                self._pending[2].set_exception(error)
+            await self.stop()
+
+    async def _read_messages_until_failure(self) -> None:
         process = self.process
         if process is None or process.stdout is None:
             raise TransportFailure("mcp_eof")
         while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TransportFailure("mcp_timeout")
             try:
-                line = await asyncio.wait_for(process.stdout.readline(), remaining)
-            except AsyncioTimeoutError as error:
-                raise TransportFailure("mcp_timeout") from error
+                line = await process.stdout.readline()
             except ValueError as error:
                 raise TransportFailure("mcp_response_too_large") from error
             if not line:
@@ -240,11 +272,19 @@ class ServerSession:
                     raise TransportFailure("malformed_mcp_envelope")
                 if "id" in message and not _valid_message_id(message["id"]):
                     raise TransportFailure("malformed_mcp_envelope")
+                deadline = (
+                    self._pending[1]
+                    if self._pending is not None
+                    else time.monotonic() + self.timeout
+                )
                 await self._answer_server_message(message, deadline)
                 continue
             if "id" not in message:
                 raise TransportFailure("malformed_mcp_envelope")
             response_id = message["id"]
+            if self._pending is None or self._pending[2].done():
+                raise TransportFailure("mismatched_mcp_response_id")
+            request_id, _, response = self._pending
             if type(response_id) is not type(request_id) or response_id != request_id:
                 raise TransportFailure("mismatched_mcp_response_id")
             if "params" in message:
@@ -262,11 +302,12 @@ class ServerSession:
                     or not isinstance(rpc_error.get("message"), str)
                 ):
                     raise TransportFailure("malformed_mcp_envelope")
-                raise TransportFailure("mcp_json_rpc_failure")
+                response.set_exception(TransportFailure("mcp_json_rpc_failure"))
+                continue
             result = message["result"]
             if not isinstance(result, dict):
                 raise TransportFailure("malformed_mcp_result")
-            return result
+            response.set_result(result)
 
     async def _answer_server_message(
         self, message: dict[str, Any], deadline: float
@@ -286,24 +327,36 @@ class ServerSession:
     async def stop(self) -> None:
         process = self.process
         if process is None:
+            reader = self._reader_task
+            if reader is not None and reader is not asyncio.current_task():
+                with contextlib.suppress(asyncio.CancelledError):
+                    await reader
             return
+        descriptors = _owned_session_pidfds(process.pid, self.process_identity)
         self.process = None
-        if process.stdin is not None:
-            process.stdin.close()
         try:
-            await asyncio.wait_for(process.wait(), 0.5)
-            return
-        except AsyncioTimeoutError:
-            pass
-        _signal_group(process.pid, signal.SIGTERM)
-        try:
-            await asyncio.wait_for(process.wait(), 0.5)
-            return
-        except AsyncioTimeoutError:
-            pass
-        _signal_group(process.pid, signal.SIGKILL)
-        with contextlib.suppress(AsyncioTimeoutError):
-            await asyncio.wait_for(process.wait(), 0.5)
+            reader = self._reader_task
+            if reader is not None and reader is not asyncio.current_task():
+                reader.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await reader
+            if process.stdin is not None:
+                process.stdin.close()
+            with contextlib.suppress(AsyncioTimeoutError):
+                await asyncio.wait_for(process.wait(), 0.5)
+            for descriptor in descriptors:
+                with contextlib.suppress(ProcessLookupError):
+                    _pidfd_call("pidfd_send_signal", descriptor, signal.SIGTERM)
+            if descriptors:
+                await asyncio.sleep(0.5)
+            for descriptor in descriptors:
+                with contextlib.suppress(ProcessLookupError):
+                    _pidfd_call("pidfd_send_signal", descriptor, signal.SIGKILL)
+            with contextlib.suppress(AsyncioTimeoutError):
+                await asyncio.wait_for(process.wait(), 0.5)
+        finally:
+            for descriptor in descriptors:
+                os.close(descriptor)
 
 
 def _valid_message_id(value: Any) -> bool:
@@ -487,8 +540,9 @@ def _start(config_path: Path, socket_path: Path, status_path: Path) -> int:
             category = status.get("error")
             if category not in SAFE_ERRORS:
                 category = "helper_lifecycle_failure"
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=2)
             print(json.dumps({"ok": False, "error": category}))
-            process.wait(timeout=2)
             return 1
         if process.poll() is not None:
             print(json.dumps({"ok": False, "error": "helper_lifecycle_failure"}))
@@ -649,7 +703,7 @@ def main() -> int:
         command.add_argument("status", type=Path)
     request = subparsers.add_parser("request")
     request.add_argument("socket", type=Path)
-    request.add_argument("payload")
+    request.add_argument("payload_file", type=Path)
     close = subparsers.add_parser("close")
     close.add_argument("socket", type=Path)
     close.add_argument("status", type=Path)
@@ -666,7 +720,16 @@ def main() -> int:
             return 1
     if args.operation == "request":
         try:
-            response = asyncio.run(_socket_request(args.socket, args.payload))
+            try:
+                with args.payload_file.open("rb") as stream:
+                    payload = stream.read(MAX_REQUEST + 1)
+            finally:
+                args.payload_file.unlink(missing_ok=True)
+            if len(payload) > MAX_REQUEST:
+                raise TransportFailure("helper_request_too_large")
+            response = asyncio.run(_socket_request(args.socket, payload.decode()))
+        except TransportFailure as error:
+            response = {"ok": False, "error": error.category}
         except BaseException:
             response = {"ok": False, "error": "helper_transport_failure"}
         print(json.dumps(response, separators=(",", ":")))

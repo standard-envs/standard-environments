@@ -57,6 +57,12 @@ class LocalEnvironment:
             self.owned_dir = path
             return ExecResult(stdout="", stderr="", return_code=0)
         parts = shlex.split(command)
+        if parts[:2] == ["rm", "-f"]:
+            assert parts[2] == "--"
+            target = self._owned(parts[3])
+            assert target != self.owned_dir
+            target.unlink(missing_ok=True)
+            return ExecResult(stdout="", stderr="", return_code=0)
         if parts[:2] == ["rm", "-rf"]:
             assert parts[2] == "--" and Path(parts[3]) == self.owned_dir
             shutil.rmtree(parts[3], ignore_errors=True)
@@ -164,7 +170,7 @@ async def test_timeout_does_not_replay_and_stops_server(tmp_path):
                 str(calls),
             )
         ],
-        timeout_sec=0.1,
+        timeout_sec=1,
     ) as client:
         await client.list_tools()
         with pytest.raises(TaskToolError, match="timed out"):

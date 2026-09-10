@@ -67,6 +67,11 @@ def mcp_result_messages(
         ordered_parts.append(part)
         text_parts.append(part)
 
+    if result.get("isError") is True:
+        error = {"type": "text", "text": "[Tool error]"}
+        ordered_parts.insert(0, error)
+        text_parts.insert(0, error)
+
     if not ordered_parts:
         blank = {"type": "text", "text": " "}
         ordered_parts.append(blank)
