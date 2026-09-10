@@ -501,6 +501,7 @@ async def test_pinned_central_source_base_is_staged_without_a_catalog_row(
     with (root / "task.toml").open("a") as stream:
         stream.write('\n[metadata.ge]\nimage_policy="on_demand"\n')
         stream.write(f'\n[metadata.ge.source_images]\n"{pinned}"="{pinned}"\n')
+        stream.write('\n[metadata.ge.build_network]\nmode="none"\n')
     for role in ("environment", "tests"):
         (root / role).mkdir()
         (root / role / "Dockerfile").write_text(f"FROM {pinned}\n")
