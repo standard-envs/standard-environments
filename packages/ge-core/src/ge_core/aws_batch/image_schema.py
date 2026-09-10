@@ -1,144 +1,45 @@
-"""229a #7: refuse a runner image whose baked schema label disagrees, the
-way `ge_core.gcp_batch.registry` does before launch -- via ECR instead of a
-generic OCI registry. 233a adds provenance labels: surfaced, never refused."""
+"""Check runner schema and read provenance through the shared OCI registry reader."""
 
-from __future__ import annotations
-
-import json
 import logging
-from collections.abc import Awaitable, Callable
 
-import httpx
-from botocore.exceptions import BotoCoreError, ClientError
-
-from ge_core.aws_batch.client import AwsClients
 from ge_core.gcp_batch.manifest import MANIFEST_SCHEMA_LABEL, manifest_schema_hash
+from ge_core.gcp_batch.registry import ImageResolveError, ImageResolver
 
 logger = logging.getLogger(__name__)
 
-BlobFetcher = Callable[[str], Awaitable[bytes]]
 
-#: 233a review #2: transport/credential faults (timeouts, no-route, expired
-#: token) must fail open exactly like a missing image, never propagate.
-_UNREADABLE: tuple[type[Exception], ...] = (
-    httpx.HTTPError,
-    ValueError,
-    KeyError,
-    ClientError,
-    BotoCoreError,
-)
-
-
-async def _fetch_url(url: str) -> bytes:
-    async with httpx.AsyncClient(timeout=20.0) as http:
-        response = await http.get(url)
-        response.raise_for_status()
-        return response.content
-
-
-def _split_pinned(image: str) -> tuple[str, str]:
-    """`{registry}/{repo}@sha256:...` -> (repo, digest); settings validation
-    already guarantees this shape for every configured AWS runner image."""
-    path, _, digest = image.rpartition("@")
-    _, _, repo = path.partition("/")
-    return repo, digest
-
-
-async def _image_config_labels(
-    clients: AwsClients, region: str, image: str, *, fetch: BlobFetcher | None = None
+async def read_runner_image_labels(
+    images: ImageResolver, image: str
 ) -> dict[str, str] | None:
-    """The image's OCI config `Labels`, or `None` when unreadable -- never
-    raises; callers log their own "not checked" warning with context."""
-    repo, digest = _split_pinned(image)
+    """Return OCI config labels, or None when the registry is unreadable."""
     try:
-        described = await clients.call(
-            "ecr",
-            region,
-            "batch_get_image",
-            repositoryName=repo,
-            imageIds=[{"imageDigest": digest}],
-            acceptedMediaTypes=[
-                "application/vnd.oci.image.manifest.v1+json",
-                "application/vnd.docker.distribution.manifest.v2+json",
-            ],
-        )
-        images = described.get("images") or []
-        if not images:
-            return None
-        manifest = json.loads(images[0]["imageManifest"])
-        if not isinstance(manifest, dict):
-            return None
-        config_ref = manifest.get("config")
-        config_digest = (
-            config_ref.get("digest") if isinstance(config_ref, dict) else None
-        )
-        if not config_digest:
-            return None
-        download = await clients.call(
-            "ecr",
-            region,
-            "get_download_url_for_layer",
-            repositoryName=repo,
-            layerDigest=config_digest,
-        )
-        blob = await (fetch or _fetch_url)(download["downloadUrl"])
-        config = json.loads(blob)
-    except _UNREADABLE:
+        return await images.labels_for(image)
+    except ImageResolveError:
         return None
-    # 233a review #2: a malformed/null decoded config must fail open like
-    # any other unreadable image, not raise AttributeError on .get().
-    if not isinstance(config, dict):
-        return None
-    inner = config.get("config")
-    labels = inner.get("Labels") if isinstance(inner, dict) else None
-    return labels if isinstance(labels, dict) else {}
 
 
 def verify_manifest_schema(labels: dict[str, str] | None, image: str) -> None:
-    """Raise `ValueError` when `labels`' `ge.manifest_schema` disagrees with
-    this worker; leniently proceed when absent or unreadable (`None`)."""
+    """Refuse a proven schema mismatch; allow missing or unreadable labels."""
     if labels is None:
         logger.warning("runner image schema not checked: %s unreadable", image)
         return
     remote_hash = labels.get(MANIFEST_SCHEMA_LABEL)
     if remote_hash is None:
-        logger.warning(
-            "runner image %s has no ge.manifest_schema label; assuming a "
-            "pre-229a image and proceeding",
-            image,
+        logger.warning("runner image %s has no manifest schema label", image)
+        return
+    local_hash = manifest_schema_hash()
+    if remote_hash != local_hash:
+        raise ValueError(
+            f"runner image {image} was built for a different manifest schema "
+            f"(image {remote_hash}, worker {local_hash}); rebuild it: "
+            "DOCKER_HOST=ssh://beast make build-batch-runner"
         )
-        return
-    if remote_hash == manifest_schema_hash():
-        return
-    raise ValueError(
-        f"runner image {image} was built for a different manifest schema "
-        f"(image {remote_hash}, worker {manifest_schema_hash()}); rebuild it: "
-        "DOCKER_HOST=ssh://beast make build-batch-runner"
-    )
 
 
 async def check_manifest_schema(
-    clients: AwsClients,
-    region: str,
-    image: str,
-    *,
-    fetch: BlobFetcher | None = None,
+    images: ImageResolver, image: str
 ) -> dict[str, str] | None:
-    """Raise `ValueError` on a schema mismatch (see `verify_manifest_schema`).
-    233a review #1: returns the fetched labels so a caller can reuse them for
-    provenance instead of a second ECR round trip."""
-    labels = await _image_config_labels(clients, region, image, fetch=fetch)
+    """Check schema and return the same labels for provenance without another read."""
+    labels = await read_runner_image_labels(images, image)
     verify_manifest_schema(labels, image)
     return labels
-
-
-async def read_runner_image_labels(
-    clients: AwsClients,
-    region: str,
-    image: str,
-    *,
-    fetch: BlobFetcher | None = None,
-) -> dict[str, str] | None:
-    """233a: the raw OCI config labels of `image`, or `None` when unreadable
-    -- for provenance surfacing, never a launch decision."""
-    return await _image_config_labels(clients, region, image, fetch=fetch)

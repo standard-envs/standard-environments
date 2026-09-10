@@ -8,5 +8,10 @@ ECS_ENABLE_TASK_IAM_ROLE=true
 ECS_ENABLE_TASK_IAM_ROLE_NETWORK_HOST=true
 ECS_RESERVED_MEMORY=1024
 EOF
+# Drop task-bridge metadata traffic before ECS DNAT redirects its endpoint
+# to the host. DOCKER-USER is too late. The trusted runner uses docker0.
+systemctl start docker
+iptables -t raw -C PREROUTING -i br+ -d 169.254.0.0/16 -j DROP 2>/dev/null || \
+  iptables -t raw -I PREROUTING 1 -i br+ -d 169.254.0.0/16 -j DROP
 # Retirement remains effective when the control-plane worker is unavailable.
 shutdown -h +250

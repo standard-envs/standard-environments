@@ -569,3 +569,16 @@ def test_build_arg_nul_is_rejected_as_invalid_source(tmp_path, value):
     )
     with pytest.raises(ImageSourceError, match="scalar values"):
         inspect_image_sources(tmp_path)
+
+
+@pytest.mark.parametrize("prefix", ["", "docker.io/library/"])
+def test_source_inspection_rejects_the_platform_sidecar_alias(tmp_path, prefix):
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    source_task(tmp_path)
+    manifest = tmp_path / "task.toml"
+    manifest.write_text(
+        manifest.read_text().replace("task-base:1", prefix + sidecar_local_name())
+    )
+    with pytest.raises(ImageSourceError, match="reserved platform image"):
+        inspect_image_sources(tmp_path)

@@ -165,6 +165,15 @@ automatic-retry budget like every other provider; a zero budget leaves them to t
 operator. An operator retry retains logical lineage and frozen resources in a new
 physical job.
 
+## AWS central image references (232)
+
+AWS submission resolves image aliases from ingest-produced registry-digest rows
+and freezes their Artifact Registry references in existing job image records.
+It accepts embedded central digests and refuses foreign or unresolved images;
+no regional mirror map participates. Resource sizing still uses recorded image
+bytes. The worker preserves these references through agent and grader phases.
+
+
 ## Per-task source builds (GE-265)
 
 Individual and grouped GCP/AWS submissions inspect explicitly opted-in source

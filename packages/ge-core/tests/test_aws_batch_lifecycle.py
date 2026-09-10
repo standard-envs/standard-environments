@@ -662,3 +662,30 @@ async def test_delete_secrets_does_not_recount_an_already_gone_secret(tmp_path):
     runner.clients = SimpleNamespace(call=AsyncMock(side_effect=call))
     deleted = await runner._delete_secrets(typed)
     assert deleted == [f"ge/awsbatch/{typed.job_id}/grader"]
+
+
+async def test_direct_submission_cannot_overwrite_the_task_image_with_the_sidecar():
+    import pytest
+
+    from ge_core.gcp_batch.egress import sidecar_local_name
+    from ge_core.ports.runner import JobSpec
+
+    runner = object.__new__(AwsBatchRunner)
+    runner.ensure_ready = AsyncMock(
+        side_effect=AssertionError("must refuse before cloud access")
+    )
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={},
+        environment_kwargs={
+            "images": {
+                sidecar_local_name(): (
+                    "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/"
+                    "task@sha256:" + "a" * 64
+                )
+            },
+        },
+    )
+    with pytest.raises(ValueError, match="reserved platform image"):
+        await runner.submit(spec)
+    runner.ensure_ready.assert_not_awaited()

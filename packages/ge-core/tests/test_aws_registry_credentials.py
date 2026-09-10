@@ -116,6 +116,114 @@ async def test_short_token_is_not_published_and_unlocked_refresh_is_refused():
     assert clients.call.await_count == 1
 
 
+@pytest.mark.parametrize("fail_pull", [False, True])
+def test_staging_removes_credentials_and_never_passes_a_token_in_arguments(
+    monkeypatch, fail_pull
+):
+    import subprocess
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from ge_core.aws_batch import image_staging
+    from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
+
+    now = datetime.now(UTC)
+    calls = []
+    directories = []
+    monkeypatch.setattr(
+        image_staging,
+        "refresh_token",
+        lambda credentials: PullToken("sensitive-token", now + timedelta(hours=1)),
+    )
+
+    def run(args, **kwargs):
+        assert "sensitive-token" not in " ".join(args)
+        directory = Path(args[2])
+        assert directory.is_dir()
+        directories.append(directory)
+        calls.append(args)
+        if "login" in args:
+            assert kwargs["input"] == b"sensitive-token"
+            (directory / "config.json").write_text("sensitive-token")
+        if "pull" in args and fail_pull:
+            raise subprocess.CalledProcessError(1, args)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(image_staging.subprocess, "run", run)
+    ref = CENTRAL_REPOSITORY + "/env@sha256:" + "a" * 64
+    if fail_pull:
+        with pytest.raises(subprocess.CalledProcessError):
+            image_staging.stage_registry_images(
+                {ref: ref}, credentials=None, repository=CENTRAL_REPOSITORY
+            )
+    else:
+        image_staging.stage_registry_images(
+            {ref: ref}, credentials=None, repository=CENTRAL_REPOSITORY
+        )
+        assert not any("tag" in args for args in calls)
+    assert directories and all(not d.exists() for d in directories)
+
+
+async def test_submit_refreshes_before_persisting_intent_or_contacting_batch(tmp_path):
+    from uuid import uuid4
+
+    from ge_core.adapters.aws_batch_runner import AwsBatchRunner
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
+    from ge_core.aws_batch.models import (
+        AwsBatchSettings,
+        RegionConfig,
+        RegistrySettings,
+        Resources,
+    )
+
+    region = RegionConfig(
+        region="us-east-2",
+        bucket="bucket",
+        agent_queue="aq",
+        grader_queue="gq",
+        agent_template="at",
+        grader_template="gt",
+        agent_definition="ad",
+        grader_definition="gd",
+        subnets={"az": "subnet"},
+        instance_types=["m6i.xlarge"],
+        runner_image="image",
+        registry_secret_arn="secret",
+    )
+    settings = AwsBatchSettings(
+        registry=RegistrySettings(audience="audience", puller_service_account="puller"),
+        regions=[region],
+    )
+    clients = AsyncMock()
+    runner = AwsBatchRunner(
+        tmp_path,
+        settings=settings,
+        storage=LocalFileStorage(tmp_path / "cas"),
+        clients=clients,
+    )
+    runner.registry_credentials = AsyncMock()
+    runner.registry_credentials.ensure.side_effect = RuntimeError(
+        "token refresh failed"
+    )
+    runner._save = AsyncMock()
+    handle = AwsBatchHandle(
+        job_id=uuid4(),
+        resources=Resources(vcpus=4, memory_mib=6144),
+        agent=AwsPhaseRecord(
+            region="us-east-2",
+            bucket="bucket",
+            allocation_id=uuid4(),
+            instance_id="i-test",
+        ),
+    )
+    with pytest.raises(RuntimeError, match="token refresh failed"):
+        await runner._submit_phase(handle, datetime.now(UTC) + timedelta(minutes=5))
+    assert not handle.agent.submission_intended
+    runner._save.assert_not_awaited()
+    clients.call.assert_not_awaited()
+
+
 def test_phase_credentials_constructs_with_default_google_sts_endpoint(monkeypatch):
     from types import SimpleNamespace
     from urllib.parse import unquote

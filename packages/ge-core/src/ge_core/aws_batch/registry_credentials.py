@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -46,6 +47,8 @@ class PhaseCredentialsSupplier(aws.AwsSecurityCredentialsSupplier):
 
 
 def phase_credentials(session: Any, audience: str, puller: str) -> Any:
+    if not os.environ.get("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI"):
+        raise RuntimeError("registry federation requires the ECS credential endpoint")
     return aws.Credentials(
         audience=audience,
         subject_token_type="urn:ietf:params:aws:token-type:aws4_request",

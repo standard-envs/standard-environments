@@ -274,6 +274,9 @@ def main() -> None:
         help="Named profile; omit to use the ambient chain (env first).",
     )
     parser.add_argument("--home-region", default="us-east-2")
+    parser.add_argument("--runner-image")
+    parser.add_argument("--egress-sidecar-image")
+    parser.add_argument("--registry-config", type=Path)
     parser.add_argument("--runner-digest")
     parser.add_argument("--egress-sidecar-digest")
     parser.add_argument("--cidr", default="10.200.0.0/16")
@@ -354,13 +357,19 @@ def main() -> None:
                 variables["instance_types"] = (
                     args.instance_types or current["instance_types"]
                 )
-            if digest:
+            if args.runner_image or (not args.runner_digest and ".pkg.dev/" in image):
+                variables["runner_image"] = args.runner_image or image
+            elif digest:
                 variables["runner_digest"] = digest
             egress = current.get("egress_sidecar_image", "")
             egress_digest = args.egress_sidecar_digest or (
                 egress.split("@", 1)[1] if "@" in egress else None
             )
-            if egress_digest:
+            if args.egress_sidecar_image or (
+                not args.egress_sidecar_digest and ".pkg.dev/" in egress
+            ):
+                variables["egress_sidecar_image"] = args.egress_sidecar_image or egress
+            elif egress_digest:
                 variables["egress_sidecar_digest"] = egress_digest
             path = work / "variables.auto.tfvars.json"
             path.write_text(json.dumps(variables))
@@ -393,6 +402,14 @@ def main() -> None:
             "profile": WORKER,
             "regions": [configurations[r] for r in sorted(configurations)],
         }
+        if args.registry_config:
+            from ge_core.aws_batch.models import RegistrySettings
+
+            exported["registry"] = RegistrySettings.model_validate_json(
+                args.registry_config.read_text()
+            ).model_dump()
+        elif "registry" in previous:
+            exported["registry"] = previous["registry"]
         configuration_path.write_text(json.dumps(exported, indent=2))
         print(f"Saved disabled application configuration: {configuration_path}")
         print("Enable with: GE_AWSBATCH='<that JSON with enabled: true>'")
