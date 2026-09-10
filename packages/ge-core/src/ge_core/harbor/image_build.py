@@ -42,6 +42,10 @@ class TaskImageBuildError(RuntimeError):
     """An individual task's source image failed to build."""
 
 
+class TaskImageBuildSetupError(RuntimeError):
+    """The execution host could not prepare the task image builder."""
+
+
 class TaskImageBuilder:
     def __init__(
         self,
@@ -94,6 +98,7 @@ class TaskImageBuilder:
         self.layouts: dict[str, Path] = {}
         self.created = False
         self.network_created = False
+        self._client_setup_pending = False
         self.network = BuildNetwork(self.name, self.root, policy)
         self.journal = self.root / "state.json"
         self.save()
@@ -123,6 +128,7 @@ class TaskImageBuilder:
     async def command(self, *args: str, timeout: float = 120) -> str:
         environment = docker_client_environment()
         if args[0] == "buildx" and self.root.exists():
+            self._client_setup_pending = True
             try:
                 environment = await build_client_environment(
                     self.root, getattr(self, "registry_hosts", ())
@@ -137,9 +143,10 @@ class TaskImageBuilder:
                         self.root, getattr(self, "gcp_registry_host", None)
                     )
             except Exception as exc:
-                raise TaskImageBuildError(
+                raise TaskImageBuildSetupError(
                     f"{self.role}: source build client setup failed"
                 ) from exc
+            self._client_setup_pending = False
         if args[:2] == ("buildx", "build"):
             environment["EXPERIMENTAL_BUILDKIT_SOURCE_POLICY"] = str(
                 self.root / "source-policy.json"
@@ -180,6 +187,7 @@ class TaskImageBuilder:
         return output.decode(errors="replace")
 
     async def build(self, timeout: float) -> dict[str, str]:
+        setup_complete = False
         try:
             async with asyncio.timeout(timeout):
                 self.network_created = True
@@ -197,18 +205,26 @@ class TaskImageBuilder:
                     )
                 if self.memory_mb:
                     limits.extend(["--driver-opt", f"memory={self.memory_mb}m"])
-                await self.command(
-                    "buildx",
-                    "create",
-                    "--name",
-                    self.name,
-                    "--driver",
-                    "docker-container",
-                    "--driver-opt",
-                    f"image={BUILDKIT_IMAGE}",
-                    *self.network.driver_options(),
-                    *limits,
-                )
+                try:
+                    await self.command(
+                        "buildx",
+                        "create",
+                        "--name",
+                        self.name,
+                        "--driver",
+                        "docker-container",
+                        "--driver-opt",
+                        f"image={BUILDKIT_IMAGE}",
+                        *self.network.driver_options(),
+                        *limits,
+                    )
+                    await self.command("buildx", "inspect", "--bootstrap", self.name)
+                except Exception as exc:
+                    raise TaskImageBuildSetupError(
+                        f"{self.role}: task image builder setup failed; "
+                        f"see {self.evidence.name}"
+                    ) from exc
+                setup_complete = True
                 for recipe in self.sources.ordered(self.role):
                     await self.build_recipe(recipe, timeout)
                 for key, alias in self.sources.image_services.items():
@@ -235,8 +251,20 @@ class TaskImageBuilder:
                             timeout,
                         )
         except TimeoutError as exc:
-            raise TaskImageBuildError(
+            error = (
+                TaskImageBuildError
+                if setup_complete and not self._client_setup_pending
+                else TaskImageBuildSetupError
+            )
+            raise error(
                 f"{self.role}: task image build timed out after {timeout}s; "
+                f"see {self.evidence.name}"
+            ) from exc
+        except Exception as exc:
+            if setup_complete or isinstance(exc, TaskImageBuildSetupError):
+                raise
+            raise TaskImageBuildSetupError(
+                f"{self.role}: task image builder setup failed; "
                 f"see {self.evidence.name}"
             ) from exc
         images = {
@@ -339,15 +367,28 @@ class TaskImageBuilder:
         errors = []
         if self.created:
             try:
-                await self.command("buildx", "rm", "--force", self.name)
+                try:
+                    await self.command("buildx", "rm", "--force", self.name)
+                except Exception:
+                    remaining = await self.command(
+                        "buildx", "ls", "--format", "{{.Name}}"
+                    )
+                    if self.name in {
+                        name.strip().rstrip("*") for name in remaining.splitlines()
+                    }:
+                        raise
+                self.created = False
+                self.save()
             except Exception as exc:
                 errors.append(str(exc))
         if self.network_created:
             try:
                 await self.network.close(self.command)
+                self.network_created = False
+                self.save()
             except Exception as exc:
                 errors.append(str(exc))
-        for image in self.images.values():
+        for key, image in list(self.images.items()):
             try:
                 found = await self.command("image", "ls", "--quiet", image)
                 if found.strip():
@@ -357,6 +398,8 @@ class TaskImageBuilder:
                     if containers.strip():
                         await self.command("rm", "--force", *containers.split())
                     await self.command("image", "rm", image)
+                del self.images[key]
+                self.save()
             except Exception as exc:
                 errors.append(str(exc))
         self.record(status="cleanup_failed" if errors else "cleaned", errors=errors)

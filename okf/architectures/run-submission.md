@@ -4,14 +4,15 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-10T01:18:39Z"
+timestamp: "2026-09-10T01:10:00Z"
 status: stable
 verified:
-  by: "codex/ticket-232-runtime-followup"
-  at: "2026-09-10T01:18:39Z"
-  method: "232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
+  by: "codex/ticket-232-source-review-followup"
+  at: "2026-09-10T01:10:00Z"
+  method: "Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
   status: pass
 covers:
+  - "services/api/src/ge_api/services/review.py"
   - "services/api/openapi.json"
   - "services/api/src/ge_api/db/tables/model_routes.py"
   - "services/api/src/ge_api/db/tables/gateway_routes.py"
@@ -49,7 +50,10 @@ target configuration, and logical attempt slots. It is not a mutable query that
 silently picks different tasks when resumed.
 
 API services check access, credentials, harness/model eligibility, sandbox
-configuration, and lane readiness before accepting work. Persisted submissions
+configuration, and lane readiness before accepting work. Draft approval copies
+the bundle's parsed `runtime_image_policy` into the accepted immutable Task,
+alongside its other runtime requirements. An on-demand source task can have an
+empty image-reference list while retaining its `on_demand` policy. Persisted submissions
 are claimed by the PostgreSQL worker under leases. A queued or provider-scheduled
 job is not evidence that an agent has started or a model has answered.
 
@@ -105,6 +109,10 @@ retry is automatic; both `run_group_retries.py` and the worker's
 terminalization derive their behavior from this one row set (principal
 intuition 9 -- no parallel copy). `capacity_unavailable` is registered for
 the agent and grader stages; the earlier five reasons remain agent-only.
+`task_image_build_setup_failed` is also registered for agent and grader stages,
+using the existing `SANDBOX_STARTUP_LOSS` classification. Builder creation and
+bootstrap failures enter the same bounded retry path; contributor recipe failures
+do not become retryable. This adds no credential substitution or budget authority.
 
 - **Terminalization narrows, never widens.** A runner reports
   `failure_retryable`; the worker's `_record_terminal_failure` ANDs that

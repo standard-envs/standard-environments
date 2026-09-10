@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-09-09T17:24:13Z"
+timestamp: "2026-09-10T01:10:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -16,9 +16,9 @@ sources:
   - "services/api/tests/test_credentials.py"
   - "services/api/tests/test_run_groups_api.py"
 verified:
-  by: "claude/lane-229d-admission"
-  at: "2026-09-09T17:24:13Z"
-  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: PR 248: test_run_groups_api.py readiness tests read the lane list and the AWS waves test pins a zero automatic budget on the group; the explicit-retry decision is unaffected; then as before: merge of main into PR 239: credentials.py changed on main for 192 (credential_requirements_for_agents public, preferred_credential); this ADR's explicit-retry decision is unaffected; then as before: source inspection; focused database tests recorded below"
+  by: "codex/ticket-232-source-review-followup"
+  at: "2026-09-10T01:10:00Z"
+  method: "Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
@@ -80,6 +80,13 @@ Rollback must retain this refusal boundary. Restoring automatic substitution wou
 reintroduce unauthorized credential/account selection and requires a new decision.
 
 ## Scope and validation
+
+The source-build review follow-up adds `task_image_build_setup_failed` to the
+existing bounded group retry vocabulary for both execution phases. The original
+credential identity and revalidation requirements above still apply.
+`test_source_builder_setup_failure_enters_bounded_group_retry` checks the retained
+failure classifier for agent and grader jobs. The complete run-group API suite
+passed within the 355-test focused validation of commit `89adadfb`.
 
 This is metadata-based admission, not a complete credential lifecycle or dispatch
 authority implementation. It does not prove that stored material can be fetched,

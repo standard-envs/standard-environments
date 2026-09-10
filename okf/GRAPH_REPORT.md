@@ -1,6 +1,6 @@
 # OKF Structural Knowledge Graph Report
 
-**Extracted At:** `2026-09-10T01:33:21.255797+00:00`
+**Extracted At:** `2026-09-10T01:11:32.832669+00:00`
 **Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
@@ -22,11 +22,11 @@
 
 | Domain | Node Count | Percentage |
 | :--- | :---: | :---: |
-| `codebase` | 115 | 35.3% |
-| `research` | 70 | 21.5% |
-| `legacy` | 45 | 13.8% |
-| `external` | 35 | 10.7% |
-| `architectures` | 19 | 5.8% |
+| `codebase` | 115 | 35.5% |
+| `research` | 70 | 21.6% |
+| `legacy` | 45 | 13.9% |
+| `external` | 33 | 10.2% |
+| `architectures` | 19 | 5.9% |
 | `runbooks` | 13 | 4.0% |
 | `adrs` | 9 | 2.8% |
 | `root` | 7 | 2.1% |
