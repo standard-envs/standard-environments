@@ -39,6 +39,7 @@ from ge_api.services.cli_run_artifacts import (
 from ge_api.services.cli_run_import import (
     CliRunArtifactError,
     CliRunImportConflict,
+    CliRunImportReport,
     apply_cli_run_import,
     plan_cli_run_import,
 )
@@ -47,6 +48,7 @@ from ge_api.services.runs import HARBOR_RUN_KIND, list_runs
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.testing import as_user
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -489,12 +491,26 @@ def _with_runtime_identities(
     )
 
 
+@pytest.mark.parametrize("second_import_kind", ["cli", "batch"])
 async def test_reversed_dataset_identity_orders_do_not_deadlock(
-    isolated_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    isolated_engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    second_import_kind: str,
 ) -> None:
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
+    suffix = uuid4().hex[:12]
+    alpha = f"agy-{suffix}"
+    beta = f"claude-code-{suffix}"
+    first = _with_runtime_identities(
+        _inventory(tmp_path / "first"), (alpha, beta, alpha)
+    )
+    second = _with_runtime_identities(
+        _inventory(tmp_path / "second"), (beta, alpha, beta)
+    )
+    batch_job_id = uuid4()
     async with factory() as setup:
         setup.add(
             User(
@@ -506,17 +522,24 @@ async def test_reversed_dataset_identity_orders_do_not_deadlock(
         await setup.flush()
         first_dataset_id, tasks = await _publication(setup)
         second_dataset_id = await _publication_sharing_tasks(setup, tasks)
+        setup.add(
+            cli_run_import._submission(
+                job_id=batch_job_id,
+                kind=HARBOR_RUN_KIND,
+                task_id=tasks[0].task_id,
+                payload=second.trials[0].job_payload,
+                principal=ADMIN,
+                status=RunStatus.SUCCEEDED,
+            )
+        )
         await setup.commit()
 
-    suffix = uuid4().hex[:12]
-    alpha = f"agy-{suffix}"
-    beta = f"claude-code-{suffix}"
     first = replace(
-        _with_runtime_identities(_inventory(tmp_path / "first"), (alpha, beta, alpha)),
+        first,
         publication_dataset_id=first_dataset_id,
     )
     second = replace(
-        _with_runtime_identities(_inventory(tmp_path / "second"), (beta, alpha, beta)),
+        second,
         publication_dataset_id=second_dataset_id,
     )
 
@@ -541,18 +564,45 @@ async def test_reversed_dataset_identity_orders_do_not_deadlock(
             await session.commit()
             return report
 
-    reports = await asyncio.wait_for(
+    async def ingest_batch_and_commit():
+        async with factory() as session:
+            summary = await results.ingest_job_result(
+                session,
+                batch_job_id,
+                second.trials[0].job_payload,
+                submitted_by=ADMIN.user_id,
+                credential_source=CredentialSource.UNKNOWN,
+                resolve_task_by_digest=False,
+                _trial_candidates=[item.trial_candidate for item in second.trials],
+                _record_harbor_job_id=False,
+                _task_id_overrides={
+                    item.source_trial_id: task.task_id
+                    for item, task in zip(second.trials, tasks, strict=True)
+                },
+            )
+            await session.commit()
+            return summary
+
+    second_import = (
+        apply_and_commit(second, tmp_path / "second-store")
+        if second_import_kind == "cli"
+        else ingest_batch_and_commit()
+    )
+    first_report, second_result = await asyncio.wait_for(
         asyncio.gather(
             apply_and_commit(first, tmp_path / "first-store"),
-            apply_and_commit(second, tmp_path / "second-store"),
+            second_import,
         ),
         timeout=20,
     )
 
-    assert [(report.created_runs, report.created_analyses) for report in reports] == [
-        (3, 3),
-        (3, 3),
-    ]
+    assert (first_report.created_runs, first_report.created_analyses) == (3, 3)
+    if second_import_kind == "cli":
+        assert isinstance(second_result, CliRunImportReport)
+        assert (second_result.created_runs, second_result.created_analyses) == (3, 3)
+    else:
+        assert second_result.n_trials == 3
+        assert second_result.n_quarantined == 0
     async with factory() as reader:
         assert (
             await reader.scalar(

@@ -773,6 +773,15 @@ async def ingest_job_result(
         return replay_outcome
     if replay_job_hmac is not None and not isinstance(payload, dict):
         raise ValueError("protected job payload scrubbed to a non-object")
+    await prelock_trial_identities(
+        session,
+        [
+            candidate.result
+            for candidate in trial_candidates
+            if isinstance(candidate.result, dict)
+        ],
+        scrub=scrub,
+    )
 
     values: dict[str, Any] = {
         "job_id": job_id,
@@ -1499,7 +1508,10 @@ async def prelock_trial_identities(
     agents: dict[tuple[str, str], dict[str, Any]] = {}
     models: dict[tuple[str, str], dict[str, Any]] = {}
     for trial_result in trial_results:
-        scrubbed_trial = _scrubbed(trial_result, scrub)
+        try:
+            scrubbed_trial = _scrubbed(trial_result, scrub)
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            continue
         if not isinstance(scrubbed_trial, dict):
             continue
         agent_info = scrubbed_trial.get("agent_info")
