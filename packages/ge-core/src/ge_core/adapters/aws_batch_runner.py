@@ -55,6 +55,7 @@ from ge_core.gcp_batch.manifest import (
     SecretPayload,
     done_object,
     manifest_object,
+    manifest_schema_hash,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.gcp_batch.registry import RegistryImageResolver
@@ -373,6 +374,14 @@ class AwsBatchRunner:
         self._contract_reasons_cache = (now + READINESS_CACHE_TTL_SECONDS, reasons)
         return reasons
 
+    def adopt_runner_image(self, reference: str) -> None:
+        self.regions = {
+            name: region.model_copy(update={"runner_image": reference})
+            for name, region in self.regions.items()
+        }
+        self.home = self.regions.get(self.settings.home_region)
+        self.reset_contract_cache()
+
     def reset_contract_cache(self) -> None:
         """233c-2: called once a runner-image build succeeds. Clears the
         readiness cache *and* the one-shot `ensure_ready()` schema gate (233a/
@@ -397,6 +406,13 @@ class AwsBatchRunner:
             for _, runner_image, digest in _unique_runner_images(self.regions):
                 labels = await read_runner_image_labels(images, runner_image)
                 if labels is None:
+                    continue
+                schema = labels.get("ge.manifest_schema")
+                if schema is not None and schema != manifest_schema_hash():
+                    reasons.append(
+                        f"runner_image_behind_contract: {runner_image} manifest schema "
+                        f"{schema} differs from worker {manifest_schema_hash()}"
+                    )
                     continue
                 image_contract = labels.get(RUNNER_CONTRACT_LABEL)
                 side = contract_unknown_side(

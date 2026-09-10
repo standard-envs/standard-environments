@@ -771,6 +771,7 @@ class RunGroupLaneRead(BaseModel):
     description: str
     supports_parallelism: bool
     accepts_drafts: bool
+    rebuild_required: bool = False
     ready: bool
     reason: str | None = None
 

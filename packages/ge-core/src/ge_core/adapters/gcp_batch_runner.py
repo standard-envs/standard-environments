@@ -457,8 +457,7 @@ class GcpBatchRunner:
 
     async def contract_reason(self) -> str | None:
         """233c: the readiness-only `runner_image_behind_contract` reason, or
-        `None` -- cached for `READINESS_CACHE_TTL_SECONDS` so a poll never
-        adds a registry round trip; a schema refusal names its own reason."""
+        `None`; schema incompatibility also requests the automatic rebuild."""
         now = _monotonic()
         cached = self._contract_reason_cache
         if cached is not None and cached[0] > now:
@@ -466,8 +465,8 @@ class GcpBatchRunner:
         try:
             await self._runner_image()
             reason = (self.runner_image_info or {}).get("contract_mismatch")
-        except GcpBatchRefused:
-            reason = None
+        except GcpBatchRefused as exc:
+            reason = f"runner_image_behind_contract: {exc}"
         except Exception as exc:  # Codex review round 1 #2: never 500 readiness
             logger.warning(
                 "gcpbatch contract probe failed: %s: %s", type(exc).__name__, exc
@@ -475,6 +474,10 @@ class GcpBatchRunner:
             reason = f"gcpbatch_probe_failed: {type(exc).__name__}: {exc}"
         self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
         return reason
+
+    def adopt_runner_image(self, reference: str) -> None:
+        self._settings = self._settings.model_copy(update={"runner_image": reference})
+        self.reset_contract_cache()
 
     def reset_contract_cache(self) -> None:
         """233c-2: called once a runner-image build succeeds, so the next

@@ -142,6 +142,7 @@ export function useExecutionLanes(devUserId: string) {
   return useQuery({
     queryKey: ["run-group-lane-readiness", devUserId],
     queryFn: ({ signal }) => fetchRunGroupLaneReadiness(signal),
+    refetchInterval: 5_000,
   });
 }
 

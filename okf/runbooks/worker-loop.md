@@ -282,3 +282,35 @@ this handoff. Once `terminal_status` is durable, it reuses the retained terminal
 handle and existing terminalization path; it must not call `runner.cancel` again.
 The cancellation lane continues to own cleanup and retries rather than excluding
 these rows and stranding their unfinished work.
+
+
+## Automatic runner image recovery (2026-09-10)
+
+The worker checks enabled cloud lanes every 30 seconds, without waiting for a
+launch. Manifest-schema mismatches and runner-contract mismatches enter the
+same durable build queue. Requests join one active build per provider and
+contract; GCP success cannot admit an AWS job. Detection retries failed builds
+at most three times per contract, with a five-minute cooldown. An explicit new
+launch can request another attempt; unrelated configuration failures do not
+trigger image builds.
+
+The Beast executor builds a clean snapshot of the committed revision through
+Docker over SSH. It selects the GCP or AWS build target and the configured
+provider repository, then verifies the published digest's schema, contract, and
+entrypoint. A successful row retains the immutable reference. API and worker
+processes adopt that reference automatically, including after restart; AWS no
+longer requires editing the pinned region image after a managed rebuild.
+Existing execution handles and result history are retained.
+
+Readiness stays read-only and reports `rebuild_required` for repairable image
+incompatibility. The launcher polls readiness, shows preparation for the selected
+lane, permits queued submission during preparation, and preserves the server's
+rebuild notice. Incompatible images remain prohibited at execution.
+
+Apply migration `98bf4c72d1a0` before restarting the API and workers. Historical
+build rows are GCP rows because the previous executor only built the GCP target.
+Downgrade refuses retained AWS build rows so their provider identity cannot be
+erased or misinterpreted as GCP success. AWS automatic recovery requires a shared runner repository
+across its enabled regions. Cloud Build remains unimplemented; the operational
+executor is `beast_ssh`. Local tests do not establish a deployed repair or a new
+successful benchmark run.

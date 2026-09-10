@@ -23,6 +23,7 @@ class RunnerImageBuild(Base):
         # joins this row instead of starting a second build.
         sa.Index(
             "ix_runner_image_builds_digest_active",
+            "provider",
             "contract_digest",
             unique=True,
             postgresql_where=sa.text(
@@ -51,6 +52,9 @@ class RunnerImageBuild(Base):
 
     id: Mapped[UUID] = mapped_column(
         sa.Uuid, primary_key=True, server_default=sa.func.gen_random_uuid()
+    )
+    provider: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, default="gcpbatch", server_default="gcpbatch"
     )
     contract_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: Registry key into `RUNNER_IMAGE_BUILD_EXECUTORS` (ge_core), e.g. `beast_ssh`.

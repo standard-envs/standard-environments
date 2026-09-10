@@ -898,3 +898,38 @@ def test_reset_contract_cache_clears_the_readiness_cache_and_schema_gate(
 
     assert runner._contract_reasons_cache is None
     assert runner._schema_checked is False
+
+
+async def test_schema_mismatch_without_contract_label_requests_aws_rebuild(
+    tmp_path, monkeypatch
+):
+    runner = _ensure_ready_runner(tmp_path)
+    _install_resolver(
+        monkeypatch,
+        _resolver(
+            AsyncMock(
+                return_value=json.dumps(
+                    {"config": {"Labels": {MANIFEST_SCHEMA_LABEL: "old-schema"}}}
+                ).encode()
+            )
+        ),
+    )
+    reasons = await runner.contract_reasons()
+    assert len(reasons) == 1
+    assert reasons[0].startswith("runner_image_behind_contract:")
+    assert "old-schema" in reasons[0]
+
+
+def test_aws_adoption_repoints_every_enabled_region_and_invalidates_checks(tmp_path):
+    runner = _runner(
+        tmp_path, [_region("us-east-2", IMAGE), _region("us-west-2", IMAGE_B)]
+    )
+    runner._schema_checked = True
+    runner._contract_reasons_cache = (999999999.0, ["old"])
+    new_image = IMAGE.replace("a" * 64, "e" * 64)
+    runner.adopt_runner_image(new_image)
+    assert {r.runner_image for r in runner.regions.values()} == {new_image}
+    assert runner.home is runner.regions["us-east-2"]
+    assert runner.home.runner_image == new_image
+    assert runner._schema_checked is False
+    assert runner._contract_reasons_cache is None

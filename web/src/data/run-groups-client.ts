@@ -75,6 +75,7 @@ const groupWireSchema = z.object({
   created_at: z.string().datetime({ offset: true }),
   environment: z.string(),
   root_error: z.string().nullable().default(null),
+  notice: z.string().nullable().optional().default(null),
   targets: z.array(
     z.object({ harness: z.string(), model_name: z.string().nullable() }),
   ),
@@ -146,6 +147,7 @@ const laneWireSchema = z.object({
   supports_parallelism: z.boolean(),
   accepts_drafts: z.boolean(),
   ready: z.boolean(),
+  rebuild_required: z.boolean().optional().default(false),
   reason: z.string().nullable(),
 });
 
@@ -247,6 +249,7 @@ export interface RunGroup {
   readonly createdAt: string;
   readonly environment: string;
   readonly rootError?: string | null;
+  readonly notice?: string | null;
   readonly targets: readonly {
     readonly harness: string;
     readonly modelName: string | null;
@@ -317,6 +320,7 @@ export interface RunGroupLane {
    *  (229d) -- the draft workbench must not offer it. */
   readonly acceptsDrafts: boolean;
   readonly ready: boolean;
+  readonly rebuildRequired?: boolean;
   readonly reason: string | null;
 }
 
@@ -417,6 +421,7 @@ function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
     createdAt: wire.created_at,
     environment: wire.environment,
     rootError: wire.root_error,
+    notice: wire.notice,
     targets: wire.targets.map((target) => ({
       harness: target.harness,
       modelName: target.model_name,
@@ -519,6 +524,7 @@ export async function fetchRunGroupLaneReadiness(
       supportsParallelism: lane.supports_parallelism,
       acceptsDrafts: lane.accepts_drafts,
       ready: lane.ready,
+      rebuildRequired: lane.rebuild_required,
       reason: lane.reason,
     })),
   };

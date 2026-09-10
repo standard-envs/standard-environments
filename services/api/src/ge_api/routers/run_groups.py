@@ -44,10 +44,10 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.run_group_lanes import (
-    CONTRACT_REASON_PREFIX,
     lane_for,
     lane_readiness,
     require_docker_lane,
+    requires_runner_rebuild,
 )
 from ge_api.services.run_group_retries import (
     list_run_group_attempt_execution_history,
@@ -135,6 +135,7 @@ async def read_run_group_lane_readiness(
                 supports_parallelism=status.lane.supports_parallelism,
                 accepts_drafts=status.lane.accepts_drafts,
                 ready=status.ready,
+                rebuild_required=status.rebuild_required,
                 reason="; ".join(status.reasons) or None,
             )
             for status in await lane_readiness(services, session)
@@ -203,7 +204,7 @@ async def create_run_group(
                 # image; every other reason refuses exactly as readiness reports.
                 digest = (
                     await asyncio.to_thread(worker_runner_contract_digest)
-                    if all(r.startswith(CONTRACT_REASON_PREFIX) for r in reasons)
+                    if requires_runner_rebuild(reasons)
                     else None
                 )
                 if digest is None:
@@ -213,6 +214,7 @@ async def create_run_group(
                     contract_digest=digest,
                     executor=services.settings.runner_image_build_executor,
                     requested_by=principal.user_id,
+                    provider=lane.provider,
                 )
                 wanted_runner_contract_digest = digest
                 notice = rebuilding_message(build)

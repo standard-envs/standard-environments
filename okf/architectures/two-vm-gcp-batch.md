@@ -229,3 +229,12 @@ Every recipe/import validates its host and expiry before copying the token into
 the private Docker config. Renewal failure cancels Harbor and fails the phase;
 all exit paths remove the file outside uploaded artifacts. Shared, scratch and
 public-only tasks create no channel. Local authentication remains unchanged.
+
+
+## Automatic image preparation (2026-09-10)
+
+Schema and runtime-contract incompatibility trigger provider-scoped background
+builds on Beast. Published images are verified before success is recorded; API
+and workers adopt the retained immutable reference automatically, including
+AWS region pins and fresh processes. See [worker recovery](../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10)
+for detection cadence, bounded retries, migration ordering and evidence limits.

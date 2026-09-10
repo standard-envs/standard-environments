@@ -131,3 +131,11 @@ The publication pipeline transforms raw local benchmark directories into publish
 - **`published`**: Verified, imported into Postgres, and available for execution across all worker pools.
 - **`deprecated`**: Retained for historical trial re-evaluation; hidden from the primary catalog.
 - **`archived`**: Storage tier demoted to cold archive.
+
+
+## Shared API readiness contract (2026-09-10)
+
+The shared API schemas now expose `rebuild_required` on execution-lane readiness,
+allowing queued benchmark launches during automatic runner image preparation.
+Dataset publication and taxonomy fields retain their existing meaning; see
+[run submission](../architectures/run-submission.md#automatic-runner-image-recovery-2026-09-10).

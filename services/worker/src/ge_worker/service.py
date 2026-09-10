@@ -156,7 +156,10 @@ from ge_worker.image_build import (
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
 from ge_worker.placement_observer import PlacementDecisionObserver
-from ge_worker.runner_image_builds import advance_runner_image_builds
+from ge_worker.runner_image_builds import (
+    advance_runner_image_builds,
+    reconcile_runner_images,
+)
 from ge_worker.schema_gate import (
     WorkerFailFast,
     WorkerRestartRequired,
@@ -1379,6 +1382,16 @@ class JobService:
 
         try:
             runner = self._runner_for(job)
+            if job.runner_contract_digest is not None:
+                from ge_api.services.run_group_lanes import _reset_if_rebuilt
+                from ge_core.adapters.aws_batch_runner import AwsBatchRunner
+                from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
+
+                if isinstance(runner, (GcpBatchRunner, AwsBatchRunner)):
+                    await _reset_if_rebuilt(
+                        runner, session, self._services, job.environment
+                    )
+
         except UnservedEnvironment as exc:
             await self._nack(
                 session,
@@ -3131,6 +3144,13 @@ class JobService:
             if indexed:
                 await session.commit()
                 touched += indexed
+            if time.monotonic() >= getattr(self, "_runner_image_reconcile_after", 0.0):
+                self._runner_image_reconcile_after = time.monotonic() + 30.0
+                try:
+                    touched += await reconcile_runner_images(session, self._services)
+                except Exception:
+                    await session.rollback()
+                    logger.exception("automatic runner image reconciliation failed")
             # 233c-2: outside the Harbor job-claim/lease path entirely; the
             # build itself runs as a tracked background task (review finding
             # 1) so a slow build never blocks cancellation or launches below.
