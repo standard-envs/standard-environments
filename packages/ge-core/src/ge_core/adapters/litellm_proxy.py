@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping, Sequence
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from ipaddress import ip_address
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -13,7 +15,9 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field, SecretStr
 
+from ge_core.models.platform_gateway_providers import PlatformGatewayProvider
 from ge_core.ports.gateway_route import GatewayRuntime, GatewayUsage
+from ge_core.ports.model_gateway import CatalogModel, ModelPrice
 
 logger = logging.getLogger(__name__)
 # Observed on 1.97.0: delete -> "Model with id=<x> not found in db",
@@ -208,6 +212,103 @@ class LiteLlmProxyClient:
     async def delete_model(self, alias: str) -> None:
         await self._request(
             "POST", "/model/delete", json={"id": alias}, accept_missing_model=True
+        )
+
+    async def upsert_platform_model(self, payload: Mapping[str, Any]) -> None:
+        """Upsert an operator provider row without placing its secret in the DB."""
+        response = await self._request(
+            "POST", "/model/update", json=payload, accept_missing_model=True
+        )
+        if self._is_missing_model_response(response):
+            await self._request("POST", "/model/new", json=payload)
+
+    async def platform_model_names(self, provider: PlatformGatewayProvider) -> set[str]:
+        return {
+            str(row["model_name"])
+            for row in await self._platform_model_rows(provider)
+            if isinstance(row.get("model_name"), str)
+        }
+
+    async def platform_models(
+        self, provider: PlatformGatewayProvider
+    ) -> tuple[CatalogModel, ...]:
+        models: list[CatalogModel] = []
+        for row in await self._platform_model_rows(provider):
+            alias = row.get("model_name")
+            info = row.get("model_info")
+            if not isinstance(alias, str) or not isinstance(info, Mapping):
+                continue
+            observed_at = self._datetime(info.get("pricing_checked_at"))
+            price = self._model_price(info, observed_at)
+            context = info.get("context_window")
+            models.append(
+                CatalogModel(
+                    provider_model_id=alias,
+                    harbor_model_name=f"openai/{alias}",
+                    display_name=str(info.get("display_name") or alias),
+                    context_length=(
+                        context if isinstance(context, int) and context > 0 else None
+                    ),
+                    price=price,
+                )
+            )
+        return tuple(sorted(models, key=lambda model: model.provider_model_id))
+
+    async def _platform_model_rows(
+        self, provider: PlatformGatewayProvider
+    ) -> list[Mapping[str, Any]]:
+        response = await self._request("GET", "/model/info")
+        data = self._json_object(response, endpoint="/model/info").get("data")
+        if not isinstance(data, list):
+            raise LiteLlmProxyContractError(
+                "LiteLLM /model/info returned no model list"
+            )
+        return [
+            row
+            for row in data
+            if isinstance(row, Mapping)
+            and isinstance(row.get("model_info"), Mapping)
+            and row["model_info"].get("ge_platform_provider") == provider.id
+        ]
+
+    @staticmethod
+    def _datetime(value: object) -> datetime | None:
+        if not isinstance(value, str):
+            return None
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo is not None else None
+
+    @staticmethod
+    def _decimal(value: object) -> Decimal | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            return None
+        try:
+            parsed = Decimal(str(value))
+        except InvalidOperation:
+            return None
+        return parsed if parsed.is_finite() and parsed >= 0 else None
+
+    @classmethod
+    def _model_price(
+        cls, info: Mapping[str, Any], observed_at: datetime | None
+    ) -> ModelPrice | None:
+        input_price = cls._decimal(info.get("input_cost_per_token"))
+        output_price = cls._decimal(info.get("output_cost_per_token"))
+        if input_price is None or output_price is None or observed_at is None:
+            return None
+        return ModelPrice(
+            input_usd_per_token=input_price,
+            output_usd_per_token=output_price,
+            input_cache_read_usd_per_token=cls._decimal(
+                info.get("cache_read_input_token_cost")
+            ),
+            input_cache_write_usd_per_token=cls._decimal(
+                info.get("cache_creation_input_token_cost")
+            ),
+            observed_at=observed_at,
         )
 
     async def revoke_virtual_key(self, key: str) -> None:

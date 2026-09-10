@@ -25,10 +25,16 @@ keys; the URL is public and unauthenticated at the Cloud Run layer.
 
 ```bash
 export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"
+export TF_VAR_cheaperinference_api_key="$CI_API_KEY"
 cd infra/litellm/gcp
 terraform init -backend-config=bucket=<project>-tfstate
 terraform apply
 ```
+
+After the gateway is ready, export its URL and master key as described below,
+then run `uv run python infra/litellm/sync_cheaperinference.py` from the
+repository root. The idempotent sync retires only stale rows marked
+`ge_platform_provider=cheaperinference`.
 
 Mirror a new LiteLLM version before changing `litellm_image`:
 

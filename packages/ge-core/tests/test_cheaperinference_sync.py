@@ -1,0 +1,124 @@
+from __future__ import annotations
+
+import json
+
+import httpx
+
+from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+
+
+async def test_sync_upserts_live_models_and_retires_stale_db_rows() -> None:
+    provider_requests: list[httpx.Request] = []
+    proxy_requests: list[httpx.Request] = []
+
+    def provider_response(request: httpx.Request) -> httpx.Response:
+        provider_requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "pricing_version": "sha256:catalog-v1",
+                "pricing_checked_at": "2026-09-10T21:01:09Z",
+                "data": [
+                    {
+                        "id": "gpt-4.1-nano",
+                        "object": "model",
+                        "owned_by": "OpenAI",
+                        "provider": "OpenAI",
+                        "type": "text",
+                        "endpoint": "/v1/chat/completions",
+                        "context_length": 1_047_576,
+                        "capabilities": {"streaming": True},
+                        "pricing": {
+                            "currency": "USD",
+                            "input_per_million": "0.085000",
+                            "output_per_million": "0.340000",
+                            "cache_read_input_per_million": "0.008500",
+                            "cache_write_input_per_million": "0.085000",
+                        },
+                    }
+                ],
+            },
+        )
+
+    def proxy_response(request: httpx.Request) -> httpx.Response:
+        proxy_requests.append(request)
+        if request.url.path == "/model/info":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "model_name": "cheaperinference/retired-model",
+                            "model_info": {
+                                "id": "cheaperinference/retired-model",
+                                "ge_platform_provider": "cheaperinference",
+                            },
+                        }
+                    ]
+                },
+            )
+        if request.url.path == "/model/update":
+            return httpx.Response(
+                404,
+                json={"error": {"message": ("Authentication Error, model not found")}},
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(provider_response)) as provider,
+        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
+    ):
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test",
+            master_key="sk-master",
+            http=proxy_http,
+        )
+        result = await sync_cheaperinference_catalog(
+            proxy=proxy,
+            api_key="ci-secret",
+            http=provider,
+        )
+
+    assert result.provider_models == 1
+    assert result.upserted == 1
+    assert result.retired == 1
+    assert provider_requests[0].url == ("https://api.cheaperinference.com/v1/models")
+    assert provider_requests[0].headers["authorization"] == "Bearer ci-secret"
+    writes = [request for request in proxy_requests if request.method == "POST"]
+    assert [request.url.path for request in writes] == [
+        "/model/update",
+        "/model/new",
+        "/model/delete",
+    ]
+    registration = json.loads(writes[0].read())
+    assert registration["model_name"] == "cheaperinference/gpt-4.1-nano"
+    assert registration["litellm_params"] == {
+        "model": "openai/gpt-4.1-nano",
+        "api_base": "https://api.cheaperinference.com/v1",
+        "api_key": "os.environ/CI_API_KEY",
+    }
+    assert registration["model_info"]["input_cost_per_token"] == 0.000000085
+    assert registration["model_info"]["output_cost_per_token"] == 0.00000034
+    assert "ci-secret" not in json.dumps(registration)
+
+
+async def test_sync_rejects_an_unusable_provider_catalog() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"object": "list", "data": "not-a-list"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        try:
+            await sync_cheaperinference_catalog(
+                proxy=proxy,
+                api_key="ci-secret",
+                http=http,
+            )
+        except ValueError as exc:
+            assert str(exc) == "CheaperInference catalog is invalid"
+        else:
+            raise AssertionError("invalid catalog was accepted")
