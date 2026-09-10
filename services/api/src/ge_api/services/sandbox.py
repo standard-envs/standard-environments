@@ -9,6 +9,7 @@ platform GCP credential is consulted -- that stays inside the worker's runner.
 from __future__ import annotations
 
 import logging
+import re
 import tempfile
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
@@ -467,27 +468,55 @@ async def _unmapped_reasons(
 
 
 async def _recorded_image_bytes(
-    session: AsyncSession | None, references: Sequence[str]
+    session: AsyncSession | None, references: Sequence[str], *, task_id: UUID
 ) -> int:
     """Sum this task's images' recorded sizes (best-effort; 0 for the unknown),
     so the AWS disk reservation covers what the host will actually pull."""
     if session is None or not references:
         return 0
-    rows = await session.execute(
-        sa.select(EnvironmentImage.reference, EnvironmentImage.size_bytes)
-        .where(
-            EnvironmentImage.reference.in_(references),
+    pinned = {
+        reference: reference.rpartition("@")[::2]
+        for reference in references
+        if re.fullmatch(r".+@sha256:[0-9a-f]{64}", reference)
+    }
+    immutable = sa.or_(
+        sa.false(),
+        *(
+            sa.or_(
+                EnvironmentImage.reference == reference,
+                sa.and_(
+                    EnvironmentImage.resolved_digest == digest,
+                    EnvironmentImage.repository == repository,
+                ),
+            )
+            for reference, (repository, digest) in pinned.items()
+        ),
+    )
+    rows = await session.scalars(
+        sa.select(EnvironmentImage).where(
             EnvironmentImage.size_bytes.is_not(None),
-        )
-        .order_by(
-            EnvironmentImage.resolved_at.desc().nulls_last(),
-            EnvironmentImage.image_id.desc(),
+            sa.or_(
+                immutable,
+                sa.and_(
+                    EnvironmentImage.reference.in_(set(references) - pinned.keys()),
+                    sa.exists().where(
+                        TaskEnvironmentImage.task_id == task_id,
+                        TaskEnvironmentImage.image_id == EnvironmentImage.image_id,
+                    ),
+                ),
+            ),
         )
     )
     sizes: dict[str, int] = {}
-    for reference, size in rows.tuples():
-        if size is not None:
-            sizes.setdefault(reference, size)
+    for row in rows:
+        assert row.size_bytes is not None
+        # Size came from inspecting reference; first RepoDigest may name a copy.
+        identity = (
+            pinned[row.reference][1]
+            if row.reference in pinned
+            else row.resolved_digest or row.reference
+        )
+        sizes[identity] = max(sizes.get(identity, 0), row.size_bytes)
     return sum(sizes.values())
 
 
@@ -531,7 +560,10 @@ async def resolve_aws_sandbox(
         size_refs = list(
             dict.fromkeys([*all_refs, *(sources.base_images if sources else ())])
         )
-        image_bytes = await _recorded_image_bytes(session, size_refs)
+        assert task.task_id is not None
+        image_bytes = await _recorded_image_bytes(
+            session, size_refs, task_id=task.task_id
+        )
         resources = task_resources(root, image_bytes=image_bytes)
     except ValueError as exc:
         raise JobSubmissionRefused(f"awsbatch resources: {exc}") from exc

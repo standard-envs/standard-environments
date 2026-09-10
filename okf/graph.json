@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T01:39:55.831534+00:00",
+    "extracted_at": "2026-09-10T01:44:28.699543+00:00",
     "root_path": ".",
-    "node_count": 323,
-    "edge_count": 807,
-    "density": 0.007759,
+    "node_count": 325,
+    "edge_count": 810,
+    "density": 0.007692,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -241,13 +241,13 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-09T19:20:49Z",
+      "timestamp": "2026-09-10T01:18:39Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c1b5b02a349edd73045a23bbaa6ff7398d40b672e1669a79a75e68687799d862",
-        "word_count": 1124,
+        "sha256": "9995a4bfdb61f7ee8f43c81332e2bb1ea48929973d337d68542f9db003d2db22",
+        "word_count": 1175,
         "verified_count": 1
       }
     },
@@ -403,13 +403,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-10T00:17:07Z",
+      "timestamp": "2026-09-10T01:33:20Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e0e2998b0309c8e0935aa2dfe65dcb3564687f4d363f818bbebae0b336d9771f",
-        "word_count": 1294,
+        "sha256": "34692c551e617ce5779595fbe3a41f5e0ec635693792b8aa7bd93f82a4928f53",
+        "word_count": 1837,
         "verified_count": 1
       }
     },
@@ -631,13 +631,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-10T00:17:07Z",
+      "timestamp": "2026-09-10T01:18:39Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "35e04837b8fa0b04da03c1b336137471e40e4cb985b0bc02dbfed700fd602f2b",
-        "word_count": 1107,
+        "sha256": "e0ec1bbc4ed1815bb296f0bff442d5bc63aee8e6fee150ab731c0d4e031bb211",
+        "word_count": 1164,
         "verified_count": 1
       }
     },
@@ -688,8 +688,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fe62e0515486a5367a8a487d335fb9bb9770ac30891e29c3d0573daaafe983e8",
-        "word_count": 1353,
+        "sha256": "ea60af181c13dd90cb65cb4b1aeb4cddf42473fa3f80a4a63d5c0813353c9cb3",
+        "word_count": 1510,
         "verified_count": 1
       }
     },
@@ -802,13 +802,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-10T00:17:07Z",
+      "timestamp": "2026-09-10T01:18:39Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "93497858fde82bde7dd9b777eda841fb8d01e16a12d996d0edfc73b73a37b5f0",
-        "word_count": 1629,
+        "sha256": "f9eb1dad4c0d1a2f4fb444956b97362bd8525427cd0d5f51ca68ae4793fa3956",
+        "word_count": 1729,
         "verified_count": 1
       }
     },
@@ -1438,13 +1438,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-09T23:28:37Z",
+      "timestamp": "2026-09-10T01:18:39Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "39e5f1319468382f573a870f3757c8f91ceed2fa17a3143e1150e35c62c9ca5f",
-        "word_count": 1180,
+        "sha256": "fdfec9fdfe8011e261e91bbc1e020be953d31fb59d080acb0d4910891201d17c",
+        "word_count": 1332,
         "verified_count": 1
       }
     },
@@ -2940,6 +2940,44 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/davidbzyk/general-environments/pull/298",
+      "label": "https://github.com/davidbzyk/general-environments/pull/298",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/davidbzyk/general-environments/pull/298",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/davidbzyk/general-environments/pull/298",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://docs.docker.com/reference/compose-file/merge/",
+      "label": "https://docs.docker.com/reference/compose-file/merge/",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://docs.docker.com/reference/compose-file/merge/",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://docs.docker.com/reference/compose-file/merge/",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -8783,7 +8821,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 156,
+        "line_number": 163,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -8797,7 +8835,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 165,
+        "line_number": 172,
         "raw_target": "../../docs/source-build-network.md"
       }
     },
@@ -9745,6 +9783,20 @@
     },
     {
       "source": "okf/architectures/aws-batch.md",
+      "target": "https://github.com/davidbzyk/general-environments/pull/298",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "PR #298",
+        "line_number": 201,
+        "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
       "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -9753,8 +9805,22 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 164,
+        "line_number": 215,
         "raw_target": "../../docs/source-image-approval.md"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "https://docs.docker.com/reference/compose-file/merge/",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Compose merge reference",
+        "line_number": 258,
+        "raw_target": "https://docs.docker.com/reference/compose-file/merge/"
       }
     },
     {
@@ -11222,7 +11288,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 181,
+        "line_number": 189,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -11450,7 +11516,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 196,
+        "line_number": 211,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -12476,6 +12542,20 @@
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "https://github.com/davidbzyk/general-environments/pull/298",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "PR #298",
+        "line_number": 197,
+        "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
+      }
+    },
+    {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
       "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
@@ -12484,7 +12564,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 189,
+        "line_number": 204,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15408,7 +15488,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 137,
+        "line_number": 150,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15422,7 +15502,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 162,
+        "line_number": 175,
         "raw_target": "../../docs/source-build-network.md"
       }
     },

@@ -191,6 +191,21 @@ Image-only Compose services use the same immutable task approvals. Shared-image
 inventories retain their catalog mapping behavior. Provider enablement, resource admission,
 and credential requirements continue to gate launch.
 
+## AWS image and network admission (232 follow-up)
+
+AWS submissions size disks from the same accepted task version's image bindings
+used to freeze registry digests. A later catalog publication under an existing
+alias cannot reduce the reservation for the admitted older image. Admission
+refuses an estate whose disk class cannot fit that reservation before capacity
+allocation. Unknown recorded sizes remain best-effort zero.
+
+AWS resource inspection also rejects task-authored Compose networking that can
+escape the managed bridges: `network_mode`, custom/external network definitions,
+nondefault attachment options, includes and extensions. The direct Harbor runtime
+rechecks these controls before startup, including extra Compose overlays.
+Frozen task selection, durable leases, retry lineage and gateway-route persistence
+retain their existing contracts.
+
 ## Immutable source dependencies (GE-265B)
 
 Both providers require an accepted source task and its exact stored approvals.
@@ -215,3 +230,10 @@ for the exact registry authorized by the GCP runner, intersected with approved
 platform dependency hosts. The fixed metadata request bypasses environment proxies
 and rejects redirects; task kwargs cannot grant this capability, and cleanup does
 not depend on metadata. AWS and local authentication behavior remains unchanged.
+
+
+Exact digest-pinned ancillary images are sized without mutable task bindings.
+Exact-reference inspection evidence is retained across registry-copy RepoDigest
+differences; repository/alias fallback requires matching the pulled digest.
+Duplicate content sizes use the maximum once, and unrelated mutable aliases remain
+restricted to the accepted task's bindings.

@@ -7,10 +7,10 @@ import re
 import tomllib
 from pathlib import Path
 
-import yaml
 from harbor.models.task.config import TaskConfig, TaskOS
 
 from ge_core.aws_batch.models import Resources
+from ge_core.harbor.compose_networks import validate_compose_networks
 
 
 def _memory_mib(value: object) -> int:
@@ -30,10 +30,7 @@ def _compose_resources(
         path = root / phase / name
         if not path.is_file():
             continue
-        try:
-            document = yaml.safe_load(path.read_text())
-        except yaml.YAMLError:
-            raise ValueError("AWS compose YAML is invalid") from None
+        document = validate_compose_networks(path)
         if not isinstance(document, dict) or document.get("include"):
             raise ValueError(
                 "AWS compose resources require a self-contained service map"
