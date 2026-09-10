@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T00:14:43.924398+00:00",
+    "extracted_at": "2026-09-10T00:17:11.267423+00:00",
     "root_path": ".",
     "node_count": 323,
     "edge_count": 805,
@@ -404,12 +404,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T23:24:19Z",
+      "timestamp": "2026-09-10T00:17:07Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ec254c01328a0de7f324d1a70548674ca9304a5fed0aedab957efdc7e235c4cf",
+        "sha256": "d7538340ceff625622ecb062b6268ee3589bc9f1b167b2cad17ba0afca159c17",
         "word_count": 1059,
         "verified_count": 1
       }
@@ -632,12 +632,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-09T22:54:37Z",
+      "timestamp": "2026-09-10T00:17:07Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c8ab0568071e06814064ad91b8f576e7fdb9d68805e75263d717b58b57217fb0",
+        "sha256": "29726f0b396d386ec3a6bac1ef73a9be07a9044376831e28f33633415c555363",
         "word_count": 954,
         "verified_count": 1
       }
@@ -684,12 +684,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-09T21:38:50Z",
+      "timestamp": "2026-09-10T00:17:07Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b40db4178a705e06bf711887fe1a35818be9a5f7e181f42b35d47f304a501c91",
+        "sha256": "15d3d190041f7734163dd87608ec8edbfaac27227ac40532cbe265fd7a8c0e52",
         "word_count": 1129,
         "verified_count": 1
       }
@@ -803,12 +803,12 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-09T22:54:38Z",
+      "timestamp": "2026-09-10T00:17:07Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "92b5eb2a978390f718f7c6211b0da5eb57e8a4cb5f8627c08eea7dac09c203e7",
+        "sha256": "047f9bd1fd6f72e69a29c3927ae632587d370bfc34203f548705567e1c7003af",
         "word_count": 1392,
         "verified_count": 1
       }

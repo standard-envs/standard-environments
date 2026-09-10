@@ -152,7 +152,7 @@ async def test_individual_and_group_admission_ignore_stale_source_alias_index(
     assert individual["images"] == {"alpine:3.22": APPROVED}
     assert grouped[0][1]["images"] == {"alpine:3.22": APPROVED}
     aws_settings = configured()
-    aws_image = aws_settings.awsbatch.regions[0].images["env:test"]
+    aws_image = aws_settings.awsbatch.regions[0].egress_sidecar_image
     aws_settings.awsbatch.regions[0].images["alpine:3.22"] = aws_image
     provider, aws = await resolve_sandbox(
         SandboxSelection(provider="awsbatch"),
@@ -368,9 +368,9 @@ async def test_aws_foreign_mirror_cannot_replace_task_approval(
     task = await ingest_source_task(session, bundle_storage, tmp_path / "task")
     task.state = ReviewState.ACCEPTED
     settings = configured()
-    settings.awsbatch.regions[0].images["alpine:3.22"] = (
-        settings.awsbatch.regions[0].images["env:test"].replace("a" * 64, "b" * 64)
-    )
+    settings.awsbatch.regions[0].images["alpine:3.22"] = settings.awsbatch.regions[
+        0
+    ].egress_sidecar_image.replace("a" * 64, "b" * 64)
     selection = SandboxSelection(provider="awsbatch")
     kwargs = dict(
         settings=settings,
@@ -568,3 +568,58 @@ async def test_inactive_source_cannot_hide_a_portfolio_shared_image(
     )
     assert references == ["terminal-local:1", "alpine:3.22", "python:3.12-slim"]
     materialize.assert_not_awaited()
+
+
+@pytest.mark.parametrize("group", [False, True])
+@pytest.mark.parametrize("condition", ["approved", "foreign-repository", "stale"])
+async def test_aws_source_approval_uses_central_digest_without_catalog_resolution(
+    session, users, bundle_storage, tmp_path, monkeypatch, group, condition
+):
+    from unittest.mock import AsyncMock
+
+    from test_aws_sandbox_preflight import configured
+
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_core.models.review import ReviewState
+
+    settings = configured()
+    target = settings.awsbatch.regions[0].egress_sidecar_image
+    if condition == "foreign-repository":
+        target = APPROVED
+    task = await ingest_source_task(
+        session, bundle_storage, tmp_path / "task", approved=target
+    )
+    task.state = ReviewState.ACCEPTED
+    await session.flush()
+    lookup = AsyncMock(side_effect=AssertionError("source catalog lookup"))
+    monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", lookup)
+    liveness = AsyncMock(return_value={target} if condition == "stale" else set())
+    kwargs = dict(
+        settings=settings,
+        storage=bundle_storage,
+        session=session,
+        bundle_root=tmp_path / "materialized",
+        image_liveness=liveness,
+    )
+    selection = SandboxSelection(provider="awsbatch")
+    if group:
+        call = resolve_run_group_sandboxes(selection, tasks=[task], **kwargs)
+    else:
+        call = resolve_sandbox(selection, task=task, **kwargs)
+    if condition == "approved":
+        result = await call
+        _, values = result[0] if group else result
+        assert values["images"] == {"alpine:3.22": target}
+    else:
+        message = (
+            "central registry"
+            if condition == "foreign-repository"
+            else "no longer live"
+        )
+        with pytest.raises(JobSubmissionRefused, match=message):
+            await call
+    lookup.assert_not_awaited()
+    if condition == "foreign-repository":
+        liveness.assert_not_awaited()
+    else:
+        liveness.assert_awaited_once_with({target})

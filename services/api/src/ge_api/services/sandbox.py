@@ -108,7 +108,11 @@ def _approved_sources(
         )
     try:
         approved = approved_source_images(root, sources)
-        return approved if selected is None else approved_mirrors(approved, selected)
+        return (
+            approved
+            if selected is None
+            else approved_mirrors(approved, {**approved, **selected})
+        )
     except ImageSourceError as exc:
         raise JobSubmissionRefused(f"{provider} source image approval: {exc}") from exc
 

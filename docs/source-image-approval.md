@@ -24,9 +24,11 @@ in every consuming task version; matching alias strings do not confer trust.
 Use a fully qualified registry/repository and an OCI digest. An approved OCI
 index binds all its architecture manifests; a recipe's platform still selects
 the platform from that index. A regional mirror may change repository and host
-only when it preserves the approved digest. AWS admission checks the home
-mirror, and placement and grader relocation preserve that digest. A missing
-mirror is a refusal, never permission to pull the current value of a tag.
+only when it preserves the approved digest. AWS accepts approved targets in its
+configured central registry directly. An explicit home-estate mirror must have
+the same digest and use that registry; foreign targets or unavailable digests
+are refused before allocation. Placement and grader relocation preserve the
+frozen reference. There is no mutable-tag fallback or source catalog lookup.
 
 The phase manifest freezes task archive digests and selected image references.
 The VM validates those mappings against each materialized task before staging
