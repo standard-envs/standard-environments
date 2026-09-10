@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from dataclasses import replace
@@ -10,22 +11,26 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
     CLI_TASK_RUN,
     CLI_TRIAL_ANALYSIS,
+    Agent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CliJobImport,
     Dataset,
     Job,
     JobSubmission,
+    Model,
     Task,
     Trial,
     TrialAnalysis,
     TrialReward,
+    User,
 )
-from ge_api.services import cli_run_import
+from ge_api.services import cli_run_import, results
 from ge_api.services.cli_run_artifacts import (
     CliAnalysisArtifact,
     CliTrialArtifact,
@@ -34,6 +39,7 @@ from ge_api.services.cli_run_artifacts import (
 from ge_api.services.cli_run_import import (
     CliRunArtifactError,
     CliRunImportConflict,
+    CliRunImportReport,
     apply_cli_run_import,
     plan_cli_run_import,
 )
@@ -42,12 +48,118 @@ from ge_api.services.runs import HARBOR_RUN_KIND, list_runs
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_api.testing import as_user
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
+
+
+async def test_prelock_trial_identities_has_one_order_for_reversed_datasets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[int] = []
+
+    async def lock_identity(session, lock_key):
+        del session
+        calls.append(lock_key)
+
+    monkeypatch.setattr(results, "_lock_runtime_identity", lock_identity)
+    alpha = {
+        "agent_info": {
+            "name": "agy",
+            "version": "2",
+            "model_info": {"name": "gpt-5.5", "provider": "openai"},
+        }
+    }
+    beta = {
+        "agent_info": {
+            "name": "claude-code",
+            "version": "1",
+            "model_info": {"name": "claude-sonnet", "provider": "anthropic"},
+        }
+    }
+
+    await results.prelock_trial_identities(  # type: ignore[arg-type]
+        object(), [beta, alpha, beta]
+    )
+    forward = tuple(calls)
+    calls.clear()
+    await results.prelock_trial_identities(  # type: ignore[arg-type]
+        object(), [alpha, beta, alpha]
+    )
+
+    assert tuple(calls) == forward
+    assert len(calls) == 4
+
+    reserved_cycle: dict[str, object] = {}
+    reserved_cycle["self"] = reserved_cycle
+    calls.clear()
+    await results.prelock_trial_identities(  # type: ignore[arg-type]
+        object(), [{**alpha, "_ge_excessive": reserved_cycle}]
+    )
+    assert calls == [
+        results._runtime_identity_lock_key("agent", ("agy", "2")),
+        results._runtime_identity_lock_key("model", ("gpt-5.5", "openai")),
+    ]
+
+
+async def test_prelock_trial_identities_bounds_lock_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[int] = []
+
+    async def lock_identity(session, lock_key):
+        del session
+        calls.append(lock_key)
+
+    monkeypatch.setattr(results, "_lock_runtime_identity", lock_identity)
+    trials = [
+        {
+            "agent_info": {
+                "name": f"agent-{index}",
+                "version": "1",
+                "model_info": {
+                    "name": f"model-{index}",
+                    "provider": "provider",
+                },
+            }
+        }
+        for index in range(5_000)
+    ]
+
+    await results.prelock_trial_identities(  # type: ignore[arg-type]
+        object(), trials
+    )
+
+    assert len(calls) <= 2 * results._RUNTIME_IDENTITY_LOCK_STRIPES
+    assert len(calls) == len(set(calls))
+
+
+def test_runtime_identity_lock_keys_are_stable_and_domain_separated() -> None:
+    identity = ("agy", "2")
+
+    agent_key = results._runtime_identity_lock_key("agent", identity)
+
+    assert agent_key == results._runtime_identity_lock_key("agent", identity)
+    assert agent_key != results._runtime_identity_lock_key("model", identity)
+    assert -(2**63) <= agent_key < 2**63
+
+
+@pytest.mark.parametrize(
+    ("intern", "identity"),
+    [
+        (results._intern_agent, {"name": "agy", "version": 2}),
+        (results._intern_model, {"name": "gpt-5.5", "provider": 7}),
+    ],
+)
+async def test_non_string_identity_fields_are_rejected_before_upsert(
+    intern, identity: dict[str, object]
+) -> None:
+    with pytest.raises(ValueError, match="must be a string"):
+        await intern(object(), identity)
 
 
 async def test_preserve_artifacts_translates_expected_io_failure(
@@ -378,6 +490,278 @@ async def _apply(session, inventory: DatasetRunInventory, root: Path):
         storage=LocalFileStorage(root / "objects"),
         artifact_cache_root=root / "artifact-cache",
     )
+
+
+def _with_runtime_identities(
+    inventory: DatasetRunInventory, names: tuple[str, ...]
+) -> DatasetRunInventory:
+    def candidate_with_identity(
+        candidate: _TrialCandidate, name: str
+    ) -> _TrialCandidate:
+        payload = dict(candidate.result)
+        agent_info = dict(payload.get("agent_info") or {})
+        model_info = dict(agent_info.get("model_info") or {})
+        agent_info.update(
+            name=name,
+            version="1",
+            model_info={
+                **model_info,
+                "name": f"model-{name}",
+                "provider": "test-provider",
+            },
+        )
+        payload["agent_info"] = agent_info
+        return replace(candidate, result=payload)
+
+    return replace(
+        inventory,
+        trials=tuple(
+            replace(
+                artifact,
+                trial_candidate=candidate_with_identity(artifact.trial_candidate, name),
+                analysis=replace(
+                    artifact.analysis,
+                    agent=name,
+                    model=f"test-provider/model-{name}",
+                    trial_candidate=candidate_with_identity(
+                        artifact.analysis.trial_candidate, name
+                    ),
+                ),
+            )
+            for artifact, name in zip(inventory.trials, names, strict=True)
+        ),
+    )
+
+
+@pytest.mark.parametrize("second_import_kind", ["cli", "batch"])
+async def test_reversed_dataset_identity_orders_do_not_deadlock(
+    isolated_engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    second_import_kind: str,
+) -> None:
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    suffix = uuid4().hex[:12]
+    alpha = f"agy-{suffix}"
+    beta = f"claude-code-{suffix}"
+    first = _with_runtime_identities(
+        _inventory(tmp_path / "first"), (alpha, beta, alpha)
+    )
+    second = _with_runtime_identities(
+        _inventory(tmp_path / "second"), (beta, alpha, beta)
+    )
+    batch_job_id = uuid4()
+    async with factory() as setup:
+        setup.add(
+            User(
+                user_id=ADMIN.user_id,
+                role=ADMIN.role,
+                display_name="CLI import race admin",
+            )
+        )
+        await setup.flush()
+        first_dataset_id, tasks = await _publication(setup)
+        second_dataset_id = await _publication_sharing_tasks(setup, tasks)
+        setup.add(
+            cli_run_import._submission(
+                job_id=batch_job_id,
+                kind=HARBOR_RUN_KIND,
+                task_id=tasks[0].task_id,
+                payload=second.trials[0].job_payload,
+                principal=ADMIN,
+                status=RunStatus.SUCCEEDED,
+            )
+        )
+        await setup.commit()
+
+    first = replace(
+        first,
+        publication_dataset_id=first_dataset_id,
+    )
+    second = replace(
+        second,
+        publication_dataset_id=second_dataset_id,
+    )
+
+    first_locks = asyncio.Barrier(2)
+    unordered_upserts = asyncio.Barrier(2)
+    lock_calls_by_task: dict[object, int] = {}
+    intern_calls_by_task: dict[object, int] = {}
+    prelocked_tasks: set[object] = set()
+    original_lock_identity = results._lock_runtime_identity
+    original_intern_agent = results._intern_agent
+
+    async def synchronize_first_identity_lock(session, lock_key):
+        task = asyncio.current_task()
+        assert task is not None
+        prelocked_tasks.add(task)
+        call_count = lock_calls_by_task.get(task, 0)
+        lock_calls_by_task[task] = call_count + 1
+        if call_count == 0:
+            await asyncio.wait_for(first_locks.wait(), timeout=5)
+        return await original_lock_identity(session, lock_key)
+
+    async def synchronize_unordered_agent_upsert(session, agent_info):
+        task = asyncio.current_task()
+        assert task is not None
+        call_count = intern_calls_by_task.get(task, 0)
+        intern_calls_by_task[task] = call_count + 1
+        if task not in prelocked_tasks and call_count == 0:
+            await asyncio.wait_for(unordered_upserts.wait(), timeout=5)
+        return await original_intern_agent(session, agent_info)
+
+    monkeypatch.setattr(
+        results, "_lock_runtime_identity", synchronize_first_identity_lock
+    )
+    monkeypatch.setattr(results, "_intern_agent", synchronize_unordered_agent_upsert)
+
+    async def apply_and_commit(inventory: DatasetRunInventory, root: Path):
+        async with factory() as session:
+            report = await _apply(session, inventory, root)
+            await session.commit()
+            return report
+
+    async def ingest_batch_and_commit():
+        async with factory() as session:
+            summary = await results.ingest_job_result(
+                session,
+                batch_job_id,
+                second.trials[0].job_payload,
+                submitted_by=ADMIN.user_id,
+                credential_source=CredentialSource.UNKNOWN,
+                resolve_task_by_digest=False,
+                _trial_candidates=[item.trial_candidate for item in second.trials],
+                _record_harbor_job_id=False,
+                _task_id_overrides={
+                    item.source_trial_id: task.task_id
+                    for item, task in zip(second.trials, tasks, strict=True)
+                },
+            )
+            await session.commit()
+            return summary
+
+    second_import = (
+        apply_and_commit(second, tmp_path / "second-store")
+        if second_import_kind == "cli"
+        else ingest_batch_and_commit()
+    )
+    first_report, second_result = await asyncio.wait_for(
+        asyncio.gather(
+            apply_and_commit(first, tmp_path / "first-store"),
+            second_import,
+        ),
+        timeout=20,
+    )
+
+    assert (first_report.created_runs, first_report.created_analyses) == (3, 3)
+    if second_import_kind == "cli":
+        assert isinstance(second_result, CliRunImportReport)
+        assert (second_result.created_runs, second_result.created_analyses) == (3, 3)
+    else:
+        assert second_result.n_trials == 3
+        assert second_result.n_quarantined == 0
+    async with factory() as reader:
+        assert (
+            await reader.scalar(
+                sa.select(sa.func.count())
+                .select_from(Agent)
+                .where(Agent.name.in_((alpha, beta)))
+            )
+            == 2
+        )
+        assert (
+            await reader.scalar(
+                sa.select(sa.func.count())
+                .select_from(Model)
+                .where(Model.name.in_((f"model-{alpha}", f"model-{beta}")))
+            )
+            == 2
+        )
+
+
+async def test_quarantined_trial_does_not_leave_prelocked_identities(
+    isolated_engine, tmp_path: Path
+) -> None:
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    suffix = uuid4().hex[:12]
+    agent_name = f"quarantined-agent-{suffix}"
+    model_name = f"quarantined-model-{suffix}"
+    artifact = _inventory(tmp_path / "quarantine").trials[0]
+    candidate = (
+        _with_runtime_identities(
+            replace(
+                _inventory(tmp_path / "candidate"),
+                trials=(artifact,),
+            ),
+            (agent_name,),
+        )
+        .trials[0]
+        .trial_candidate
+    )
+    payload = dict(candidate.result)
+    credential_bearing_digest = _digest(f"credential-bearing-{suffix}")
+    payload["_lock_task_digest"] = credential_bearing_digest
+    candidate = replace(candidate, result=payload)
+    job_id = uuid4()
+
+    async with factory() as setup:
+        setup.add(
+            User(
+                user_id=ADMIN.user_id,
+                role=ADMIN.role,
+                display_name="CLI quarantine admin",
+            )
+        )
+        setup.add(
+            cli_run_import._submission(
+                job_id=job_id,
+                kind=HARBOR_RUN_KIND,
+                task_id=None,
+                payload=artifact.job_payload,
+                principal=ADMIN,
+                status=RunStatus.SUCCEEDED,
+            )
+        )
+        await setup.commit()
+
+    def redact_digest(value: str) -> str:
+        return "[redacted:credential]" if value == credential_bearing_digest else value
+
+    async with factory() as session:
+        summary = await results.ingest_job_result(
+            session,
+            job_id,
+            artifact.job_payload,
+            submitted_by=ADMIN.user_id,
+            scrub=redact_digest,
+            _trial_candidates=[candidate],
+            _record_harbor_job_id=False,
+        )
+        await session.commit()
+
+    assert summary.n_trials == 0
+    assert summary.n_quarantined == 1
+    async with factory() as reader:
+        assert (
+            await reader.scalar(
+                sa.select(sa.func.count())
+                .select_from(Agent)
+                .where(Agent.name == agent_name)
+            )
+            == 0
+        )
+        assert (
+            await reader.scalar(
+                sa.select(sa.func.count())
+                .select_from(Model)
+                .where(Model.name == model_name)
+            )
+            == 0
+        )
 
 
 async def test_apply_projects_three_normal_runs_and_three_attached_analyses(

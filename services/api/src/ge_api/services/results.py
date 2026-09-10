@@ -44,6 +44,7 @@ of `TrialLock.task.digest`. Joining on it would silently never match.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import json
 import logging
@@ -773,6 +774,16 @@ async def ingest_job_result(
         return replay_outcome
     if replay_job_hmac is not None and not isinstance(payload, dict):
         raise ValueError("protected job payload scrubbed to a non-object")
+    await prelock_trial_identities(
+        session,
+        [
+            candidate.result
+            for candidate in trial_candidates
+            if isinstance(candidate.result, dict)
+            and _uuid(candidate.result.get("id")) is not None
+        ],
+        scrub=scrub,
+    )
 
     values: dict[str, Any] = {
         "job_id": job_id,
@@ -1475,7 +1486,11 @@ async def _intern_agent(
     name = agent_info.get("name")
     if not name:
         return None
+    if not isinstance(name, str):
+        raise ValueError("agent name must be a string")
     version = agent_info.get("version") or "unknown"
+    if not isinstance(version, str):
+        raise ValueError("agent version must be a string")
     statement = (
         pg_insert(Agent)
         .values(name=name, version=version)
@@ -1489,16 +1504,89 @@ async def _intern_agent(
     return await session.scalar(statement)
 
 
+async def prelock_trial_identities(
+    session: AsyncSession,
+    trial_results: list[dict[str, Any]],
+    *,
+    scrub: Callable[[str], str] = shape_scrub,
+) -> None:
+    """Lock shared identities in deterministic agent-then-model order."""
+    agents: set[tuple[str, str]] = set()
+    models: set[tuple[str, str]] = set()
+    for trial_result in trial_results:
+        try:
+            stripped_trial = strip_reserved_fields(trial_result)
+            scrubbed_trial = _scrubbed(stripped_trial, scrub)
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            continue
+        if not isinstance(scrubbed_trial, dict):
+            continue
+        agent_info = scrubbed_trial.get("agent_info")
+        if not isinstance(agent_info, dict):
+            continue
+        name = agent_info.get("name")
+        if isinstance(name, str) and name:
+            version = agent_info.get("version") or "unknown"
+            if isinstance(version, str):
+                agents.add((name, version))
+        model_info = agent_info.get("model_info")
+        if not isinstance(model_info, dict):
+            continue
+        model_name = model_info.get("name")
+        if isinstance(model_name, str) and model_name:
+            provider = model_info.get("provider") or UNKNOWN_PROVIDER
+            if isinstance(provider, str):
+                models.add((model_name, provider))
+
+    # Lock stripes bound shared-lock-table use for large imports. Deliberate
+    # stripe collisions only serialize otherwise independent imports.
+    for kind, identities in (("agent", agents), ("model", models)):
+        lock_keys = sorted(
+            {_runtime_identity_lock_key(kind, identity) for identity in identities}
+        )
+        for lock_key in lock_keys:
+            await _lock_runtime_identity(session, lock_key)
+
+
+_RUNTIME_IDENTITY_LOCK_STRIPES = 256
+
+
+def _runtime_identity_lock_key(kind: str, identity: tuple[str, str]) -> int:
+    identity_material = json.dumps(
+        [kind, *identity],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode()
+    stripe = (
+        int.from_bytes(hashlib.sha256(identity_material).digest()[:8], "big")
+        % _RUNTIME_IDENTITY_LOCK_STRIPES
+    )
+    lock_material = json.dumps(
+        ["ge-runtime-identity-lock-v2", kind, stripe], separators=(",", ":")
+    ).encode()
+    return int.from_bytes(
+        hashlib.sha256(lock_material).digest()[:8], "big", signed=True
+    )
+
+
+async def _lock_runtime_identity(session: AsyncSession, lock_key: int) -> None:
+    await session.execute(sa.select(sa.func.pg_advisory_xact_lock(lock_key)))
+
+
 async def _intern_model(
     session: AsyncSession, model_info: dict[str, Any]
 ) -> UUID | None:
     name = model_info.get("name")
     if not name:
         return None
+    if not isinstance(name, str):
+        raise ValueError("model name must be a string")
     # Harbor's own fallback when `-m gpt-5.4` is passed with no provider prefix.
     # Reusing their sentinel keeps the unique constraint working: NULLs do not
     # conflict with each other, so a nullable provider interns duplicates.
     provider = model_info.get("provider") or UNKNOWN_PROVIDER
+    if not isinstance(provider, str):
+        raise ValueError("model provider must be a string")
     statement = (
         pg_insert(Model)
         .values(name=name, provider=provider)
