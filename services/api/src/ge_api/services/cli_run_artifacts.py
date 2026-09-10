@@ -8,7 +8,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, cast
 from uuid import UUID
@@ -239,7 +239,7 @@ class _AnalysisIndex:
     job_payload: dict[str, Any]
     job_digest: str
     reports: Mapping[str, tuple[tuple[dict[str, Any], bytes], ...]]
-    candidates: Mapping[str, tuple[tuple[str, _TrialCandidate], ...]]
+    candidates: Mapping[tuple[str, str], tuple[tuple[str, _TrialCandidate], ...]]
 
 
 def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
@@ -264,7 +264,9 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
         )
 
     batch = _read_trial_results(directory)
-    candidate_by_core: dict[str, list[tuple[str, _TrialCandidate]]] = {}
+    candidate_by_target_core: dict[
+        tuple[str, str], list[tuple[str, _TrialCandidate]]
+    ] = {}
     for trial_name, candidate in _candidate_map(batch).items():
         artifact_path = directory / trial_name / "artifacts/analysis.json"
         if not artifact_path.is_file():
@@ -273,8 +275,18 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
             artifact, _ = _read_json_object(artifact_path)
         except (OSError, ValueError):
             continue
+        if not isinstance(candidate.result, Mapping):
+            continue
+        task_name = candidate.result.get("task_name")
+        if not isinstance(task_name, str) or not task_name.startswith("analyze-"):
+            continue
+        target = task_name.removeprefix("analyze-")
+        if not target:
+            continue
         core = _report_core(artifact)
-        candidate_by_core.setdefault(core, []).append((trial_name, candidate))
+        candidate_by_target_core.setdefault((target, core), []).append(
+            (trial_name, candidate)
+        )
     return _AnalysisIndex(
         directory=directory,
         job_ref=job_ref,
@@ -283,7 +295,8 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
         job_digest=_digest(job_raw),
         reports={target: tuple(attempts) for target, attempts in reports.items()},
         candidates={
-            core: tuple(candidates) for core, candidates in candidate_by_core.items()
+            key: tuple(candidates)
+            for key, candidates in candidate_by_target_core.items()
         },
     )
 
@@ -329,10 +342,10 @@ def _analysis_finished_at(candidate: _TrialCandidate) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        parsed = datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed if parsed.utcoffset() is not None else None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
 def _newest_non_errored_candidate(
@@ -367,6 +380,8 @@ def _newest_non_errored_candidate(
 def _newest_non_errored_attempt(
     index: _AnalysisIndex,
     attempts: tuple[tuple[dict[str, Any], bytes], ...],
+    *,
+    source_trial_name: str,
 ) -> tuple[dict[str, Any], bytes, str, str, _TrialCandidate]:
     reports_by_core: dict[str, tuple[dict[str, Any], bytes]] = {}
     candidates: list[tuple[str, str, _TrialCandidate]] = []
@@ -374,7 +389,7 @@ def _newest_non_errored_attempt(
         core = _report_core(report)
         reports_by_core.setdefault(core, (report, raw))
     for core in reports_by_core:
-        matches = index.candidates.get(core)
+        matches = index.candidates.get((source_trial_name, core))
         if matches is None:
             raise ValueError("analysis result does not identify one analyzer trial")
         candidates.extend(
@@ -411,7 +426,7 @@ def _analysis_for_trial(
             for attempt_report, _ in attempts
         ):
             raise ValueError("retained analysis disagrees with the analyzer job")
-        matches = index.candidates.get(report_core)
+        matches = index.candidates.get((source_trial_name, report_core))
         if matches is None:
             raise ValueError("analysis result does not identify one analyzer trial")
         _, analysis_trial_name, candidate = _newest_non_errored_candidate(
@@ -422,7 +437,9 @@ def _analysis_for_trial(
         )
     else:
         report, report_raw, _, analysis_trial_name, candidate = (
-            _newest_non_errored_attempt(index, attempts)
+            _newest_non_errored_attempt(
+                index, attempts, source_trial_name=source_trial_name
+            )
         )
     if not isinstance(candidate.result, dict):
         raise ValueError("analysis trial result is invalid")
