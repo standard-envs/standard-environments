@@ -42,7 +42,7 @@ class SourceDockerEnvironment(DockerEnvironment):
             return
         sources = inspect_image_sources(root)
         role = self.environment_dir.name
-        if sources is None or not any(r.role == role for r in sources.recipes):
+        if sources is None or not sources.ordered(role):
             await super().start(force_build)
             return
         self._source_builder = builder = TaskImageBuilder(
