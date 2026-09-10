@@ -11,11 +11,19 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from harbor.agents.model_connection import PROVIDERS
 from harbor.models.trajectories.trajectory import Trajectory
 
-from ge_core.scrubber import Scrubber, has_credential_shape, scrub_structure
+from ge_core.scrubber import (
+    Scrubber,
+    has_credential_shape,
+    is_sensitive_key,
+    scrub_structure,
+)
 
-_CREDENTIAL_NAME_PARTS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "AUTH_JSON")
+_PROVIDER_CREDENTIAL_ENVS = frozenset(
+    env_name for provider in PROVIDERS.values() for env_name in provider.api_key_envs
+)
 _USAGE_FACTS = ("model_calls", "reported_calls", "complete")
 _USAGE_METRICS = {
     "prompt_tokens": "total_prompt_tokens",
@@ -289,7 +297,12 @@ def write_port_artifacts(
         for env_name, value in extra_env.items()
         if value
         and isinstance(value, str)
-        and any(part in env_name.upper() for part in _CREDENTIAL_NAME_PARTS)
+        and (
+            is_sensitive_key(env_name)
+            or env_name.upper() in _PROVIDER_CREDENTIAL_ENVS
+            or env_name.upper() == "AUTH_JSON"
+            or env_name.upper().endswith("_AUTH_JSON")
+        )
     ]
     scrubber = _ArtifactScrubber(secrets)
     transcript = scrub_structure(

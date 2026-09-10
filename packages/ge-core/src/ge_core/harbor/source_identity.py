@@ -48,7 +48,14 @@ class DirectPortSourceCapture:
 
 
 def _current_harbor_source_pairs() -> tuple[tuple[str, str | None], ...]:
-    return tuple(sorted(current_harbor_source().items()))
+    pin = harbor_pin()
+    source = current_harbor_source()
+    if pin.kind == "git" and (
+        source["installed_harbor_commit"] is None
+        or source["installed_harbor_commit"] != pin.commit
+    ):
+        raise ValueError(_DIRECT_PORT_SOURCE_ERROR)
+    return tuple(sorted(source.items()))
 
 
 def current_harbor_source() -> dict[str, str | None]:
