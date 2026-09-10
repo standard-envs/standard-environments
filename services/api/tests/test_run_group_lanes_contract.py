@@ -241,3 +241,32 @@ async def test_gcpbatch_reasons_tolerates_a_raising_build_status_note(
     reasons = await _gcpbatch_reasons(services, _FAKE_SESSION)
 
     assert reasons == ["runner_image_behind_contract: x"]
+
+
+async def test_reset_if_rebuilt_uses_equality_so_clock_skew_cannot_hide_a_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Round 4: an older-looking finished_at (skewed worker clock) still resets once."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_api.services import run_group_lanes as lanes
+
+    class _Runner:
+        resets = 0
+        contract_cache_marker = None
+
+        def reset_contract_cache(self) -> None:
+            self.resets += 1
+
+    runner = _Runner()
+    monkeypatch.setattr(lanes, "worker_runner_contract_digest", lambda: "d1")
+    finished = datetime.now(UTC) - timedelta(hours=5)  # "older" than any local reset
+
+    async def latest(session, digest):  # noqa: ANN001
+        return finished
+
+    monkeypatch.setattr(lanes, "latest_succeeded_finished_at", latest)
+    await lanes._reset_if_rebuilt(runner, session=None)  # type: ignore[arg-type]
+    await lanes._reset_if_rebuilt(runner, session=None)  # type: ignore[arg-type]
+    assert runner.resets == 1
+    assert runner.contract_cache_marker == finished

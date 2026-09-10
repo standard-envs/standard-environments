@@ -139,6 +139,8 @@ async def test_beast_ssh_build_invokes_the_exact_command_and_records_the_digest(
         "us-east1-docker.pkg.dev/proj/ge",
         "--repository",
         "batch-runner",
+        "--image-version",
+        "main",  # round 4: the configured tag is published, not the script default
     ]
     assert seen["env"]["DOCKER_HOST"] == "ssh://beast"
     assert isinstance(outcome, RunnerImageBuildOutcome)
@@ -280,3 +282,10 @@ async def test_cloud_build_executor_is_not_implemented() -> None:
 
 def test_registry_has_both_environment_rows() -> None:
     assert set(RUNNER_IMAGE_BUILD_EXECUTORS) == {"beast_ssh", "cloud_build"}
+
+
+def test_a_configured_tag_is_forwarded_as_image_version() -> None:
+    """Round 4 (Codex): `registry/project/runner:stable` must publish `:stable`."""
+    assert runner_image_build._parse_tag("reg/proj/runner:stable") == "stable"
+    assert runner_image_build._parse_tag("reg/proj/runner") is None
+    assert runner_image_build._parse_tag("reg/proj/runner@sha256:" + "a" * 64) is None

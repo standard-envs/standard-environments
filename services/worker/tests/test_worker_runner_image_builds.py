@@ -401,3 +401,94 @@ async def test_no_session_is_held_while_the_executor_runs(
         assert refreshed.status is RunStatus.SUCCEEDED
     finally:
         await _delete(engine, build.id)
+
+
+async def test_bounded_heartbeat_loss_stops_the_build(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 4: three failed heartbeats cancel the executor and fail the row."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    build = await _create_build(factory)
+    cancelled = asyncio.Event()
+
+    async def never_finishes(digest: str, settings: object) -> _Outcome:
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        raise AssertionError("unreachable")
+
+    async def broken_heartbeat(session, build_id):  # noqa: ANN001
+        raise RuntimeError("db unreachable")
+
+    monkeypatch.setitem(
+        poller_module.RUNNER_IMAGE_BUILD_EXECUTORS,
+        "beast_ssh",
+        SimpleNamespace(name="beast_ssh", build=never_finishes),
+    )
+    monkeypatch.setattr(poller_module, "refresh_heartbeat", broken_heartbeat)
+    monkeypatch.setattr(poller_module, "_HEARTBEAT_INTERVAL_SECONDS", 0.01)
+    try:
+        async with factory() as session:
+            assert await poller_module.claim_next_pending_build(
+                session, executors=["beast_ssh"]
+            )
+            await session.commit()
+        await asyncio.wait_for(
+            poller_module._run_runner_image_build(
+                factory, build.id, _services(_FakeGcpRunner(), _FakeAwsRunner())
+            ),
+            timeout=10,
+        )
+        assert cancelled.is_set()
+        refreshed = await _reread(factory, build.id)
+        assert refreshed.status is RunStatus.FAILED
+        assert refreshed.error.startswith("heartbeat lost")
+    finally:
+        await _delete(engine, build.id)
+
+
+async def test_a_transient_terminal_write_failure_is_retried(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 4: the success is persisted on the second attempt, not swept as lost."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    build = await _create_build(factory)
+    attempts = [0]
+    real = poller_module.record_build_succeeded
+
+    async def flaky(session, b, **kwargs):  # noqa: ANN001,ANN003
+        attempts[0] += 1
+        if attempts[0] == 1:
+            raise RuntimeError("connection reset")
+        return await real(session, b, **kwargs)
+
+    monkeypatch.setattr(poller_module, "record_build_succeeded", flaky)
+    monkeypatch.setattr(poller_module, "_PERSIST_BACKOFF_SECONDS", 0.01)
+    monkeypatch.setitem(
+        poller_module.RUNNER_IMAGE_BUILD_EXECUTORS,
+        "beast_ssh",
+        SimpleNamespace(
+            name="beast_ssh",
+            build=lambda d, s: _outcome_coro("ge/batch-runner@sha256:" + "e" * 64),
+        ),
+    )
+    try:
+        async with factory() as session:
+            assert await poller_module.claim_next_pending_build(
+                session, executors=["beast_ssh"]
+            )
+            await session.commit()
+        await poller_module._run_runner_image_build(
+            factory, build.id, _services(_FakeGcpRunner(), _FakeAwsRunner())
+        )
+        assert attempts[0] == 2
+        refreshed = await _reread(factory, build.id)
+        assert refreshed.status is RunStatus.SUCCEEDED
+    finally:
+        await _delete(engine, build.id)
+
+
+async def _outcome_coro(pushed: str) -> _Outcome:
+    return _Outcome(pushed_digest=pushed)

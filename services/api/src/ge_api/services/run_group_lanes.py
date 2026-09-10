@@ -114,9 +114,11 @@ async def _docker_reasons(services: Services, session: AsyncSession) -> list[str
     return []
 
 
-async def _reset_if_rebuilt(runner: GcpBatchRunner, session: AsyncSession) -> None:
-    """Round 3 #2: the API process never sees the worker's cache bust, so a
-    succeeded build newer than this runner's last reset resets it here."""
+async def _reset_if_rebuilt(
+    runner: GcpBatchRunner | AwsBatchRunner, session: AsyncSession
+) -> None:
+    """The API process never sees the worker's cache bust: when the newest
+    succeeded build differs from the one last applied here, reset (round 3/4)."""
     try:
         digest = await asyncio.to_thread(worker_runner_contract_digest)
         if digest is None:
@@ -125,9 +127,10 @@ async def _reset_if_rebuilt(runner: GcpBatchRunner, session: AsyncSession) -> No
     except Exception as exc:  # readiness must not 500 on this lookup
         logger.warning("rebuild lookup failed: %s: %s", type(exc).__name__, exc)
         return
-    last_reset = runner.contract_cache_reset_at
-    if finished is not None and (last_reset is None or finished > last_reset):
+    # Equality, not ordering: clock skew between worker and API cannot hide a build.
+    if finished is not None and finished != runner.contract_cache_marker:
         runner.reset_contract_cache()
+        runner.contract_cache_marker = finished
 
 
 async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[str]:
@@ -165,6 +168,7 @@ async def _awsbatch_reasons(services: Services, session: AsyncSession) -> list[s
     reasons = services.settings.awsbatch.missing()
     runner = services.runner_for(RunnerEnvironment.AWSBATCH.value)
     if not reasons and isinstance(runner, AwsBatchRunner):
+        await _reset_if_rebuilt(runner, session)
         reasons.extend(
             [
                 await _annotate_contract_reason(session, reason)

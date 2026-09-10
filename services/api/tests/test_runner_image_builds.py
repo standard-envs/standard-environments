@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -342,7 +343,8 @@ async def test_sweep_is_one_conditional_update_on_the_heartbeat(
     await sweep_stale_running_builds(session, lease_seconds=120)
     updates = [s for s in statements if s.startswith("UPDATE runner_image_builds")]
     assert len(updates) == 1
-    assert "heartbeat_at <" in updates[0] and "status = " in updates[0]
+    assert "heartbeat_at <" in updates[0]
+    assert re.search(r"SET .*status", updates[0])
 
 
 async def test_latest_succeeded_finished_at_ignores_failures(

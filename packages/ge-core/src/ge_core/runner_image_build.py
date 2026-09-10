@@ -46,6 +46,14 @@ def _parse_registry_and_repository(runner_image: str | None) -> tuple[str, str] 
     return registry, repository
 
 
+def _parse_tag(runner_image: str | None) -> str | None:
+    """The configured tag (`repo:tag`); None for a digest-pinned or bare reference."""
+    if not runner_image or "@" in runner_image:
+        return None
+    tail = runner_image.rpartition("/")[2]
+    return tail.partition(":")[2] or None
+
+
 def _parse_pushed_digest(stdout: str) -> str | None:
     """`scripts/build_batch_runner_image.py` prints `pushed <ref>` as its last
     line on a successful push (its own `main()`) -- the sole contract parsed here."""
@@ -136,6 +144,9 @@ async def _beast_ssh_build(digest: str, settings: Settings) -> RunnerImageBuildO
         "--repository",
         repository,
     ]
+    tag = _parse_tag(settings.gcpbatch.runner_image)
+    if tag is not None:  # round 4: publish the configured tag, not the script default
+        argv += ["--image-version", tag]
     build_env = {**os.environ, "DOCKER_HOST": "ssh://beast"}
     try:
         code, out, err = await _run_subprocess(argv, build_env, str(root))

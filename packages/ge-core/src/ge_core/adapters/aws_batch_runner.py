@@ -151,6 +151,8 @@ class AwsBatchRunner:
         #: own read-only probe -- a readiness poll must not add a per-request
         #: registry round trip.
         self._contract_reasons_cache: tuple[float, list[str]] | None = None
+        #: `finished_at` of the newest succeeded build the API side has applied.
+        self.contract_cache_marker: datetime | None = None
         self.registry_credentials = (
             RegistryCredentials(
                 self.clients,

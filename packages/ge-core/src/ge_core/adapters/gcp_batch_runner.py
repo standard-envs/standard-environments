@@ -312,6 +312,8 @@ class GcpBatchRunner:
         #: must not add a registry round trip per call.
         self._contract_reason_cache: tuple[float, str | None] | None = None
         self.contract_cache_reset_at: datetime | None = None
+        #: `finished_at` of the newest succeeded build the API side has applied.
+        self.contract_cache_marker: datetime | None = None
         #: 233a: {digest, source_commit, source_branch, built_at,
         #: contract_mismatch} of the last runner image resolved -- read-only
         #: introspection, not a gate.
