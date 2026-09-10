@@ -139,6 +139,20 @@ def test_authoring_path_policy() -> None:
         "\ud800",
         f"environment/{'x' * 256}",
     ],
+    ids=[
+        "empty",
+        "absolute",
+        "parent-traversal",
+        "embedded-parent-traversal",
+        "empty-segment",
+        "backslash",
+        "task-metadata",
+        "git-metadata",
+        "incomplete-step-path",
+        "unsupported-root",
+        "lone-surrogate",
+        "segment-exceeds-255-bytes",
+    ],
 )
 def test_authoring_path_policy_rejects_unsafe_or_unsupported_paths(path: str) -> None:
     with pytest.raises(AuthoringPathError):

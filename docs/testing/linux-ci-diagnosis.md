@@ -89,3 +89,17 @@ The final matrix splits API files deterministically across two jobs to provide
 headroom under the existing limits. Every retained test remains selected once;
 API shard manifests are included in diagnostic artifacts. Hosted success and timing
 remain acceptance requirements, not conclusions drawn from this local probe.
+
+## Oversized test-name evidence
+
+On the merged revision `11ec28d5`, hosted run `34490222776` passed core, tools,
+worker, Vitest and lint. API shard 2 passed 1,633 tests in 273.53s, with 330s total
+job time. API shard 1 stopped logging at the same duplicate-key OpenRouter case
+as the earlier hosted run. Its next case embeds the oversized response bytes in
+pytest's generated node ID: **2,097,269 bytes for one test name**.
+
+Repository collection found eight names over 256 bytes; the next largest was
+1,138 bytes. Short semantic parameter IDs preserve the complete payloads and
+assertions while keeping verbose logs and JUnit names bounded. This directly
+removes the pathological log input. The exact GitHub runner blocking mechanism
+is not established; subsequent hosted runs must verify the resulting behavior.

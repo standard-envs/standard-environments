@@ -141,3 +141,28 @@ The first hosted run after billing recovery exposed two worker failures on
 
 The full durability and AWS files pass together: **164 tests in 23.45s**.
 Hosted evidence remains required on the final revision.
+
+### Oversized pytest case names
+
+The next hosted API shard stopped logging immediately before OpenRouter's
+oversized-response case. Its unlabelled `bytes` parameter contains 2,097,153
+bytes; pytest embedded the entire payload in a **2,097,269-byte node ID**.
+Collection of all 6,457 repository cases, including opt-in markers, found eight
+node IDs over 256 bytes across five parametrizations. The next largest was
+1,138 bytes, from the authoring path-length rejection test.
+
+Explicit semantic IDs now label those five parametrizations: malformed
+OpenRouter responses, API and core authoring path rejection, Docker image-name
+normalization, and unsupported app-selection TOML. Payloads and assertions are
+unchanged: AST comparison of each complete file, excluding only `ids` keywords,
+is identical. All **6,457 cases remain collected**; total node ID bytes fall
+from **2,790,706 to 690,891**, and the maximum falls to **256 bytes**.
+
+The same 38 focused cases passed before and after the change. With `-vv`, their
+captured output shrank from **2,105,442 to 5,627 bytes**, and the longest line
+from **2,097,283 to 152 bytes**. Local execution took 2.20s before and 6.97s
+after; this change establishes reduced log amplification, not faster test
+execution. GitHub runner log processing is the suspected hosted stall boundary;
+confirmation requires a subsequent hosted run. Ruff check and format pass for
+all five files. Diagnostic artifacts are `nodeid-{before,after}.json` and
+`nodeid-verbose-{before,after}.log` under `/tmp/ge-test-audit/`.
