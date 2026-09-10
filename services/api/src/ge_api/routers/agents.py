@@ -22,17 +22,28 @@ from ge_api.schemas import (
     OpenRouterModelSearchRead,
     Page,
 )
+from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.endpoints import endpoint_catalog
 from ge_api.services.model_catalogs import single_provider_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.adapters.model_catalogs import rank_and_filter_models
+from ge_core.agent_catalog import AgentCatalog
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import CatalogModel
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/agents", tags=["agents"])
+
+
+@router.get(
+    "/catalog",
+    response_model=AgentCatalog,
+    summary="List agent provenance and integration status",
+)
+def agent_catalog(principal: CurrentUser) -> AgentCatalog:
+    return list_agent_catalog()
 
 
 @router.get(

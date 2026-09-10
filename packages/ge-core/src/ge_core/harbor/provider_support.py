@@ -9,6 +9,13 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 
+from ge_core.harbor.custom_agents import (
+    CUSTOM_AGENT_BINDINGS,
+    CustomAgentBinding,
+    custom_agent_binding,
+    custom_agent_source_sha256,
+    load_custom_agent_class,
+)
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
 from ge_core.ports.gateway_route import (
     GatewayChannel,
@@ -211,6 +218,11 @@ def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
     """
     rederived: dict[str, HarnessProviderSupport] = {}
     for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items():
+        binding = custom_agent_binding(harness)
+        if binding is not None:
+            load_custom_agent_class(binding)
+            rederived[harness] = _custom_provider_support(binding)
+            continue
         source = _module_source(row.module)
         rederived[harness] = replace(
             row,
@@ -221,6 +233,28 @@ def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
             source_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
         )
     return rederived
+
+
+def _custom_provider_support(binding: CustomAgentBinding) -> HarnessProviderSupport:
+    return HarnessProviderSupport(
+        harness=binding.name,
+        module=binding.import_path.partition(":")[0],
+        gate_kind=GateKind.EXPLICIT_OPENAI_HANDOFF,
+        gate_symbol="DIRECT_MODEL_CONNECTION",
+        accepted_providers=frozenset({"openai", "openrouter"}),
+        branch_providers=frozenset(),
+        evidence=(),
+        model_name_separator=HARBOR_MODEL_NAME_SEPARATOR,
+        source_sha256=custom_agent_source_sha256(binding),
+        note="Direct BaseAgent uses the shared scoped LiteLLM model connection.",
+        key_symbol="scoped_model_kwargs",
+        key_resolution=KeyResolution.MODEL_CONNECTION,
+        routing_class=HarnessRoutingClass.SHARED_ROUTING,
+        routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
+        gateway_protocol=binding.gateway_protocol,
+        gateway_channel=binding.gateway_channel,
+        gateway_blocker=binding.admission_blocker,
+    )
 
 
 # --- derivation ------------------------------------------------------------
@@ -1618,3 +1652,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
         ),
     )
 }
+PINNED_HARNESS_PROVIDER_SUPPORT.update(
+    (binding.name, _custom_provider_support(binding))
+    for binding in CUSTOM_AGENT_BINDINGS
+)
