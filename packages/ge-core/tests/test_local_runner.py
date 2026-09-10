@@ -587,6 +587,35 @@ async def test_dead_prelaunch_supervisor_without_runtime_state_is_failed_and_ret
     assert len(launch_commands) == 2
 
 
+async def test_unreaped_prelaunch_supervisor_cannot_keep_its_launch_intent_alive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec()
+    real_popen = subprocess.Popen
+    supervisors: list[subprocess.Popen[bytes]] = []
+
+    def held_supervisor(command, *args, **kwargs):
+        process = real_popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"], *args, **kwargs
+        )
+        supervisors.append(process)
+        return process
+
+    monkeypatch.setattr(local_runner_module.subprocess, "Popen", held_supervisor)
+    handle = await runner.submit(spec)
+    process = supervisors[0]
+    try:
+        process.kill()
+        failed = await _await_terminal(runner, handle, timeout=2)
+        assert failed.status is RunStatus.FAILED
+        assert failed.error == "harbor process disappeared without an exit code"
+        assert await runner.runtime_state(spec.job_id) is RuntimeState.INACTIVE
+        assert not (runner.job_dir(spec.job_id) / "runtime.json").exists()
+    finally:
+        process.wait(timeout=5)
+
+
 async def test_dead_supervisor_with_staged_runtime_record_remains_unknown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
