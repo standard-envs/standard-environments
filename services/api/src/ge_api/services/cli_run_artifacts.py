@@ -335,7 +335,7 @@ def _agent_and_model(payload: Mapping[str, Any]) -> tuple[str, str]:
     return str(agent or "unknown"), model
 
 
-def _analysis_finished_at(candidate: _TrialCandidate) -> datetime | None:
+def _analysis_finished_at(candidate: _TrialCandidate) -> tuple[datetime, bool] | None:
     if not isinstance(candidate.result, Mapping):
         return None
     value = candidate.result.get("finished_at")
@@ -345,25 +345,32 @@ def _analysis_finished_at(candidate: _TrialCandidate) -> datetime | None:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    was_aware = parsed.tzinfo is not None
+    normalized = parsed if was_aware else parsed.replace(tzinfo=UTC)
+    return normalized, was_aware
 
 
 def _newest_non_errored_candidate(
     candidates: tuple[tuple[str, str, _TrialCandidate], ...],
 ) -> tuple[str, str, _TrialCandidate]:
-    viable: list[tuple[datetime | None, str, str, _TrialCandidate]] = []
+    viable: list[tuple[datetime | None, bool | None, str, str, _TrialCandidate]] = []
     for core, trial_name, candidate in candidates:
         if not isinstance(candidate.result, Mapping):
             raise ValueError("analysis trial result is invalid")
         if candidate.result.get("exception_info"):
             continue
-        viable.append((_analysis_finished_at(candidate), core, trial_name, candidate))
+        completion = _analysis_finished_at(candidate)
+        finished_at, was_aware = completion if completion is not None else (None, None)
+        viable.append((finished_at, was_aware, core, trial_name, candidate))
     if not viable:
         raise ValueError("analysis aggregate has no non-errored attempt")
     if len(viable) == 1:
-        _, core, trial_name, candidate = viable[0]
+        _, _, core, trial_name, candidate = viable[0]
         return core, trial_name, candidate
-    if any(finished_at is None for finished_at, *_ in viable):
+    if (
+        any(finished_at is None for finished_at, *_ in viable)
+        or len({was_aware for _, was_aware, *_ in viable}) != 1
+    ):
         raise _AnalysisAmbiguousError(
             "analysis attempts lack an unambiguous completion order"
         )
@@ -373,7 +380,7 @@ def _newest_non_errored_candidate(
         raise _AnalysisAmbiguousError(
             "analysis attempts lack an unambiguous completion order"
         )
-    _, core, trial_name, candidate = newest[0]
+    _, _, core, trial_name, candidate = newest[0]
     return core, trial_name, candidate
 
 

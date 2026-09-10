@@ -417,6 +417,37 @@ def test_missing_sidecar_orders_naive_timestamps_for_identical_candidates(
     assert inventory.issues == ()
 
 
+def test_mixed_naive_and_aware_candidate_timestamps_are_ambiguous(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    aggregate_path = analysis_dir / "analysis.json"
+    aggregate = json.loads(aggregate_path.read_text())
+    report = aggregate["results"][0]
+    _set_analysis_finished_at(analysis_dir, "analysis-0", "2026-09-06T01:14:26")
+    _write_analysis_candidate(
+        analysis_dir,
+        trial_name="analysis-aware",
+        target_trial_name="task-a__trial",
+        report=report,
+        marker="d",
+        finished_at="2026-09-06T01:14:52Z",
+    )
+    aggregate["results"].append(report)
+    aggregate_path.write_text(json.dumps(aggregate))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert {trial.trial_name for trial in dataset.trials} == {
+        "task-b__trial",
+        "task-c__trial",
+    }
+    [issue] = inventory.issues
+    assert issue.code == "analysis_ambiguous"
+
+
 def test_identical_core_candidates_are_scoped_to_their_source_trials(
     tmp_path: Path,
 ) -> None:
