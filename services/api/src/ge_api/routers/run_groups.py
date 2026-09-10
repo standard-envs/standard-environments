@@ -116,7 +116,7 @@ async def list_run_groups_route(
     summary="Read benchmark execution-lane readiness",
 )
 async def read_run_group_lane_readiness(
-    principal: CurrentUser, services: CoreServices
+    principal: CurrentUser, session: DbSession, services: CoreServices
 ) -> RunGroupLaneReadinessRead:
     del principal
     return RunGroupLaneReadinessRead(
@@ -130,7 +130,7 @@ async def read_run_group_lane_readiness(
                 ready=status.ready,
                 reason="; ".join(status.reasons) or None,
             )
-            for status in await lane_readiness(services)
+            for status in await lane_readiness(services, session)
         ]
     )
 

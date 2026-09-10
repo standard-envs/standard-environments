@@ -883,3 +883,18 @@ async def test_contract_reasons_is_cached_within_the_ttl_and_refreshes_after(
     clock["now"] += 61.0
     await runner.contract_reasons()
     assert calls == {"manifest": 2, "blob": 2}
+
+
+def test_reset_contract_cache_clears_the_readiness_cache_and_schema_gate(
+    tmp_path,
+) -> None:
+    """233c-2: a rebuilt image must flip readiness without a worker restart --
+    the TODO this closed named `_schema_checked` explicitly (aws-batch.md)."""
+    runner = _ensure_ready_runner(tmp_path)
+    runner._contract_reasons_cache = (999999.0, ["stale reason"])
+    runner._schema_checked = True
+
+    runner.reset_contract_cache()
+
+    assert runner._contract_reasons_cache is None
+    assert runner._schema_checked is False

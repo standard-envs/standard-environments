@@ -155,6 +155,7 @@ from ge_worker.image_build import (
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
 from ge_worker.placement_observer import PlacementDecisionObserver
+from ge_worker.runner_image_builds import poll_runner_image_builds
 from ge_worker.schema_gate import (
     WorkerFailFast,
     WorkerRestartRequired,
@@ -3122,6 +3123,10 @@ class JobService:
             if indexed:
                 await session.commit()
                 touched += indexed
+            # 233c-2: outside the Harbor job-claim/lease path entirely; the
+            # function commits its own state transitions as it goes, since a
+            # build can run for minutes.
+            touched += await poll_runner_image_builds(session, self._services)
             if IMAGE_BUILD_KIND in self._settings.kinds:
                 recovered_streams = await recover_terminal_image_build_progress(
                     session,

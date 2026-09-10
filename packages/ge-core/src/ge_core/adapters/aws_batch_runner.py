@@ -371,6 +371,13 @@ class AwsBatchRunner:
         self._contract_reasons_cache = (now + READINESS_CACHE_TTL_SECONDS, reasons)
         return reasons
 
+    def reset_contract_cache(self) -> None:
+        """233c-2: called once a runner-image build succeeds. Clears the
+        readiness cache *and* the one-shot `ensure_ready()` schema gate (233a/
+        229a) so a rebuilt image is re-read without a worker restart."""
+        self._contract_reasons_cache = None
+        self._schema_checked = False
+
     async def _probe_contract_reasons(self) -> list[str]:
         """One label read per distinct digest via the Artifact Registry
         resolver; fail-open on any setup or transport error (round 1 #2)."""

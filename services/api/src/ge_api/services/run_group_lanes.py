@@ -10,7 +10,10 @@ import shutil
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from ge_api.services.jobs import JobSubmissionRefused
+from ge_api.services.runner_image_builds import build_status_note
 from ge_core.adapters.aws_batch_runner import AwsBatchRunner
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
@@ -18,6 +21,7 @@ from ge_core.config import RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.models.sandbox_images import ImagePullPolicy
+from ge_core.runner_contract import worker_runner_contract_digest
 
 _DOCKER_TIMEOUT_SECONDS = 5.0
 
@@ -73,7 +77,24 @@ async def require_docker_lane(services: Services) -> None:
     await require_local_docker()
 
 
-async def _docker_reasons(services: Services) -> list[str]:
+_CONTRACT_REASON_PREFIX = "runner_image_behind_contract"
+
+
+async def _annotate_contract_reason(session: AsyncSession, reason: str) -> str:
+    """233c-2 review adjustment 1: append rebuild-in-progress/last-failed
+    news from `runner_image_builds` to the readiness reason -- read-only,
+    fails open like the rest of readiness by leaving the reason unchanged."""
+    if not reason.startswith(_CONTRACT_REASON_PREFIX):
+        return reason
+    digest = await asyncio.to_thread(worker_runner_contract_digest)
+    if digest is None:
+        return reason
+    note = await build_status_note(session, digest)
+    return reason if note is None else reason + note
+
+
+async def _docker_reasons(services: Services, session: AsyncSession) -> list[str]:
+    del session
     try:
         await require_docker_lane(services)
     except JobSubmissionRefused as exc:
@@ -81,7 +102,7 @@ async def _docker_reasons(services: Services) -> list[str]:
     return []
 
 
-async def _gcpbatch_reasons(services: Services) -> list[str]:
+async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[str]:
     settings = services.settings
     task_cas = (
         CasLocation(bucket=settings.storage.bucket, project=settings.storage.project)
@@ -106,15 +127,20 @@ async def _gcpbatch_reasons(services: Services) -> list[str]:
         and isinstance(runner, GcpBatchRunner)
         and (reason := await runner.contract_reason()) is not None
     ):
-        reasons.append(reason)
+        reasons.append(await _annotate_contract_reason(session, reason))
     return reasons
 
 
-async def _awsbatch_reasons(services: Services) -> list[str]:
+async def _awsbatch_reasons(services: Services, session: AsyncSession) -> list[str]:
     reasons = services.settings.awsbatch.missing()
     runner = services.runner_for(RunnerEnvironment.AWSBATCH.value)
     if not reasons and isinstance(runner, AwsBatchRunner):
-        reasons.extend(await runner.contract_reasons())
+        reasons.extend(
+            [
+                await _annotate_contract_reason(session, reason)
+                for reason in await runner.contract_reasons()
+            ]
+        )
     return reasons
 
 
@@ -125,7 +151,7 @@ class ExecutionLane:
     description: str
     #: `run.parallelism` (explicit waves) is an AWS run-group control (229).
     supports_parallelism: bool
-    readiness: Callable[[Services], Awaitable[list[str]]]
+    readiness: Callable[[Services, AsyncSession], Awaitable[list[str]]]
     images: ImagePullPolicy
     #: Most physical executions one group may create; None leaves it to the worker caps.
     slot_ceiling: Callable[[Settings], int | None] = lambda settings: None
@@ -187,8 +213,9 @@ class LaneStatus:
         return not self.reasons
 
 
-async def lane_readiness(services: Services) -> list[LaneStatus]:
+async def lane_readiness(services: Services, session: AsyncSession) -> list[LaneStatus]:
     """Every registered lane with the reasons it cannot run right now."""
     return [
-        LaneStatus(lane, await lane.readiness(services)) for lane in EXECUTION_LANES
+        LaneStatus(lane, await lane.readiness(services, session))
+        for lane in EXECUTION_LANES
     ]

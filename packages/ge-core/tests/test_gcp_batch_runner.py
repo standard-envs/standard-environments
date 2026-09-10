@@ -5304,6 +5304,33 @@ async def test_contract_reason_resets_on_a_new_digest(
     assert h.runner.runner_image_info["contract_mismatch"] is None
 
 
+async def test_reset_contract_cache_forces_a_fresh_registry_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """233c-2: a successful runner-image build must flip readiness without a
+    worker restart -- `reset_contract_cache()` is what the build poller calls."""
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: "worker-contract",
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages(
+        "sha256:" + "a" * 64,
+        schema_hash=manifest_schema_hash(),
+        labels={RUNNER_CONTRACT_LABEL: "image-contract"},
+    )
+    assert await h.runner.contract_reason() is not None
+    reads_before = len(h.images.asked)
+
+    h.images.labels = {RUNNER_CONTRACT_LABEL: "worker-contract"}
+    assert await h.runner.contract_reason() is not None  # still cached, stale
+
+    h.runner.reset_contract_cache()
+    assert await h.runner.contract_reason() is None  # re-read, now matches
+    assert len(h.images.asked) == reads_before + 1
+
+
 async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

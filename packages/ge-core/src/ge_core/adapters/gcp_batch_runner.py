@@ -473,6 +473,11 @@ class GcpBatchRunner:
         self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
         return reason
 
+    def reset_contract_cache(self) -> None:
+        """233c-2: called once a runner-image build succeeds, so the next
+        readiness poll re-reads labels instead of the stale cached reason."""
+        self._contract_reason_cache = None
+
     async def _check_manifest_schema(self, reference: str, digest: str) -> bool:
         """`False` when the registry read itself failed (an outage, not just
         an absent/mismatched label) -- 233a review #3: the caller skips a
