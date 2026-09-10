@@ -580,8 +580,8 @@ def test_refresh_fails_closed_for_mismatched_gateway_smoke(
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"provider": "openai"}, "provider must be openrouter"),
-        ({"gateway_model": "openai/gpt-5.4"}, "must be an OpenRouter route"),
+        ({"provider": "openai"}, "provider is not registered"),
+        ({"gateway_model": "openai/gpt-5.4"}, "match its platform provider"),
         ({"protocol": GatewayProtocol.UNPROVEN}, "protocol unproven is not executable"),
     ],
 )

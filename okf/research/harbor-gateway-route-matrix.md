@@ -8,14 +8,14 @@ tags:
   - harbor
   - gateway
   - harness-registry
-timestamp: "2026-09-08T19:56:25+00:00"
+timestamp: "2026-09-10T22:15:02Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "codex/harness-enablement"
-  at: "2026-09-08T19:56:25+00:00"
+  at: "2026-09-10T22:15:02Z"
   method: "pinned source inspection, scoped credential tests and local gateway canaries; current and historical outcomes separated below"
   status: pass
 stale_after: "2027-09-02"
@@ -259,3 +259,12 @@ All scoped canary keys were restricted to the exact free model and revoked.
 | vibe | MCP | `openrouter/inclusionai/ling-3.0-flash-fin:free` | [fb147388-5361-4087-91db-99f7b8cdf178](wheel-104d81c8-evidence/vibe/result.json) |
 
 Local wheels and all three images were built and inspected. Publication, API/worker restart, task verifier refresh, and cloud acceptance remain separate release steps; see the [wheel receipt](wheel-104d81c8-evidence/README.md). No database migration is added.
+
+## CheaperInference transport canary — 2026-09-10
+
+This provider onboarding does not replace the per-harness evidence above. It
+reuses each successful OpenAI-compatible gateway proof with the qualified model
+`cheaperinference/gpt-4.1-nano`. A paid Cloud Run LiteLLM canary returned the
+exact requested `OK`, with 11 prompt tokens and 2 completion tokens. The
+provider settled $0.000001; LiteLLM recorded an estimated $0.000001615. No
+Harbor task trial or cloud lane acceptance is claimed for this model yet.

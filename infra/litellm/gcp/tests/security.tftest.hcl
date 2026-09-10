@@ -2,8 +2,9 @@ mock_provider "google" {}
 mock_provider "random" {}
 
 variables {
-  project_id         = "ge-security-test"
-  openrouter_api_key = "synthetic-test-only"
+  project_id               = "ge-security-test"
+  openrouter_api_key       = "synthetic-test-only"
+  cheaperinference_api_key = "synthetic-ci-test-only"
 }
 
 run "database_transport_and_deletion_protection" {

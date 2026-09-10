@@ -3,9 +3,10 @@
 The local gateway is the platform-funded model route. It keeps upstream provider
 credentials at the proxy and gives each run a budgeted virtual key.
 
-Set `OPENROUTER_API_KEY`, `LITELLM_MASTER_KEY`, and `LITELLM_DATABASE_URL`, then
-run `mise run litellm`. The database URL uses PostgreSQL's synchronous form,
-for example `postgresql://ge:ge@localhost:5432/litellm`.
+Set `OPENROUTER_API_KEY`, `CI_API_KEY`, `LITELLM_MASTER_KEY`, and
+`LITELLM_DATABASE_URL`, then run `mise run litellm`. The database URL uses
+PostgreSQL's synchronous form, for example
+`postgresql://ge:ge@localhost:5432/litellm`.
 
 The task generates the pinned Prisma client before startup. LiteLLM owns and
 migrates this separate database; do not point it at the GE application database.
@@ -16,6 +17,18 @@ migrates this separate database; do not point it at the GE application database.
 upsert: `POST /model/update` first, falling back to `/model/new` only when
 the proxy reports the model missing. A second `/model/new` on an existing
 deployment id is a 500 on 1.97.0.
+
+CheaperInference uses that same database-backed control plane. After the proxy
+is ready, synchronize its current streaming text catalog from the repository
+root:
+
+```bash
+uv run python infra/litellm/sync_cheaperinference.py
+```
+
+The rows retain `os.environ/CI_API_KEY`, never the key value. Catalog prices are
+conservative LiteLLM budget inputs; provider-settled charges remain billing
+truth and are reconciled by CheaperInference request ID.
 
 The wildcard is an upstream route, not a compatibility claim. A Harbor harness
 is connected only after its OpenAI or Anthropic protocol path passes an actual

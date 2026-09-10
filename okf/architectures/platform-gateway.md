@@ -11,11 +11,12 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-10T13:47:30Z"
+timestamp: "2026-09-10T22:15:02Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
   - resource: "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
+  - resource: "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
   - resource: "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py"
   - resource: "services/worker/src/ge_worker/service.py"
   - resource: "services/api/src/ge_api/services/sandbox.py"
@@ -23,8 +24,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-10T13:47:30Z"
-  method: "Reviewed shared Settings diff for AWS-only schema isolation; gateway address selection and MeterSettings validation are unchanged. Focused config regressions passed. No gateway deployment acceptance claimed. Prior evidence: Re-attested after merging main into 233c-2a; then as before: Late PR298 GCP credential-origin fix: the public-bootstrap/private-registry regression failed in both phases before repair; 64 focused runner, source-client and token-phase tests now pass. Existing AWS/local scope and private builder intersection remain unchanged. No cloud acceptance claimed. Prior evidence: PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: 233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b: governed dependency re-attested after the frozen-channel concepts were refreshed; no content change to this concept; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming main evidence: 232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
+  at: "2026-09-10T22:15:02Z"
+  method: "Registered CheaperInference as a provider-qualified platform route, synchronized 60 catalog rows into the live LiteLLM database, and completed a 13-token paid canary through Cloud Run revision ge-litellm-poc-00002-wkd. Provider billing settled at $0.000001 while LiteLLM recorded a $0.000001615 estimate. No Harbor task or cloud execution-lane acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -50,8 +51,8 @@ covers:
 
 # Platform Gateway Architecture
 
-The platform gateway is a LiteLLM proxy that turns one upstream provider
-credential (OpenRouter today, self-hosted servers through the relay) into one
+The platform gateway is a LiteLLM proxy that turns operator upstream provider
+credentials (OpenRouter and CheaperInference today, plus self-hosted servers through the relay) into one
 budgeted virtual key per job. This document is about the addresses: who dials
 the gateway, from where, and what happens when a lane cannot.
 
@@ -126,10 +127,30 @@ and gateway route without passing through submit.
   ------------------>|  litellm-database v1.97.0     |-->  keys, budgets, spend,
   docker containers  |  min 1 instance, 2 GiB        |   registered models
   ------------------>|  /config/config.yaml (secret)  |
-  GCP Batch VMs      |  LITELLM_MASTER_KEY, DATABASE_URL, OPENROUTER_API_KEY
+  GCP Batch VMs      |  LITELLM_MASTER_KEY, DATABASE_URL, provider API keys
   (Cloud NAT egress) |    from Secret Manager         |
   ------------------>+-------------------------------+
 ```
+
+## Provider registry and database catalog
+
+`platform_gateway_providers.py` owns the provider namespace, upstream OpenAI-
+compatible origin, key environment name, and catalog path. OpenRouter retains
+its wildcard route. CheaperInference is represented by exact LiteLLM database
+rows named `cheaperinference/<model>` whose upstream is `openai/<model>` at
+`https://api.cheaperinference.com/v1`. The rows store
+`os.environ/CI_API_KEY`, never the credential value.
+
+`sync_cheaperinference.py` validates the bounded provider catalog, upserts text
+chat models, and retires only stale rows tagged
+`ge_platform_provider=cheaperinference`. The API reads those tagged rows for
+the gateway-proven roster; a provider-qualified model remains unambiguous at
+job admission and is forwarded through the same per-job virtual key.
+
+Catalog prices are discovery and budget estimates. CheaperInference's settled
+`billed_cost_usd` is authoritative: market routing can settle below the catalog
+ceiling, so `ge_cost_reconciliation=cheaperinference_usage_api` records the
+required reconciliation source.
 
 Terraform root: `infra/litellm/gcp`, state prefix `litellm` in the shared
 `<project>-tfstate` bucket. The service account can read exactly the four
@@ -159,11 +180,13 @@ rather than serving models against a dead key. It exists because the roster
 route now serves a searchable, paged OpenRouter catalog on demand instead of
 embedding the full snapshot in the roster response.
 
-## Evidence status — 2026-09-05
+## Evidence status — 2026-09-10
 
-The address and virtual-key contracts above describe implementation. The Cloud Run
-section records prior deployment observations; this OKF reconciliation did not
-contact that service or mint a key. Harness eligibility still depends on the
+Cloud Run revision `ge-litellm-poc-00002-wkd` served 100% of traffic after the
+CheaperInference secret binding was added. Readiness reported a connected
+database, two live catalog syncs each found 60 models with no retirements, and
+one paid `gpt-4.1-nano` proxy request returned the requested `OK`. Harness
+eligibility still depends on the
 [registry and retained proof](harbor-harness-matrix.md). Job/trial/phase usage
 attribution limitations remain documented in [outcomes](run-outcome-classification.md)
 and private Ticket 177.

@@ -27,6 +27,12 @@ variable "openrouter_api_key" {
   sensitive = true
 }
 
+# CheaperInference operator key; pass as TF_VAR_cheaperinference_api_key.
+variable "cheaperinference_api_key" {
+  type      = string
+  sensitive = true
+}
+
 variable "min_instances" {
   type    = number
   default = 1

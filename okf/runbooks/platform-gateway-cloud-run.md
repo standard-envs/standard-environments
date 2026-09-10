@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-10T13:47:30Z"
+timestamp: "2026-09-10T22:15:02Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -22,8 +22,8 @@ sources:
   - "packages/ge-core/src/ge_core/config.py"
 verified:
   by: "controller"
-  at: "2026-09-10T13:47:30Z"
-  method: "Reviewed shared Settings diff for AWS-only schema isolation; gateway configuration and deployment procedure are unchanged. Focused config regressions passed. No live gateway re-verification claimed. Prior evidence: Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: live apply to general-envs-poc-20260824 followed by the checks in section 3"
+  at: "2026-09-10T22:15:02Z"
+  method: "Created the three CheaperInference Secret Manager resources with a targeted Terraform apply, deployed Cloud Run revision ge-litellm-poc-00002-wkd at 100% traffic, synchronized 60 models twice, and completed a paid 13-token request. Unrelated pending Cloud SQL hardening was deliberately not applied."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"
@@ -37,7 +37,7 @@ depends_on:
 
 The platform LiteLLM gateway lives in `infra/litellm/gcp`: a Cloud Run v2
 service `ge-litellm-<env>`, a Cloud SQL Postgres 16 instance
-`ge-litellm-<env>-pg`, four Secret Manager secrets and one service account.
+`ge-litellm-<env>-pg`, five Secret Manager secrets and one service account.
 Background and alternatives: ADR-0007. First deployed 2026-09-03 to
 `general-envs-poc-20260824`, region `us-east1`.
 
@@ -45,19 +45,34 @@ Background and alternatives: ADR-0007. First deployed 2026-09-03 to
 
 ```bash
 export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"     # from ~/.env, never a tfvars file
+export TF_VAR_cheaperinference_api_key="$CI_API_KEY"       # from .env, never a tfvars file
 cd infra/litellm/gcp
 terraform init -backend-config=bucket=<project>-tfstate      # state prefix: litellm
 terraform plan
 terraform apply
 ```
 
-> The OpenRouter key reaches Terraform as a variable and is written into the
+> The provider keys reach Terraform as variables and are written into
 > `google_secret_manager_secret_version` resource, so it is persisted in the
 > plan and the state that lands in the `<project>-tfstate` bucket and its
 > version history. Anyone who can read that state can read the key. Keep the
 > state bucket locked down (uniform access, no public reads, restricted IAM),
 > treat a leaked state as a key rotation, and prefer injecting the secret
 > version out of band once the estate is past POC.
+
+After the service is ready, synchronize CheaperInference's exact model rows:
+
+```bash
+export GE_METER__LITELLM_BASE_URL=$(terraform -chdir=infra/litellm/gcp output -raw gateway_url)
+export GE_METER__LITELLM_MASTER_KEY=$(gcloud secrets versions access latest \
+  --secret=$(terraform -chdir=infra/litellm/gcp output -raw master_key_secret))
+set -a; source .env; set +a
+uv run python infra/litellm/sync_cheaperinference.py
+```
+
+Expected output reports the current provider model count. Re-running is
+idempotent. The sync retires only stale rows carrying the CheaperInference
+provider tag; it does not touch OpenRouter or self-hosted registrations.
 
 A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three failures
 met on the first deploy, each with its fix already in `main.tf`:
@@ -116,6 +131,8 @@ URL=$(terraform -chdir=infra/litellm/gcp output -raw gateway_url)
 curl -s "$URL/health/liveliness"                                     # "I'm alive!"
 curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $GE_METER__LITELLM_MASTER_KEY" "$URL/v1/models"   # 200
 curl -s -o /dev/null -w '%{http_code}\n' "$URL/v1/models"             # 401: unauthenticated callers are refused
+curl -s -H "Authorization: Bearer $GE_METER__LITELLM_MASTER_KEY" "$URL/model/info" \
+  | jq '[.data[] | select(.model_name | startswith("cheaperinference/"))] | length'
 ```
 
 Then launch one gateway-routed run on each lane. On `gcpbatch` the trial's
@@ -123,6 +140,17 @@ agent phase must show non-zero usage counters; a `failed` attempt with
 `agent_no_model_calls` means the VM still could not reach the gateway (check
 the address in the job's Secret Manager payload, and that the worker was
 restarted with the new env).
+
+### CheaperInference rollout evidence — 2026-09-10
+
+Revision `ge-litellm-poc-00002-wkd` served 100% of traffic with
+`CI_API_KEY` bound to Secret Manager. `/health/readiness` reported `healthy`
+and `db=connected`; `/model/info` returned 60 `cheaperinference/*` rows and no
+exposed API-key values. A `gpt-4.1-nano` canary returned `OK` with 11 prompt
+and 2 completion tokens. Upstream request
+`beac0407-ff60-4b0f-9a9a-60690cc52ddd` settled at $0.000001; LiteLLM request
+`gen_01M26P5ECBRR7N3A4KE13VJX7V` recorded the conservative $0.000001615
+estimate. This proves the gateway path, not a Harbor task or Batch lane.
 
 ## 4. Interim: laptop gateway plus tunnel
 
@@ -161,6 +189,9 @@ handful of instances.
   against the new revision before you update stacks to the new master key.
   Until the new revision is live, mint/read/revoke on the new key fails and the
   revoked OpenRouter key can still be used.
+- Rotate the CheaperInference key: change `TF_VAR_cheaperinference_api_key`,
+  apply, force a new Cloud Run revision as above, rerun the catalog sync, and
+  complete one bounded canary before revoking the previous key.
 - Tear down: the proposed configuration enables Terraform and Cloud SQL API
   deletion protection. An intentional teardown needs a reviewed change disabling
   both protections first. Backups remain disabled; protection is not recovery.

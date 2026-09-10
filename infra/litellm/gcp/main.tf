@@ -4,7 +4,7 @@
 locals {
   name       = "ge-litellm-${var.environment_name}"
   config     = file("${path.module}/../config.yaml")
-  secret_ids = ["master-key", "database-url", "openrouter-api-key", "config"]
+  secret_ids = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config"]
 }
 
 resource "google_project_service" "apis" {
@@ -52,6 +52,11 @@ resource "google_secret_manager_secret_version" "database_url" {
 resource "google_secret_manager_secret_version" "openrouter_api_key" {
   secret      = google_secret_manager_secret.gateway["openrouter-api-key"].id
   secret_data = var.openrouter_api_key
+}
+
+resource "google_secret_manager_secret_version" "cheaperinference_api_key" {
+  secret      = google_secret_manager_secret.gateway["cheaperinference-api-key"].id
+  secret_data = var.cheaperinference_api_key
 }
 
 resource "google_secret_manager_secret_version" "config" {
@@ -177,6 +182,7 @@ resource "google_cloud_run_v2_service" "gateway" {
           LITELLM_DATABASE_URL = "database-url"
           DATABASE_URL         = "database-url"
           OPENROUTER_API_KEY   = "openrouter-api-key"
+          CI_API_KEY           = "cheaperinference-api-key"
         }
         content {
           name = env.key
@@ -208,6 +214,7 @@ resource "google_cloud_run_v2_service" "gateway" {
     google_secret_manager_secret_version.master_key,
     google_secret_manager_secret_version.database_url,
     google_secret_manager_secret_version.openrouter_api_key,
+    google_secret_manager_secret_version.cheaperinference_api_key,
     google_secret_manager_secret_version.config,
     google_secret_manager_secret_iam_member.gateway_reads,
     google_project_iam_member.gateway_sql_client,
