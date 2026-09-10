@@ -290,3 +290,12 @@ Completed agent/grader digests can be read from the current durable handle while
 the job is still running, without waiting for terminal phase-table projection.
 This is retained output, not live cloud stdout streaming. Reading logs neither
 creates a trial nor changes job status.
+
+## Provider-qualified platform intent — 2026-09-10
+
+Explicit `gateway: "litellm"` submission canonicalizes an unqualified legacy
+model to OpenRouter, while a registered prefix such as
+`cheaperinference/gpt-4.1-nano` remains unchanged. Unknown prefixes and malformed
+ids fail before a key is minted. The browser uses the same qualified roster id
+when deciding whether a selection needs the gateway, so it cannot silently
+reinterpret a CheaperInference choice as OpenRouter.

@@ -17,6 +17,7 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/services/agents.py"
+  - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
 verified:
   by: "claude/lane-229d-admission"
   at: "2026-09-10T20:05:00Z"
@@ -56,11 +57,11 @@ The shared vocabulary in `ge_core.models.agent_roster` includes:
 
 The API schema adds caller-specific credential identifiers, bounded live model
 metadata, and retained proof fields. A `gateway_proven` row's `model_catalog`
-and `gateway_models` are the platform's own live OpenRouter catalog (ticket
-193) -- credential-less, since the row's `catalog_public` fact says the list
-endpoint needs none -- filtered only by the `openrouter/*` LiteLLM wildcard,
-never LiteLLM's own `/v1/models` compiled table. Only when that live fetch
-is not fresh or returns no models does the row fall back to its one retained
+and `gateway_models` merge the platform's public live OpenRouter catalog with
+provider-tagged operator registrations read from LiteLLM's control-plane
+`/model/info`. CheaperInference rows keep ids such as
+`cheaperinference/gpt-4.1-nano`; the prefix is part of route identity. Only when
+neither source returns usable models does the row fall back to its one retained
 gateway-smoke model;
 missing gateway lifecycle configuration, stale evidence, or a moved source
 proof keeps the harness unavailable outright.
