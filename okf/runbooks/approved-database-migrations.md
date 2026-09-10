@@ -10,7 +10,7 @@ tags:
   - cloud-sql
   - database
   - migration
-timestamp: "2026-09-10T00:00:00Z"
+timestamp: "2026-09-10T22:26:00Z"
 status: draft
 sources:
   - resource: "infra/control-plane/dev/github_migrations.tf"
@@ -21,7 +21,7 @@ covers:
   - "infra/control-plane/dev/github_migrations.tf"
 verified:
   by: "terraform/1.16.0 and pytest"
-  at: "2026-09-10T00:00:00Z"
+  at: "2026-09-10T22:26:00Z"
   method: "Terraform validation and mock plan plus workflow security-contract tests"
   status: pass
 stale_after: "2026-10-10T00:00:00Z"
@@ -41,9 +41,9 @@ supersedes: []
 After `CI` succeeds on `main`, the repository owner approves the migration by
 manually dispatching the `Migrate database` workflow from `main`. The workflow
 and GCP trust policy both bind that approval to immutable actor ID `130847618`.
-The job refuses any other actor or ref, rechecks that the dispatched commit is
-still current `main`, and requires a successful push-triggered CI run for the
-exact SHA before it authenticates to GCP.
+The job refuses any other actor, ref, or rerun. It rechecks that the dispatched
+commit is still current `main`, and requires a successful push-triggered CI run
+for the exact SHA immediately before it authenticates to GCP.
 
 After approval, GitHub exchanges its OIDC token for the dedicated Cloud SQL
 migrator identity. The job starts the pinned Cloud SQL Auth Proxy, installs the
@@ -68,9 +68,18 @@ recycled name does not transfer migration authority.
    terraform -chdir=infra/control-plane/dev output -raw database_name
    ```
 
-2. Create the GitHub Environment `database-migration-dev` and restrict its
+2. Confirm the repository OIDC settings report the immutable subject prefix
+   recorded in `github_oidc_subject_prefix`. The GCP condition intentionally
+   matches this repository setting rather than GitHub's mutable default subject.
+
+   ```sh
+   gh api repos/davidbzyk/general-environments/actions/oidc/customization/sub \
+     --jq '{use_immutable_subject,sub_claim_prefix}'
+   ```
+
+3. Create the GitHub Environment `database-migration-dev` and restrict its
    deployment branch to `main`. Its variables are available only to this job.
-3. Add these environment variables using the Terraform outputs:
+4. Add these environment variables using the Terraform outputs:
 
    | GitHub variable | Terraform output |
    | --- | --- |
@@ -79,10 +88,10 @@ recycled name does not transfer migration authority.
    | `GCP_CLOUD_SQL_INSTANCE` | `instance_connection_name` |
    | `GE_DATABASE_NAME` | `database_name` |
 
-4. Set `GE_MIGRATION_APPROVAL_GATE=configured` only after the environment and
+5. Set `GE_MIGRATION_APPROVAL_GATE=configured` only after the environment and
    all four variables are saved. The workflow refuses to connect without that
    marker.
-5. Keep the existing repository secret `HARBOR_PATCHES_DEPLOY_KEY` available to
+6. Keep the existing repository secret `HARBOR_PATCHES_DEPLOY_KEY` available to
    the environment. It remains read-only and is used only to install the locked
    API dependency graph.
 

@@ -9,7 +9,7 @@ tags:
   - cloud-sql
   - control-plane
   - database
-timestamp: "2026-09-10T22:15:00Z"
+timestamp: "2026-09-10T22:26:00Z"
 status: draft
 sources:
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
@@ -22,7 +22,7 @@ covers:
   - "infra/control-plane/**"
 verified:
   by: "terraform/1.16.0"
-  at: "2026-09-10T22:15:00Z"
+  at: "2026-09-10T22:26:00Z"
   method: "provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"

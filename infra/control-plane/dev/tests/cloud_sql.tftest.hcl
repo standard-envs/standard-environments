@@ -3,6 +3,14 @@ mock_provider "google" {}
 run "dev_database_contract" {
   command = plan
 
+  override_resource {
+    target          = google_iam_workload_identity_pool.github_migrations
+    override_during = plan
+    values = {
+      name = "projects/test/locations/global/workloadIdentityPools/ge-dev-github"
+    }
+  }
+
   assert {
     condition     = module.ge_database.database_version == "POSTGRES_18"
     error_message = "GE dev must stay on PostgreSQL 18."
@@ -50,5 +58,10 @@ run "dev_database_contract" {
   assert {
     condition     = google_service_account_iam_member.github_migrator.role == "roles/iam.workloadIdentityUser"
     error_message = "GitHub must receive federation access only on the existing migrator service account."
+  }
+
+  assert {
+    condition     = google_service_account_iam_member.github_migrator.member == "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github_migrations.name}/attribute.repository_id/${var.github_repository_id}"
+    error_message = "Migration federation must grant only the immutable repository-ID principal."
   }
 }

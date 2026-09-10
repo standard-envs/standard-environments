@@ -16,7 +16,8 @@ def test_migration_requires_owner_dispatch_from_main() -> None:
     job = config["jobs"]["migrate"]
     assert job["environment"] == "database-migration-dev"
     assert job["if"] == (
-        "github.ref == 'refs/heads/main' && github.actor_id == '130847618'"
+        "github.ref == 'refs/heads/main' && github.actor_id == '130847618' "
+        "&& github.run_attempt == 1"
     )
     assert job["env"]["MIGRATION_SHA"] == "${{ github.sha }}"
     first = job["steps"][0]
@@ -36,11 +37,10 @@ def test_migration_uses_keyless_migrator_identity_and_exact_tested_sha() -> None
     steps = {step.get("name", step.get("uses")): step for step in job["steps"]}
     checkout = steps["actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"]
     assert checkout["with"]["ref"] == "${{ env.MIGRATION_SHA }}"
-    assert (
-        "origin/main"
-        in steps["Require the tested commit to remain current main"]["run"]
-    )
-    ci_gate = steps["Require successful CI for the current main commit"]["run"]
+    ci_gate = steps["Require current main with successful CI before authentication"][
+        "run"
+    ]
+    assert "git/ref/heads/main" in ci_gate
     assert "actions/workflows/ci.yml/runs" in ci_gate
     assert 'test "$conclusion" = success' in ci_gate
     auth = steps["google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093"]
@@ -49,6 +49,8 @@ def test_migration_uses_keyless_migrator_identity_and_exact_tested_sha() -> None
         "service_account": "${{ env.GCP_MIGRATOR_SERVICE_ACCOUNT }}",
     }
     assert "GE_MIGRATE_DATABASE_URL" in steps["Build the migrator database URL"]["run"]
+    migrate = steps["Upgrade and verify the database"]["run"]
+    assert "git/ref/heads/main" in migrate
 
 
 def test_migration_pins_proxy_and_verifies_repository_head() -> None:
@@ -64,6 +66,9 @@ def test_migration_pins_proxy_and_verifies_repository_head() -> None:
         ),
         "PROXY_VERSION": "2.25.0",
     }
+    start_proxy = steps["Start the migrator proxy"]["run"]
+    assert 'kill -0 "$proxy_pid"' in start_proxy
+    assert 'connect_ex(("127.0.0.1", 5432))' in start_proxy
     migrate = steps["Upgrade and verify the database"]["run"]
     assert "scripts/migrate.py" in migrate
     assert "scripts/migrations_report.py" in migrate

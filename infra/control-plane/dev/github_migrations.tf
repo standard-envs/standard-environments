@@ -33,6 +33,8 @@ resource "google_iam_workload_identity_pool_provider" "github_migrations" {
   oidc {
     issuer_uri = "https://token.actions.githubusercontent.com"
   }
+
+  depends_on = [google_project_service.required]
 }
 
 resource "google_service_account_iam_member" "github_migrator" {

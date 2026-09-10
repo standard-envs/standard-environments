@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   migrate:
-    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618'
+    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1
     environment: database-migration-dev
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -41,27 +41,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           ref: ${{ env.MIGRATION_SHA }}
-
-      - name: Require the tested commit to remain current main
-        run: |
-          set -euo pipefail
-          git fetch --no-tags origin main
-          test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
-
-      - name: Require successful CI for the current main commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          conclusion="$(gh api --method GET \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
-            -f head_sha="$MIGRATION_SHA" \
-            -f branch=main \
-            -f event=push \
-            -f status=completed \
-            -f per_page=20 \
-            --jq '.workflow_runs | sort_by(.run_started_at) | last | .conclusion // empty')"
-          test "$conclusion" = success
 
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
@@ -104,6 +83,23 @@ jobs:
           echo "$PROXY_SHA256  $proxy" | sha256sum --check --strict
           chmod 0700 "$proxy"
 
+      - name: Require current main with successful CI before authentication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
+          test "$MIGRATION_SHA" = "$current_main"
+          conclusion="$(gh api --method GET \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
+            -f head_sha="$MIGRATION_SHA" \
+            -f branch=main \
+            -f event=push \
+            -f status=completed \
+            -f per_page=20 \
+            --jq '.workflow_runs | sort_by(.run_started_at) | last | .conclusion // empty')"
+          test "$conclusion" = success
+
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           workload_identity_provider: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -118,7 +114,21 @@ jobs:
             --auto-iam-authn \
             "$GCP_CLOUD_SQL_INSTANCE" \
             >"$RUNNER_TEMP/cloud-sql-proxy.log" 2>&1 &
-          echo "CLOUD_SQL_PROXY_PID=$!" >> "$GITHUB_ENV"
+          proxy_pid=$!
+          echo "CLOUD_SQL_PROXY_PID=$proxy_pid" >> "$GITHUB_ENV"
+          for _ in $(seq 1 30); do
+            if ! kill -0 "$proxy_pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/cloud-sql-proxy.log"
+              exit 1
+            fi
+            if python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(s.connect_ex(("127.0.0.1", 5432)))'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/cloud-sql-proxy.log"
+          kill "$proxy_pid" 2>/dev/null || true
+          exit 1
 
       - name: Build the migrator database URL
         run: |
@@ -129,8 +139,12 @@ jobs:
 
       - name: Upgrade and verify the database
         working-directory: services/api
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          current_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
+          test "$MIGRATION_SHA" = "$current_main"
           uv run --no-sync python scripts/migrate.py
           report="$(uv run --no-sync python scripts/migrations_report.py)"
           printf '%s\n' "$report"
