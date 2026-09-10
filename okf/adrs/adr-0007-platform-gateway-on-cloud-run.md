@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-10T01:44:20Z"
+timestamp: "2026-09-10T01:54:21Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-10T01:44:20Z"
-  method: "Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP token refresh: 46 focused tests and the real Docker hostile token-realm regression passed; no live cloud claim. Previous evidence: GE-265A: 143 focused core tests and real Docker network/token-realm probes passed against the existing GE GOST 3.2.6 amd64 bootstrap; cloud acceptance remains pending. Previous evidence: GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  at: "2026-09-10T01:54:21Z"
+  method: "Re-attested after merging main into 233c-2a; then as before: Late PR298 GCP credential-origin fix: the public-bootstrap/private-registry regression failed in both phases before repair; 64 focused runner, source-client and token-phase tests now pass. Existing AWS/local scope and private builder intersection remain unchanged. No cloud acceptance claimed. Prior evidence: PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP token refresh: 46 focused tests and the real Docker hostile token-realm regression passed; no live cloud claim. Previous evidence: GE-265A: 143 focused core tests and real Docker network/token-realm probes passed against the existing GE GOST 3.2.6 amd64 bootstrap; cloud acceptance remains pending. Previous evidence: GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming main evidence: 232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -151,6 +151,13 @@ opted-in task bundles. The Cloud Run gateway deployment, key store, and per-lane
 reachability requirements in this decision remain in force. Build commands receive
 the Docker client environment before execution credentials are passed to Harbor.
 
+## Registry runtime follow-up attestation (232)
+
+The `fee32776` sandbox change scopes AWS image-size lookup to the accepted task
+version. Inspection confirms that gateway reachability checks, per-lane runtime
+origins, virtual-key handling, and this Cloud Run/Cloud SQL decision are unchanged.
+This is a source-level attestation; no gateway deployment or live call was made.
+
 ## Immutable source dependencies (GE-265B)
 
 Cloud source images now require task-bound immutable dependency approvals.
@@ -166,7 +173,9 @@ Source builds now require an explicit build-network policy separate from runtime
 
 Registry token fetching is forced into the isolated daemon. The private build client
 retains authentication only for approved dependency hosts matching the trusted
-platform bootstrap registry origin; task kwargs cannot expand that grant.
+provider registry origin: configured GCP registry host, or AWS/local bootstrap
+registry. A public GCP bootstrap does not narrow the private dependency grant;
+task kwargs cannot expand it.
 
 For long GCP phases, every source recipe/import refreshes the private client token
 for the exact registry authorized by the GCP runner, intersected with approved

@@ -26,6 +26,7 @@ JUDGE_CREDENTIAL_UNUSABLE = "judge_credential_unusable"
 ENVIRONMENT_IMAGE_UNAVAILABLE = "environment_image_unavailable"
 AGENT_ENVIRONMENT_ERROR = "agent_environment_error"
 TASK_IMAGE_BUILD_FAILED = "task_image_build_failed"
+TASK_IMAGE_BUILD_SETUP_FAILED = "task_image_build_setup_failed"
 #: The verifier's own verdict line when RewardKit could not grade.
 NOT_SCORED_MARK = "[verifier] NOT SCORED"
 _MAX_VERIFIER_STDOUT_BYTES = 256 * 1024
@@ -118,6 +119,10 @@ def classify_agent_record(
     if not isinstance(info, Mapping):
         return None
     message = " ".join(str(info.get("exception_message") or "").split())
+    if info.get("exception_type") == "TaskImageBuildSetupError":
+        return AttemptFailure(
+            "agent", TASK_IMAGE_BUILD_SETUP_FAILED, message[:MAX_MESSAGE_CHARS], True
+        )
     if info.get("exception_type") == "TaskImageBuildError":
         return AttemptFailure(
             "agent", TASK_IMAGE_BUILD_FAILED, message[:MAX_MESSAGE_CHARS], False
@@ -137,14 +142,18 @@ def classify_verifier_phase(
     """A verifier that reported NOT SCORED graded nothing: the attempt failed in
     the verifier phase. A judge CLI refused for credentials is named as such."""
     info = trial_result.get("exception_info")
-    if (
-        isinstance(info, Mapping)
-        and info.get("exception_type") == "TaskImageBuildError"
+    if isinstance(info, Mapping) and info.get("exception_type") in (
+        "TaskImageBuildError",
+        "TaskImageBuildSetupError",
     ):
         message = str(info.get("exception_message") or "")
         if message.startswith("tests:"):
+            setup = info.get("exception_type") == "TaskImageBuildSetupError"
             return AttemptFailure(
-                "verifier", TASK_IMAGE_BUILD_FAILED, message[:MAX_MESSAGE_CHARS], False
+                "verifier",
+                TASK_IMAGE_BUILD_SETUP_FAILED if setup else TASK_IMAGE_BUILD_FAILED,
+                message[:MAX_MESSAGE_CHARS],
+                setup,
             )
     if not verifier_stdout or NOT_SCORED_MARK not in verifier_stdout:
         return None

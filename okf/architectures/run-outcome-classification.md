@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-10T01:44:20Z"
+timestamp: "2026-09-10T01:54:21Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-10T01:44:20Z"
-  method: "Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: 233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  at: "2026-09-10T01:54:21Z"
+  method: "Re-attested after merging main into 233c-2a; then as before: Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -318,8 +318,17 @@ Sources:
 
 ## Per-task source builds (GE-265)
 
-`TaskImageBuildError` is classified as `task_image_build_failed`, with the
-agent/verifier stage retained and automatic retry disabled. It is an execution error,
+Network initialization, builder creation, and explicit BuildKit bootstrap run
+before recipe execution. Scoped client and token setup before later recipes stays
+within the infrastructure failure boundary, including setup deadlines.
+`TaskImageBuildSetupError` becomes `task_image_build_setup_failed`, retaining the
+agent/verifier phase and marking startup failures or setup timeouts retryable.
+The retry-policy registry maps this reason to `SANDBOX_STARTUP_LOSS` for agent
+and grader jobs, subject to the existing retry count and spend limits.
+
+Recipe failures and recipe execution timeouts remain `TaskImageBuildError`,
+classified as `task_image_build_failed`, with the agent/verifier stage retained
+and automatic retry disabled. It is an execution error,
 not a completed zero reward. Source inspection and builds happen inside Harbor's
 per-trial lifecycle so one invalid recipe does not cancel sibling tasks. The real
 Docker fixture in `test_task_image_build.py` verifies that a good task scores while

@@ -633,3 +633,15 @@ def test_retryable_per_policy_narrows_never_widens(
     expected: bool,
 ) -> None:
     assert retryable_per_policy(reason, stage, runner_reported) is expected
+
+
+@pytest.mark.parametrize(
+    "exception,retryable",
+    [("TaskImageBuildSetupError", True), ("TaskImageBuildError", False)],
+)
+def test_source_build_grading_retry_distinguishes_setup_from_recipe(
+    exception, retryable
+):
+    from ge_core.retry_policy import grading_failure_is_retryable
+
+    assert grading_failure_is_retryable(exception, reward_error=False) is retryable

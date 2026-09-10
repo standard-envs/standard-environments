@@ -4,7 +4,11 @@ from pathlib import Path
 import pytest
 from test_image_sources import source_task
 
-from ge_core.harbor.image_build import TaskImageBuilder, TaskImageBuildError
+from ge_core.harbor.image_build import (
+    TaskImageBuilder,
+    TaskImageBuildError,
+    TaskImageBuildSetupError,
+)
 from ge_core.harbor.image_sources import inspect_image_sources
 
 
@@ -282,8 +286,9 @@ async def test_one_broken_recovery_record_does_not_prevent_sibling_cleanup(tmp_p
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("role", ["environment", "tests"])
+@pytest.mark.parametrize("stage", ["create", "inspect", "build"])
 async def test_timeout_and_cleanup_errors_keep_phase_classification(
-    tmp_path, monkeypatch, role
+    tmp_path, monkeypatch, role, stage
 ):
     import asyncio
 
@@ -299,14 +304,17 @@ async def test_timeout_and_cleanup_errors_keep_phase_classification(
     )
 
     async def slow(*args, **kwargs):
-        await asyncio.Event().wait()
+        if args[:2] == ("buildx", stage):
+            await asyncio.Event().wait()
+        return network_command_result(args)
 
     monkeypatch.setattr(builder, "command", slow)
-    with pytest.raises(TaskImageBuildError, match=f"{role}:.*timed out") as error:
+    expected = TaskImageBuildSetupError if stage != "build" else TaskImageBuildError
+    with pytest.raises(expected, match=f"{role}:.*timed out") as error:
         await builder.build(0.01)
     record = {
         "exception_info": {
-            "exception_type": "TaskImageBuildError",
+            "exception_type": type(error.value).__name__,
             "exception_message": str(error.value),
         }
     }
@@ -315,8 +323,12 @@ async def test_timeout_and_cleanup_errors_keep_phase_classification(
         if role == "environment"
         else classify_verifier_phase(record, None)
     )
-    assert failure.code == "task_image_build_failed"
-    assert failure.retryable is False
+    assert failure.code == (
+        "task_image_build_setup_failed"
+        if stage != "build"
+        else "task_image_build_failed"
+    )
+    assert failure.retryable is (stage != "build")
 
     async def broken(*args, **kwargs):
         raise RuntimeError("cleanup unavailable")
@@ -324,9 +336,13 @@ async def test_timeout_and_cleanup_errors_keep_phase_classification(
     monkeypatch.setattr(builder, "command", broken)
     with pytest.raises(TaskImageBuildError, match=f"{role}: task image cleanup failed"):
         await builder.close()
-    builder.created = False
-    builder.network_created = False
+
+    async def recovered(*args, **kwargs):
+        return ""
+
+    monkeypatch.setattr(builder, "command", recovered)
     await builder.close()
+    assert not builder.root.exists()
 
 
 @pytest.mark.asyncio
@@ -426,6 +442,184 @@ async def test_heredoc_build_keeps_task_local_base_context(tmp_path, instruction
         )
     finally:
         await builder.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interruption", ["image_failure", "journal_interruption"])
+async def test_partial_cleanup_recovers_after_builder_was_removed(
+    tmp_path, monkeypatch, interruption
+):
+    from ge_core.harbor.image_build import cleanup_image_builds
+
+    state = tmp_path / "state"
+    builder = TaskImageBuilder(
+        inspect_image_sources(source_task(tmp_path / "task")),
+        "environment",
+        tmp_path / "events.jsonl",
+        state,
+    )
+    builder.created = True
+    builder.images = {"environment/main": builder.name + ":main"}
+    builder.save()
+    existing_builders = {builder.name}
+    existing_images = set(builder.images.values())
+    fail_image = interruption == "image_failure"
+
+    async def command(self, *args, **kwargs):
+        nonlocal fail_image
+        if args[:2] == ("buildx", "rm"):
+            if args[-1] not in existing_builders:
+                raise TaskImageBuildError("no builder found")
+            existing_builders.remove(args[-1])
+            if interruption == "journal_interruption":
+                raise KeyboardInterrupt("interrupted before progress was saved")
+        elif args[:2] == ("buildx", "ls"):
+            return "\n".join(existing_builders)
+        elif args[:2] == ("image", "ls"):
+            return "sha256:fixture" if args[-1] in existing_images else ""
+        elif args[:2] == ("image", "rm"):
+            if fail_image:
+                fail_image = False
+                raise TaskImageBuildError("daemon unavailable")
+            existing_images.remove(args[-1])
+        return ""
+
+    monkeypatch.setattr(TaskImageBuilder, "command", command)
+    with pytest.raises((TaskImageBuildError, KeyboardInterrupt)):
+        await builder.close()
+    assert not existing_builders
+    assert existing_images
+    if interruption == "image_failure":
+        assert json.loads(builder.journal.read_text())["created"] is False
+    await cleanup_image_builds(state)
+    assert not existing_images
+    assert not builder.root.exists()
+    await cleanup_image_builds(state)
+
+
+@pytest.mark.asyncio
+async def test_cleanup_persists_each_completed_image(tmp_path, monkeypatch):
+    from ge_core.harbor.image_build import cleanup_image_builds
+
+    state = tmp_path / "state"
+    builder = TaskImageBuilder(
+        inspect_image_sources(source_task(tmp_path / "task")),
+        "environment",
+        tmp_path / "events.jsonl",
+        state,
+    )
+    builder.images = {"one": builder.name + ":one", "two": builder.name + ":two"}
+    builder.save()
+    images = set(builder.images.values())
+    fail = True
+
+    async def command(self, *args, **kwargs):
+        nonlocal fail
+        if args[:2] == ("image", "ls"):
+            return "id" if args[-1] in images else ""
+        if args[:2] == ("image", "rm"):
+            if args[-1].endswith(":two") and fail:
+                fail = False
+                raise TaskImageBuildError("daemon unavailable")
+            images.remove(args[-1])
+        return ""
+
+    monkeypatch.setattr(TaskImageBuilder, "command", command)
+    with pytest.raises(TaskImageBuildError):
+        await builder.close()
+    assert json.loads(builder.journal.read_text())["images"] == {
+        "two": builder.name + ":two"
+    }
+    await cleanup_image_builds(state)
+    assert not images
+    assert not builder.root.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["environment", "tests"])
+@pytest.mark.parametrize("stage", ["create", "inspect", "build"])
+async def test_builder_stage_failure_has_correct_retry_disposition(
+    tmp_path, monkeypatch, role, stage
+):
+    from ge_core.harbor.attempt_outcome import (
+        classify_agent_record,
+        classify_verifier_phase,
+    )
+
+    builder = TaskImageBuilder(
+        inspect_image_sources(source_task(tmp_path / "task")),
+        role,
+        tmp_path / "events.jsonl",
+    )
+
+    import asyncio
+    from types import SimpleNamespace
+
+    commands = []
+
+    async def subprocess(*args, **kwargs):
+        commands.append(args)
+        output = asyncio.StreamReader()
+        output.feed_data(network_command_result(args[1:]).encode())
+        output.feed_eof()
+
+        async def wait():
+            return 1 if args[1:3] == ("buildx", stage) else 0
+
+        return SimpleNamespace(stdout=output, wait=wait, returncode=await wait())
+
+    async def client(*args):
+        return {}
+
+    monkeypatch.setattr("ge_core.harbor.image_build.build_client_environment", client)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", subprocess)
+    with pytest.raises(RuntimeError) as raised:
+        await builder.build(10)
+    if stage != "build":
+        assert not any(args[1:3] == ("buildx", "build") for args in commands)
+    record = {
+        "exception_info": {
+            "exception_type": type(raised.value).__name__,
+            "exception_message": str(raised.value),
+        }
+    }
+    failure = (
+        classify_agent_record(record)
+        if role == "environment"
+        else classify_verifier_phase(record, None)
+    )
+    assert failure is not None
+    assert failure.phase == ("agent" if role == "environment" else "verifier")
+    assert failure.retryable is (stage != "build")
+    assert failure.code == (
+        "task_image_build_setup_failed"
+        if stage != "build"
+        else "task_image_build_failed"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lookup_failed", [False, True])
+async def test_cleanup_does_not_forget_builder_when_absence_is_unproven(
+    tmp_path, monkeypatch, lookup_failed
+):
+    builder = TaskImageBuilder(
+        inspect_image_sources(source_task(tmp_path / "task")),
+        "environment",
+        tmp_path / "events.jsonl",
+    )
+    builder.created = True
+    builder.save()
+
+    async def command(*args, **kwargs):
+        if args[:2] == ("buildx", "rm") or lookup_failed:
+            raise TaskImageBuildError("Docker unavailable")
+        return builder.name + "*\n"
+
+    monkeypatch.setattr(builder, "command", command)
+    with pytest.raises(TaskImageBuildError, match="cleanup failed"):
+        await builder.close()
+    assert json.loads(builder.journal.read_text())["created"] is True
 
 
 @pytest.mark.docker

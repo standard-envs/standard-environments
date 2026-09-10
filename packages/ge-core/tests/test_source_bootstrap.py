@@ -141,3 +141,44 @@ async def test_source_images_never_use_host_daemon_staging(
             result["config"]["environment"]["kwargs"]["source_build_gcp_registry_host"]
             == "registry.example"
         )
+
+
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+@pytest.mark.parametrize("gcp_host", ["registry.example", None])
+async def test_source_auth_uses_configured_gcp_registry_with_public_bootstrap(
+    tmp_path, monkeypatch, phase, gcp_host
+):
+    from test_source_token_phase import setup
+
+    from ge_core.gcp_batch.manifest import PhaseManifest
+    from ge_core.harbor.image_build import TaskImageBuilder
+    from ge_core.harbor.image_sources import inspect_image_sources
+
+    options, staged = await setup(tmp_path, monkeypatch, phase=phase)
+    name = manifest_object(options["job_id"], phase)
+    manifest = PhaseManifest.model_validate_json(await options["named"].read(name))
+    public_sidecar = "public.example/egress@sha256:" + "e" * 64
+    manifest.images[sidecar_local_name()] = public_sidecar
+    await options["named"].write(name, manifest.model_dump_json().encode())
+    done = await run_phase(**options, source_build_gcp_registry_host=gcp_host)
+    assert done.status is RunStatus.SUCCEEDED
+    assert staged == [{sidecar_local_name(): public_sidecar}]
+    restored = tmp_path / "receipt"
+    await options["batch_cas"].materialise_dir(done.output_digest, restored)
+    config = json.loads(
+        (restored / "jobs" / str(options["job_id"]) / "result.json").read_text()
+    )["config"]
+    kwargs = config["environment"]["kwargs"]
+    expected_host = gcp_host or "public.example"
+    assert kwargs["source_build_registry_hosts"] == [expected_host]
+    builder = TaskImageBuilder(
+        inspect_image_sources(Path(config["tasks"][0]["path"])),
+        "environment",
+        tmp_path / "evidence.jsonl",
+        state=tmp_path / "builder",
+        registry_images=kwargs["source_build_images"],
+        registry_hosts=tuple(kwargs["source_build_registry_hosts"]),
+        gcp_registry_host=kwargs["source_build_gcp_registry_host"],
+    )
+    assert builder.gcp_registry_host == gcp_host
+    await builder.close()

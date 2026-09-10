@@ -68,7 +68,9 @@ its pinned regional helper. The runner checks that source manifests include it.
 Registry authentication follows the same boundary. The private buildx client
 configuration forces `BUILDKIT_NO_CLIENT_TOKEN=true`, so registry token realms are
 fetched by the isolated daemon. It retains credentials only for approved dependency
-hosts that also match the trusted platform bootstrap registry origin. Global
+hosts that also match the trusted provider registry origin: the configured GCP
+registry host, or the bootstrap registry for AWS/local builds. A public GCP
+bootstrap may therefore live outside the private dependency registry. Global
 credential stores become host-specific helpers; unrelated credentials and proxy
 settings are excluded. Before every recipe or image-only import, GCP source builds
 refresh the VM access token for the exact registry already authorized by the runner
@@ -92,6 +94,19 @@ Cleanup removes the builder before its network resources. The private build
 journal records network ownership before allocation so cancellation and partial
 startup can be recovered using the same exact resource names. Failed cleanup
 remains visible and retryable; no global Docker prune is used.
+Completed builder, network, and image cleanup steps are journaled before advancing.
+An uncertain inventory retains pending ownership for a later recovery attempt.
+
+Network initialization, builder bootstrap, and scoped client/token setup failures
+produce retryable `task_image_build_setup_failed` outcomes, including setup before
+a later recipe. Contributor policy rejection and Dockerfile failures retain
+non-retryable task attribution. Cancellation preserves the original phase state.
+
+The source-review integration passed 541 focused source, runner, token, and API
+tests plus two group-retry regressions. Its 17 Docker/Harbor tests were deselected;
+the real-network evidence below belongs to the earlier network lane and was not
+rerun for this integration. No new cloud execution or deployment is claimed.
+
 
 ## Validation and rollout
 

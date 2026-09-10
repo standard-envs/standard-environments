@@ -1004,13 +1004,27 @@ class HarborDatasetImporter:
             )
         except (OSError, UnicodeError, ValueError, tomllib.TOMLDecodeError) as exc:
             code = "manifest_schema_invalid"
+            record_kind = "manifest"
+            detail = f"dataset import refused: {code}"
             if isinstance(exc, TimeoutError):
                 code = "resource_limit"
+                detail = f"dataset import refused: {code}"
+            elif isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+                # The snapshot copy ran out of room, which says nothing about the
+                # manifest: report it as the storage limit it is, with the errno
+                # name (never a path or value the manifest carried). Seen as a
+                # bare manifest_schema_invalid on apex-agents-v1.1 (2026-09-10).
+                code = "resource_limit"
+                record_kind = "storage"
+                detail = (
+                    "dataset import refused: resource_limit "
+                    f"(snapshot storage: {errno.errorcode.get(exc.errno, exc.errno)})"
+                )
             diagnostic = ImportDiagnostic(
                 code,
+                record_kind,
                 "manifest",
-                "manifest",
-                f"dataset import refused: {code}",
+                detail,
             )
             return ImportReport(
                 "refused",

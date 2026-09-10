@@ -221,7 +221,7 @@ resource "aws_batch_job_definition" "phase" {
   timeout { attempt_duration_seconds = 14400 }
   container_properties = jsonencode({
     image                 = var.runner_image != null ? var.runner_image : "${aws_ecr_repository.images.repository_url}@${var.runner_digest}",
-    executionRoleArn      = aws_iam_role.execution.arn,
+    executionRoleArn      = var.runner_image == null ? aws_iam_role.execution.arn : aws_iam_role.central_execution.arn,
     repositoryCredentials = var.runner_image == null ? null : { credentialsParameter = aws_secretsmanager_secret.registry.arn },
     jobRoleArn            = aws_iam_role.phase[each.key].arn,
     resourceRequirements  = [{ type = "VCPU", value = "4" }, { type = "MEMORY", value = "6144" }],

@@ -710,11 +710,20 @@ class DatasetActivities:
             storage=storage,
             session_scope=lambda: session_scope(self._settings),
         )
+        # Snapshot copies go next to the envelopes on the big disk, never the
+        # quota'd tmpfs tempfile picks by default (apex-agents-v1.1, 2026-09-10:
+        # 60 GB logical, EDQUOT, misreported as manifest_schema_invalid).
+        snapshot_parent = getattr(
+            self._settings, "dataset_import_snapshot_parent", None
+        )
+        if snapshot_parent is not None:
+            await asyncio.to_thread(snapshot_parent.mkdir, parents=True, exist_ok=True)
         importer = HarborDatasetImporter(
             principal=principal,
             reader=LocalManifestReader(),
             publisher=publisher,
             limits=ImportLimits(),
+            snapshot_parent=snapshot_parent,
         )
         report = await importer.import_harbor_dataset(
             ManifestLocation(root=context.envelope_root),

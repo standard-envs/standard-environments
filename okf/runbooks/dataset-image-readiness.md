@@ -10,7 +10,7 @@ tags:
   - registry
   - pre-publish
   - verification
-timestamp: "2026-09-09T23:28:37Z"
+timestamp: "2026-09-10T01:18:39Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/sandbox.py"
@@ -21,9 +21,9 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/source_environment.py"
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
-  by: "codex/ge-265a"
-  at: "2026-09-10T00:30:26Z"
-  method: "PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. PR297 inactive-source regression: 99 focused CLI, readiness and source admission tests passed; inactive source aliases cannot suppress portfolio shared dependencies, and indexed inactive bundles are not materialized. PR297 CLI follow-through: 97 focused CLI, readiness and source admission tests passed; plan and verify share one inventory and exact-digest probes. PR297 compatibility follow-through: 17 focused protocol and phase-transition tests passed; scoped source readiness regression tests passed. PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/ge-265-gcp-auth-host"
+  at: "2026-09-10T01:45:00Z"
+  method: "Late PR298 GCP credential-origin fix: the public-bootstrap/private-registry regression failed in both phases before repair; 64 focused runner, source-client and token-phase tests now pass. Existing AWS/local scope and private builder intersection remain unchanged. No cloud acceptance claimed. Prior evidence: PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. PR297 inactive-source regression: 99 focused CLI, readiness and source admission tests passed; inactive source aliases cannot suppress portfolio shared dependencies, and indexed inactive bundles are not materialized. PR297 CLI follow-through: 97 focused CLI, readiness and source admission tests passed; plan and verify share one inventory and exact-digest probes. PR297 compatibility follow-through: 17 focused protocol and phase-transition tests passed; scoped source readiness regression tests passed. PR297 review follow-through: 109 focused API tests and 141 core tests including four real Docker approval/denial/stage-identity/tag-repoint probes passed. GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming main evidence: 232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -132,6 +132,19 @@ task-policy migration and deploy compatible cloud runner images before a scored
 cloud smoke run. See `docs/implementation/per-task-image-builds.md` for the supported
 Compose subset, dependency handling, cleanup, and remaining live acceptance.
 
+## AWS capacity checks after image readiness (232 follow-up)
+
+Registry readiness and host capacity are separate checks. AWS admission now
+calculates recorded image bytes from the accepted task version's image bindings,
+so a newer small catalog image with the same alias cannot undersize the host for
+an older large digest. An insufficient disk class refuses before allocation;
+missing size evidence remains best-effort zero.
+
+This correction does not change dataset `plan`, `verify`, `publish`, or digest
+liveness behavior. A ready image can still belong to a task whose Compose network
+configuration refuses AWS admission or direct Harbor startup. Reauthor network
+overrides as default managed bridges before submitting that task version.
+
 ## Immutable source dependencies (GE-265B)
 
 Readiness refuses missing or malformed task-owned image approvals, and probes
@@ -163,10 +176,19 @@ Add [metadata.ge.build_network] with mode="allowlist" and exact lowercase allowe
 
 Registry token fetching is forced into the isolated daemon. The private build client
 retains authentication only for approved dependency hosts matching the trusted
-platform bootstrap registry origin; task kwargs cannot expand that grant.
+provider registry origin: configured GCP registry host, or AWS/local bootstrap
+registry. A public GCP bootstrap does not narrow the private dependency grant;
+task kwargs cannot expand it.
 
 For long GCP phases, every source recipe/import refreshes the private client token
 for the exact registry authorized by the GCP runner, intersected with approved
 platform dependency hosts. The fixed metadata request bypasses environment proxies
 and rejects redirects; task kwargs cannot grant this capability, and cleanup does
 not depend on metadata. AWS and local authentication behavior remains unchanged.
+
+
+Exact digest-pinned ancillary images are sized without mutable task bindings.
+Exact-reference inspection evidence is retained across registry-copy RepoDigest
+differences; repository/alias fallback requires matching the pulled digest.
+Duplicate content sizes use the maximum once, and unrelated mutable aliases remain
+restricted to the accepted task's bindings.
