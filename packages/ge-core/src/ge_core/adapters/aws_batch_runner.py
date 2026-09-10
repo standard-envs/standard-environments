@@ -7,6 +7,7 @@ import copy
 import json
 import logging
 import shutil
+import time
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -22,7 +23,10 @@ from ge_core.adapters.s3_storage import S3Storage, copy_bundle
 from ge_core.aws_batch.capacity import AllocationJournal, CapacityAcquirer
 from ge_core.aws_batch.client import AwsClients, AwsFleetClient, regional_capacity
 from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
-from ge_core.aws_batch.image_schema import check_manifest_schema
+from ge_core.aws_batch.image_schema import (
+    check_manifest_schema,
+    read_runner_image_labels,
+)
 from ge_core.aws_batch.journal import S3AllocationJournal
 from ge_core.aws_batch.models import (
     MANUAL_RETRY_REASONS,
@@ -60,6 +64,7 @@ from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.storage import ObjectStorage
 from ge_core.runner_contract import (
+    READINESS_CACHE_TTL_SECONDS,
     RUNNER_CONTRACT_LABEL,
     contract_mismatch_reason,
     contract_unknown_side,
@@ -67,6 +72,9 @@ from ge_core.runner_contract import (
 )
 
 _TERMINAL = {"SUCCEEDED", "FAILED", "STOPPED"}
+#: 233c review round 1: a module attribute, not `time.monotonic` inline, so
+#: tests can monkeypatch the readiness-cache clock without touching real time.
+_monotonic = time.monotonic
 
 
 @dataclass
@@ -134,6 +142,10 @@ class AwsBatchRunner:
         #: 233c: digests whose "contract side unknown" INFO line has
         #: already been logged.
         self._contract_unknown_logged: set[str] = set()
+        #: 233c review round 1: (expiry, reasons) for `contract_reasons()`'s
+        #: own read-only probe -- a readiness poll must not add a per-request
+        #: registry round trip.
+        self._contract_reasons_cache: tuple[float, list[str]] | None = None
         self.registry_credentials = (
             RegistryCredentials(
                 self.clients,
@@ -342,13 +354,66 @@ class AwsBatchRunner:
         }
 
     async def contract_reasons(self) -> list[str]:
-        """233c: read-only -- reports only what the last `ensure_ready()`
-        already found; never itself triggers a registry read or a call."""
-        return [
-            reason
-            for entry in self.runner_image_info.values()
-            if (reason := entry.get("contract_mismatch")) is not None
-        ]
+        """233c review round 1 #1: the API process never calls `ensure_ready()`,
+        so this runs its own read-only probe -- cached `READINESS_CACHE_TTL_SECONDS`,
+        never the account check or `registry_credentials.ensure()` a launch needs."""
+        now = _monotonic()
+        cached = self._contract_reasons_cache
+        if cached is not None and cached[0] > now:
+            return cached[1]
+        reasons = await self._probe_contract_reasons()
+        self._contract_reasons_cache = (now + READINESS_CACHE_TTL_SECONDS, reasons)
+        return reasons
+
+    async def _probe_contract_reasons(self) -> list[str]:
+        """One `read_runner_image_labels` per distinct digest, through the
+        post-289 Artifact Registry resolver; fail-open on any setup or
+        transport error (Codex review round 1 #2: readiness must not 500)."""
+        if self.settings.registry is None:
+            return []
+        try:
+            source = WorkerTokenSource(self.settings.registry.puller_service_account)
+
+            async def token() -> str:
+                return (await source()).value
+
+            images = RegistryImageResolver(token=token)
+            worker_contract = await asyncio.to_thread(worker_runner_contract_digest)
+            reasons: list[str] = []
+            for _, runner_image, digest in _unique_runner_images(self.regions):
+                labels = await read_runner_image_labels(images, runner_image)
+                if labels is None:
+                    continue
+                image_contract = labels.get(RUNNER_CONTRACT_LABEL)
+                side = contract_unknown_side(
+                    image_contract=image_contract, worker_contract=worker_contract
+                )
+                if side is not None:
+                    if digest not in self._contract_unknown_logged:
+                        self._contract_unknown_logged.add(digest)
+                        logger.info(
+                            "runner contract not compared for %s: %s unknown",
+                            runner_image,
+                            side,
+                        )
+                    continue
+                reason = contract_mismatch_reason(
+                    image_digest=runner_image,
+                    image_contract=image_contract,
+                    worker_contract=worker_contract,
+                    source_commit=build_info.validate_commit(
+                        labels.get(SOURCE_COMMIT_LABEL)
+                    ),
+                    built_at=labels.get(BUILT_AT_LABEL),
+                )
+                if reason is not None:
+                    reasons.append(reason)
+            return reasons
+        except Exception as exc:  # Codex review round 1 #2: never 500 readiness
+            logger.warning(
+                "awsbatch contract probe failed: %s: %s", type(exc).__name__, exc
+            )
+            return [f"awsbatch_probe_failed: {type(exc).__name__}: {exc}"]
 
     async def admit(
         self,

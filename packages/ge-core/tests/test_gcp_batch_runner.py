@@ -5325,3 +5325,62 @@ async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
     assert len(info_lines) == 1
     assert "worker unknown" in info_lines[0].message
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+async def test_a_registry_failure_after_a_mismatch_clears_the_stale_contract_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex review round 1 finding 4: an unresolvable tag must not re-read
+    and re-cache a mismatch recorded before the registry became unreachable."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: "worker-contract",
+    )
+
+    class FlakyImages(FakeImages):
+        def __init__(self, digest: str) -> None:
+            super().__init__(digest)
+            self.fail_resolve = False
+
+        async def digest_for(self, reference: str) -> str:
+            self.asked.append(reference)
+            if self.fail_resolve:
+                raise ImageResolveError("registry unreachable")
+            return f"{reference.rsplit(':', 1)[0]}@{self.digest}"
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FlakyImages("sha256:" + "e" * 64)
+    h.images.schema_hash = manifest_schema_hash()
+    h.images.labels = {RUNNER_CONTRACT_LABEL: "image-contract"}
+
+    first = await h.runner.contract_reason()
+    assert first is not None  # a real mismatch was recorded
+
+    h.runner._contract_reason_cache = None  # force a fresh resolve
+    h.images.fail_resolve = True
+
+    second = await h.runner.contract_reason()
+    assert second is None
+
+
+async def test_a_probe_setup_failure_surfaces_as_a_readiness_reason_not_a_crash(
+    tmp_path: Path,
+) -> None:
+    """Codex review round 1 finding 2: a broken worker credential/secret must
+    not 500 the whole readiness endpoint -- it becomes a named reason."""
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+
+    async def broken_clients_factory() -> GcpBatchClients:
+        raise ValueError("worker credential secret is malformed JSON")
+
+    h.runner._clients_factory = broken_clients_factory
+
+    reason = await h.runner.contract_reason()
+
+    assert reason is not None
+    assert reason.startswith("gcpbatch_probe_failed: ValueError")
+    assert "malformed JSON" in reason

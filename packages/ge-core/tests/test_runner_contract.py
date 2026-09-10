@@ -55,6 +55,20 @@ def test_a_changed_contract_path_changes_the_digest(tmp_path: Path) -> None:
         shutil.rmtree(variant)
 
 
+def test_the_manifest_object_path_helpers_move_the_digest(tmp_path: Path) -> None:
+    """Codex review round 1 finding 3: manifest_schema_hash() covers the
+    model schemas, not manifest_object()/done_object()/error_object()."""
+    _write_tree(tmp_path)
+    before = runner_contract_digest(tmp_path)
+
+    manifest_path = tmp_path / "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text("def manifest_object(job_id, phase): return 'changed'\n")
+
+    after = runner_contract_digest(tmp_path)
+    assert after != before
+
+
 def test_build_time_and_runtime_digests_agree_for_the_real_checkout() -> None:
     """No mocks: both call paths hash the same files on disk in this repo."""
     build_time = runner_contract_digest(REPO_ROOT)

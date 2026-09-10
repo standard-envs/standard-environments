@@ -350,6 +350,9 @@ class GcpBatchRunner:
         if digest == reference and "@sha256:" not in reference:
             # The lookup failed and Batch will pull the tag itself: nothing to
             # compare a label against without naming a digest it may not run.
+            # Codex review round 1 #4: an unresolvable tag is unknown, never
+            # a re-read of whatever the last resolved digest recorded.
+            self.runner_image_info = None
             logger.warning("runner image schema not checked: %s unresolved", reference)
             return digest
         if self.runner_image_info is None or self.runner_image_info["digest"] != digest:
@@ -462,6 +465,11 @@ class GcpBatchRunner:
             reason = (self.runner_image_info or {}).get("contract_mismatch")
         except GcpBatchRefused:
             reason = None
+        except Exception as exc:  # Codex review round 1 #2: never 500 readiness
+            logger.warning(
+                "gcpbatch contract probe failed: %s: %s", type(exc).__name__, exc
+            )
+            reason = f"gcpbatch_probe_failed: {type(exc).__name__}: {exc}"
         self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
         return reason
 

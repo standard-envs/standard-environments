@@ -232,16 +232,15 @@ async def test_ensure_ready_surfaces_runner_image_provenance(tmp_path, monkeypat
 
     await runner.ensure_ready()
 
-    assert runner.runner_image_info == {
-        "us-east-2": {
-            "digest": IMAGE,
-            "source_commit": "abc1234",
-            "source_branch": None,
-            "built_at": "t",
-            # 233c: no `ge.runner_contract` label on this fixture -- tolerated.
-            "contract_mismatch": None,
-        }
-    }
+    # Codex review round 1: subset match on the keys this test cares about,
+    # so a later layer adding a key to the entry does not break it.
+    entry = runner.runner_image_info["us-east-2"]
+    assert entry["digest"] == IMAGE
+    assert entry["source_commit"] == "abc1234"
+    assert entry["source_branch"] is None
+    assert entry["built_at"] == "t"
+    # 233c: no `ge.runner_contract` label on this fixture -- tolerated.
+    assert entry["contract_mismatch"] is None
 
 
 async def test_ensure_ready_warns_but_still_succeeds_on_a_non_ancestor_commit(
@@ -632,12 +631,26 @@ async def test_ensure_ready_tolerates_registry_credential_failure(
     assert runner.runner_image_info == {}
 
 
-async def test_contract_reasons_is_empty_before_anything_has_been_checked(
+async def test_contract_reasons_is_empty_when_no_registry_is_configured(
     tmp_path,
 ) -> None:
-    """233c: read-only -- never triggers a registry read or mints credentials
-    on its own; readiness only reports what a real `ensure_ready()` found."""
-    runner = _ensure_ready_runner(tmp_path)
+    """233c review round 1 #1: no live call at all when AWS registry
+    credentials aren't configured -- there is nothing to read a token for."""
+    from ge_core.adapters.aws_batch_runner import AwsBatchRunner
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.aws_batch.models import AwsBatchSettings
+
+    settings = AwsBatchSettings(
+        account_id="111111111111", regions=[_region("us-east-2", IMAGE)], enabled=True
+    )
+    runner = AwsBatchRunner(
+        tmp_path / "runs",
+        settings=settings,
+        storage=LocalFileStorage(tmp_path / "cas"),
+        clients=SimpleNamespace(
+            call=AsyncMock(), settings=settings, check_account=AsyncMock()
+        ),
+    )
 
     reasons = await runner.contract_reasons()
 
@@ -648,17 +661,21 @@ async def test_contract_reasons_is_empty_before_anything_has_been_checked(
 async def test_contract_reasons_surfaces_a_behind_contract_mismatch(
     tmp_path, monkeypatch
 ) -> None:
+    """233c review round 1 #1: `contract_reasons()` probes on its own, via
+    the post-289 resolver -- `ensure_ready()` is never called on this path."""
     runner = _ensure_ready_runner(tmp_path)
-    monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={RUNNER_CONTRACT_LABEL: "image-contract"}),
-    )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
         lambda: "worker-contract",
     )
 
-    await runner.ensure_ready()
+    async def fetch(url):
+        return json.dumps(
+            {"config": {"Labels": {RUNNER_CONTRACT_LABEL: "image-contract"}}}
+        ).encode()
+
+    _install_resolver(monkeypatch, _resolver(fetch))
+
     reasons = await runner.contract_reasons()
 
     assert len(reasons) == 1
@@ -672,15 +689,16 @@ async def test_contract_reasons_is_empty_on_a_matching_contract(
 ) -> None:
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={RUNNER_CONTRACT_LABEL: "same-contract"}),
-    )
-    monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
         lambda: "same-contract",
     )
 
-    await runner.ensure_ready()
+    async def fetch(url):
+        return json.dumps(
+            {"config": {"Labels": {RUNNER_CONTRACT_LABEL: "same-contract"}}}
+        ).encode()
+
+    _install_resolver(monkeypatch, _resolver(fetch))
 
     assert await runner.contract_reasons() == []
 
@@ -694,23 +712,43 @@ async def test_contract_reasons_names_one_reason_per_mismatched_region(
         tmp_path,
         [_region("us-east-2", east_image), _region("us-west-2", west_image)],
     )
+    #: Each image's own digest names its manifest request; a distinct fake
+    #: config digest per image lets their blob (label) requests diverge too.
+    config_digest_by_image = {
+        east_image: "sha256:" + "1" * 64,
+        west_image: "sha256:" + "2" * 64,
+    }
     labels_by_image = {
         east_image: {RUNNER_CONTRACT_LABEL: "east-contract"},
         west_image: {RUNNER_CONTRACT_LABEL: "same-contract"},
     }
 
-    async def fake_check(images, image):
-        return labels_by_image[image]
+    async def respond(request):
+        path = request.url.path
+        if "/blobs/" in path:
+            for image, digest in config_digest_by_image.items():
+                if digest.rpartition(":")[2] in path:
+                    return httpx.Response(
+                        200, json={"config": {"Labels": labels_by_image[image]}}
+                    )
+            pytest.fail(f"unexpected blob request: {path}")
+        for image, digest in config_digest_by_image.items():
+            if image.rpartition(":")[2] in path:
+                return httpx.Response(200, json={"config": {"digest": digest}})
+        pytest.fail(f"unexpected manifest request: {path}")
 
     monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema", fake_check
+        "ge_core.adapters.aws_batch_runner.RegistryImageResolver",
+        lambda **kwargs: RegistryImageResolver(
+            token=AsyncMock(return_value="puller"),
+            http=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        ),
     )
     monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
         lambda: "same-contract",
     )
 
-    await runner.ensure_ready()
     reasons = await runner.contract_reasons()
 
     assert len(reasons) == 1
@@ -724,18 +762,21 @@ async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
     INFO -- never a WARNING."""
     runner = _ensure_ready_runner(tmp_path)
     monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
-        AsyncMock(return_value={RUNNER_CONTRACT_LABEL: "image-contract"}),
-    )
-    monkeypatch.setattr(
         "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
         lambda: None,
     )
 
-    with caplog.at_level("INFO"):
-        await runner.ensure_ready()
+    async def fetch(url):
+        return json.dumps(
+            {"config": {"Labels": {RUNNER_CONTRACT_LABEL: "image-contract"}}}
+        ).encode()
 
-    assert await runner.contract_reasons() == []
+    _install_resolver(monkeypatch, _resolver(fetch))
+
+    with caplog.at_level("INFO"):
+        reasons = await runner.contract_reasons()
+
+    assert reasons == []
     info_lines = [
         r
         for r in caplog.records
@@ -744,3 +785,101 @@ async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
     assert len(info_lines) == 1
     assert "worker unknown" in info_lines[0].message
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+async def test_contract_reasons_probes_readiness_without_ensure_ready(
+    tmp_path, monkeypatch
+) -> None:
+    """Codex review round 1 finding 1: the API process never calls
+    ensure_ready() on this path, so contract_reasons() must probe on its
+    own -- read-only, via the post-289 resolver, never the account check
+    or registry_credentials.ensure()."""
+    runner = _ensure_ready_runner(tmp_path)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: "worker-contract",
+    )
+
+    async def fetch(url):
+        return json.dumps(
+            {"config": {"Labels": {RUNNER_CONTRACT_LABEL: "image-contract"}}}
+        ).encode()
+
+    _install_resolver(monkeypatch, _resolver(fetch))
+
+    reasons = await runner.contract_reasons()
+
+    assert len(reasons) == 1
+    assert "image-contract" in reasons[0]
+    assert "worker-contract" in reasons[0]
+    runner.clients.check_account.assert_not_called()
+    runner.registry_credentials.ensure.assert_not_called()
+
+
+async def test_a_probe_setup_failure_surfaces_as_a_readiness_reason_not_a_crash(
+    tmp_path, monkeypatch
+) -> None:
+    """Codex review round 1 finding 2: a broken worker credential must not
+    500 the whole readiness endpoint -- it becomes a named reason."""
+    runner = _ensure_ready_runner(tmp_path)
+
+    class BrokenTokenSource:
+        def __init__(self, puller: str) -> None:
+            pass
+
+        async def __call__(self):
+            raise ValueError("worker credential secret is malformed JSON")
+
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.WorkerTokenSource", BrokenTokenSource
+    )
+
+    reasons = await runner.contract_reasons()
+
+    assert len(reasons) == 1
+    assert reasons[0].startswith("awsbatch_probe_failed: ValueError")
+    assert "malformed JSON" in reasons[0]
+
+
+async def test_contract_reasons_is_cached_within_the_ttl_and_refreshes_after(
+    tmp_path, monkeypatch
+) -> None:
+    """233c review round 1 finding 1: a readiness poll must not add a
+    registry round trip per call."""
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner._monotonic", lambda: clock["now"]
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: "worker-contract",
+    )
+    runner = _ensure_ready_runner(tmp_path)
+    calls = {"manifest": 0, "blob": 0}
+
+    async def respond(request):
+        path = request.url.path
+        if "/blobs/" in path:
+            calls["blob"] += 1
+            return httpx.Response(
+                200,
+                json={"config": {"Labels": {RUNNER_CONTRACT_LABEL: "image-contract"}}},
+            )
+        calls["manifest"] += 1
+        return httpx.Response(200, json={"config": {"digest": "sha256:" + "b" * 64}})
+
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.RegistryImageResolver",
+        lambda **kwargs: RegistryImageResolver(
+            token=AsyncMock(return_value="puller"),
+            http=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        ),
+    )
+
+    for _ in range(3):
+        await runner.contract_reasons()
+    assert calls == {"manifest": 1, "blob": 1}
+
+    clock["now"] += 61.0
+    await runner.contract_reasons()
+    assert calls == {"manifest": 2, "blob": 2}
