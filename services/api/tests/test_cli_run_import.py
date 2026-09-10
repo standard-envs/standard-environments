@@ -120,6 +120,20 @@ async def test_prelock_trial_identities_has_one_order_for_reversed_datasets(
     )
 
 
+@pytest.mark.parametrize(
+    ("intern", "identity"),
+    [
+        (results._intern_agent, {"name": "agy", "version": 2}),
+        (results._intern_model, {"name": "gpt-5.5", "provider": 7}),
+    ],
+)
+async def test_non_string_identity_fields_are_rejected_before_upsert(
+    intern, identity: dict[str, object]
+) -> None:
+    with pytest.raises(ValueError, match="must be a string"):
+        await intern(object(), identity)
+
+
 async def test_preserve_artifacts_translates_expected_io_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

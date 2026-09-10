@@ -1484,7 +1484,11 @@ async def _intern_agent(
     name = agent_info.get("name")
     if not name:
         return None
+    if not isinstance(name, str):
+        raise ValueError("agent name must be a string")
     version = agent_info.get("version") or "unknown"
+    if not isinstance(version, str):
+        raise ValueError("agent version must be a string")
     statement = (
         pg_insert(Agent)
         .values(name=name, version=version)
@@ -1543,10 +1547,14 @@ async def _intern_model(
     name = model_info.get("name")
     if not name:
         return None
+    if not isinstance(name, str):
+        raise ValueError("model name must be a string")
     # Harbor's own fallback when `-m gpt-5.4` is passed with no provider prefix.
     # Reusing their sentinel keeps the unique constraint working: NULLs do not
     # conflict with each other, so a nullable provider interns duplicates.
     provider = model_info.get("provider") or UNKNOWN_PROVIDER
+    if not isinstance(provider, str):
+        raise ValueError("model provider must be a string")
     statement = (
         pg_insert(Model)
         .values(name=name, provider=provider)
