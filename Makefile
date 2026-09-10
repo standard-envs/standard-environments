@@ -1,16 +1,14 @@
-# The gate, run locally by the pre-push hook. CI intentionally runs only
-# `contracts lint`: fast checks from a clean Linux checkout that complement,
-# rather than duplicate, the native-Postgres/unit gate.
+# Local and CI gates cover Python and Vitest; expensive live suites are explicit.
 #
-# `check` is the full Python + web unit gate. The pre-push hook selects focused
-# test targets from the pushed diff; cross-cutting changes fall back to `check`.
-.PHONY: check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live test-web test-e2e test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
+# `check` runs Python, Vitest and the production web build. Pre-push selects focused
+# PR surfaces; GE_PRE_PUSH_FULL=1 opts into the complete gate before a push.
+.PHONY: check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live test-web build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt
 
-check: lint test
+check: lint test build-web
 
 check-py: lint-py type-py test-py
 
-check-full: check test-e2e
+check-full: check
 
 contracts:
 	uv run --no-project --python 3.13 python scripts/check_dependency_policy.py
@@ -89,13 +87,8 @@ test-okf-live:
 test-web: web/node_modules
 	cd web && pnpm test
 
-# Playwright, over `next build && next start` on fixture data. Browser install
-# is idempotent, so this remains an honest one-command gate on a fresh checkout
-# while CI can preinstall OS dependencies and restore the browser cache first.
-test-e2e: web/node_modules
-	cd web && pnpm exec playwright install chromium
-	uv run python services/api/tests/p1_109_playwright.py
-	cd web && pnpm exec playwright test
+build-web: web/node_modules
+	cd web && pnpm build
 
 # Anything needing a real multi-gigabyte image. Never runs in CI.
 test-docker:

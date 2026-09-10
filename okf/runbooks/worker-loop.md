@@ -259,3 +259,26 @@ Every recipe/import validates its host and expiry before copying the token into
 the private Docker config. Renewal failure cancels Harbor and fails the phase;
 all exit paths remove the file outside uploaded artifacts. Shared, scratch and
 public-only tasks create no channel. Local authentication remains unchanged.
+
+## Prelaunch supervisor exit (2026-09-10 test audit)
+
+A child that exits before claiming its launch record can remain a zombie until
+its launcher reaps it. `kill(pid, 0)` alone still reports that PID as present.
+The local runner now performs nonblocking `waitpid` for the exact positive child
+PID before that liveness probe. A proven exited child lets the existing
+owner-bound launch-intent retirement proceed; non-child and unknown runtime
+identities continue through the existing fail-closed checks.
+
+This closes the Linux credential-renewal cancellation loop reproduced during the
+CI audit, without treating a timeout as proof that a runtime stopped. The real
+child-process regression failed before the change; it and the phase-renewal and
+staged-unknown cases passed afterward. See `docs/testing/linux-ci-diagnosis.md`.
+
+### Durable cancellation handoff
+
+A cancellation lane can publish Harbor terminal evidence before completing all
+cleanup. A second worker may claim that still-pending cancellation row during
+this handoff. Once `terminal_status` is durable, it reuses the retained terminal
+handle and existing terminalization path; it must not call `runner.cancel` again.
+The cancellation lane continues to own cleanup and retries rather than excluding
+these rows and stranding their unfinished work.

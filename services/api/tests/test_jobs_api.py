@@ -903,8 +903,11 @@ async def test_active_replay_is_idempotent_conflict_is_field_only_and_terminal_r
 
     first = await client.post("/jobs", json=body, headers=headers)
     replay = await client.post("/jobs", json=body, headers=headers)
-    assert replay.status_code == 202
+    assert first.status_code == replay.status_code == 202
     assert replay.json()["job_id"] == first.json()["job_id"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+    ) == 1
 
     conflict = await client.post(
         "/jobs",
@@ -926,22 +929,6 @@ async def test_active_replay_is_idempotent_conflict_is_field_only_and_terminal_r
     assert rerun.json()["job_id"] != first.json()["job_id"]
 
 
-async def test_active_task_launches_are_never_deduplicated_across_principals(
-    client, api_app, users, task, tmp_path
-) -> None:
-    _with_meter(api_app, tmp_path, max_job_usd=None)
-    body = {"task_id": str(task.task_id), "agents": ["nop"]}
-
-    contributor = await client.post(
-        "/jobs", json=body, headers=as_user("dev-contributor")
-    )
-    admin = await client.post("/jobs", json=body, headers=as_user("dev-admin"))
-
-    assert contributor.status_code == 202
-    assert admin.status_code == 202
-    assert contributor.json()["job_id"] != admin.json()["job_id"]
-
-
 async def test_active_job_read_is_principal_scoped_and_terminal_jobs_clear(
     client, api_app, session, users, task, tmp_path
 ) -> None:
@@ -952,6 +939,7 @@ async def test_active_job_read_is_principal_scoped_and_terminal_jobs_clear(
     )
     admin = await client.post("/jobs", json=body, headers=as_user("dev-admin"))
     assert contributor.status_code == admin.status_code == 202
+    assert contributor.json()["job_id"] != admin.json()["job_id"]
     path = f"/jobs/active?task_id={task.task_id}"
 
     contributor_read = await client.get(path, headers=as_user("dev-contributor"))
@@ -1136,10 +1124,11 @@ async def test_job_reads_are_never_shared_across_dev_principals(
     responses = [
         await client.get(path, headers=as_user("dev-contributor")),
         await client.get(path, headers=as_user("dev-reviewer")),
+        await client.get(path, headers=as_user("dev-admin")),
         await client.get(path, headers={"Authorization": "Bearer invalid"}),
     ]
 
-    assert [response.status_code for response in responses] == [200, 404, 401]
+    assert [response.status_code for response in responses] == [200, 404, 200, 401]
     for response in responses:
         assert response.headers["cache-control"] == "private, no-store"
         assert "X-Dev-User" in response.headers["vary"].split(", ")
@@ -1439,26 +1428,6 @@ async def test_cancel_hides_someone_elses_job(
     job = await session.get(JobSubmission, created.json()["job_id"])
     assert job is not None
     assert job.status is RunStatus.PENDING
-
-
-async def test_replaying_the_same_active_task_returns_the_existing_job(
-    client, api_app, session, users, task, tmp_path
-) -> None:
-    _with_meter(api_app, tmp_path, max_job_usd=None)
-    responses = [
-        await client.post(
-            "/jobs",
-            json={"task_id": str(task.task_id), "agents": ["nop"]},
-            headers=as_user("dev-contributor"),
-        )
-        for _ in range(2)
-    ]
-
-    assert all(response.status_code == 202 for response in responses)
-    assert responses[0].json()["job_id"] == responses[1].json()["job_id"]
-    assert (
-        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
-    ) == 1
 
 
 async def test_retryable_agent_failure_creates_one_linked_replacement(
@@ -3756,29 +3725,6 @@ async def test_run_on_an_invisible_task_is_404(
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
     ) == 0
-
-
-async def test_a_stranger_cannot_read_someone_elses_job(
-    client, api_app, session, users, task, tmp_path
-) -> None:
-    """A job row carries `last_error` and a live process reference. Those are
-    operational details of someone else's spend, so a non-owner gets 404 rather
-    than 403 -- the existence of the job is itself not theirs to learn."""
-    _with_meter(api_app, tmp_path, max_job_usd=None)
-    created = await client.post(
-        "/jobs",
-        json={"task_id": str(task.task_id), "agents": ["nop"], "estimated_usd": 0.0},
-        headers=as_user("dev-contributor"),
-    )
-    job_id = created.json()["job_id"]
-
-    assert (
-        await client.get(f"/jobs/{job_id}", headers=as_user("dev-reviewer"))
-    ).status_code == 404
-    # An admin may, because operating the queue is what the role is for.
-    assert (
-        await client.get(f"/jobs/{job_id}", headers=as_user("dev-admin"))
-    ).status_code == 200
 
 
 async def test_a_job_needs_at_least_one_agent(

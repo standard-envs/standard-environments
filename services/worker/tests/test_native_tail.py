@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -583,8 +584,14 @@ def test_candidate_is_inspected_before_previous_selection_is_closed(
     original_open = native_tail_module._open_at
     original_fstat = os.fstat
     original_close = os.close
+    original_scandir = os.scandir
     names: dict[int, str] = {}
     events: list[str] = []
+
+    @contextmanager
+    def older_first_scandir(path):
+        with original_scandir(path) as entries:
+            yield iter(sorted(entries, key=lambda entry: entry.name))
 
     def track_open(name: str, flags: int, *, dir_fd: int) -> int:
         descriptor = original_open(name, flags, dir_fd=dir_fd)
@@ -602,6 +609,8 @@ def test_candidate_is_inspected_before_previous_selection_is_closed(
             events.append("close:older")
         original_close(descriptor)
 
+    monkeypatch.setattr(os, "scandir", older_first_scandir)
+    monkeypatch.setattr(os, "supports_fd", os.supports_fd | {older_first_scandir})
     monkeypatch.setattr(native_tail_module, "_open_at", track_open)
     monkeypatch.setattr(os, "fstat", fail_new_fstat)
     monkeypatch.setattr(os, "close", track_close)

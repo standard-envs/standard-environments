@@ -18,12 +18,35 @@ Install the repository hooks once per clone:
 make install-hooks
 ```
 
-The pre-push hook serializes concurrent pushes from this clone, then runs the full
-`make contracts check` gate: generated contracts, Python tests against the native
-PostgreSQL test database, web unit tests, the production Playwright path, lint, and
-type checks. GitHub CI stays short and independent: it verifies locked dependencies,
-generated OpenAPI, a single Alembic head, formatting, lint, and types on clean Linux.
-Docker-marked acceptance suites remain explicit via `make test-docker`.
+The pre-push hook runs static/contract checks and the PR's touched test surfaces,
+using the diff from the remote default branch's merge base. API-only changes run
+API tests; worker-only changes run worker tests; core-only changes run core tests.
+Mixed changes combine those surfaces in one Python invocation. Web changes run
+Vitest. Test-only changes use the exact tests. Shared Python dependencies or root
+fixtures select all Python surfaces; unmapped paths get static checks with CI
+providing complete behavioral coverage. An unavailable base stops scoped selection.
+
+The complete local suite is optional:
+
+```bash
+make check                        # full Python + Vitest + static checks + Next build
+GE_PRE_PUSH_FULL=1 git push        # full contracts/check gate before this push
+```
+
+`make check-full` aliases `make check`. Python gates are serialized and use a
+unique PostgreSQL test database per worktree. Vitest runs without a browser server.
+
+GitHub PR CI selects only the touched surfaces across the full PR diff. An API
+change runs the two API shards; a web change runs Vitest; mixed changes run their
+union. Static checks follow those surfaces, and OKF integrity checks always run.
+Main pushes and manually dispatched CI runs cover all five Python partitions
+and Vitest. Unmapped source paths fall back to full coverage. Required repository checks have a
+ten-minute budget from runner startup, excluding queue time and external review
+bots. Selected tests that fail, time out, or unexpectedly skip keep the aggregate red,
+with logs retained as artifacts.
+Playwright is retired; see [the audit](docs/testing/test-suite-audit.md) for
+coverage decisions and measured results. Docker/cloud/live acceptance suites remain
+explicit opt-in commands and are outside the required CI budget.
 
 ## Layout
 

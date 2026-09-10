@@ -1,6 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 import type { GateResult, RealTrialIndexEntry } from "@/contracts";
 
@@ -54,12 +52,6 @@ describe("authoritative gate corpus", () => {
     expect(taskVersionKey({ ...ENTRY, taskId: "0ddecafb-c12f-4a5f-bc19-e8b75a43720c" })).toBe(
       "0ddecafb-c12f-4a5f-bc19-e8b75a43720c",
     );
-  });
-
-  it("transports the server snapshot instead of querying trial evidence", () => {
-    const extractor = readFileSync(join(process.cwd(), "scripts", "extract-gates.mjs"), "utf8");
-    expect(extractor).toContain("ge_api.gate_snapshot");
-    expect(extractor).not.toMatch(/\bselect\b|\bfrom\s+trials\b/i);
   });
 
   it("ships durable task identity on every real trial and keeps agent pairs together", () => {

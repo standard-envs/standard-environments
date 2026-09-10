@@ -278,3 +278,11 @@ it does not add general source-policy support for tagged documents. The tested
 boundaries include default Compose files and direct Harbor extra overlays.
 See Docker's [Compose merge reference](https://docs.docker.com/reference/compose-file/merge/)
 for the reset and replacement semantics.
+
+### Admission test boundaries
+
+Local/GCP launch limits must not constrain AWS admission. The worker test forces
+two AWS submissions to overlap while those other-lane limits are one, and checks
+resources plus persisted admission. A separate real-SQL test selects one or 500
+candidates from 501 pending rows, preserving the AWS batch-size boundary without
+repeating 500 full submit/poll/terminalize lifecycles for the same lane contract.

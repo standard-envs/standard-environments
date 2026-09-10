@@ -1442,6 +1442,12 @@ class LocalHarborRunner:
 
 
 def _pid_alive(pid: int) -> bool:
+    # A launcher-owned zombie still answers kill(pid, 0). Reap only this exact
+    # child so dead pre-claim supervisors cannot keep launch intent alive.
+    if pid > 0:
+        with contextlib.suppress(ChildProcessError, PermissionError):
+            if os.waitpid(pid, os.WNOHANG)[0] == pid:
+                return False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

@@ -864,6 +864,12 @@ mcp_servers = []
             "multiline strings",
         ),
     ],
+    ids=[
+        "existing-healthcheck",
+        "existing-mcp-server",
+        "multiline-artifacts",
+        "multiline-description",
+    ],
 )
 def test_non_selector_ready_toml_fails_closed(task_toml: bytes, message: str) -> None:
     module = importlib.import_module("ge_api.services.app_selection")

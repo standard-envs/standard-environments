@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
 
+import pytest
 from harbor_fixtures import job_result, trial_result
 
 from ge_api.services.bundles import ingest_bundle
@@ -18,6 +19,7 @@ from ge_api.testing import as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import RunnerSettings, Settings
+from ge_core.harbor import evidence as harbor_evidence
 from ge_core.live_trajectory import LiveStreamState, read_authoritative, read_meta
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -111,7 +113,20 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
     users,
     bundle_storage,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    provider_probes: set[str] = set()
+    process_only_sessions = {"widget__live__env", "widget__live__verifier__trial"}
+
+    def process_only_provider_state(_ops, session_id: str):
+        assert session_id in process_only_sessions
+        provider_probes.add(session_id)
+        return "absent"
+
+    # This Python Harbor fixture creates no containers; keep real process and GC checks.
+    monkeypatch.setattr(
+        harbor_evidence._RealOps, "provider_session_state", process_only_provider_state
+    )
     ingested = await ingest_bundle(
         session,
         bundle_storage,
@@ -221,6 +236,7 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         await _wait_for(runner.job_dir(job_id) / "exit_code")
         terminal = await worker.poll(session, job)
         assert terminal.status is RunStatus.SUCCEEDED
+        assert provider_probes == process_only_sessions
 
         await session.refresh(job)
         assert job.status is RunStatus.SUCCEEDED

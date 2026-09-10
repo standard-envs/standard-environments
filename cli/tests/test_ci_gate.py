@@ -1,0 +1,202 @@
+"""CI selection and failure propagation, evaluated from the actual workflow."""
+
+import os
+import subprocess
+import tomllib
+from pathlib import Path
+
+import pytest
+import yaml
+
+from scripts.ci_test_paths import shard_paths
+from scripts.ci_test_plan import plan
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def workflow():
+    return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+
+
+def test_python_shards_cover_every_configured_suite_exactly_once():
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    roots = config["tool"]["pytest"]["ini_options"]["testpaths"]
+    job = workflow()["jobs"]["python-tests"]
+    matrix = plan([], full=True)["matrix"]["include"]
+    assert job["strategy"]["matrix"] == "${{ fromJSON(needs.plan.outputs.matrix) }}"
+    command = next(
+        step["run"] for step in job["steps"] if step.get("name") == "Python tests"
+    )
+    assert "pytest -c pyproject.toml " in command
+    expected = {
+        str(path)
+        for root in roots
+        for pattern in ("test_*.py", "*_test.py")
+        for path in Path(root).rglob(pattern)
+    }
+    selected = []
+    for shard in matrix:
+        selected.extend(
+            shard_paths(
+                shard["paths"].split(),
+                shard.get("shard", 0),
+                2 if "shard" in shard else 1,
+            )
+        )
+    assert set(selected) == expected
+    assert len(selected) == len(set(selected))
+
+
+@pytest.mark.parametrize(
+    ("python_selected", "web_selected", "python_result", "web_result", "passed"),
+    [
+        ("true", "true", "success", "success", True),
+        ("true", "false", "success", "skipped", True),
+        ("false", "true", "skipped", "success", True),
+        ("false", "false", "skipped", "skipped", True),
+        ("true", "true", "skipped", "success", False),
+        ("true", "true", "success", "skipped", False),
+        ("true", "true", "failure", "success", False),
+        ("true", "true", "success", "cancelled", False),
+        ("false", "false", "success", "skipped", False),
+        ("false", "false", "skipped", "failure", False),
+        ("", "false", "skipped", "skipped", False),
+    ],
+)
+def test_aggregate_accepts_only_expected_outcomes(
+    python_selected, web_selected, python_result, web_result, passed
+):
+    gate = workflow()["jobs"]["full-tests"]
+    assert gate["if"] == "always()"
+    assert set(gate["needs"]) == {"plan", "lint", "python-tests", "web-tests"}
+    result = run_aggregate(
+        PYTHON_SELECTED=python_selected,
+        WEB_SELECTED=web_selected,
+        PYTHON_RESULT=python_result,
+        WEB_RESULT=web_result,
+    )
+    assert (result.returncode == 0) == passed
+
+
+def run_aggregate(**overrides):
+    step = workflow()["jobs"]["full-tests"]["steps"][0]
+    values = (
+        dict(
+            PLAN_RESULT="success",
+            LINT_RESULT="success",
+            PYTHON_SELECTED="false",
+            WEB_SELECTED="false",
+            PYTHON_RESULT="skipped",
+            WEB_RESULT="skipped",
+        )
+        | overrides
+    )
+    assert set(step["env"]) == set(values)
+    return subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", step["run"]],
+        env={**os.environ, **values},
+        check=False,
+        timeout=5,
+    )
+
+
+@pytest.mark.parametrize("dependency", ["PLAN_RESULT", "LINT_RESULT"])
+def test_aggregate_rejects_failed_prerequisite(dependency):
+    assert run_aggregate(**{dependency: "failure"}).returncode != 0
+
+
+@pytest.mark.parametrize(
+    ("paths", "surfaces", "web"),
+    [
+        (["services/api/src/ge_api/main.py"], {"api-1", "api-2"}, False),
+        (["services/worker/src/ge_worker/service.py"], {"worker"}, False),
+        (["packages/ge-core/tests/test_deleted.py"], {"core"}, False),
+        (["web/src/components/example.tsx"], set(), True),
+        (
+            ["services/api/src/ge_api/main.py", "web/src/example.test.ts"],
+            {"api-1", "api-2"},
+            True,
+        ),
+        (["cli/src/ge_cli/main.py"], {"tools"}, False),
+        (["README.md"], set(), False),
+    ],
+)
+def test_pr_selects_only_owned_surfaces(paths, surfaces, web):
+    selected = plan(paths)
+    assert {row["surface"] for row in selected["matrix"]["include"]} == surfaces
+    assert selected["web"] == web
+    assert selected["python"] == bool(surfaces)
+    assert ("lint-web" in selected["lint_targets"]) == web
+    if paths == ["cli/src/ge_cli/main.py"]:
+        assert selected["matrix"]["include"][0]["paths"] == "cli"
+
+
+def test_shared_python_configuration_selects_all_python_but_not_web():
+    selected = plan(["pyproject.toml"])
+    assert len(selected["matrix"]["include"]) == 5
+    assert not selected["web"]
+
+
+def test_unknown_source_fails_over_to_full_coverage():
+    selected = plan(["unmapped/launch.sh"])
+    assert selected["matrix"] == plan([], full=True)["matrix"]
+    assert selected["web"]
+    assert selected["unmapped"] == ["unmapped/launch.sh"]
+
+
+def test_ci_planner_uses_all_pr_commits_and_both_rename_sides(tmp_path, monkeypatch):
+    import json
+
+    from scripts.ci_test_plan import main
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "CI test")
+    git("config", "user.email", "ci-test@example.invalid")
+    old = tmp_path / "services/api/tests/test_move.py"
+    old.parent.mkdir(parents=True)
+    old.write_text("def test_example(): pass\n")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    new = tmp_path / "services/worker/tests/test_move.py"
+    new.parent.mkdir(parents=True)
+    git("mv", str(old), str(new))
+    git("commit", "-qm", "move between surfaces")
+    (tmp_path / "README.md").write_text("later metadata-only commit\n")
+    git("add", ".")
+    git("commit", "-qm", "later commit")
+    head = git("rev-parse", "HEAD")
+    event = tmp_path / "event.json"
+    event.write_text(
+        json.dumps({"pull_request": {"base": {"sha": base}, "head": {"sha": head}}})
+    )
+    output = tmp_path / "output"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    main()
+    values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    rows = json.loads(values["matrix"])["include"]
+    assert {row["surface"] for row in rows} == {"api-1", "api-2", "worker"}
+    assert values["web"] == "false"
+
+    for event_name in ("push", "workflow_dispatch"):
+        monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
+        main()
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        assert json.loads(values["matrix"]) == plan([], full=True)["matrix"]
+        assert values["web"] == "true"
+
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    event.write_text(
+        json.dumps({"pull_request": {"base": {"sha": "a" * 40}, "head": {"sha": head}}})
+    )
+    output.unlink()
+    with pytest.raises(subprocess.CalledProcessError):
+        main()
+    assert not output.exists()

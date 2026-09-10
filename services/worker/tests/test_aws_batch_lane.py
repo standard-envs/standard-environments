@@ -3,6 +3,7 @@
 import asyncio
 import json
 from dataclasses import replace
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,26 +17,28 @@ from ge_core.ports.runner import RunStatus
 from ge_worker.settings import WorkerSettings
 
 
-@pytest.mark.parametrize("count", [1, 10, 500])
-async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine, count):
+async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine):
     class ConcurrentRunner(FakeRunner):
         def __init__(self):
             super().__init__()
             self.inflight = 0
             self.peak = 0
+            self.both_submitting = asyncio.Event()
 
         async def submit(self, spec):
             self.inflight += 1
             self.peak = max(self.peak, self.inflight)
+            if self.inflight == 2:
+                self.both_submitting.set()
             try:
-                await asyncio.sleep(0.02)
+                await asyncio.wait_for(self.both_submitting.wait(), timeout=2)
                 return await super().submit(spec)
             finally:
                 self.inflight -= 1
 
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     remote = ConcurrentRunner()
-    job_ids = [uuid4() for _ in range(count)]
+    job_ids = [uuid4() for _ in range(2)]
     async with factory() as session:
         session.add_all(
             [
@@ -70,7 +73,7 @@ async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine, 
         # 229d's deployment-wide cap is orthogonal to this test's claim (local
         # and GCP caps don't bound AWS); keep it wide enough to admit all of them.
         wide_settings = service._services.settings.model_copy(
-            update={"awsbatch": AwsBatchSettings(max_running_jobs=max(count, 1))}
+            update={"awsbatch": AwsBatchSettings(max_running_jobs=2)}
         )
         service._services = replace(
             service._services, runners={"awsbatch": remote}, settings=wide_settings
@@ -81,8 +84,7 @@ async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine, 
         spec.environment_kwargs["resources"]["vcpus"] == 4
         for spec in remote.submissions
     )
-    if count > 1:
-        assert remote.peak > 1
+    assert remote.peak == 2
     async with factory() as session:
         remaining = await session.scalar(
             sa.select(sa.func.count())
@@ -90,6 +92,47 @@ async def test_aws_dispatch_does_not_inherit_local_or_gcp_caps(isolated_engine, 
             .where(JobSubmission.status == RunStatus.PENDING)
         )
         assert remaining == 0
+
+
+@pytest.mark.parametrize("limit", [1, 500])
+async def test_aws_candidate_selection_obeys_its_own_tick_limit(isolated_engine, limit):
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    job_ids = [UUID(int=index) for index in range(1, 502)]
+    now = datetime.now(UTC)
+    async with factory() as session:
+        await session.execute(
+            sa.insert(JobSubmission),
+            [
+                {
+                    "job_id": job_id,
+                    "kind": "harbor_run",
+                    "status": RunStatus.PENDING,
+                    "environment": "awsbatch",
+                    "sandbox_vcpus": 4,
+                    "sandbox_memory_mib": 8192,
+                    "sandbox_disk_gib": 100,
+                    "harbor_job_config": {"jobs": []},
+                    "submitted_at": now,
+                    "available_at": now,
+                }
+                for job_id in job_ids
+            ],
+        )
+        await session.commit()
+        service = make_service(
+            session,
+            FakeRunner(),
+            WorkerSettings(max_launches_per_tick=1, max_aws_launches_per_tick=limit),
+        )
+
+        selected = await service._aws_claimable_ids(session)
+
+        assert selected == job_ids[:limit]
+        assert await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .where(JobSubmission.status == RunStatus.PENDING)
+        ) == len(job_ids)
 
 
 async def test_aws_running_jobs_are_capped_deployment_wide(isolated_engine):

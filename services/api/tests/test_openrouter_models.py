@@ -307,6 +307,7 @@ async def test_a_second_search_inside_the_fresh_window_serves_the_cache() -> Non
         (b'{"data": [], "data": []}', "invalid_response"),
         (b"x" * (2 * 1024 * 1024 + 1), "response_too_large"),
     ],
+    ids=["data-is-not-a-list", "duplicate-data-key", "response-exceeds-2mib"],
 )
 async def test_malformed_or_oversized_response_fails_closed(
     body: bytes, expected: str

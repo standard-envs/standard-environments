@@ -570,35 +570,13 @@ async def test_job_and_trials_land_with_promoted_stats(
 
     trial = await session.scalar(sa.select(Trial))
     assert trial.task_digest == digest
+    assert trial.task_id == await session.scalar(sa.select(Task.task_id))
     assert trial.agent_name == "codex"
     assert trial.model_provider == "openai"
     assert trial.verifier_environment_mode == "separate"
     assert trial.cost_usd == pytest.approx(0.35036565)
     # The whole validated document survives, not just the columns we promoted.
     assert trial.harbor_payload["task_checksum"].startswith("b6")
-
-
-async def test_trial_resolves_to_its_task_through_the_lock_digest(
-    session, users, bundle_storage, tmp_path: Path
-) -> None:
-    """The join that content addressing exists to enable.
-
-    Not through `task_checksum` (Harbor's deprecated dirhash) and not through
-    `task_id` (a local path), both of which are present in the same document
-    and neither of which is comparable to `tasks.digest`.
-    """
-    root = write_dataset(tmp_path / "ds", ["alpha"])
-    await ingest_dataset(session, bundle_storage, ADMIN, root)
-    task = await session.scalar(sa.select(Task))
-
-    job_dir = write_job(tmp_path / "job")
-    write_trial(
-        job_dir, trial_name="alpha__aaa", task_name="alpha", task_digest=task.digest
-    )
-    await ingest_job(session, bundle_storage, ADMIN, job_dir)
-
-    trial = await session.scalar(sa.select(Trial))
-    assert trial.task_id == task.task_id
 
 
 async def test_a_trial_for_an_unknown_task_is_still_recorded(
@@ -1677,24 +1655,18 @@ async def index_tasks_for(session, job_dir: Path) -> dict[str, UUID]:
     return task_ids
 
 
-async def test_harbor_payload_round_trips_the_document_after_security_scrubbing(
+async def test_complete_corpus_job_preserves_evidence_and_reingests_without_duplicates(
     session, users, bundle_storage
 ) -> None:
-    """Nothing except credential material is changed on the way into jsonb.
-
-    Compared as parsed values rather than as raw text: `harbor_payload` is
-    `jsonb`, which does not preserve key order or insignificant whitespace, so
-    a string comparison would fail for a reason that has nothing to do with
-    ingest. Value equality is what "verbatim" can mean in this column and is
-    the property that matters -- a field we never promoted is still answerable
-    later. Credential-bearing keys are the intentional exception: their raw
-    values must never be persisted merely because they came from Harbor config.
-    """
+    task_ids = await index_tasks_for(session, COMPLETE_JOB)
+    assert len(task_ids) == 8
     report = await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
+
     assert report.ingested == 8
+    trials = (await session.scalars(sa.select(Trial))).all()
 
     on_disk = readable_trials(COMPLETE_JOB)
-    for trial in (await session.scalars(sa.select(Trial))).all():
+    for trial in trials:
         expected = _scrubbed(on_disk[trial.trial_name], shape_scrub)
         expected["_ge_evidence_authority"] = "legacy_unverified"
         assert trial.harbor_payload == expected
@@ -1707,25 +1679,7 @@ async def test_harbor_payload_round_trips_the_document_after_security_scrubbing(
         {k: v for k, v in job_document.items() if k != "trial_results"}, shape_scrub
     )
 
-
-async def test_promoted_columns_match_their_payload_source(
-    session, users, bundle_storage
-) -> None:
-    """A column and the document it was read from never disagree.
-
-    The promoted columns exist so common questions are a `WHERE` rather than a
-    jsonb traversal. That is only true while the two agree; a promotion that
-    drifts is worse than no promotion, because it answers confidently.
-
-    Token totals are recomputed here from `agent_result` rather than read back
-    from the same helper ingest used, so this asserts Harbor's semantics --
-    `n_input_tokens` is total input *including* cache -- and not merely that
-    one function is deterministic.
-    """
-    await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
-    on_disk = readable_trials(COMPLETE_JOB)
-
-    for trial in (await session.scalars(sa.select(Trial))).all():
+    for trial in trials:
         payload = on_disk[trial.trial_name]
         agent = payload["agent_info"]
         context = payload["agent_result"]
@@ -1743,19 +1697,6 @@ async def test_promoted_columns_match_their_payload_source(
         assert trial.n_output_tokens == context["n_output_tokens"]
         assert trial.cost_usd == pytest.approx(context["cost_usd"])
 
-
-async def test_trial_rewards_have_one_row_per_dimension_with_the_same_values(
-    session, users, bundle_storage
-) -> None:
-    """The map becomes rows, and the rows say what the map said.
-
-    This job scores two dimensions per trial (`mean_score` and `reward`), so
-    eight trials must produce sixteen rows -- a count that is only correct if
-    no dimension was collapsed and none was invented.
-    """
-    report = await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
-    on_disk = readable_trials(COMPLETE_JOB)
-
     expected = {
         (payload["id"], dimension): value
         for payload in on_disk.values()
@@ -1770,27 +1711,34 @@ async def test_trial_rewards_have_one_row_per_dimension_with_the_same_values(
         (str(row.trial_id), row.dimension): row.value for row in rows
     } == pytest.approx(expected)
 
-
-async def test_trials_resolve_to_the_tasks_they_ran(
-    session, users, bundle_storage
-) -> None:
-    """D11's whole point, measured on real locks rather than a written digest."""
-    task_ids = await index_tasks_for(session, COMPLETE_JOB)
-    assert len(task_ids) == 8
-
-    report = await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
-
     assert report.tasks_resolved == 8
-    for trial in (await session.scalars(sa.select(Trial))).all():
+    for trial in trials:
         assert trial.task_id == task_ids[trial.task_digest]
 
+    costed = [t for t in trials if t.cost_usd is not None]
+    assert len(costed) == 8
 
-async def test_re_ingesting_the_same_job_adds_no_rows(
-    session, users, bundle_storage
-) -> None:
-    """The acceptance's second half: the loop is safe to run twice."""
-    await index_tasks_for(session, COMPLETE_JOB)
-    await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
+    rows = (await session.scalars(sa.select(CostAttribution))).all()
+    assert {r.trial_id for r in rows} == {t.trial_id for t in costed}
+    for row in rows:
+        assert row.credential_source is CredentialSource.UNKNOWN
+        assert row.cost_usd == pytest.approx(
+            next(t.cost_usd for t in costed if t.trial_id == row.trial_id)
+        )
+
+    assert rows
+    assert not any(row.delivery_eligible for row in rows)
+
+    ineligible = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CostAttribution)
+        .where(
+            CostAttribution.credential_source.not_in(
+                DELIVERY_ELIGIBLE_CREDENTIAL_SOURCES
+            )
+        )
+    )
+    assert ineligible == len(rows)
 
     async def counts() -> tuple[int, int, int, int]:
         return tuple(
@@ -1811,16 +1759,10 @@ async def test_re_ingesting_the_same_job_adds_no_rows(
 # --- the tolerant paths ----------------------------------------------------
 
 
-async def test_a_trial_with_only_a_lock_file_is_incomplete_and_mints_nothing(
+async def test_partial_corpus_job_distinguishes_incomplete_and_unreadable_without_rows(
     session, users, bundle_storage
 ) -> None:
-    """Three real trials in this job never wrote a result document.
-
-    Reported rather than dropped, and never invented into a row: `trial_id` is
-    Harbor's own `TrialResult.id`, which a trial with no result document does
-    not have. Minting one would create a row the real result can never
-    reconcile with, turning a re-run from a repair into a duplication.
-    """
+    """Incomplete and unreadable trial documents never mint database rows."""
     report = await ingest_job(session, bundle_storage, ADMIN, PARTIAL_JOB)
 
     incomplete = [o for o in report.outcomes if o.status == "incomplete"]
@@ -1836,6 +1778,11 @@ async def test_a_trial_with_only_a_lock_file_is_incomplete_and_mints_nothing(
     assert report.trial_dirs == 8
     assert report.ingested == 0
     assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 0
+
+    unreadable = [o for o in report.outcomes if o.status == "unreadable"]
+    assert len(unreadable) == 5
+    assert {o.detail for o in unreadable} == {"result.json present but unparseable"}
+    assert report.incomplete == 3
 
 
 async def test_a_graded_trial_with_no_result_is_incomplete_and_says_so(
@@ -1879,88 +1826,4 @@ async def test_a_graded_trial_with_no_result_is_incomplete_and_says_so(
     )
 
 
-async def test_a_damaged_result_document_is_reported_as_unreadable_not_pending(
-    session, users, bundle_storage
-) -> None:
-    """A file we cannot read is not a trial that has not finished.
-
-    Found for real: 16 of the 46 trial `result.json` documents in the corpus
-    were damaged by an upstream redaction pass that replaced numeric literals
-    with a marker, leaving invalid JSON. `read_trial_results` skips them with a
-    log line -- correct, one corrupt trial must not cost us the others -- but
-    the operator's report used to call them "no result.json (trial did not
-    finish)", which points at the wrong response entirely: an incomplete trial
-    resolves itself on the next run and a damaged one never will.
-    """
-    report = await ingest_job(session, bundle_storage, ADMIN, PARTIAL_JOB)
-
-    unreadable = [o for o in report.outcomes if o.status == "unreadable"]
-    assert len(unreadable) == 5
-    assert {o.detail for o in unreadable} == {"result.json present but unparseable"}
-    assert report.incomplete == 3
-    # Still no row, for the same reason as an incomplete trial: no readable
-    # document means no Harbor trial id to key one on.
-    assert await session.scalar(sa.select(sa.func.count()).select_from(Trial)) == 0
-
-
 # --- cost attribution and credential source (SPEC 5.3c, D14) ---------------
-
-
-async def test_every_costed_trial_records_who_paid(
-    session, users, bundle_storage
-) -> None:
-    """A cost row per costed trial, and each one names a credential tier.
-
-    `credential_source` is NOT NULL, so "recorded" is guaranteed by the schema
-    rather than by this test. What the test pins is which value a backfill
-    produces, and that it is the honest one: Harbor's `result.json` does not
-    say which credential paid, so `unknown` is what we know.
-    """
-    await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
-
-    trials = (await session.scalars(sa.select(Trial))).all()
-    costed = [t for t in trials if t.cost_usd is not None]
-    assert len(costed) == 8
-
-    rows = (await session.scalars(sa.select(CostAttribution))).all()
-    assert {r.trial_id for r in rows} == {t.trial_id for t in costed}
-    for row in rows:
-        assert row.credential_source is CredentialSource.UNKNOWN
-        assert row.cost_usd == pytest.approx(
-            next(t.cost_usd for t in costed if t.trial_id == row.trial_id)
-        )
-
-
-async def test_backfilled_trials_are_not_eligible_for_delivery(
-    session, users, bundle_storage
-) -> None:
-    """Un-attributed provenance is ineligible, read off the row.
-
-    An RFQ delivery, a catalog sample, or a benchmark number is a claim about a
-    run we can account for. A backfilled corpus trial predates the concept and
-    Harbor's `result.json` never recorded which credential paid, so there is no
-    receipt chain to stand on -- and `unknown` being the default is what makes
-    ineligibility the state a writer falls into rather than one it has to
-    choose.
-
-    This is the objection that survived the 2026-08-26 widening. That ruling
-    made every *recorded* tier deliverable, including both BYO tiers; it said
-    nothing about runs nobody attributed, because the complaint here was never
-    about whose card was charged.
-    """
-    await ingest_job(session, bundle_storage, ADMIN, COMPLETE_JOB)
-
-    rows = (await session.scalars(sa.select(CostAttribution))).all()
-    assert rows
-    assert not any(row.delivery_eligible for row in rows)
-
-    ineligible = await session.scalar(
-        sa.select(sa.func.count())
-        .select_from(CostAttribution)
-        .where(
-            CostAttribution.credential_source.not_in(
-                DELIVERY_ELIGIBLE_CREDENTIAL_SOURCES
-            )
-        )
-    )
-    assert ineligible == len(rows)

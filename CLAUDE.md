@@ -12,11 +12,19 @@
    `uv.lock` pins transitively and is the second layer, not a substitute — the declared
    spec is what a fresh resolve reads. Upgrades are a deliberate edit plus a green `make check`.
 
-2. **The pre-push gate runs the impacted surface.** It classifies the pushed diff: metadata-only
-   changes skip application tests, isolated surfaces run their focused suites, and shared or
-   ambiguous changes fall back to the full Python and web unit gate. CI owns the complete suite
-   on every PR; `make check-full` adds Playwright (`make test-e2e`, needs a `next build`) before
-   a UI-bearing merge. **The selected gate runs exactly once per push, by the pushing session,
+2. **Pre-push runs the PR's touched surfaces; the full local gate is optional**
+   (principal ruling, 2026-09-10). Compare each pushed head with the remote default
+   branch's merge base. API, worker, core, web and other packages run their own
+   suites; mixed changes run their union, without downstream-suite fanout. Test-only
+   changes run the exact tests; shared Python configuration/dependencies affect all
+   Python surfaces. PR CI likewise runs only touched suites; main and manual CI
+   runs cover the complete suite. Unmapped source changes trigger full CI coverage.
+   Use `GE_PRE_PUSH_FULL=1 git push` to opt into `make contracts check`, or run
+   `make check` / `make check-full` manually; these include the production Next build.
+   Playwright is retired; browser-only
+   gaps are recorded in `docs/testing/frontend-audit.md`. Required CI checks have a
+   ten-minute budget from runner startup, including setup but excluding queue time
+   and external review bots. **The selected gate runs exactly once per push, by the pushing session,
    immediately before the push (principal ruling, 2026-08-25).** Implementer agents run the
    focused suites their diff touches and report those; the controller pushes. Full suites
    overlapping on one machine

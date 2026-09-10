@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Classify and run only test files touched by a push."""
+"""Verify touched PR surfaces and tests from each exact pushed revision."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import argparse
 import json
 import os
 import subprocess
-import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -23,12 +22,6 @@ WEB_SOURCE_TEST_SUFFIXES = (
     ".test.ts",
     ".test.tsx",
 )
-API_PLAYWRIGHT_TESTS = frozenset(
-    {
-        "web/e2e/api-harness.spec.ts",
-        "web/e2e/fork-authoring.spec.ts",
-    }
-)
 ZERO_SHA = "0" * 40
 
 
@@ -43,12 +36,6 @@ def test_kind(path: str) -> str | None:
         return "web"
     if path.startswith("web/scripts/") and path.endswith(".test.mjs"):
         return "web"
-    if path in API_PLAYWRIGHT_TESTS:
-        return "playwright_api"
-    if path.startswith("web/e2e/") and path.endswith(".spec.ts"):
-        return "playwright"
-    if path.startswith("web/") and ".spec." in Path(path).name:
-        return "unsupported_playwright"
     return None
 
 
@@ -107,46 +94,6 @@ def root_has_runnable_tests(root: str) -> bool:
     )
 
 
-def _path_exists_at_sha(sha: str, path: str) -> bool:
-    result = subprocess.run(
-        ["git", "cat-file", "-e", f"{sha}:{path}"],
-        check=False,
-        capture_output=True,
-    )
-    return result.returncode == 0
-
-
-def unsupported_paths(
-    paths: list[str], groups: list[tuple[str, list[str]]]
-) -> list[str]:
-    if not groups:
-        return [
-            path
-            for path in paths
-            if Path(path).is_file() and test_kind(path) == "unsupported_playwright"
-        ]
-    return list(
-        dict.fromkeys(
-            path
-            for sha, group in groups
-            for path in group
-            if test_kind(path) == "unsupported_playwright"
-            and _path_exists_at_sha(sha, path)
-        )
-    )
-
-
-def report_unsupported(paths: list[str], groups: list[tuple[str, list[str]]]) -> int:
-    unsupported = unsupported_paths(paths, groups)
-    if not unsupported:
-        return 0
-    print(
-        f"unsupported Playwright test path: {', '.join(unsupported)}",
-        file=sys.stderr,
-    )
-    return 2
-
-
 def _git_output(command: list[str]) -> bytes:
     return subprocess.run(command, check=True, capture_output=True).stdout
 
@@ -203,136 +150,101 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
     if not updates:
         return 1
     grouped: dict[str, list[str]] = {}
+    status = 0
     try:
         for update in updates:
-            _local_ref, local_sha, _remote_ref, remote_sha = update.split()
+            _local_ref, local_sha, _remote_ref, _remote_sha = update.split()
             if local_sha == ZERO_SHA:
                 continue
             if len(local_sha) != 40 or any(
                 character not in "0123456789abcdef" for character in local_sha
             ):
                 raise ValueError("invalid local object id")
-            base = (
-                _remote_base(remote_name, local_sha)
-                if remote_sha == ZERO_SHA
-                else remote_sha
-            )
-            changed = [
+            grouped.setdefault(local_sha, [])
+        for local_sha in grouped:
+            base = _remote_base(remote_name, local_sha)
+            grouped[local_sha] = [
                 path for path in _diff_paths(base, local_sha) if not _is_metadata(path)
             ]
-            grouped.setdefault(local_sha, []).extend(changed)
     except (OSError, RuntimeError, subprocess.CalledProcessError, ValueError):
-        return 1
-    groups = [
-        {"sha": sha, "paths": list(dict.fromkeys(paths))}
-        for sha, paths in grouped.items()
-    ]
+        status = 1
     paths_file.write_text(
-        json.dumps({"version": 1, "groups": groups}) + "\n", encoding="utf-8"
+        json.dumps(
+            {
+                "version": 1,
+                "groups": [
+                    {"sha": sha, "paths": paths} for sha, paths in grouped.items()
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
     )
-    return 0
+    return status
 
 
 def production_gate(paths: list[str]) -> tuple[str, str]:
     production = [path for path in paths if test_kind(path) is None]
-    gate_tooling = (".githooks/", ".github/workflows/")
-    gate_scripts = {"scripts/run_touched_tests.py"}
-    if production and all(path.startswith("web/") for path in production):
-        return "lint-web test-web", "web verification"
-    allowed_core = (
-        "services/api/",
-        "services/worker/",
-        "services/orchestrator/",
-        "cli/",
-        "packages/ge-core/",
-        "packages/ge-criteria/",
-        "packages/ge-adapter-apex/",
-        "packages/ge-okf/",
-        "okf/",
-        *gate_tooling,
-    )
-    if any(path.startswith("packages/ge-core/") for path in production) and all(
-        path.startswith(allowed_core) for path in production
-    ):
-        return "contracts check-py", "full Python"
-    allowed_focused = (
-        *allowed_core[:4],
-        *allowed_core[5:],
-        "web/",
-    )
-    if any(path.startswith("packages/ge-core/") for path in production) or not all(
-        path.startswith(allowed_focused) or path in gate_scripts for path in production
-    ):
-        return "contracts check", "full Python + web"
-    targets = ["contracts", "lint-py", "type-py"]
-    label = ""
-    if any(path.startswith("services/api/") for path in production):
-        targets.extend(("test-api", "test-worker", "test-orchestrator"))
-        label = "API + worker + orchestrator"
-    else:
-        if any(path.startswith("services/worker/") for path in production):
-            targets.append("test-worker")
-            label = "worker"
-        if any(path.startswith("services/orchestrator/") for path in production):
-            targets.append("test-orchestrator")
-            label = "orchestrator"
-    if any(
-        path.startswith(("cli/", *gate_tooling)) or path in gate_scripts
+    if not production:
+        return "", "touched tests"
+    if all(path.startswith("web/") for path in production):
+        return "lint-web", "web static checks"
+    if all(
+        python_surface(path) is not None
+        or path in {"pyproject.toml", "uv.lock", "conftest.py"}
         for path in production
     ):
-        targets.append("test-cli")
-        label = (
-            "repository tooling"
-            if any(
-                path.startswith(gate_tooling) or path in gate_scripts
-                for path in production
-            )
-            else "CLI"
-        )
-    if any(path.startswith("packages/ge-criteria/") for path in production):
-        targets.append("test-criteria")
-        label = "criteria"
-    if any(path.startswith("packages/ge-adapter-apex/") for path in production):
-        targets.append("test-adapter-apex")
-        label = "APEX adapter"
-    has_okf = any(path.startswith(("packages/ge-okf/", "okf/")) for path in production)
-    has_gate_tooling = any(path.startswith(gate_tooling) for path in production)
-    if has_okf:
-        targets.append("test-okf")
-        label = "OKF + repository tooling" if has_gate_tooling else "OKF"
-    has_web = any(path.startswith("web/") for path in production)
-    if has_web:
-        targets.extend(("lint-web", "test-web"))
-    gate_label = (
-        f"{label} Python + web test" if has_web and label else f"{label} Python test"
-    )
-    return " ".join(targets), gate_label
+        return "contracts lint-py type-py", "Python static checks"
+    return "contracts lint", "shared static checks"
+
+
+def python_surface(path: str) -> str | None:
+    if path.startswith("cli/"):
+        return "cli/tests"
+    parts = Path(path).parts
+    if len(parts) >= 3 and parts[0] in {"packages", "services"}:
+        return f"{parts[0]}/{parts[1]}/tests"
+    return None
+
+
+def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
+    python_roots: list[str] = []
+    web = False
+    unknown: list[str] = []
+    for path in paths:
+        if test_kind(path) is not None:
+            continue
+        if path in {"pyproject.toml", "uv.lock", "conftest.py"}:
+            python_roots.extend(("packages", "services", "cli"))
+        elif path.startswith("web/"):
+            web = True
+        elif path == "Makefile" or path.startswith(
+            (".githooks/", ".github/", "scripts/", "okf/")
+        ):
+            python_roots.append("cli/tests")
+            if path.startswith("okf/"):
+                python_roots.append("packages/ge-okf/tests")
+        elif root := python_surface(path):
+            python_roots.append(root)
+        else:
+            unknown.append(path)
+    return list(dict.fromkeys(python_roots)), web, unknown
 
 
 def test_label(paths: list[str]) -> str:
     python_count = sum(test_kind(path) == "python" for path in paths)
     web_count = sum(test_kind(path) == "web" for path in paths)
-    playwright_count = sum(
-        test_kind(path) in {"playwright", "playwright_api", "unsupported_playwright"}
-        for path in paths
-    )
     labels = []
     if python_count:
         labels.append(f"{python_count} touched Python test files")
     if web_count:
         labels.append(f"{web_count} touched web test files")
-    if playwright_count:
-        labels.append(f"{playwright_count} touched Playwright files")
     return " + ".join(labels)
 
 
 def ensure_web_dependencies() -> None:
     if not Path("web/node_modules").is_dir():
         run(["pnpm", "--dir", "web", "install", "--frozen-lockfile"])
-
-
-def ensure_playwright_browser() -> None:
-    run(["pnpm", "--dir", "web", "exec", "playwright", "install", "chromium"])
 
 
 def _tree_is_represented(sha: str) -> bool:
@@ -369,21 +281,21 @@ def _working_directory(path: Path) -> Iterator[None]:
         os.chdir(previous)
 
 
-def execute(paths: list[str]) -> None:
+def execute(
+    paths: list[str],
+    *,
+    python_roots: list[str] | None = None,
+    full_web: bool = False,
+    lint_python: bool = True,
+    lint_web: bool = True,
+) -> None:
+    python_roots = python_roots or []
     python_files = [path for path in paths if test_kind(path) == "python"]
     python_paths = existing(python_files)
     web_paths = existing([path for path in paths if test_kind(path) == "web"])
-    playwright_paths = existing(
-        [path for path in paths if test_kind(path) == "playwright"]
-    )
-    api_playwright_paths = existing(
-        [path for path in paths if test_kind(path) == "playwright_api"]
-    )
-    if web_paths or playwright_paths or api_playwright_paths:
+    if web_paths or full_web:
         ensure_web_dependencies()
-    if playwright_paths or api_playwright_paths:
-        ensure_playwright_browser()
-    if python_paths:
+    if python_paths and lint_python:
         run(["uv", "run", "ruff", "check", "--", *python_paths])
         run(["uv", "run", "ruff", "format", "--check", "--", *python_paths])
     support_roots = list(
@@ -401,7 +313,15 @@ def execute(paths: list[str]) -> None:
         if python_test_role(path) == "runnable"
         and python_test_root(path) not in support_roots
     ]
-    pytest_targets = [*support_roots, *runnable_paths]
+    candidates = list(dict.fromkeys([*python_roots, *support_roots, *runnable_paths]))
+    pytest_targets = [
+        path
+        for path in candidates
+        if not any(
+            path != root and Path(path).is_relative_to(root) for root in candidates
+        )
+    ]
+    parallel = ["-n", "auto", "--dist", "loadfile"] if python_roots else []
     if pytest_targets:
         run(
             [
@@ -413,55 +333,80 @@ def execute(paths: list[str]) -> None:
                 "uv",
                 "run",
                 "pytest",
+                "-c",
+                "pyproject.toml",
                 *pytest_targets,
                 "-q",
+                *parallel,
             ]
         )
-    if web_paths:
+    if full_web:
+        run(["pnpm", "--dir", "web", "exec", "vitest", "run"])
+    elif web_paths:
         relative_web_paths = [path.removeprefix("web/") for path in web_paths]
-        run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_web_paths])
+        if lint_web:
+            run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_web_paths])
         run(["pnpm", "--dir", "web", "exec", "vitest", "run", *relative_web_paths])
-    if playwright_paths:
-        relative_paths = [path.removeprefix("web/") for path in playwright_paths]
-        run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_paths])
-        run(
-            [
-                "pnpm",
-                "--dir",
-                "web",
-                "exec",
-                "playwright",
-                "test",
-                *relative_paths,
-                "--config",
-                "playwright.config.ts",
-                "--project",
-                "chromium",
-            ]
-        )
-    if api_playwright_paths:
-        relative_paths = [path.removeprefix("web/") for path in api_playwright_paths]
-        run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_paths])
-        run(
-            [
-                "uv",
-                "run",
-                "python",
-                "services/api/tests/p1_109_playwright.py",
-                *relative_paths,
-            ]
-        )
 
 
-def execute_groups(paths: list[str], groups: list[tuple[str, list[str]]]) -> None:
+def execute_gate(paths: list[str], *, full: bool = False) -> None:
+    if full:
+        print(
+            "pre-push: running the optional full gate (make contracts check)",
+            flush=True,
+        )
+        run(["make", "contracts", "check"])
+        return
+    targets, label = production_gate(paths)
+    if targets:
+        print(f"pre-push: running {label} (make {targets})", flush=True)
+        run(["make", *targets.split()])
+    roots, web, unknown = touched_surfaces(paths)
+    if unknown:
+        print(
+            "pre-push: unmapped paths; complete behavioral coverage runs in CI: "
+            + repr(unknown),
+            flush=True,
+        )
+    if roots or web:
+        surfaces = ", ".join(roots + (["web"] if web else []))
+        print(
+            f"pre-push: testing PR surfaces: {surfaces}",
+            flush=True,
+        )
+    if label := test_label(paths):
+        print(f"pre-push: running {label}", flush=True)
+    static_targets = targets.split()
+    execute(
+        paths,
+        python_roots=roots,
+        full_web=web,
+        lint_python=not {"lint", "lint-py"}.intersection(static_targets),
+        lint_web=not {"lint", "lint-web"}.intersection(static_targets),
+    )
+
+
+def execute_groups(
+    paths: list[str],
+    groups: list[tuple[str, list[str]]],
+    *,
+    gate: bool = False,
+    full: bool = False,
+) -> None:
+    def execute_current(current: list[str]) -> None:
+        if gate:
+            execute_gate(current, full=full)
+        else:
+            execute(current)
+
     if not groups:
-        execute(paths)
+        execute_current(paths)
         return
     for sha, group_paths in groups:
-        if not group_paths:
+        if not group_paths and not full:
             continue
         with _pushed_tree(sha) as tree, _working_directory(tree):
-            execute(group_paths)
+            execute_current(group_paths)
 
 
 def main() -> int:
@@ -473,7 +418,8 @@ def main() -> int:
     parser.add_argument("--has-paths", action="store_true")
     parser.add_argument("--label", action="store_true")
     parser.add_argument("--production", action="store_true")
-    parser.add_argument("--validate", action="store_true")
+    parser.add_argument("--run-gate", action="store_true")
+    parser.add_argument("--full", action="store_true")
     parser.add_argument("paths_file", type=Path)
     args = parser.parse_args()
     if args.collect:
@@ -489,18 +435,18 @@ def main() -> int:
         targets, label = production_gate(paths)
         print(label if args.gate_label else targets)
         return 0
-    if args.validate:
-        return report_unsupported(paths, groups)
     if args.production:
         for path in paths:
             if test_kind(path) is None:
                 print(path)
         return 0
+    if args.run_gate:
+        args.paths_file.unlink(missing_ok=True)
+        execute_groups(paths, groups, gate=True, full=args.full)
+        return 0
     if not paths or any(test_kind(path) is None for path in paths):
         return 1
     if not args.classify:
-        if unsupported_status := report_unsupported(paths, groups):
-            return unsupported_status
         execute_groups(paths, groups)
     return 0
 

@@ -206,6 +206,20 @@ async def test_tree_is_sorted_and_read_browses_canonical_bundle_text(
         "tests/lone-surrogate-\ud800.py",
         "environment",
     ],
+    ids=[
+        "empty",
+        "absolute",
+        "parent-traversal",
+        "current-directory",
+        "empty-segment",
+        "embedded-parent-traversal",
+        "backslash",
+        "nul",
+        "segment-exceeds-255-bytes",
+        "path-exceeds-1024-bytes",
+        "lone-surrogate",
+        "directory",
+    ],
 )
 async def test_read_and_write_reject_noncanonical_paths(
     session, users, bundle_storage, tmp_path: Path, path: str

@@ -120,8 +120,9 @@ Keep configuration in an ignored local environment file or deployment secret sto
 The build derives `NEXT_PUBLIC_GE_AUTH_BACKEND` from `GE_IDENTITY__BACKEND`; rebuild
 when changing auth mode. Never prefix administrative keys or the cookie password with
 `NEXT_PUBLIC_`. Do not paste real credentials into a test fixture or commit an env file.
-The included Playwright configuration uses deliberately synthetic values and cannot
-complete a real WorkOS login. Do not use its cookie password outside that isolated test.
+Playwright was retired on 2026-09-10. Route, return-path, redaction, and proxy
+header protections run in Vitest; real-provider login and browser navigation are
+manual acceptance checks. See `docs/testing/frontend-audit.md` for the coverage map.
 
 ## User and request flow
 
@@ -157,15 +158,39 @@ Focused backend suites: `packages/ge-core/tests/test_oidc_identity.py`,
 process uses its own `GE_API_TEST_DATABASE_URL`; temporary committing-test databases
 are created under that isolated base and removed by the fixture.
 
-Browser contract tests cover header stripping, origin checks, streaming, redirects,
-oversized requests, non-disclosing failures and verified identity ignoring localStorage.
-`pnpm exec playwright test --config playwright.auth.config.ts` exercises the built
-OIDC app with synthetic configuration: login initiation, unauthenticated API denial,
-forged session headers/cookies, callback failure, and signed-out UI. It runs separately
-from the dev-fixture E2E suite. Neither suite proves real WorkOS onboarding or logout.
+Run the retained frontend authentication checks from the repository root:
 
-Before enabling an invited test user, retain evidence for real sign-in, callback,
-session refresh, sign-out, a second user's isolation, and correct client/issuer binding.
+```sh
+pnpm --dir web exec vitest run \
+  src/lib/auth-config.test.ts src/lib/auth-session.test.ts \
+  src/lib/api-transport.test.ts src/lib/verified-identity.test.tsx \
+  src/proxy.test.ts 'src/app/api/ge/[...path]/route.test.ts' \
+  src/app/auth/routes.test.ts src/app/auth/signed-out/page.test.tsx
+```
+
+These tests cover configured redirects, request-derived return paths, header stripping,
+origin checks, streaming, oversized requests, non-disclosing callback errors,
+unauthenticated API denial and verified identity ignoring localStorage. AuthKit is
+mocked at the SDK boundary. They do not prove actual PKCE/cookie issuance, forged-cookie
+decoding, session refresh, or Next's assembled middleware/render/navigation behavior.
+The retired browser suites provide no current release evidence.
+
+Before enabling an invited test user, exercise the configured OIDC deployment manually:
+
+1. Open a protected task deep link with a query string in a fresh browser session.
+   Sign in through WorkOS and verify the callback returns to that exact local path.
+2. Verify the configured client/issuer binding and session-cookie protections, then
+   refresh the session and confirm the same account and permissions remain active.
+3. Use a separate browser profile for a second account and verify private tasks,
+   credentials and active jobs do not cross the account boundary. Confirm an unsigned
+   request and a synthetic forged-session request cannot call protected APIs.
+4. Sign out and verify the signed-out screen, denial of subsequent protected requests,
+   and successful sign-in again. Already authorized work should continue.
+5. Exercise a rejected callback and a spoofed return header; confirm errors disclose no
+   credentials and the protected request path determines the login return destination.
+
+Retain outcomes and deployment revision without recording tokens, cookies or login codes.
+These manual checks supply the browser/provider acceptance evidence that Vitest cannot.
 Before public execution, finish the remaining auth/BYOK plan gates. In particular,
 saved-user-key routing, credential lifecycle races and gateway revocation are not
 certified by these identity tests.

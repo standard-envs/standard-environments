@@ -1293,6 +1293,7 @@ async def test_an_exact_authored_revision_runs_and_retains_model_backed_evidence
     await service.tick()
     await service.tick()
 
+    await session.refresh(revision)
     await session.refresh(job)
     await session.refresh(revision)
     retained = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
@@ -1950,6 +1951,7 @@ async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
     )
 
     async def submit(user_id: str) -> JobSubmission:
+        await session.refresh(ingested_task)
         return await submit_task_job(
             session,
             ingested_task,
@@ -1979,6 +1981,7 @@ async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
     await service.tick()
 
     await session.refresh(judged)
+    await session.refresh(plain)
     assert [request.job_id for request in lifecycle.prepared] == [
         judged.job_id,
         plain.job_id,

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fcntl
 import json
 import math
 import os
@@ -1530,25 +1531,58 @@ def test_float_step_id_cannot_advance_a_cursor_and_disappear_from_reads(
     assert [step["step_id"] for step in read_steps(trial)] == [1]
 
 
-@pytest.mark.parametrize("attempt", range(32))
 def test_concurrent_publishers_cannot_append_the_same_steps_twice(
-    tmp_path: Path, attempt: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    attempt_root = tmp_path / str(attempt)
-    attempt_root.mkdir()
-    trial, native = _native_trial(attempt_root)
+    trial, native = _native_trial(tmp_path)
     native.write_text(_message("user", "publish once") + "\n")
     (trial / ".ge-live").mkdir(mode=0o700)
     (trial / ".ge-live" / "steps.jsonl").touch(mode=0o600)
     job_id = uuid4()
+    first_reading = threading.Event()
+    release_first = threading.Event()
+    contention_observed = threading.Event()
+    contender_state = threading.local()
+    real_flock = fcntl.flock
 
-    def publish():
+    class PausedTailer(CodexNativeTailer):
+        def tail(self, trial: Path, *, last_step_id: int):
+            first_reading.set()
+            assert release_first.wait(timeout=3), "first publisher was not released"
+            return super().tail(trial, last_step_id=last_step_id)
+
+    def observe_contention(fd: int, operation: int) -> None:
+        if getattr(contender_state, "first_lock", False):
+            contender_state.first_lock = False
+            # Probe the real kernel lock while the first publisher holds its cursor.
+            with pytest.raises(BlockingIOError):
+                real_flock(fd, operation | fcntl.LOCK_NB)
+            contention_observed.set()
+        real_flock(fd, operation)
+
+    monkeypatch.setattr(fcntl, "flock", observe_contention)
+
+    def publish_second():
+        contender_state.first_lock = True
         return LiveTrialPublisher().publish(trial, job_id=job_id, agent_name="codex")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(publish) for _ in range(2)]
-        outcomes = [future.result(timeout=3) for future in futures]
+        first = pool.submit(
+            LiveTrialPublisher(tailer=PausedTailer()).publish,
+            trial,
+            job_id=job_id,
+            agent_name="codex",
+        )
+        try:
+            assert first_reading.wait(timeout=3), (
+                "first publisher did not reach its tail"
+            )
+            second = pool.submit(publish_second)
+            assert contention_observed.wait(timeout=3), "publishers did not contend"
+            assert not second.done()
+        finally:
+            release_first.set()
+        outcomes = [future.result(timeout=3) for future in (first, second)]
 
-    assert len(outcomes) == 2
     assert all(outcome.last_step_id == 1 for outcome in outcomes)
     assert [step["message"] for step in read_steps(trial)] == ["publish once"]

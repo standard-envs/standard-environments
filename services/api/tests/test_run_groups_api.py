@@ -6441,8 +6441,6 @@ async def test_aws_waves_are_explicit_and_capacity_retries_follow_group_budget(
 
 @pytest.mark.parametrize("automatic_budget", [0, 1])
 @pytest.mark.parametrize("grader_regrade", [False, True])
-@pytest.mark.parametrize("infer_reasons", [False, True])
-@pytest.mark.parametrize("retrying_user", [USER, "dev-admin"])
 async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
     client,
     api_app,
@@ -6450,8 +6448,6 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
     users,
     automatic_budget,
     grader_regrade,
-    infer_reasons,
-    retrying_user,
 ) -> None:
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="credential-recovery")
@@ -6509,75 +6505,127 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
             yield session
 
     api_app.dependency_overrides[get_session] = transactional_request_session
-    state = await client.get(
-        f"/run-groups/{group_id}/retry-state", headers=as_user(retrying_user)
-    )
-    assert state.status_code == 200, state.text
-    assert state.json()["retryable_count"] == 1
-    retry_request = {
-        "idempotency_key": "same-credential-recovery",
-        "reason_codes": [
-            "capacity_unavailable" if grader_regrade else "sandbox_startup_loss"
-        ],
-        "max_replacements": 1,
-        "spend_ceiling_usd": "0",
-    }
-    if infer_reasons:
-        retry_request.pop("reason_codes")
-    refused = await client.post(
-        f"/run-groups/{group_id}/retry",
-        json=retry_request,
-        headers=as_user(retrying_user),
-    )
-    assert refused.status_code == 409, refused.text
-    assert "judge credential is expired" in refused.json()["detail"]
-    assert private_label not in refused.text
-    assert refused.json()["detail"].startswith("credential_unavailable: ")
-    assert "explicitly select a credential for a new run" in refused.json()["detail"]
-    assert (
-        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
-    )
-    assert (
-        await session.scalar(
-            sa.select(sa.func.count()).select_from(RunGroupOperatorRetryRequest)
+
+    async def retained_state():
+        return (
+            frozenset(
+                await session.execute(
+                    sa.select(JobSubmission.job_id, JobSubmission.status)
+                )
+            ),
+            frozenset(
+                await session.execute(
+                    sa.select(UserCredential.credential_id, UserCredential.expires_at)
+                )
+            ),
+            frozenset(
+                await session.execute(
+                    sa.select(RunGroupAttemptCurrentExecution.__table__)
+                )
+            ),
+            await session.scalar(
+                sa.select(sa.func.count()).select_from(RunGroupOperatorRetryRequest)
+            ),
         )
-        == 0
-    )
-    await session.execute(
-        sa.update(UserCredential)
-        .where(UserCredential.credential_id == original_id)
-        .values(expires_at=None)
-    )
-    recovered = await client.post(
-        f"/run-groups/{group_id}/retry",
-        json=retry_request,
-        headers=as_user(retrying_user),
-    )
-    assert recovered.status_code == 202, recovered.text
-    assert recovered.json()["created_count"] == 1
-    replacement_id = UUID(recovered.json()["replacement_job_ids"][0])
-    bindings = (
-        await session.execute(
-            sa.select(JobCredential.role, JobCredential.credential_id).where(
-                JobCredential.job_id == replacement_id
-            )
-        )
-    ).all()
-    assert bindings == [(CredentialRole.JUDGE, original_id)]
-    replacement = await session.get(JobSubmission, replacement_id)
-    if grader_regrade:
-        assert "agents" not in replacement.harbor_job_config
-        assert replacement.harbor_job_config["source_jobs"][0]["action"] == "regrade"
-    else:
-        assert replacement.harbor_job_config["agents"]
-    replay = await client.post(
-        f"/run-groups/{group_id}/retry",
-        json=retry_request,
-        headers=as_user(retrying_user),
-    )
-    assert replay.status_code == 202, replay.text
-    assert replay.json()["replayed"] is True
-    assert replay.json()["replacement_job_ids"] == [str(replacement_id)]
+
+    baseline = await retained_state()
+    for retrying_user in (USER, "dev-admin"):
+        for infer_reasons in (False, True):
+            async with session.begin_nested() as scenario:
+                try:
+                    state = await client.get(
+                        f"/run-groups/{group_id}/retry-state",
+                        headers=as_user(retrying_user),
+                    )
+                    assert state.status_code == 200, state.text
+                    assert state.json()["retryable_count"] == 1
+                    retry_request = {
+                        "idempotency_key": "same-credential-recovery",
+                        "reason_codes": [
+                            "capacity_unavailable"
+                            if grader_regrade
+                            else "sandbox_startup_loss"
+                        ],
+                        "max_replacements": 1,
+                        "spend_ceiling_usd": "0",
+                    }
+                    if infer_reasons:
+                        retry_request.pop("reason_codes")
+                    refused = await client.post(
+                        f"/run-groups/{group_id}/retry",
+                        json=retry_request,
+                        headers=as_user(retrying_user),
+                    )
+                    assert refused.status_code == 409, refused.text
+                    assert "judge credential is expired" in refused.json()["detail"]
+                    assert private_label not in refused.text
+                    assert refused.json()["detail"].startswith(
+                        "credential_unavailable: "
+                    )
+                    assert (
+                        "explicitly select a credential for a new run"
+                        in refused.json()["detail"]
+                    )
+                    assert (
+                        await session.scalar(
+                            sa.select(sa.func.count()).select_from(JobSubmission)
+                        )
+                        == 1
+                    )
+                    assert (
+                        await session.scalar(
+                            sa.select(sa.func.count()).select_from(
+                                RunGroupOperatorRetryRequest
+                            )
+                        )
+                        == 0
+                    )
+                    await session.execute(
+                        sa.update(UserCredential)
+                        .where(UserCredential.credential_id == original_id)
+                        .values(expires_at=None)
+                    )
+                    recovered = await client.post(
+                        f"/run-groups/{group_id}/retry",
+                        json=retry_request,
+                        headers=as_user(retrying_user),
+                    )
+                    assert recovered.status_code == 202, recovered.text
+                    assert recovered.json()["created_count"] == 1
+                    replacement_id = UUID(recovered.json()["replacement_job_ids"][0])
+                    bindings = (
+                        await session.execute(
+                            sa.select(
+                                JobCredential.role, JobCredential.credential_id
+                            ).where(JobCredential.job_id == replacement_id)
+                        )
+                    ).all()
+                    assert bindings == [(CredentialRole.JUDGE, original_id)]
+                    replacement = await session.get(JobSubmission, replacement_id)
+                    if grader_regrade:
+                        assert "agents" not in replacement.harbor_job_config
+                        assert (
+                            replacement.harbor_job_config["source_jobs"][0]["action"]
+                            == "regrade"
+                        )
+                    else:
+                        assert replacement.harbor_job_config["agents"]
+                    replay = await client.post(
+                        f"/run-groups/{group_id}/retry",
+                        json=retry_request,
+                        headers=as_user(retrying_user),
+                    )
+                    assert replay.status_code == 202, replay.text
+                    assert replay.json()["replayed"] is True
+                    assert replay.json()["replacement_job_ids"] == [str(replacement_id)]
+                except AssertionError as exc:
+                    exc.add_note(
+                        f"retrying_user={retrying_user}, infer_reasons={infer_reasons}"
+                    )
+                    raise
+                finally:
+                    await scenario.rollback()
+            assert await retained_state() == baseline, (retrying_user, infer_reasons)
 
 
 async def test_partial_http_retry_retains_credential_diagnosis_for_skipped_source(

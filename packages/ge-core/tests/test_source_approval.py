@@ -263,6 +263,15 @@ async def test_real_policy_checks_hidden_inherited_onbuild_image(tmp_path, appro
             "registry.example/org/repo@sha256:" + "a" * 64,
         ),
     ],
+    ids=[
+        "implicit-library-and-latest",
+        "implicit-registry",
+        "implicit-library",
+        "legacy-registry-alias",
+        "case-sensitive-tag",
+        "registry-port",
+        "digest-pinned",
+    ],
 )
 def test_policy_normalizes_literal_docker_names(alias, expected):
     assert normalized_image(alias) == expected
