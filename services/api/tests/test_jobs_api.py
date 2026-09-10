@@ -739,7 +739,7 @@ async def test_explicit_litellm_gateway_refuses_an_unscoped_legacy_model(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == (
-        "provider model id must be bounded non-space ASCII"
+        "provider model id does not match its reviewed shape"
     )
 
 

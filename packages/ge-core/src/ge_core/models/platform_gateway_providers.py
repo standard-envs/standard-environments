@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -23,7 +24,7 @@ class PlatformGatewayProvider:
     api_key_env: str
     upstream_model_prefix: str
     catalog_path: str
-    minimum_model_segments: int = 1
+    model_id_pattern: str
 
     def __post_init__(self) -> None:
         if not self.id.isascii() or not self.id or "/" in self.id:
@@ -34,17 +35,19 @@ class PlatformGatewayProvider:
             raise ValueError("platform provider key env must be uppercase ASCII")
         if not self.catalog_path.startswith("/"):
             raise ValueError("platform provider catalog path must be absolute")
-        if self.minimum_model_segments < 1:
-            raise ValueError("platform provider model segments must be positive")
+        try:
+            re.compile(self.model_id_pattern)
+        except re.error as exc:
+            raise ValueError("platform provider model pattern must compile") from exc
 
     def model_name(self, provider_model_id: str) -> str:
         if (
             not provider_model_id.isascii()
             or not 1 <= len(provider_model_id) <= 200
-            or any(character.isspace() for character in provider_model_id)
-            or len(provider_model_id.split("/")) < self.minimum_model_segments
+            or re.fullmatch(self.model_id_pattern, provider_model_id) is None
+            or "sk-" in provider_model_id
         ):
-            raise ValueError("provider model id must be bounded non-space ASCII")
+            raise ValueError("provider model id does not match its reviewed shape")
         return f"{self.id}/{provider_model_id}"
 
 
@@ -58,7 +61,10 @@ PLATFORM_GATEWAY_PROVIDERS: Mapping[str, PlatformGatewayProvider] = MappingProxy
                 api_key_env="OPENROUTER_API_KEY",
                 upstream_model_prefix="openrouter",
                 catalog_path="/models",
-                minimum_model_segments=2,
+                model_id_pattern=(
+                    r"[a-z0-9][a-z0-9._-]{0,48}/"
+                    r"[a-z0-9][a-z0-9._:-]{0,48}"
+                ),
             ),
             PlatformGatewayProvider(
                 id="cheaperinference",
@@ -66,6 +72,10 @@ PLATFORM_GATEWAY_PROVIDERS: Mapping[str, PlatformGatewayProvider] = MappingProxy
                 api_key_env="CI_API_KEY",
                 upstream_model_prefix="openai",
                 catalog_path="/models",
+                model_id_pattern=(
+                    r"[a-z0-9][a-z0-9._-]{0,63}"
+                    r"(?:/[a-z0-9][a-z0-9._:-]{0,63})?"
+                ),
             ),
         )
     }
