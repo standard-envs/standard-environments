@@ -28,7 +28,7 @@ export function JobLogs({ jobId, terminal }: { jobId: string; terminal: boolean 
                 {log.content || "Log is empty."}
               </pre>
             </>
-          ) : <p>{log.status === "too_large" ? "This log exceeds the 32 MiB preview limit." : log.status === "missing" ? "No retained log for this phase yet." : "This phase’s retained log could not be read."}</p>}
+          ) : <p>{log.status === "withheld" ? "Subscription-run logs are withheld until capture-time credential redaction is available." : log.status === "pending" ? "Local execution logs will be available after this run finishes." : log.status === "too_large" ? "This log exceeds the 32 MiB preview limit." : log.status === "missing" ? "No retained log for this phase yet." : "This phase’s retained log could not be read."}</p>}
         </div>
       ))}
       <button type="button" className="mt-3 text-xs underline"

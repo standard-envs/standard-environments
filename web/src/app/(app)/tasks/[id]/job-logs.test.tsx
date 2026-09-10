@@ -42,3 +42,14 @@ it("does not fetch collapsed logs and loads them when expanded", async () => {
   fireEvent(disclosure, new Event("toggle"));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Refresh logs" })).not.toBeInTheDocument());
 });
+
+it.each([
+  ["withheld", "Subscription-run logs are withheld until capture-time credential redaction is available."],
+  ["pending", "Local execution logs will be available after this run finishes."],
+] as const)("explains %s previews", async (status, message) => {
+  vi.spyOn(api, "fetchJobLogs").mockResolvedValue([{
+    phase: "execution", path: "harbor.log", status, content: null, truncated: false,
+  }]);
+  render(<QueryClientProvider client={new QueryClient()}><JobLogs jobId="job" terminal /></QueryClientProvider>);
+  expect(await screen.findByText(message)).toBeInTheDocument();
+});

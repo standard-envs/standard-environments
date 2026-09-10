@@ -367,7 +367,8 @@ disable submission controls.
 Optional log panels load only when expanded. The visible log panel polls while
 active and supports explicit refresh after termination; failed pretrial panels
 remain immediately visible.
-It distinguishes missing output, oversized sources and read failures, labels tail previews,
+It distinguishes missing output, oversized sources, read failures, withheld
+subscription history and local execution still pending, labels tail previews,
 and keeps agent/grader logs separate. The API authorizes submitter/admin access.
 Reading these logs does not synthesize trials, infer scores, or rewrite historical
 results. The GDP-PDF preflight failure reported in PR334 retained an agent log

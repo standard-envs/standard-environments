@@ -268,7 +268,13 @@ bounded log is verified and scrubbed against submitter credential values as well
 as recognized token patterns before returning its final 256 KiB, so
 truncation cannot expose credentials spanning the preview boundary and late
 errors remain visible. Larger sources return an explicit `too_large` state.
-Missing artifacts and retrieval failures remain distinct states.
+Missing artifacts and retrieval failures remain distinct states. Subscription-bound
+logs without capture-time credential provenance are withheld: current vault material
+cannot reliably scrub tokens rotated away after execution. Capture-time redaction
+is a high-priority follow-up; this API does not certify historical raw logs.
+Mutable local logs remain pending until execution terminates, so a partially
+written credential cannot escape through a live snapshot. Cloud cleanup failures
+affect only their own phase and do not discard other phase diagnostics.
 
 Per-process request admission bounds expensive reads globally and per principal.
 A bounded cache retains sanitized remote previews by immutable output digest,

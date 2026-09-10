@@ -5988,7 +5988,9 @@
               "available",
               "missing",
               "unavailable",
-              "too_large"
+              "too_large",
+              "withheld",
+              "pending"
             ],
             "title": "Status",
             "type": "string"

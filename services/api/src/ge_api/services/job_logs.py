@@ -23,7 +23,8 @@ from ge_core.adapters.s3_storage import S3Storage
 from ge_core.aws_batch.client import AwsClients
 from ge_core.config import Settings
 from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
-from ge_core.models.credential import CredentialRole
+from ge_core.models.credential import CredentialKind, CredentialRole
+from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import Scrubber, has_credential_shape, is_sensitive_key, scrub
@@ -37,9 +38,15 @@ MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 class JobLogRead(BaseModel):
     phase: str
     path: str = "harbor.log"
-    status: Literal["available", "missing", "unavailable", "too_large"]
+    status: Literal[
+        "available", "missing", "unavailable", "too_large", "withheld", "pending"
+    ]
     content: str | None = None
     truncated: bool = False
+
+
+class LogPreviewWithheld(Exception):
+    pass
 
 
 class LogReadBusy(Exception):
@@ -93,14 +100,19 @@ async def credential_scrubber(
         if ids:
             raise ValueError("bound credentials have no owner")
         return Scrubber(), digest_bytes(b"[]")
-    materials = await live_secrets(
-        session, store, user_id=job.submitted_by, include_revoked=True
-    )
+    materials = []
     for credential_id in ids:
         credential = await session.get(UserCredential, credential_id)
         if credential is None or credential.user_id != job.submitted_by:
             raise ValueError("bound credential is unavailable")
+        if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION:
+            raise LogPreviewWithheld()
         materials.append(await store.get(credential.secret_ref))
+    materials.extend(
+        await live_secrets(
+            session, store, user_id=job.submitted_by, include_revoked=True
+        )
+    )
     scrubber = Scrubber(materials)
     for material in materials:
         try:
@@ -237,6 +249,12 @@ async def read_job_logs(
     cache_scope: tuple[str, str] | None = None,
 ) -> list[JobLogRead]:
     if job.environment not in {"gcpbatch", "awsbatch"}:
+        if job.status not in {
+            RunStatus.SUCCEEDED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        }:
+            return [JobLogRead(phase="execution", status="pending")]
         try:
             return [await asyncio.to_thread(local_log, job, scrub_log)]
         except (OSError, ValueError):
@@ -296,5 +314,13 @@ async def read_job_logs(
             result.append(JobLogRead(phase=phase, status="unavailable"))
         finally:
             if storage is not None:
-                await storage.close()
+                try:
+                    await storage.close()
+                except Exception:
+                    logger.warning(
+                        "Log storage cleanup failed job=%s phase=%s", job.job_id, phase
+                    )
+                    if key is not None:
+                        _LOG_CACHE.pop(key, None)
+                    result[-1] = JobLogRead(phase=phase, status="unavailable")
     return result
