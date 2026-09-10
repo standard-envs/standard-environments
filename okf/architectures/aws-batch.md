@@ -4,7 +4,7 @@ title: "AWS Batch Resilience Lane"
 description: "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery."
 resource: "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
 tags: [aws, batch, resiliency, execution, capacity]
-timestamp: "2026-09-10T03:42:13Z"
+timestamp: "2026-09-10T13:47:30Z"
 status: stable
 sources:
   - resource: "docs/implementation/aws-batch.md"
@@ -12,8 +12,8 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-10T03:42:13Z"
-  method: "Re-attested after 233c-2b launch-path hook and admission gate; then as before: Re-attested after merging main (PR 290, 307) into 233c-2a; then as before: Final retirement integration with merged PR303/main fac45202: 196 focused source bootstrap/client/token, estate, Compose and AWS admission tests passed; one Docker test deselected. Preserved configured GCP credential origin and both execution-role identities; removed ECR grants and regional maps while retaining approved central source digests. Prior exact retirement head 9ca0d063 passed 6311 Python tests and 1381 web tests, two mocked Terraform cases, both module validations and targeted mypy. Regenerated OKF from repository sources. No live cloud run, IAM deployment or ECR deletion."
+  at: "2026-09-10T13:47:30Z"
+  method: "AWS schema-isolation boundary verified with 113 focused tests, including 12 failing-before isolation cases, API lifespan/health, readiness and submit refusal before I/O, worker lane exclusion, valid settings and strict direct models; Ruff and targeted source mypy passed. Malformed JSON source parsing remains outside the boundary. No deployment or live acceptance claimed. Prior evidence: Re-attested after 233c-2b launch-path hook and admission gate; then as before: Re-attested after merging main (PR 290, 307) into 233c-2a; then as before: Final retirement integration with merged PR303/main fac45202: 196 focused source bootstrap/client/token, estate, Compose and AWS admission tests passed; one Docker test deselected. Preserved configured GCP credential origin and both execution-role identities; removed ECR grants and regional maps while retaining approved central source digests. Prior exact retirement head 9ca0d063 passed 6311 Python tests and 1381 web tests, two mocked Terraform cases, both module validations and targeted mypy. Regenerated OKF from repository sources. No live cloud run, IAM deployment or ECR deletion."
   status: pass
 stale_after: "2027-03-08"
 related:
@@ -49,6 +49,7 @@ covers:
   - "images/batch-runner/Dockerfile"
   - "scripts/build_batch_runner_image.py"
   - "services/api/tests/test_aws_sandbox_preflight.py"
+  - "services/api/tests/test_aws_configuration_admission.py"
 ---
 
 # AWS Batch resilience lane
@@ -70,6 +71,22 @@ render that registry, and `sandbox.provider = "awsbatch"` is validated against
 it. AWS credentials belong to the platform (`ge-awsbatch-worker`, a
 Terraform-owned least-privilege identity); model credentials retain Harbor's
 separate agent/judge channels. The worker's default environment cannot be AWS.
+
+## Configuration failure boundary
+
+After settings sources decode and merge, shared `Settings` quarantines an AWS
+schema error as an unavailable provider with a private invalid marker. This
+includes rejected legacy `images` maps even when AWS is disabled. Readiness uses
+a fixed diagnostic without rejected values; no AWS runner is registered, the
+worker does not serve AWS jobs, and admission/direct runner submission refuse
+before cloud or storage work. Other settings and direct AWS models retain strict
+validation, and valid AWS settings retain nested environment override behavior.
+
+Malformed JSON syntax is outside this boundary: source decoding precedes model
+validation and can still fail startup. Repair the estate configuration and restart
+the process; exporting Terraform outputs does not itself deploy an infrastructure
+update. The implementation ledger records focused code verification separately
+from deployment and live acceptance.
 
 ## Acquisition and execution
 
