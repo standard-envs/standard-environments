@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-09T21:45:41Z"
+timestamp: "2026-09-10T01:44:20Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -19,9 +19,9 @@ sources:
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
-  by: "claude/lane-233b-gateway"
-  at: "2026-09-09T21:45:41Z"
-  method: "233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "controller"
+  at: "2026-09-10T01:44:20Z"
+  method: "Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: 233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-09-04"
 related:

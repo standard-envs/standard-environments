@@ -3,7 +3,7 @@ type: architecture
 title: "Draft Specification: Identity, BYOK, and Run Credential Security"
 description: "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation."
 status: draft
-timestamp: "2026-09-09T17:24:14Z"
+timestamp: "2026-09-10T01:44:21Z"
 tags:
   - specification
   - security
@@ -12,9 +12,9 @@ tags:
   - credentials
   - consent
 verified:
-  by: "claude/lane-229d-admission"
-  at: "2026-09-09T17:24:14Z"
-  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: source-inspection; re-attested for ticket 402, which added an ApiKeyAuthenticator protocol to ports/identity.py for durable, hashed API-key auth (services/api/src/ge_api/services/api_keys.py) -- the rest of this draft spec's identity/BYOK/credential content is unchanged"
+  by: "controller"
+  at: "2026-09-10T01:44:21Z"
+  method: "Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: 229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: source-inspection; re-attested for ticket 402, which added an ApiKeyAuthenticator protocol to ports/identity.py for durable, hashed API-key auth (services/api/src/ge_api/services/api_keys.py) -- the rest of this draft spec's identity/BYOK/credential content is unchanged"
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"

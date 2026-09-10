@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-06T00:09:28Z"
+timestamp: "2026-09-10T01:44:20Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -21,9 +21,9 @@ sources:
   - "infra/control-plane/modules/cloud-sql/main.tf"
   - "packages/ge-core/src/ge_core/config.py"
 verified:
-  by: "human:principal"
-  at: "2026-09-04T23:27:59Z"
-  method: "live apply to general-envs-poc-20260824 followed by the checks in section 3"
+  by: "controller"
+  at: "2026-09-10T01:44:20Z"
+  method: "Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: live apply to general-envs-poc-20260824 followed by the checks in section 3"
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"
