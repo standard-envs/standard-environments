@@ -12945,7 +12945,7 @@
             "name": "limit",
             "required": false,
             "schema": {
-              "default": 50,
+              "default": 100,
               "minimum": 1,
               "title": "Limit",
               "type": "integer"

@@ -383,7 +383,8 @@ class HarnessRegistryView:
                 raise ValueError(f"{harness} has no retained Harbor routing evidence")
             binding = custom_agent_binding(harness)
             if binding is not None:
-                load_custom_agent_class(binding)
+                with local_litellm_model_cost_map():
+                    load_custom_agent_class(binding)
                 if row.source_sha256 != custom_agent_source_sha256(binding):
                     raise ValueError(f"{harness} direct agent source has changed")
             if row.gateway_blocker is not None:

@@ -59,7 +59,7 @@ async def list_agents(
     catalogs: ModelCatalogs,
     registry: HarnessRegistry,
     services: CoreServices,
-    limit: Annotated[int, Query(ge=1)] = 50,
+    limit: Annotated[int, Query(ge=1)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[AgentRosterRead]:
     limit = min(limit, settings.max_page_size)

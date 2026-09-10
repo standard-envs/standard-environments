@@ -83,7 +83,6 @@ def installed_wheel(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, str
             uv,
             "build",
             "--wheel",
-            "--offline",
             "--out-dir",
             str(wheel_dir),
             str(PACKAGE_ROOT),

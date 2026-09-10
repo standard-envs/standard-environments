@@ -6,7 +6,9 @@ tags: [agents, harbor, qualification]
 status: draft
 sources:
   - resource: "cli/src/ge_cli/_gateway_smoke.py"
+  - resource: "okf/research/gateway-smokes.json"
   - resource: "packages/ge-core/src/ge_core/harbor/custom_agents.py"
+  - resource: "services/api/src/ge_api/services/agent_catalog.py"
 covers:
   - "cli/src/ge_cli/_gateway_smoke.py"
   - "cli/tests/test_gateway_smoke.py"
@@ -79,17 +81,19 @@ Ling means `inclusionai/ling-3.0-flash-fin:free`; GPT means
 ## Retained evidence and API
 
 The trial IDs above record completed routes, including grade-zero outcomes:
-they certify transport, not correctness. This catalog layer does not add them
-to the active gateway ledger because direct-policy admission and final source
-digest validation belong to the following registry layer. Full sanitized
-successful-execution records are retained in this worktree's ignored
+they certify transport, not correctness. The registry retains fourteen of
+these real-run records in the active gateway ledger, bound to the final source
+hash for each of the twelve direct policies. Full sanitized successful-execution
+records are retained in this worktree's ignored
 `.ge-data/direct-functional-20260910/`; failed Ling/EnterpriseBench artifacts
 remain under `/tmp/ge-direct-functional-0kIrJs/runner/`. These local artifacts
 are not published or guaranteed to survive removal of the workspace.
 
-An exercise of the complete local stack returned 53 roster entries and 67
-unique provenance entries: 41 built-ins plus 26 maintained benchmark sources.
-Those API and pagination changes are not part of this catalog layer.
+The API returns 53 roster entries by default: 41 built-ins plus the twelve
+registered direct policies. `/agents/catalog` returns 67 unique entries: the
+same 41 built-ins plus all 26 maintained benchmark sources. Direct import
+failures remain visible as blocked catalog entries. GUI select-to-results
+acceptance remains unfinished.
 
 ## Verification scope
 

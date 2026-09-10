@@ -343,6 +343,85 @@ def test_discovery_refuses_provider_facts_that_drifted_from_installed_harbor(
         discover_harness_registry()
 
 
+def test_direct_routing_declaration_is_rederived_from_its_entry_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+
+    binding = CUSTOM_AGENT_BINDINGS[0]
+    assert provider_support._custom_routing_symbol_is_called(binding)
+    assert not provider_support._custom_routing_symbol_is_called(
+        replace(binding, routing_symbol="removed_routing_symbol")
+    )
+
+    def scoped_model_kwargs() -> None:
+        return None
+
+    class UnusedRoutingHelper:
+        def run(self) -> None:
+            return None
+
+        def unused(self) -> None:
+            scoped_model_kwargs()
+
+    monkeypatch.setattr(
+        provider_support, "custom_agent_source_sha256", lambda *_args, **_kwargs: "a"
+    )
+    assert not provider_support._custom_routing_symbol_is_called(
+        binding, agent_class=UnusedRoutingHelper
+    )
+
+
+def test_custom_agent_loader_owns_the_local_litellm_import_map(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ge_core.harbor import custom_agents
+    from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "false")
+    original_import = custom_agents.import_module
+
+    def guarded_import(module_name: str):
+        assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "true"
+        return original_import(module_name)
+
+    monkeypatch.setattr(custom_agents, "import_module", guarded_import)
+    custom_agents.load_custom_agent_class(CUSTOM_AGENT_BINDINGS[0])
+
+    assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "false"
+
+
+def test_direct_admission_blocker_changes_its_source_identity() -> None:
+    from ge_core.harbor.custom_agents import (
+        CUSTOM_AGENT_BINDINGS,
+        custom_agent_source_sha256,
+    )
+
+    binding = CUSTOM_AGENT_BINDINGS[0]
+    blocked = replace(binding, admission_blocker="operator disabled this route")
+
+    assert custom_agent_source_sha256(blocked) != custom_agent_source_sha256(binding)
+
+
+def test_direct_admission_plan_uses_the_local_litellm_import_map(
+    monkeypatch: pytest.MonkeyPatch, fresh_registry_time: datetime
+) -> None:
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "false")
+    snapshot = discover_harness_registry(generated_at=fresh_registry_time)
+    view = HarnessRegistryView.from_snapshot(snapshot)
+    original_loader = harness_registry.load_custom_agent_class
+
+    def guarded_loader(binding):
+        assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "true"
+        return original_loader(binding)
+
+    monkeypatch.setattr(harness_registry, "load_custom_agent_class", guarded_loader)
+
+    view.gateway_smoke_plan("archipelago-loop", _LING)
+
+    assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "false"
+
+
 def test_discovery_retains_route_mechanism_separately_from_credential_channel() -> None:
     snapshot = discover_harness_registry(
         generated_at=datetime(2026, 8, 29, 12, tzinfo=UTC)

@@ -72,6 +72,12 @@ _ANNOTATED_KINDS: dict[str, tuple[CredentialKind, ...]] = {
 }
 
 
+def _annotated_provider(name: str) -> CredentialProvider | None:
+    if custom_agent_binding(name) is not None:
+        return CredentialProvider.OPENROUTER
+    return _ANNOTATED_PROVIDERS.get(name)
+
+
 def _pinned_provider(name: str) -> CredentialProvider | None:
     row = PINNED_HARNESS_PROVIDER_SUPPORT.get(name)
     if (
@@ -80,7 +86,7 @@ def _pinned_provider(name: str) -> CredentialProvider | None:
         and len(row.accepted_providers) == 1
     ):
         return _provider(next(iter(row.accepted_providers)))
-    return _ANNOTATED_PROVIDERS.get(name)
+    return _annotated_provider(name)
 
 
 def _credential_kinds(
@@ -191,7 +197,7 @@ def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
         connection = getattr(agent_class, "MODEL_CONNECTION", None)
         provider = _provider(
             getattr(connection, "default_provider", None)
-        ) or _ANNOTATED_PROVIDERS.get(value)
+        ) or _annotated_provider(value)
         kinds = _credential_kinds(value, provider)
 
         definitions.append(

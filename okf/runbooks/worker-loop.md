@@ -68,9 +68,11 @@ secrets before publishing output artifacts and a phase completion record.
 
 The [direct harness qualification record](../agents/qualification-2026-09-10.md)
 records bounded local runs and distinguishes completed execution from passing
-the task verifier. The catalog layer does not wire benchmark-native names into
-this adapter. Trusted import-path expansion and rejection of caller-supplied
-imports belong to the following registry layer; cloud and GUI acceptance remain
+the task verifier. The registry binds all twelve reviewed benchmark-native names
+through `custom_agents.py`; the local runner resolves those maintained import
+paths while rejecting caller-supplied paths. The runner image contract hashes
+the binding and every declared policy source, so a stale runner image refuses
+the job. Execution still runs through Harbor. Cloud and GUI acceptance remain
 separate gates.
 
 While a trial runs, `ge_worker.native_tail` publishes a live ATIF preview by
