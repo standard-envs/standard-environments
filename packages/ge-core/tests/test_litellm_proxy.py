@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -466,7 +467,11 @@ def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> Non
 
 
 async def test_proxy_lists_only_one_platform_providers_db_models() -> None:
+    requests = 0
+
     def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal requests
+        requests += 1
         assert request.url.path == "/model/info"
         return httpx.Response(
             200,
@@ -480,7 +485,7 @@ async def test_proxy_lists_only_one_platform_providers_db_models() -> None:
                             "context_window": 1047576,
                             "input_cost_per_token": 0.000000085,
                             "output_cost_per_token": 0.00000034,
-                            "pricing_checked_at": "2026-09-10T21:01:09Z",
+                            "pricing_checked_at": datetime.now(UTC).isoformat(),
                         },
                     },
                     {
@@ -498,13 +503,122 @@ async def test_proxy_lists_only_one_platform_providers_db_models() -> None:
         models = await client.platform_models(
             PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
         )
+        cached = await client.platform_models(
+            PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+        )
 
+    assert cached == models
+    assert requests == 1
     assert len(models) == 1
     assert models[0].provider_model_id == "cheaperinference/gpt-4.1-nano"
     assert models[0].harbor_model_name == "openai/cheaperinference/gpt-4.1-nano"
     assert models[0].display_name == "GPT 4.1 Nano"
     assert models[0].price is not None
     assert str(models[0].price.input_usd_per_token) == "8.5E-8"
+    assert models[0].available is True
+
+
+async def test_proxy_marks_expired_platform_registrations_unavailable() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "model_name": "cheaperinference/retired-model",
+                        "model_info": {
+                            "ge_platform_provider": "cheaperinference",
+                            "pricing_checked_at": "2026-09-01T00:00:00Z",
+                        },
+                    }
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        models = await client.platform_models(
+            PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+        )
+
+    assert len(models) == 1
+    assert models[0].available is False
+    assert models[0].availability_reason == "cache_expired"
+
+
+async def test_proxy_caches_platform_catalog_failures_briefly() -> None:
+    requests = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal requests
+        requests += 1
+        return httpx.Response(503, json={"error": "not-secret"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        for _ in range(2):
+            with pytest.raises(LiteLlmProxyError):
+                await client.platform_models(
+                    PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+                )
+
+    assert requests == 1
+
+
+async def test_proxy_preserves_cached_platform_contract_error_type() -> None:
+    requests = 0
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal requests
+        requests += 1
+        return httpx.Response(200, json={"missing": "data"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        for _ in range(2):
+            with pytest.raises(LiteLlmProxyContractError):
+                await client.platform_models(
+                    PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+                )
+
+    assert requests == 1
+
+
+async def test_proxy_marks_fresh_registration_with_invalid_price_unavailable() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "model_name": "cheaperinference/invalid-price",
+                        "model_info": {
+                            "ge_platform_provider": "cheaperinference",
+                            "input_cost_per_token": "1000000.01",
+                            "output_cost_per_token": "0.1",
+                            "pricing_checked_at": datetime.now(UTC).isoformat(),
+                        },
+                    }
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        models = await client.platform_models(
+            PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+        )
+
+    assert models[0].available is False
+    assert models[0].availability_reason == "invalid_response"
 
 
 def test_runtime_uses_the_container_facing_address_when_configured() -> None:

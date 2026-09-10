@@ -1046,6 +1046,48 @@ describe("OpenRouterModelCombobox", () => {
     expect(row).not.toHaveTextContent("credential_unusable");
   });
 
+  it("keeps CheaperInference rows selectable during an independent OpenRouter outage", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "unavailable",
+      reason: "provider_timeout",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="goose model"
+        agent={agent({
+          credentialProvider: undefined,
+          modelCatalog: { state: "gateway_proven", choices: [] },
+          gatewayModels: {
+            state: "gateway_proven",
+            choices: ["cheaperinference/gpt-4.1-nano"],
+            freshness: "fresh",
+            models: [
+              model("cheaperinference/gpt-4.1-nano", {
+                harborModelName: "openai/cheaperinference/gpt-4.1-nano",
+              }),
+            ],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("option", { name: /cheaperinference\/gpt-4\.1-nano/ }),
+      ).not.toBeDisabled(),
+    );
+  });
+
   it("keeps an id-only pinned pick unselectable when the live catalog is stale (PR 236, Greptile P1)", async () => {
     const searchModels = vi.fn().mockResolvedValue({
       items: [],

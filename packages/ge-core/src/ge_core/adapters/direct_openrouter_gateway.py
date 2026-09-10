@@ -31,6 +31,7 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
 )
+from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.meter import SpendCeiling, SpendRefused
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -276,11 +277,13 @@ def _price(item: _Pricing, observed_at: datetime) -> ModelPrice:
 
 def _catalog_eligible(model_id: str) -> bool:
     """Meta (`openrouter/`) and alias (`~`) ids are not stable provider models."""
-    return (
-        model_id.isascii()
-        and not model_id.startswith("openrouter/")
-        and not model_id.startswith("~")
-    )
+    if model_id.startswith("openrouter/") or model_id.startswith("~"):
+        return False
+    try:
+        PLATFORM_GATEWAY_PROVIDERS["openrouter"].model_name(model_id)
+    except ValueError:
+        return False
+    return True
 
 
 def _normalize(

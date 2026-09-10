@@ -48,7 +48,10 @@ class PlatformGatewayProvider:
             or "sk-" in provider_model_id
         ):
             raise ValueError("provider model id does not match its reviewed shape")
-        return f"{self.id}/{provider_model_id}"
+        qualified = f"{self.id}/{provider_model_id}"
+        if len(qualified) > 200:
+            raise ValueError("qualified provider model id exceeds the request limit")
+        return qualified
 
 
 PLATFORM_GATEWAY_PROVIDERS: Mapping[str, PlatformGatewayProvider] = MappingProxyType(

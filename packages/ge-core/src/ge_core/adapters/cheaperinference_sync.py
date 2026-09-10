@@ -15,6 +15,7 @@ from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 _PROVIDER = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
 _MAX_CATALOG_BYTES = 2 * 1024 * 1024
 _MAX_MODELS = 8192
+_MAX_REGISTERED_MODELS = 200
 
 
 class _Tolerant(BaseModel):
@@ -34,8 +35,8 @@ class _Pricing(_Tolerant):
 
 
 class _Model(_Tolerant):
-    id: Annotated[str, Field(min_length=1, max_length=200)]
-    owned_by: str = ""
+    id: Annotated[str, Field(min_length=1, max_length=183)]
+    owned_by: Annotated[str, Field(max_length=200)] = ""
     type: str
     endpoint: str
     context_length: Annotated[int | None, Field(ge=1, le=100_000_000)] = None
@@ -127,6 +128,8 @@ async def sync_cheaperinference_catalog(
             and model.capabilities.streaming
             and model.pricing.currency == "USD"
         ]
+        if len(registrations) > _MAX_REGISTERED_MODELS:
+            raise ValueError("CheaperInference catalog exceeds the roster page limit")
         live = {str(item["model_name"]) for item in registrations}
         retained = await proxy.platform_model_names(_PROVIDER)
         for registration in registrations:

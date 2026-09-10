@@ -17,6 +17,7 @@ sources:
   - "infra/litellm/gcp/main.tf"
   - "infra/litellm/gcp/README.md"
   - "infra/litellm/config.yaml"
+  - "infra/litellm/sync_cheaperinference.py"
   - "infra/litellm/gcp/tests/security.tftest.hcl"
   - "infra/control-plane/modules/cloud-sql/main.tf"
   - "packages/ge-core/src/ge_core/config.py"
@@ -44,12 +45,13 @@ Background and alternatives: ADR-0007. First deployed 2026-09-03 to
 ## 1. Deploy or update
 
 ```bash
+REPO_ROOT=$(git rev-parse --show-toplevel)
 export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"     # from ~/.env, never a tfvars file
-export TF_VAR_cheaperinference_api_key="$CI_API_KEY"       # from .env, never a tfvars file
-cd infra/litellm/gcp
-terraform init -backend-config=bucket=<project>-tfstate      # state prefix: litellm
-terraform plan
-terraform apply
+set -a; source "$REPO_ROOT/.env"; set +a
+export TF_VAR_cheaperinference_api_key="$CI_API_KEY"
+terraform -chdir="$REPO_ROOT/infra/litellm/gcp" init -backend-config=bucket=<project>-tfstate
+terraform -chdir="$REPO_ROOT/infra/litellm/gcp" plan
+terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 ```
 
 > The provider keys reach Terraform as variables and are written into
@@ -63,11 +65,10 @@ terraform apply
 After the service is ready, synchronize CheaperInference's exact model rows:
 
 ```bash
-export GE_METER__LITELLM_BASE_URL=$(terraform -chdir=infra/litellm/gcp output -raw gateway_url)
+export GE_METER__LITELLM_BASE_URL=$(terraform -chdir="$REPO_ROOT/infra/litellm/gcp" output -raw gateway_url)
 export GE_METER__LITELLM_MASTER_KEY=$(gcloud secrets versions access latest \
-  --secret=$(terraform -chdir=infra/litellm/gcp output -raw master_key_secret))
-set -a; source .env; set +a
-uv run python infra/litellm/sync_cheaperinference.py
+  --secret=$(terraform -chdir="$REPO_ROOT/infra/litellm/gcp" output -raw master_key_secret))
+uv run python "$REPO_ROOT/infra/litellm/sync_cheaperinference.py"
 ```
 
 Expected output reports the current provider model count. Re-running is
@@ -127,6 +128,7 @@ any recording of it); fetch it from Secret Manager in the launching shell.
 ## 3. Verify
 
 ```bash
+set -o pipefail
 URL=$(terraform -chdir=infra/litellm/gcp output -raw gateway_url)
 curl -s "$URL/health/liveliness"                                     # "I'm alive!"
 curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $GE_METER__LITELLM_MASTER_KEY" "$URL/v1/models"   # 200

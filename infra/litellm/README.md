@@ -28,7 +28,7 @@ uv run python infra/litellm/sync_cheaperinference.py
 
 The rows retain `os.environ/CI_API_KEY`, never the key value. Catalog prices are
 conservative LiteLLM budget inputs; provider-settled charges remain billing
-truth and are reconciled by CheaperInference request ID.
+truth and must be reconciled through CheaperInference's usage API by request ID.
 
 The wildcard is an upstream route, not a compatibility claim. A Harbor harness
 is connected only after its OpenAI or Anthropic protocol path passes an actual

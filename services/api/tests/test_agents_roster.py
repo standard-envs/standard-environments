@@ -655,6 +655,70 @@ async def test_retained_gateway_proof_surfaces_its_exact_model_without_byo_crede
     assert without_gateway["model_catalog"]["choices"] == []
 
 
+async def test_agents_endpoint_surfaces_registered_platform_provider_models(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    from ge_api.deps import get_harness_registry
+    from ge_core.ports.model_gateway import CatalogModel
+
+    observed = datetime.now(UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "generated_at": observed.isoformat(),
+                "harnesses": [
+                    {
+                        "name": "goose",
+                        "classification": "shared-routing",
+                        "routing_mechanism": "resolved_model_connection",
+                        "accepted_providers": ["anthropic", "openai"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "a" * 64,
+                        "gateway_protocol": "openai_compatible",
+                        "gateway_smoke_proven": True,
+                        "gateway_smoke_model": "openrouter/openai/gpt-5-mini",
+                    }
+                ],
+            }
+        )
+
+    class _PlatformCatalog:
+        def __init__(self) -> None:
+            self.providers: list[str] = []
+
+        async def platform_models(self, provider):
+            self.providers.append(provider.id)
+            return (
+                CatalogModel(
+                    provider_model_id="cheaperinference/gpt-4.1-nano",
+                    harbor_model_name="openai/cheaperinference/gpt-4.1-nano",
+                    display_name="GPT 4.1 Nano",
+                ),
+            )
+
+    catalog = _PlatformCatalog()
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=object(),
+        litellm_proxy=catalog,
+    )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    assert catalog.providers == ["cheaperinference"]
+    goose = next(row for row in response.json()["items"] if row["name"] == "goose")
+    assert "openai/cheaperinference/gpt-4.1-nano" in goose["model_catalog"]["choices"]
+
+
 async def test_retained_gateway_transport_surfaces_the_live_openrouter_catalog(
     client: httpx.AsyncClient,
     api_app,
@@ -848,11 +912,10 @@ async def test_a_model_past_the_roster_page_is_reachable_via_search(
     assert [item["provider_model_id"] for item in search.json()["items"]] == [target]
 
 
-async def test_retained_gateway_transport_uses_the_live_platform_catalog_not_litellm(
+async def test_retained_gateway_transport_merges_live_and_registered_catalogs(
     session: AsyncSession,
 ) -> None:
-    """193: a gateway row offers the platform's live OpenRouter catalog, not
-    LiteLLM's frozen table, including a model LiteLLM never compiled in."""
+    """A proven gateway offers live OpenRouter and provider-tagged DB rows."""
     from ge_api.services.agents import list_agent_roster
     from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
 
@@ -892,6 +955,11 @@ async def test_retained_gateway_transport_uses_the_live_platform_catalog_not_lit
             display_name=model_id,
         )
         for model_id in live_ids
+    )
+    registered = CatalogModel(
+        provider_model_id="cheaperinference/gpt-4.1-nano",
+        harbor_model_name="openai/cheaperinference/gpt-4.1-nano",
+        display_name="GPT 4.1 Nano",
     )
 
     class _PublicOpenRouterGateway:
@@ -940,16 +1008,52 @@ async def test_retained_gateway_transport_uses_the_live_platform_catalog_not_lit
         catalogs=catalogs,
         harness_registry=registry,
         platform_gateway_available=True,
+        platform_gateway_models=(registered,),
     )
 
     goose = next(row for row in roster if row.name == "goose")
     assert goose.gateway_models is not None
     assert goose.gateway_models.state == "gateway_proven"
     assert goose.gateway_models.choices == [
-        f"openrouter/{model_id}" for model_id in live_ids
+        "openai/cheaperinference/gpt-4.1-nano",
+        "openrouter/anthropic/claude-sonnet-4.6",
+        "openrouter/inclusionai/ling-3.0-flash-sante:free",
+        "openrouter/openai/gpt-5-mini",
     ]
-    assert goose.gateway_models.provider_total == len(live_ids)
+    assert [model.provider_model_id for model in goose.gateway_models.models or []] == [
+        "cheaperinference/gpt-4.1-nano",
+        "anthropic/claude-sonnet-4.6",
+        "inclusionai/ling-3.0-flash-sante:free",
+        "openai/gpt-5-mini",
+    ]
+    assert goose.gateway_models.provider_total == len(live_ids) + 1
+    assert goose.gateway_models.observed_at == observed
+    assert goose.gateway_models.fresh_until == observed + timedelta(seconds=300)
+    assert goose.gateway_models.stale_until == observed + timedelta(seconds=1800)
     assert goose.model_catalog == goose.gateway_models
+
+
+def test_gateway_catalog_marks_only_expired_registrations_unavailable() -> None:
+    from ge_api.services.agents import _platform_gateway_catalog
+    from ge_core.ports.model_gateway import CatalogModel, CatalogUnavailableReason
+
+    catalog = _platform_gateway_catalog(
+        None,
+        (
+            CatalogModel(
+                provider_model_id="cheaperinference/retired-model",
+                harbor_model_name="openai/cheaperinference/retired-model",
+                display_name="Retired model",
+                availability_reason=CatalogUnavailableReason.CACHE_EXPIRED,
+            ),
+        ),
+    )
+
+    assert catalog is not None
+    assert catalog.freshness == "unavailable"
+    assert catalog.reason == "cache_expired"
+    assert catalog.models is not None
+    assert catalog.models[0].available is False
 
 
 async def test_retained_gateway_transport_ignores_stale_byo_catalog(

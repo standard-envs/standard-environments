@@ -4,6 +4,7 @@ credential reach the live platform catalog through the one fetch path."""
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -102,6 +103,19 @@ async def test_keyless_fetch_sends_no_authorization_header() -> None:
         model.provider_model_id for model in catalog.models
     }
     assert catalog.provider_total == len(catalog.models)
+
+
+async def test_catalog_omits_models_that_platform_admission_would_reject() -> None:
+    raw = json.loads(_OPENROUTER_FIXTURE.read_bytes())
+    rejected = dict(raw["data"][0])
+    rejected["id"] = f"publisher/{'model' * 20}"
+    raw["data"].append(rejected)
+    transport = _RecordingTransport(json.dumps(raw).encode())
+    gateway = _gateway(transport, secret_store=_SecretStore())
+
+    catalog = await gateway.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert rejected["id"] not in {model.provider_model_id for model in catalog.models}
 
 
 async def test_a_credentialed_fetch_still_sends_the_bearer_header() -> None:
