@@ -57,20 +57,19 @@ class ArchipelagoTruncatedToolsAgent(ArchipelagoLoopAgent):
     def max_output_chars(self) -> int:
         return int(self.agent_config_values["max_output_chars"])
 
+    def _transform_tool_text(self, text: str) -> str:
+        return truncate_output(text, self.max_output_lines, self.max_output_chars)
+
     def _transform_tool_message(self, message: dict[str, Any]) -> dict[str, Any]:
         transformed = {**message}
         content = message.get("content")
         if isinstance(content, str):
-            transformed["content"] = truncate_output(
-                content, self.max_output_lines, self.max_output_chars
-            )
+            transformed["content"] = self._transform_tool_text(content)
         elif isinstance(content, list):
             transformed["content"] = [
                 {
                     **part,
-                    "text": truncate_output(
-                        part["text"], self.max_output_lines, self.max_output_chars
-                    ),
+                    "text": self._transform_tool_text(part["text"]),
                 }
                 if isinstance(part, dict)
                 and part.get("type") == "text"
