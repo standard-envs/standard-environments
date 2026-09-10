@@ -134,8 +134,9 @@ or restart the tunnel before refreshing the endpoint.
    probe, not on the form.
 3. A `401` or `403` means the published server requires authentication. If
    the endpoint has no stored server token, add the server again with its
-   token or publish the model runtime's tokenless API. The status message says
-   whether a stored token was actually sent.
+   token or put it behind a reverse proxy or tunnel that authenticates every
+   request. Use the platform relay when the model runtime is intentionally
+   keyless. The status message says whether a stored token was actually sent.
 
 ## Run against a model
 

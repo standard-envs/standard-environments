@@ -483,7 +483,7 @@ function AddServerDrawer({
       <p className="mt-2 text-[11.5px] leading-relaxed text-muted">
         {access === "relay"
           ? "Keep the server on your machine. You download a small connector, run it with the config shown next, and the platform assigns the port it dials in on. Nothing on your network is exposed."
-          : "You already publish the server at an https:// address (a reverse proxy, a tunnel). The platform fetches that address directly; private and local addresses are refused."}
+          : "You already publish the server at an https:// address (a reverse proxy, a tunnel). Protect it with a server token or authenticated proxy because the platform fetches it directly. Use the relay for a keyless runtime; private and local addresses are refused."}
       </p>
 
       <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
