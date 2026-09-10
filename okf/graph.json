@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T00:10:52.097497+00:00",
+    "extracted_at": "2026-09-10T00:55:52.299411+00:00",
     "root_path": ".",
-    "node_count": 318,
-    "edge_count": 794,
-    "density": 0.007877,
+    "node_count": 319,
+    "edge_count": 796,
+    "density": 0.007847,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -242,13 +242,13 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-09T19:20:49Z",
+      "timestamp": "2026-09-10T00:55:52Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e74b87d1a1994d3ea39803a01a7706125cbb9c7f979bb92e2b47dc0cbd1fda39",
-        "word_count": 920,
+        "sha256": "8a068562c63ce90380ab127a11e4d34520adc01cf2cc1e7e525c4ae5da025df0",
+        "word_count": 971,
         "verified_count": 1
       }
     },
@@ -404,13 +404,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T23:24:19Z",
+      "timestamp": "2026-09-10T00:55:52Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8ac47d983f02747ab518849a591dfc6400bc6e92f87aefd7715446c8a6bb7b60",
-        "word_count": 959,
+        "sha256": "8324e1fca8d6dc6d1f7389e519cfcb6444189b4fcb01ae21697debc0659d25d9",
+        "word_count": 1201,
         "verified_count": 1
       }
     },
@@ -632,13 +632,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-09T22:54:37Z",
+      "timestamp": "2026-09-10T00:55:52Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6401a583a50d50ade64b06a7455de750f5d7a4a5e3aa661428e9548bb8fb8ed5",
-        "word_count": 873,
+        "sha256": "b15b69f69fb7c3e9a9969f9f6536cb7216b1f5bcd783a67964fda7ce2cc0e1f7",
+        "word_count": 930,
         "verified_count": 1
       }
     },
@@ -684,13 +684,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-09T21:38:50Z",
+      "timestamp": "2026-09-10T00:55:52Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b434892a6bb0d2f2ea918bdcf9caa50b5bbe15b6d3bdde044e74565b8d0f600e",
-        "word_count": 1079,
+        "sha256": "420fdc05133d1ffb77c7c7d0efe6eaabef7f1197c6cd69f46b7f64726f4481f2",
+        "word_count": 1192,
         "verified_count": 1
       }
     },
@@ -803,13 +803,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-09T22:54:38Z",
+      "timestamp": "2026-09-10T00:55:52Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "24f9026ecaa63536d1b3161c6afd0c7a80051fd43de263b536409ac442798e41",
-        "word_count": 1339,
+        "sha256": "afc182138248c46a09c885bb5a0fbc7d3cc50dc28507fa782bc1555a67fea2c1",
+        "word_count": 1439,
         "verified_count": 1
       }
     },
@@ -1439,13 +1439,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-09T19:20:49Z",
+      "timestamp": "2026-09-10T00:55:52Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "524900b36979ca2d669a80d8d6afdf68fe880fb36cd24e5b4545cf9db5a83308",
-        "word_count": 771,
+        "sha256": "cee2b41c2eada3fa6a866b9a7c4ac045ae001d005633323a1c40d668581bb163",
+        "word_count": 879,
         "verified_count": 1
       }
     },
@@ -2922,6 +2922,25 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://github.com/davidbzyk/general-environments/pull/298",
+      "label": "https://github.com/davidbzyk/general-environments/pull/298",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://github.com/davidbzyk/general-environments/pull/298",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://github.com/davidbzyk/general-environments/pull/298",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -9622,6 +9641,20 @@
       }
     },
     {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "https://github.com/davidbzyk/general-environments/pull/298",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "PR #298",
+        "line_number": 189,
+        "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
+      }
+    },
+    {
       "source": "okf/architectures/content-addressed-storage.md",
       "target": "okf/adrs/adr-0002-content-addressed-task-store.md",
       "relation": "depends_on",
@@ -12308,6 +12341,20 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/runbooks/benchmark-onboarding.md"
+      }
+    },
+    {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "https://github.com/davidbzyk/general-environments/pull/298",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "PR #298",
+        "line_number": 197,
+        "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
     {

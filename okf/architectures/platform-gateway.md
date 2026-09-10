@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-09T22:54:37Z"
+timestamp: "2026-09-10T00:55:52Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -22,9 +22,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
-  by: "claude/lane-233a-provenance"
-  at: "2026-09-09T22:54:37Z"
-  method: "233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b: governed dependency re-attested after the frozen-channel concepts were refreshed; no content change to this concept; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/ticket-232-runtime-followup"
+  at: "2026-09-10T00:55:52Z"
+  method: "232 follow-up bounded source/diff inspection at fee32776: AWS image sizing and Compose network restrictions do not change gateway host validation, frozen route payloads, model credential channels, or key allocation/revocation. No gateway deployment or live call performed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -175,3 +175,11 @@ hash; deploy rebuilt agent and grader runner images with source-build admission.
 Task Dockerfiles build before agent/judge execution. Build subprocesses receive only
 the frozen Docker client environment, not model or judge environment credentials.
 Gateway routing and virtual-key allocation continue through the existing phase flow.
+
+## Registry runtime follow-up boundary (232)
+
+AWS task-bound image sizing and managed-bridge validation do not alter gateway
+host validation, frozen runtime origins, or virtual-key allocation and revocation.
+Task-authored Compose network overrides now refuse before direct Harbor startup,
+including for source-build tasks. This validates Compose configuration; it does
+not establish BuildKit metadata isolation or a new gateway deployment.

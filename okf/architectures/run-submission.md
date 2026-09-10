@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-09T21:38:50Z"
+timestamp: "2026-09-10T00:55:52Z"
 status: stable
 verified:
-  by: "claude/lane-233b-gateway"
-  at: "2026-09-09T21:38:50Z"
-  method: "233b round one: PhaseManifest.gateway_channel is a typed field feeding manifest_schema_hash (0aaf70d6b85b8355 -> 75363181e3f864ba) so pre-233b runner images are refused by the existing schema label check; legacy active jobs dedupe with the derived channel excluded from intent comparison; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/ticket-232-runtime-followup"
+  at: "2026-09-10T00:55:52Z"
+  method: "232 follow-up source inspection at fee32776 and focused AWS admission tests: task-bound large-image regression retains a 120 GiB reservation despite a newer small alias row and refuses a 100 GiB estate. Compose network overrides refuse via task_resources before allocation; frozen selection, leases, retry lineage and route persistence unchanged."
   status: pass
 covers:
   - "services/api/openapi.json"
@@ -182,3 +182,18 @@ tasks, the immutable bundle takes precedence over stale flattened image indexes.
 Image-only Compose services still use normal registry mappings. Existing shared-image
 inventories retain their indexed fast path. Provider enablement, resource admission,
 and credential requirements continue to gate launch.
+
+## AWS image and network admission (232 follow-up)
+
+AWS submissions size disks from the same accepted task version's image bindings
+used to freeze registry digests. A later catalog publication under an existing
+alias cannot reduce the reservation for the admitted older image. Admission
+refuses an estate whose disk class cannot fit that reservation before capacity
+allocation. Unknown recorded sizes remain best-effort zero.
+
+AWS resource inspection also rejects task-authored Compose networking that can
+escape the managed bridges: `network_mode`, custom/external network definitions,
+nondefault attachment options, includes and extensions. The direct Harbor runtime
+rechecks these controls before startup, including extra Compose overlays.
+Frozen task selection, durable leases, retry lineage and gateway-route persistence
+retain their existing contracts.

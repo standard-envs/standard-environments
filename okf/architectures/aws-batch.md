@@ -4,16 +4,16 @@ title: "AWS Batch Resilience Lane"
 description: "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery."
 resource: "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
 tags: [aws, batch, resiliency, execution, capacity]
-timestamp: "2026-09-09T23:24:19Z"
+timestamp: "2026-09-10T00:55:52Z"
 status: stable
 sources:
   - resource: "docs/implementation/aws-batch.md"
   - resource: "services/worker/src/ge_worker/aws_batch_journal.py"
   - resource: "infra/awsbatch/region/main.tf"
 verified:
-  by: "claude/controller"
-  at: "2026-09-09T23:24:19Z"
-  method: "232b: main merged (PRs 291, 292, 296) into the raised-marker rollback branch; S3AllocationJournal.create rolls back sibling markers when a mark() raises (PR 288); then as before: 233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b: merged main after PR 287 (232a keyless Artifact Registry credentials); ensure_ready keeps the registry-credential step and checks every enabled region's runner image schema once per digest; then as before: 232 conflict resolution preserves GE-265 source builds and registry refresh behavior; pinned google-auth 2.57.0 constructs phase credentials with its default Google STS URL. Prior evidence: ge-265 on-demand source images: resolve_aws_sandbox unions pinned image refs with an accepted task's on_demand Dockerfile base_images (deduplicated across environment and tests roles) before pricing the AWS host, so a shared source base contributes to the disk reservation once, not once per role; a host disk class too small for the resulting resources.disk_gib is refused with 'no AWS estate has the requested CPU and disk host class', a sufficient one accepts and reports the summed disk_gib (test_source_bases_contribute_once_to_aws_disk_reservation, services/api/tests/test_aws_sandbox_preflight.py, parametrized over a 100 GiB refused host and a 200 GiB accepted host reserving 120 GiB); then as before: PR 283 merged main after PR 284 (229d admission and web follow-on); journal schema, migration a5b4c3d2e106 and S3 rollback unchanged; then as before: PR 284 merged main after PR 281 (229c estate follow-on); admission cap, ceiling ordering, disk sizing and accepts_drafts unchanged; then as before: PR 281 merged main after PR 282 (229a runner follow-on); estate CLI recovery and streaming apply unchanged; then as before: 229a follow-on: stop persists retirement (test_stop_persists_retirement_so_aged_out_records_prove_inactive), unknown grader acquisitions stay nonterminal, settled jobs skip reconcile, granted_at and staged_at anchor the deadlines, regional_capacity shares api_concurrency, ensure_ready checks the runner image manifest-schema label via ECR (test_aws_batch_manifest_schema.py) under worker policy v8 (ecr:BatchGetImage, ecr:GetDownloadUrlForLayer simulated allowed); then as before: PR 248 review round three: released intents prove inactivity in runtime_state (test_released_allocations_without_a_handle_prove_inactivity); CAS conditional writes retry ConditionalRequestConflict (test_aws_s3_storage.py); the lane slot ceiling refuses oversized AWS groups (test_aws_physical_slots_are_capped_by_the_lane_ceiling); plan-only never applies the bootstrap plan; policy v5 grants GetSecretValue on ge/awsbatch/*/grader-* fenced by region (simulate-principal-policy: grader allowed, agent and us-west-2 denied); then as before: PR 248 live rerun under the fenced worker policy: the first rerun (job ee83a4c0) was refused because v3 granted ec2:CreateFleet on fleet/* only while an instant fleet is also authorized against instance/*; policy v4 adds instance/* to AcquireManagedFleets and fences TerminateInstances by region (plan {update:1,no-op:8}, DryRun CreateFleet as ge-awsbatch-worker returns DryRunOperation, simulate-principal-policy allows home region and denies us-west-2 and an unmanaged tag); reconcile settles retired intents as released, describes before terminating and continues past one failing allocation (test_aws_batch_reconcile.py, test_aws_fleet_client.py); a rejected CreateFleet is logged at ERROR and fails the job with the AWS error code (test_a_rejected_fleet_request_is_logged_and_carries_its_aws_code, test_a_denied_fleet_request_fails_the_job_with_the_aws_code); second rerun job d648853a succeeded (agent i-0793d51490cbd7125, grader i-0b1143ec0d888e287, trial batch_attested, hosts terminated); then as before: PR 248 review round one: worker policy denies the state bucket and fences CreateFleet/RunInstances by estate region, launch template and ge:managed request tag (iam simulate-principal-policy: allowed in home region, implicitDeny for foreign region, unmanaged tag, foreign template); runtime_state trusts durable termination once AWS records age out; S3 create retries 409; expired group deadlines are not inherited; worker-profile checks the existing profile's account; phase roles may abort multipart uploads and the bucket expires incomplete parts after one day; then as before: live single-job acceptance in account 076463784618 / us-east-2 (job 3d6369e4, nop on agencybench/code-scenario1, both phases SUCCEEDED, trial batch_attested, hosts terminated) plus focused suites: packages/ge-core/tests/test_aws_*.py, services/api/tests/test_aws_sandbox_preflight.py, test_run_groups_api.py, services/worker/tests/test_aws_*.py; Terraform validate on both modules; quotas read only"
+  by: "codex/ticket-232-runtime-followup"
+  at: "2026-09-10T00:55:52Z"
+  method: "232 follow-up source inspection at fee32776; 76 focused tests passed with 9 Docker tests deselected, 2 mocked Terraform policy plans passed, Terraform validate and focused Ruff/mypy passed. Verified execution-role log and legacy-only ECR permissions, task-bound disk sizing, and Compose network admission/runtime refusals. No cloud deployment or BuildKit metadata-isolation proof."
   status: pass
 stale_after: "2027-03-08"
 related:
@@ -24,6 +24,9 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "packages/ge-core/src/ge_core/harbor/compose_networks.py"
+  - "packages/ge-core/src/ge_core/harbor/source_environment.py"
+  - "services/api/src/ge_api/services/sandbox.py"
   - "packages/ge-core/src/ge_core/models/sandbox_images.py"
   - "services/api/src/ge_api/services/run_group_lanes.py"
   - "infra/gcpbatch/aws_registry.tf"
@@ -157,3 +160,33 @@ regions, freezes aliases through the accepted task version's image bindings, and
 checks digest liveness for single and grouped submissions. Missing or ambiguous
 bindings refuse admission; publish and review a version with an explicit central
 digest instead of changing a previously accepted task's image identity.
+
+## Late registry runtime review corrections (232 follow-up)
+
+The ECS execution role grants `logs:CreateLogStream` and `logs:PutLogEvents`
+only for streams in the Batch log group, in addition to reading the dedicated
+registry-token secret. While `runner_image` is null, the retained ECR fallback
+also receives `ecr:GetAuthorizationToken` and layer/image reads scoped to this
+account and region's `ge-awsbatch` repository. A configured central runner image
+removes those ECR grants. Mocked Terraform plans verify both configurations;
+these checks do not establish a deployed permission change.
+
+AWS disk admission selects recorded image sizes through the accepted task's
+`TaskEnvironmentImage` bindings, matching its frozen image selection. A newer,
+smaller catalog image under the same alias cannot shrink an older task version's
+reservation. The regression binds a 50 GiB image, adds a newer small image, and
+still reserves 120 GiB; a 100 GiB estate refuses before allocation. Unknown sizes
+remain best-effort zero, and distinct task references contribute once.
+
+Task-authored Compose must use default managed bridge definitions and attachment
+options. Admission and `SourceDockerEnvironment.start` reject `network_mode`,
+custom/external network definitions, nondefault attachment options, includes,
+and extended services. Both phase directories and direct runtime extra overlays
+are checked before starting or building. This keeps task runtime networking on
+bridges covered by the host's pre-DNAT metadata deny rule while preserving the
+trusted runner's `docker0` access.
+
+These tests establish Compose rejection at the admission and runtime boundaries.
+BuildKit's own build-time network isolation remains separate work in
+[PR #298](https://github.com/davidbzyk/general-environments/pull/298); this change
+makes no live metadata-isolation or source-build security acceptance claim.

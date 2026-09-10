@@ -10,16 +10,16 @@ tags:
   - registry
   - pre-publish
   - verification
-timestamp: "2026-09-09T19:20:49Z"
+timestamp: "2026-09-10T00:55:52Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/sandbox.py"
   - "services/api/src/ge_api/cli.py"
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
-  by: "codex/ge-265"
-  at: "2026-09-09T19:20:49Z"
-  method: "GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/ticket-232-runtime-followup"
+  at: "2026-09-10T00:55:52Z"
+  method: "232 follow-up bounded source/diff inspection at fee32776 and AWS admission regression: task-bound recorded sizes now govern AWS disk reservation. Dataset plan/verify/publish and registry liveness logic unchanged; no dataset publishing, paid execution or live image probe performed."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -127,3 +127,16 @@ evidence, then import Terminal Bench 2 verified before Terminal Bench 4. Apply t
 task-policy migration and deploy compatible cloud runner images before a scored
 cloud smoke run. See `docs/implementation/per-task-image-builds.md` for the supported
 Compose subset, dependency handling, cleanup, and remaining live acceptance.
+
+## AWS capacity checks after image readiness (232 follow-up)
+
+Registry readiness and host capacity are separate checks. AWS admission now
+calculates recorded image bytes from the accepted task version's image bindings,
+so a newer small catalog image with the same alias cannot undersize the host for
+an older large digest. An insufficient disk class refuses before allocation;
+missing size evidence remains best-effort zero.
+
+This correction does not change dataset `plan`, `verify`, `publish`, or digest
+liveness behavior. A ready image can still belong to a task whose Compose network
+configuration refuses AWS admission or direct Harbor startup. Reauthor network
+overrides as default managed bridges before submitting that task version.

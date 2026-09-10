@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-09T19:20:49Z"
+timestamp: "2026-09-10T00:55:52Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -22,9 +22,9 @@ sources:
   - "services/api/src/ge_api/services/sandbox.py"
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
-  by: "codex/ge-265"
-  at: "2026-09-09T19:20:49Z"
-  method: "GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/ticket-232-runtime-followup"
+  at: "2026-09-10T00:55:52Z"
+  method: "232 follow-up bounded source/diff inspection at fee32776: sandbox.py changes only AWS task-bound image sizing; gateway reachability checks, Cloud Run configuration, key storage and route construction are unchanged. No deployment or gateway call performed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -150,3 +150,10 @@ Source-build admission changes `sandbox.py` image requirements for explicitly
 opted-in task bundles. The Cloud Run gateway deployment, key store, and per-lane
 reachability requirements in this decision remain in force. Build commands receive
 the Docker client environment before execution credentials are passed to Harbor.
+
+## Registry runtime follow-up attestation (232)
+
+The `fee32776` sandbox change scopes AWS image-size lookup to the accepted task
+version. Inspection confirms that gateway reachability checks, per-lane runtime
+origins, virtual-key handling, and this Cloud Run/Cloud SQL decision are unchanged.
+This is a source-level attestation; no gateway deployment or live call was made.
