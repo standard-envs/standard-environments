@@ -7,9 +7,9 @@ tags: [architecture, okf, integrity]
 timestamp: "2026-09-10T00:17:07Z"
 status: stable
 verified:
-  by: "codex/ge-265b"
-  at: "2026-09-10T00:17:07Z"
-  method: "GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Prior merged evidence: 233b round one: PhaseManifest.gateway_channel is a typed field feeding manifest_schema_hash (0aaf70d6b85b8355 -> 75363181e3f864ba) so pre-233b runner images are refused by the existing schema label check; legacy active jobs dedupe with the derived channel excluded from intent comparison; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/ge-265a"
+  at: "2026-09-10T00:30:26Z"
+  method: "PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Prior merged evidence: 233b round one: PhaseManifest.gateway_channel is a typed field feeding manifest_schema_hash (0aaf70d6b85b8355 -> 75363181e3f864ba) so pre-233b runner images are refused by the existing schema label check; legacy active jobs dedupe with the derived channel excluded from intent comparison; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 covers:
   - "services/api/openapi.json"
@@ -190,3 +190,18 @@ Missing, foreign, mutable, or unavailable digests produce named admission
 refusals; source dependency failures never trigger per-task image publishing.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
+
+
+## Isolated source-build networking (GE-265A)
+
+On-demand admission now requires metadata.ge.build_network and a pinned trusted egress helper independently of runtime networking. Runtime phases validate policy again before staging, reject mixed source/shared manifests, and stage only trusted bootstrap images. Task-controlled dependency pulls run inside the build boundary.
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.
+
+For long GCP phases, every source recipe/import refreshes the private client token
+for the exact registry authorized by the GCP runner, intersected with approved
+platform dependency hosts. The fixed metadata request bypasses environment proxies
+and rejects redirects; task kwargs cannot grant this capability, and cleanup does
+not depend on metadata. AWS and local authentication behavior remains unchanged.

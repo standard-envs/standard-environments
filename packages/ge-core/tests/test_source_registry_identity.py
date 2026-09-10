@@ -42,7 +42,9 @@ async def test_registry_tag_repoint_cannot_replace_reviewed_dependency(
     registry_created = fixture_created = network_created = False
     network = f"ge265b-network-{token}"
     try:
-        await docker("network", "create", network)
+        await docker(
+            "network", "create", "--internal", "--subnet", "11.23.46.0/24", network
+        )
         network_created = True
         await docker(
             "run",
@@ -53,12 +55,16 @@ async def test_registry_tag_repoint_cannot_replace_reviewed_dependency(
             network,
             "--network-alias",
             "registry.test",
+            "--ip",
+            "11.23.46.3",
+            "--env",
+            "REGISTRY_HTTP_ADDR=0.0.0.0:80",
             REGISTRY,
         )
         registry_created = True
-        repository = "registry.test:5000/approved-base"
+        repository = "registry.test/approved-base"
         config = tmp_path / "buildkit.toml"
-        config.write_text('[registry."registry.test:5000"]\n  http = true\n')
+        config.write_text('[registry."registry.test"]\n  http = true\n')
         options = [
             "--driver",
             "docker-container",
@@ -95,6 +101,12 @@ async def test_registry_tag_repoint_cannot_replace_reviewed_dependency(
             receipts.append(json.loads(metadata.read_text())["containerimage.digest"])
         assert receipts[0] != receipts[1]
         root = source_task(tmp_path / "task", approved=False)
+        task = root / "task.toml"
+        task.write_text(
+            task.read_text().replace(
+                "allowed_hosts=[", 'allowed_hosts=["registry.test",'
+            )
+        )
         with (root / "task.toml").open("a") as stream:
             stream.write(
                 f'\n[metadata.ge.source_images]\n"approved-base:latest"="{repository}@{receipts[0]}"\n'
@@ -107,13 +119,8 @@ async def test_registry_tag_repoint_cannot_replace_reviewed_dependency(
 
         async def isolated_registry(*args, **kwargs):
             if args[:2] == ("buildx", "create"):
-                args = (
-                    *args,
-                    "--driver-opt",
-                    f"network={network}",
-                    "--buildkitd-config",
-                    str(config),
-                )
+                await command("network", "connect", network, builder.network.proxy)
+                args = (*args, "--buildkitd-config", str(config))
             return await command(*args, **kwargs)
 
         monkeypatch.setattr(builder, "command", isolated_registry)

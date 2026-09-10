@@ -162,7 +162,7 @@ async def test_source_manifest_replacement_is_refused_before_staging(tmp_path, p
         )
 
 
-@pytest.mark.parametrize("protocol", [1, 2])
+@pytest.mark.parametrize("protocol", [1, 2, 3])
 async def test_agent_phase_runs_harbor_and_reports_done(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, protocol
 ) -> None:
@@ -570,17 +570,20 @@ async def test_source_cleanup_failure_retains_evidence_and_fails_phase(
 
 
 @pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
-async def test_legacy_protocol_source_is_refused_before_staging(tmp_path, phase):
+@pytest.mark.parametrize("protocol", [1, 2])
+async def test_legacy_protocol_source_is_refused_before_staging(
+    tmp_path, phase, protocol
+):
     from test_image_sources import source_task
 
     named, batch_cas, task_cas, manifest = await _stage(tmp_path, phase=phase)
     stored = await task_cas.put_dir_layered(source_task(tmp_path / "source-task"))
     manifest.task_archive_digests = [stored.digest]
-    manifest.source_build_protocol = 1
+    manifest.source_build_protocol = protocol
     await named.write(
         manifest_object(manifest.job_id, phase), manifest.model_dump_json().encode()
     )
-    with pytest.raises(PhaseSetupError, match="requires source-build protocol 2"):
+    with pytest.raises(PhaseSetupError, match="requires source-build protocol 3"):
         await run_phase(
             job_id=manifest.job_id,
             phase=phase,
