@@ -64,6 +64,8 @@ async def test_a_new_launch_after_a_failed_build_opens_a_fresh_row(
     first = await ensure_runner_image_build(
         session, contract_digest=DIGEST, executor="beast_ssh"
     )
+    claimed = await claim_next_pending_build(session, executors=["beast_ssh"])
+    assert claimed is not None and claimed.id == first.id
     await record_build_failed(session, first, error="ssh: connection refused")
 
     second = await ensure_runner_image_build(
@@ -103,6 +105,8 @@ async def test_build_status_note_names_the_last_failure(
     build = await ensure_runner_image_build(
         session, contract_digest=DIGEST, executor="beast_ssh"
     )
+    claimed = await claim_next_pending_build(session, executors=["beast_ssh"])
+    assert claimed is not None and claimed.id == build.id
     await record_build_failed(session, build, error="exit 1: no space left on device")
 
     note = await build_status_note(session, DIGEST)
@@ -129,10 +133,14 @@ async def test_build_status_note_is_none_after_a_failure_is_later_fixed(
     first = await ensure_runner_image_build(
         session, contract_digest=DIGEST, executor="beast_ssh"
     )
+    claimed = await claim_next_pending_build(session, executors=["beast_ssh"])
+    assert claimed is not None and claimed.id == first.id
     await record_build_failed(session, first, error="ssh: connection refused")
     second = await ensure_runner_image_build(
         session, contract_digest=DIGEST, executor="beast_ssh"
     )
+    claimed = await claim_next_pending_build(session, executors=["beast_ssh"])
+    assert claimed is not None and claimed.id == second.id
     await record_build_succeeded(
         session,
         second,
@@ -240,6 +248,10 @@ async def test_record_build_succeeded_stores_the_command_and_digest(
     build = await ensure_runner_image_build(
         session, contract_digest=DIGEST, executor="beast_ssh"
     )
+
+    claimed = await claim_next_pending_build(session, executors=["beast_ssh"])
+
+    assert claimed is not None and claimed.id == build.id
 
     await record_build_succeeded(
         session,
