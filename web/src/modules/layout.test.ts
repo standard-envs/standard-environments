@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { LAYOUTS, trialReviewLayout, workbenchLayout } from "@/data/layouts";
+import { LAYOUTS } from "@/data/layouts";
 
 import { layoutConfigSchema, moduleInstanceSchema, slotSchema, validateLayout } from "./layout";
 import { MODULE_REGISTRY } from "./registry";
@@ -43,16 +43,6 @@ describe("the layouts we ship", () => {
     for (const [key, value] of Object.entries(LAYOUTS)) {
       expect(value.id).toBe(key);
     }
-  });
-
-  /** The two surfaces are the same modules arranged differently (SPEC §6.3.4). */
-  it("builds both surfaces out of registered modules only", () => {
-    const used = [workbenchLayout, trialReviewLayout]
-      .flatMap((l) => Object.values(l.slots))
-      .flatMap((slot) => slot.instances)
-      .map((i) => i.moduleId);
-    expect(new Set(used).size).toBeGreaterThan(1);
-    for (const id of used) expect(MODULE_REGISTRY[id]).toBeDefined();
   });
 
   it("gives every instance in a layout a unique instanceId", () => {

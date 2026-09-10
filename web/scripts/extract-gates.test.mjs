@@ -95,9 +95,9 @@ describe("authoritative gate snapshot extraction", () => {
 
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(readFileSync(fixture.output, "utf8"))).toEqual(payload);
-    expect(JSON.parse(readFileSync(fixture.argsFile, "utf8")).slice(-2)).toEqual([
-      "--org",
-      "apex-agents",
+    expect(JSON.parse(readFileSync(fixture.argsFile, "utf8"))).toEqual([
+      "run", "--locked", "python", "-m", "ge_api.gate_snapshot",
+      "--org", "apex-agents",
     ]);
   });
 

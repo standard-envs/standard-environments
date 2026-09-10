@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import test_app_selection_mutation as mutation_tests
-
 from ge_api.db.tables import (
     CatalogApp,
     CatalogAppCredential,
@@ -13,19 +11,6 @@ from ge_api.db.tables import (
 from ge_api.main import create_app
 from ge_api.testing import as_user
 from ge_core.models.catalog import McpTransport, SecurityReviewState
-
-_selection_and_inverse = (
-    mutation_tests.test_selection_appends_once_and_deselect_restores_base_bytes
-)
-_generated_contract = (
-    mutation_tests.test_generation_is_contract_derived_and_state_dumps_are_ordered
-)
-_stable_spec = (
-    mutation_tests.test_selection_plan_is_pure_order_independent_and_refuses_collisions
-)
-_derived_app_slugs = (
-    mutation_tests.test_app_slugs_stays_derived_from_the_selected_bundle
-)
 
 
 def test_catalog_openapi_requires_selector_metadata() -> None:
@@ -249,33 +234,3 @@ async def test_component_catalog_is_private_and_varies_by_principal(
     for response in (owner, other):
         assert response.headers.get("cache-control") == "private, no-store"
         assert response.headers.get("vary", "").lower() == "x-dev-user"
-
-
-async def test_selection_writes_declaration_and_component_binding(
-    client, session, users
-) -> None:
-    await _selection_and_inverse(client, session, users)
-
-
-async def test_deselect_is_a_clean_inverse(client, session, users) -> None:
-    await _selection_and_inverse(client, session, users)
-
-
-async def test_generated_toml_includes_collect_and_healthcheck(
-    client, session, users
-) -> None:
-    await _generated_contract(client, session, users)
-
-
-async def test_stateful_app_wires_its_state_dump(client, session, users) -> None:
-    await _generated_contract(client, session, users)
-
-
-def test_selection_produces_a_stable_build_spec_digest() -> None:
-    _stable_spec()
-
-
-async def test_app_slugs_stays_derived(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    await _derived_app_slugs(session, users, bundle_storage, tmp_path)

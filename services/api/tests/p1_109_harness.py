@@ -4,9 +4,7 @@ It owns one test database, temporary storage root, and its process groups.
 
 from __future__ import annotations
 
-import argparse
 import asyncio
-import atexit
 import http.client
 import json
 import os
@@ -24,7 +22,6 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from types import FrameType
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
@@ -37,12 +34,7 @@ from sqlalchemy.engine import URL, make_url
 _WORKER_SUFFIX = os.environ.get("GE_TEST_WORKER_SUFFIX", "")
 if re.fullmatch(r"(?:_gw\d+)?", _WORKER_SUFFIX) is None:
     raise RuntimeError(f"unsafe test worker suffix: {_WORKER_SUFFIX!r}")
-_PLAYWRIGHT_SUFFIX = os.environ.get("GE_P1_109_DATABASE_SUFFIX", "")
-if re.fullmatch(r"(?:_pw_[0-9a-f]{12})?", _PLAYWRIGHT_SUFFIX) is None:
-    raise RuntimeError(f"unsafe Playwright database suffix: {_PLAYWRIGHT_SUFFIX!r}")
-
 DATABASE_PREFIX = "ge_test_p1_109_b1a"
-DATABASE_NAME = f"{DATABASE_PREFIX}{_WORKER_SUFFIX}{_PLAYWRIGHT_SUFFIX}"
 CONTRIBUTOR = "dev-contributor"
 READ_ONLY = "dev-lab"
 BENCHMARK_TASK_ID = "10900000-0000-4000-8000-000000000001"
@@ -51,21 +43,25 @@ HIDDEN_TASK_ID = "10900000-0000-4000-8000-000000000003"
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 API_ROOT = REPO_ROOT / "services" / "api"
-WEB_ROOT = REPO_ROOT / "web"
 _TEST_DATABASE_URL = make_url(
     os.environ.get(
         "GE_API_TEST_DATABASE_URL",
-        f"postgresql+asyncpg://ge:ge@127.0.0.1:5432/{DATABASE_NAME}",
+        f"postgresql+asyncpg://ge:ge@127.0.0.1:5432/{DATABASE_PREFIX}",
     )
 )
+_BASE_DATABASE = _TEST_DATABASE_URL.database or DATABASE_PREFIX
+if re.fullmatch(r"ge_test(?:_[a-zA-Z0-9_]+)?", _BASE_DATABASE) is None:
+    raise RuntimeError("the cache harness requires a ge_test database")
+DATABASE_NAME = f"{_BASE_DATABASE}_cache_boundary{_WORKER_SUFFIX}"
+if len(DATABASE_NAME) > 63:
+    raise RuntimeError("the isolated cache database name exceeds PostgreSQL limits")
+
 if _TEST_DATABASE_URL.host == "127.0.0.1":
     _TEST_DATABASE_URL = _TEST_DATABASE_URL.set(host="localhost")
 DEFAULT_DSN = _TEST_DATABASE_URL.set(database=DATABASE_NAME).render_as_string(
     hide_password=False
 )
-DEFAULT_RECEIPT = (
-    Path(tempfile.gettempdir()) / f"ge-p1-109-b1a-harness{_WORKER_SUFFIX}.json"
-)
+DEFAULT_RECEIPT = Path(tempfile.gettempdir()) / f"{DATABASE_NAME}-harness.json"
 
 _HOP_BY_HOP = {
     "connection",
@@ -122,20 +118,6 @@ def _wait_json(url: str, *, timeout: float, expected_status: str = "ok") -> dict
     raise RuntimeError(f"timed out waiting for {url}: {last_error}")
 
 
-def _wait_http(url: str, *, timeout: float) -> None:
-    deadline = time.monotonic() + timeout
-    last_error: Exception | None = None
-    while time.monotonic() < deadline:
-        try:
-            with urlopen(url, timeout=1) as response:  # noqa: S310 - local harness
-                if response.status < 500:
-                    return
-        except (HTTPError, URLError, TimeoutError) as exc:
-            last_error = exc
-        time.sleep(0.1)
-    raise RuntimeError(f"timed out waiting for {url}: {last_error}")
-
-
 @dataclass(frozen=True)
 class _CacheEntry:
     status: int
@@ -166,15 +148,6 @@ class SharedCachingProxy:
 
             def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
                 proxy._serve(self)
-
-            def do_POST(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
-                proxy._passthrough(self, "POST")
-
-            def do_PUT(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
-                proxy._passthrough(self, "PUT")
-
-            def do_OPTIONS(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
-                proxy._passthrough(self, "OPTIONS")
 
             def log_message(self, format: str, *args: object) -> None:
                 del format, args
@@ -279,42 +252,6 @@ class SharedCachingProxy:
         with self._lock:
             return len(self._entries.get(path, []))
 
-    def _passthrough(self, handler: BaseHTTPRequestHandler, method: str) -> None:
-        length = int(handler.headers.get("content-length", "0"))
-        body = handler.rfile.read(length) if length else None
-        forwarded = {
-            key: value
-            for key, value in handler.headers.items()
-            if key.casefold() not in _HOP_BY_HOP | {"host", "content-length"}
-        }
-        connection = http.client.HTTPConnection(
-            "127.0.0.1", self._upstream_port, timeout=30
-        )
-        try:
-            connection.request(method, handler.path, body=body, headers=forwarded)
-            upstream = connection.getresponse()
-            response_body = upstream.read()
-            entry = _CacheEntry(
-                status=upstream.status,
-                reason=upstream.reason,
-                headers=tuple(
-                    (key, value)
-                    for key, value in upstream.getheaders()
-                    if key.casefold() not in _HOP_BY_HOP | {"content-length"}
-                ),
-                body=response_body,
-                vary=(),
-                request_values=(),
-            )
-            self._respond(
-                handler,
-                entry,
-                cache_state="MISS",
-                stored_entries=self._stored_entry_count(handler.path),
-            )
-        finally:
-            connection.close()
-
     @staticmethod
     def _respond(
         handler: BaseHTTPRequestHandler,
@@ -337,13 +274,8 @@ class SharedCachingProxy:
 class HarnessEndpoints:
     api_url: str
     proxy_url: str
-    next_url: str | None
     storage_root: Path
     receipt: Path
-
-
-class HarnessCancelled(RuntimeError):
-    """The supervisor received a shutdown signal during cold startup."""
 
 
 class P1109Harness:
@@ -353,21 +285,15 @@ class P1109Harness:
         *,
         api_port: int = 0,
         proxy_port: int = 0,
-        next_port: int = 0,
         receipt: Path = DEFAULT_RECEIPT,
-        startup_barrier: Path | None = None,
     ) -> None:
         self.database_url = validated_database_url(database_url)
         self.api_port = api_port or _free_port()
         self.proxy_port = proxy_port or _free_port()
-        self.next_port = next_port or _free_port()
         self.receipt = receipt
-        self.startup_barrier = startup_barrier
         self.storage_root = Path(
             tempfile.mkdtemp(prefix=f"ge-p1-109-b1a{_WORKER_SUFFIX}-")
         )
-        self.next_build_root = WEB_ROOT / f".next-{self.storage_root.name}"
-        self.next_tsconfig = self.next_build_root / "tsconfig.json"
         self.identity_fixtures_path = self.storage_root / "identity-fixtures.json"
         self.identity_fixtures_path.write_text(
             json.dumps(
@@ -404,19 +330,17 @@ class P1109Harness:
         self._started = False
         self._stopped = False
         self._startup_phase = "created"
-        self._cancelled_signal: str | None = None
 
     @property
     def endpoints(self) -> HarnessEndpoints:
         return HarnessEndpoints(
             api_url=f"http://127.0.0.1:{self.api_port}",
             proxy_url=f"http://127.0.0.1:{self.proxy_port}",
-            next_url=(f"http://127.0.0.1:{self.next_port}" if self._started else None),
             storage_root=self.storage_root,
             receipt=self.receipt,
         )
 
-    def start(self, *, include_next: bool) -> HarnessEndpoints:
+    def start(self) -> HarnessEndpoints:
         if self._started:
             raise RuntimeError("harness already started")
         self._startup_phase = "database"
@@ -438,19 +362,10 @@ class P1109Harness:
         self._proxy = SharedCachingProxy(self.api_port, self.proxy_port)
         self._proxy.start()
         _wait_json(f"http://127.0.0.1:{self.proxy_port}/health", timeout=5)
-        if include_next:
-            self._startup_phase = "build"
-            self._write_receipt("starting")
-            self._build_and_start_next()
-            _wait_http(f"http://127.0.0.1:{self.next_port}/", timeout=60)
         self._started = True
         self._startup_phase = "ready"
         self._write_receipt("running")
         return self.endpoints
-
-    def cancel(self, signum: int) -> None:
-        self._cancelled_signal = signal.Signals(signum).name
-        self._write_receipt("cancelling")
 
     def stop(self) -> None:
         if self._stopped:
@@ -461,8 +376,6 @@ class P1109Harness:
             self._proxy = None
         self._terminate_groups(self._processes)
         self._processes.clear()
-        if self.next_build_root.exists():
-            shutil.rmtree(self.next_build_root)
         if self.storage_root.exists():
             shutil.rmtree(self.storage_root)
         if self._database_created:
@@ -646,9 +559,6 @@ class P1109Harness:
                 "GE_METER__BACKEND": "noop",
                 "GE_SECRETS__BACKEND": "file",
                 "GE_SECRETS__ROOT": str(self.storage_root / "secrets"),
-                "GE_API_CORS_ORIGINS": json.dumps(
-                    [f"http://127.0.0.1:{self.next_port}"]
-                ),
                 "PYTHONUNBUFFERED": "1",
             }
         )
@@ -672,67 +582,22 @@ class P1109Harness:
         self._write_receipt("starting")
         return process
 
-    def _run_checked(
-        self,
-        command_line: Sequence[str],
-        *,
-        cwd: Path,
-        environment: Mapping[str, str],
-    ) -> None:
-        process = self._spawn(command_line, cwd=cwd, environment=environment)
-        if process.wait() != 0:
-            raise subprocess.CalledProcessError(process.returncode, command_line)
-        self._processes.remove(process)
-
     def _start_api(self) -> None:
         self._spawn(
             (
-                "uv",
-                "run",
+                sys.executable,
+                "-m",
                 "uvicorn",
                 "ge_api.main:app",
                 "--app-dir",
-                "services/api/src",
+                str(API_ROOT / "src"),
                 "--host",
                 "127.0.0.1",
                 "--port",
                 str(self.api_port),
             ),
-            cwd=REPO_ROOT,
+            cwd=self.storage_root,
             environment=self._base_environment(),
-        )
-
-    def _build_and_start_next(self) -> None:
-        self.next_build_root.mkdir()
-        self.next_tsconfig.write_text(
-            json.dumps({"extends": "../tsconfig.json"}) + "\n"
-        )
-        environment = self._base_environment()
-        environment["NEXT_PUBLIC_GE_API_URL"] = f"http://127.0.0.1:{self.proxy_port}"
-        environment["GE_P1_109_NEXT_DIST_DIR"] = str(
-            Path(self.next_build_root.name) / "build"
-        )
-        environment["GE_P1_109_NEXT_TSCONFIG"] = str(
-            Path(self.next_build_root.name) / self.next_tsconfig.name
-        )
-        if self.startup_barrier is not None:
-            self._run_checked(
-                (
-                    sys.executable,
-                    str(Path(__file__).resolve()),
-                    "hold-build",
-                    "--startup-barrier",
-                    str(self.startup_barrier),
-                ),
-                cwd=REPO_ROOT,
-                environment=environment,
-            )
-            raise AssertionError("the cold-build barrier must be interrupted")
-        self._run_checked(("pnpm", "build"), cwd=WEB_ROOT, environment=environment)
-        self._spawn(
-            ("pnpm", "start", "--port", str(self.next_port)),
-            cwd=WEB_ROOT,
-            environment=environment,
         )
 
     @staticmethod
@@ -794,15 +659,10 @@ class P1109Harness:
                     "storage_root": str(self.storage_root),
                     "storage_removed": state == "cleaned"
                     and not self.storage_root.exists(),
-                    "next_build_root": str(self.next_build_root),
-                    "next_build_removed": state == "cleaned"
-                    and not self.next_build_root.exists(),
                     "recorded_process_groups": self._recorded_process_groups,
                     "api_port": self.api_port,
                     "proxy_port": self.proxy_port,
-                    "next_port": self.next_port,
                     "startup_phase": self._startup_phase,
-                    "cancelled_by_signal": self._cancelled_signal,
                 },
                 indent=2,
                 sort_keys=True,
@@ -815,90 +675,17 @@ class P1109Harness:
 def running_harness(
     database_url: str,
     *,
-    include_next: bool = False,
     api_port: int = 0,
     proxy_port: int = 0,
-    next_port: int = 0,
     receipt: Path = DEFAULT_RECEIPT,
-    startup_barrier: Path | None = None,
 ) -> Iterator[HarnessEndpoints]:
     harness = P1109Harness(
         database_url,
         api_port=api_port,
         proxy_port=proxy_port,
-        next_port=next_port,
         receipt=receipt,
-        startup_barrier=startup_barrier,
     )
     try:
-        yield harness.start(include_next=include_next)
+        yield harness.start()
     finally:
         harness.stop()
-
-
-def _serve(args: argparse.Namespace) -> int:
-    harness = P1109Harness(
-        args.database_url,
-        api_port=args.api_port,
-        proxy_port=args.proxy_port,
-        next_port=args.next_port,
-        receipt=Path(args.receipt),
-        startup_barrier=(
-            Path(args.startup_barrier) if args.startup_barrier is not None else None
-        ),
-    )
-    cleaning = False
-
-    def stop(_signum: int | None = None, _frame: FrameType | None = None) -> None:
-        if _signum is None or cleaning:
-            return
-        harness.cancel(_signum)
-        raise HarnessCancelled(harness._cancelled_signal or "shutdown signal")
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-    atexit.register(harness.stop)
-    try:
-        harness.start(include_next=True)
-        while True:
-            time.sleep(0.25)
-    except HarnessCancelled:
-        pass
-    finally:
-        cleaning = True
-        harness.stop()
-    return 0
-
-
-def _hold_build(barrier: Path) -> int:
-    barrier.parent.mkdir(parents=True, exist_ok=True)
-    barrier.write_text("build blocked before completion\n")
-    while True:
-        time.sleep(60)
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("serve", "hold-build"))
-    parser.add_argument(
-        "--database-url",
-        default=os.environ.get("GE_API_TEST_DATABASE_URL", DEFAULT_DSN),
-    )
-    parser.add_argument("--api-port", type=int, default=8109)
-    parser.add_argument("--proxy-port", type=int, default=9109)
-    parser.add_argument("--next-port", type=int, default=3109)
-    parser.add_argument("--startup-barrier")
-    parser.add_argument(
-        "--receipt",
-        default=os.environ.get("GE_P1_109_HARNESS_RECEIPT", str(DEFAULT_RECEIPT)),
-    )
-    args = parser.parse_args(argv)
-    if args.command == "hold-build":
-        if args.startup_barrier is None:
-            parser.error("hold-build requires --startup-barrier")
-        return _hold_build(Path(args.startup_barrier))
-    return _serve(args)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -1,0 +1,107 @@
+# Brooks-Lint Review
+
+**Mode:** Test Quality Review
+**Scope:** Package and service Python tests at baseline `1e1d5d52a3801f0c57c8584350c98e0c393c64ff`; frontend harness rows are delegated in the inventory.
+**Health Score:** 70/100 before remedies (six warnings; balanced deductions).
+**Trend:** First run for this audit scope.
+
+The demonstrated problems are unbounded failure cleanup, duplicate execution, and tests that rely on incidental runtime state; the retained security and persistence assertions remain necessary.
+
+## Test Suite Map
+
+```text
+All package/service Python files under tests/: 284
+Files defining test functions:                266
+Test function definitions before changes:   4,663
+Frontend-owned harness files:                  4 (9 test definitions)
+Python audit-owned files:                    280 (4,654 test definitions)
+Own test definitions deleted:                  7
+Repeated collected cases consolidated:        31 (32 repetitions -> one forced race)
+Pruning-only collected-case reduction:         38
+```
+
+These are AST definition counts, not parametrized pytest collection counts. The separately added Linux hang regression is outside the pruning reduction; the CSV current counts include it. The inventory includes support/capture modules and keeps the frontend harness disposition separate. It does not count CLI or Vitest tests. The controller's complete host baseline collected 6,379 cases across the repository, finishing with 6,348 passed, 28 failed and 3 skipped in 184.96 seconds; those figures are not a passing CI result.
+
+[python-inventory.csv](python-inventory.csv) contains one row for every baseline file, its behavioral subject and representative scenarios, test inputs, production imports, assertion/expectation counts, resource signals, current definition count, disposition, and observed Linux setup/call/teardown costs. Timing columns aggregate baseline phase reports from four workers; they include failing tests and exclude runner setup. Unfinished cases and files with no observations are explicitly labeled. Every file received a structural screen; the seven deletion decisions and the concurrency replacement additionally received direct comparison of the complete scenario and surviving assertions. A `keep` disposition means there is no demonstrated safe deletion from that screen, not a claim that every test is optimal. No heuristic alone authorized a deletion.
+
+## Findings
+
+### Warning
+
+**T6 Architecture Mismatch — failure cleanup can prevent the suite from ending**
+Symptom: Both SQL concurrency tests in `services/api/tests/test_migrations.py` entered a `ThreadPoolExecutor` while holding a blocking transaction. An assertion or PID-observation timeout exited the executor before the outer `finally` could roll back that transaction; executor shutdown waited for SQL that could not finish. Separate Linux diagnosis also found a runner cancellation hang in a retained source-token test.
+Source: *xUnit Test Patterns* — Slow Tests and Erratic Test; *How Google Tests Software* — suite portfolio economics.
+Consequence: A failed test can consume the entire job timeout and hide its initial failure. Reducing test count cannot cure this failure mode.
+Remedy: Release the SQL blocker in a `finally` inside the executor context and bound competing SQL to ten seconds. Keep the concurrency invariants. The Linux runner defect is handled in a separate production change and its regression test; see the controller's Linux diagnosis.
+
+**T3 Test Duplication — collected tests call other collected tests**
+Symptom: Six wrappers in `test_app_selection.py` called four functions from `test_app_selection_mutation.py`, without changing arguments, parametrization, setup, or assertions. Two underlying scenarios therefore ran three times. `test_local_runner.py` separately repeated the exact credential-layer Antigravity API-key refusal.
+Source: *xUnit Test Patterns* — Lazy Test and Test Code Duplication.
+Consequence: Repeated ASGI/database setup gives extra runtime and redundant failures without an independent observation.
+Remedy: Delete the seven wrappers/duplicates, retaining each original behavioral test. The exact mapping appears in the deletion ledger below.
+
+**T3 Test Duplication — probabilistic repetition substitutes for a forced race**
+Symptom: `test_concurrent_publishers_cannot_append_the_same_steps_twice` ran 32 times with identical data; the parameter only changed the temporary directory name. Starting two threads did not establish that they contended before either read its cursor.
+Source: *xUnit Test Patterns* — Erratic Test and Lazy Test; *The Art of Unit Testing* — isolation.
+Consequence: More cases increase runtime while leaving the important interleaving to the scheduler.
+Remedy: Keep one test that pauses the first real tailer while its publication lock is held, confirms the second thread encounters a real kernel lock using a nonblocking probe, then releases the first writer. Both completion cursors and the single persisted message remain asserted. All event waits and future reads are bounded; the release event is set before executor shutdown even on assertion failure.
+
+**T2 Test Brittleness — assertions access expired asynchronous ORM objects**
+Symptom: Seventeen baseline failures reproduced in isolation as `MissingGreenlet`. Worker rollback legitimately expired objects, but subsequent tests read attributes synchronously, including an attribute inside a failure-injection callback.
+Source: *xUnit Test Patterns* — Erratic Test; *The Art of Unit Testing* — test isolation.
+Consequence: Tests fail before checking cancellation counts, route cleanup, accounting replay, gate reuse, authoring lineage, or recovery fairness.
+Remedy: Explicitly await persisted-object refresh before assertions and service re-entry. Capture the stable image-build target ID before rollback for its callback. Keep every existing expected outcome and predicate; do not disable expiration or alter production transaction handling.
+
+**T2 Test Brittleness — directory enumeration accidentally defines the scenario**
+Symptom: `test_candidate_is_inspected_before_previous_selection_is_closed` assumed the older log was enumerated first. On Linux the injected failure occurred on the newer file before the older descriptor was opened, so its expected close event did not exist.
+Source: *xUnit Test Patterns* — Erratic Test and Mystery Guest.
+Consequence: Filesystem ordering, rather than the descriptor-safety contract, decides whether CI passes.
+Remedy: Order the test's real `scandir` entries deterministically and retain descriptor-relative traversal capability checks. The production traversal remains unchanged, and the original inspect-before-close assertion remains intact.
+
+**T1 Test Obscurity — operator configuration and Docker reach local process tests**
+Symptom: Running from the managed worktree read its operator `.env`; ordinary API fixtures failed with the legacy AWS image-map configuration, while the clean archived baseline did not. The restart worker also inherited its checkout working directory despite receiving explicit test settings. On Linux, the HTTP/live-stream acceptance fixture launched a plain Python Harbor stub that creates no containers, but cleanup still queried a real Docker daemon and refused terminalization when none was available.
+Source: *xUnit Test Patterns* — Mystery Guest and General Fixture.
+Consequence: Local credentials/configuration can change a test's dependencies or behavior and produce misleading failures.
+Remedy: The controller isolates implicit dotenv settings in root fixtures while keeping explicit dotenv tests and opt-in live suites. The restart subprocess now runs from its temporary directory and uses supplied test settings. The process-only live acceptance test supplies an absent-provider seam restricted to its exact agent/verifier session IDs and verifies both were checked. Real runtime-state, evidence cleanup, HTTP, SSE, persisted status, and terminal trajectory assertions remain. `test_harbor_provider_liveness.py::test_r12_provider_blocked_cleanup_can_resume_before_exhaustion[live/unknown]` separately preserves the provider-liveness refusal/recovery contract.
+
+## Deletion and replacement ledger
+
+All app-selection survivors are in `services/api/tests/test_app_selection_mutation.py` and were already collected independently. No production behavior was removed.
+
+| ID | Removed test in `services/api/tests/test_app_selection.py` | Surviving test | Evidence |
+| --- | --- | --- | --- |
+| PY-D1 | `test_selection_writes_declaration_and_component_binding` | `test_selection_appends_once_and_deselect_restores_base_bytes` | Wrapper directly awaited the survivor with the same `client`, `session`, `users`. |
+| PY-D2 | `test_deselect_is_a_clean_inverse` | `test_selection_appends_once_and_deselect_restores_base_bytes` | Identical wrapper body to PY-D1; survivor asserts selection and byte-exact inverse. |
+| PY-D3 | `test_generated_toml_includes_collect_and_healthcheck` | `test_generation_is_contract_derived_and_state_dumps_are_ordered` | Wrapper directly awaited the survivor with identical fixtures. |
+| PY-D4 | `test_stateful_app_wires_its_state_dump` | `test_generation_is_contract_derived_and_state_dumps_are_ordered` | Identical wrapper body to PY-D3; state-dump assertions already execute in the survivor. |
+| PY-D5 | `test_selection_produces_a_stable_build_spec_digest` | `test_selection_plan_is_pure_order_independent_and_refuses_collisions` | No inputs or assertions added; directly invoked the collected survivor. |
+| PY-D6 | `test_app_slugs_stays_derived` | `test_app_slugs_stays_derived_from_the_selected_bundle` | Directly awaited the collected survivor with the same four fixtures. |
+
+| ID | Removed/replaced case | Survivor | Evidence |
+| --- | --- | --- | --- |
+| PY-D7 | `packages/ge-core/tests/test_local_runner.py::test_agy_has_no_api_key_path_to_offer` | `packages/ge-core/tests/test_credential.py::test_antigravity_has_no_api_key_pair_and_says_why` | Both call `env_for(ANTIGRAVITY, API_KEY, "sk-nope")` and require the same `CredentialNotMaterialisable` exception/message. Deleted test never constructed a runner; its `tmp_path` was unused. |
+| PY-R2 | `services/worker/tests/test_live_publisher.py::test_concurrent_publishers_cannot_append_the_same_steps_twice[0..31]` | Same unparameterized test name | Thirty-two identical scheduling attempts replaced by one forced contention, keeping the two cursor outcomes and exactly-one stored step. |
+
+## Retention decisions and cost follow-ups
+
+- Identical bodies with different security inputs are retained: shim state corruption versus missing open flags, and percent-encoded URLs versus unsafe URL shapes. Those inputs cover distinct failure modes.
+- Same-call comparisons in manifest hashing, bundle hashing, endpoint aliasing, and seeded digest sampling are determinism checks, not literal tautologies. Keep them alongside key-order/content/seed perturbation cases.
+- Schema constraints, private credentials, table registration, and model defaults can protect contracts even when short. No blanket deletion of model/schema or source-policy tests was made.
+- Mocked cloud/provider calls are often the actual external boundary, with meaningful arguments, state changes, and failure results asserted. Mock count alone is not proof of coverage illusion.
+- Existing sleeps of 30–60 seconds often describe child processes or cancellable fake work; they are not all elapsed test delays. The local baseline's slowest retained subprocess cancellation tests were about 5–6 seconds. Remove waits only when a deterministic event expresses the same interleaving.
+- Shared database migrations already have session scope, and per-test rollback is materially different from rebuilding schema per test. Keep committed concurrency/migration tests isolated instead of merging their transactions into a shared fixture.
+- Static resource signals are an investigation index, not a claim that network clients perform live I/O. Separate Linux duration columns contain measured phase-report totals, excluding unfinished calls. Required-suite runtime acceptance belongs to repeated hosted runs, including setup; passing local runtime alone does not establish it.
+
+## Validation
+
+- Isolated reproduction in a clean working directory: **17 failed in 10.82s**, each with the original `MissingGreenlet` failure.
+- Focused repaired/surviving scenarios: **99 passed in 18.01s**. This includes all 17 failures, the whole live-publisher file, credential and app-selection survivors, both SQL concurrency tests, and the real worker restart test.
+- Deterministic directory-order regression: **1 passed in 0.04s** on the host; Linux validation is recorded by the controller.
+- Isolated Linux process-only live acceptance: unchanged test **1 failed in 4.82s** with provider-liveness cleanup blocked; same single-file test after the provider seam fix **1 passed in 3.62s** on a fresh sibling database. Logs: `linux-live-red.log` / `linux-live-green.log` in the controller evidence directory.
+- Runtime mutation of the publication lock to a no-op: the replacement concurrency test fails with `publishers did not contend` in **3.00s**. No tracked production file was modified for this probe.
+- Forced PID-observation failure in each SQL concurrency test: the original injected exception escapes in **0.05s** and **0.03s**, respectively, after cleanup. Neither executor hangs.
+- Ruff formatting and checks pass for the edited Python tests. All test execution used `GE_API_TEST_DATABASE_URL=postgresql+asyncpg://ge:ge@localhost:5432/ge_test_audit_python`.
+
+## Summary
+
+Seven duplicate definitions and 31 repeated invocations are removed with explicit surviving coverage. The larger improvement comes from making failure, concurrency, and environment boundaries deterministic while preserving the tests that exposed real defects. Hosted ten-minute acceptance and the Linux runner repair are separate evidence tracked by the controller.

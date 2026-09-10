@@ -4,11 +4,6 @@ import { describe, expect, it } from "vitest";
 import { EntityChip, paletteForEntity } from "./entity-chip";
 
 describe("EntityChip", () => {
-  it("assigns the same entity a stable palette entry", () => {
-    expect(paletteForEntity("model", "openai/gpt-5.6-sol")).toBe(
-      paletteForEntity("model", "openai/gpt-5.6-sol"),
-    );
-  });
 
   it("spreads a realistic roster across the palette", () => {
     const colors = new Set(

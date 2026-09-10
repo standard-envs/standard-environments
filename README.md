@@ -18,12 +18,18 @@ Install the repository hooks once per clone:
 make install-hooks
 ```
 
-The pre-push hook serializes concurrent pushes from this clone, then runs the full
-`make contracts check` gate: generated contracts, Python tests against the native
-PostgreSQL test database, web unit tests, the production Playwright path, lint, and
-type checks. GitHub CI stays short and independent: it verifies locked dependencies,
-generated OpenAPI, a single Alembic head, formatting, lint, and types on clean Linux.
-Docker-marked acceptance suites remain explicit via `make test-docker`.
+The pre-push hook selects the impacted test surface and serializes database gates
+across this clone. Shared changes run `make contracts check`; `make check-full` is
+an alias for `make check`. Python tests use a unique PostgreSQL test database per
+worktree and Vitest runs component and unit tests without a browser server.
+
+GitHub CI runs the complete retained suites on every PR: four Python partitions,
+Vitest, and contracts/static checks in parallel. Required repository checks have a
+ten-minute budget from runner startup, excluding queue time and external review
+bots. Failed or timed-out tests stay red, with logs retained as artifacts.
+Playwright is retired; see [the audit](docs/testing/test-suite-audit.md) for
+coverage decisions and measured results. Docker/cloud/live acceptance suites remain
+explicit opt-in commands and are outside the required CI budget.
 
 ## Layout
 

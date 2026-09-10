@@ -7,7 +7,6 @@ import argparse
 import json
 import os
 import subprocess
-import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -23,12 +22,6 @@ WEB_SOURCE_TEST_SUFFIXES = (
     ".test.ts",
     ".test.tsx",
 )
-API_PLAYWRIGHT_TESTS = frozenset(
-    {
-        "web/e2e/api-harness.spec.ts",
-        "web/e2e/fork-authoring.spec.ts",
-    }
-)
 ZERO_SHA = "0" * 40
 
 
@@ -43,12 +36,6 @@ def test_kind(path: str) -> str | None:
         return "web"
     if path.startswith("web/scripts/") and path.endswith(".test.mjs"):
         return "web"
-    if path in API_PLAYWRIGHT_TESTS:
-        return "playwright_api"
-    if path.startswith("web/e2e/") and path.endswith(".spec.ts"):
-        return "playwright"
-    if path.startswith("web/") and ".spec." in Path(path).name:
-        return "unsupported_playwright"
     return None
 
 
@@ -105,46 +92,6 @@ def root_has_runnable_tests(root: str) -> bool:
         and (path.name.startswith("test_") or path.name.endswith("_test.py"))
         for path in directory.rglob("*.py")
     )
-
-
-def _path_exists_at_sha(sha: str, path: str) -> bool:
-    result = subprocess.run(
-        ["git", "cat-file", "-e", f"{sha}:{path}"],
-        check=False,
-        capture_output=True,
-    )
-    return result.returncode == 0
-
-
-def unsupported_paths(
-    paths: list[str], groups: list[tuple[str, list[str]]]
-) -> list[str]:
-    if not groups:
-        return [
-            path
-            for path in paths
-            if Path(path).is_file() and test_kind(path) == "unsupported_playwright"
-        ]
-    return list(
-        dict.fromkeys(
-            path
-            for sha, group in groups
-            for path in group
-            if test_kind(path) == "unsupported_playwright"
-            and _path_exists_at_sha(sha, path)
-        )
-    )
-
-
-def report_unsupported(paths: list[str], groups: list[tuple[str, list[str]]]) -> int:
-    unsupported = unsupported_paths(paths, groups)
-    if not unsupported:
-        return 0
-    print(
-        f"unsupported Playwright test path: {', '.join(unsupported)}",
-        file=sys.stderr,
-    )
-    return 2
 
 
 def _git_output(command: list[str]) -> bytes:
@@ -312,27 +259,17 @@ def production_gate(paths: list[str]) -> tuple[str, str]:
 def test_label(paths: list[str]) -> str:
     python_count = sum(test_kind(path) == "python" for path in paths)
     web_count = sum(test_kind(path) == "web" for path in paths)
-    playwright_count = sum(
-        test_kind(path) in {"playwright", "playwright_api", "unsupported_playwright"}
-        for path in paths
-    )
     labels = []
     if python_count:
         labels.append(f"{python_count} touched Python test files")
     if web_count:
         labels.append(f"{web_count} touched web test files")
-    if playwright_count:
-        labels.append(f"{playwright_count} touched Playwright files")
     return " + ".join(labels)
 
 
 def ensure_web_dependencies() -> None:
     if not Path("web/node_modules").is_dir():
         run(["pnpm", "--dir", "web", "install", "--frozen-lockfile"])
-
-
-def ensure_playwright_browser() -> None:
-    run(["pnpm", "--dir", "web", "exec", "playwright", "install", "chromium"])
 
 
 def _tree_is_represented(sha: str) -> bool:
@@ -373,16 +310,8 @@ def execute(paths: list[str]) -> None:
     python_files = [path for path in paths if test_kind(path) == "python"]
     python_paths = existing(python_files)
     web_paths = existing([path for path in paths if test_kind(path) == "web"])
-    playwright_paths = existing(
-        [path for path in paths if test_kind(path) == "playwright"]
-    )
-    api_playwright_paths = existing(
-        [path for path in paths if test_kind(path) == "playwright_api"]
-    )
-    if web_paths or playwright_paths or api_playwright_paths:
+    if web_paths:
         ensure_web_dependencies()
-    if playwright_paths or api_playwright_paths:
-        ensure_playwright_browser()
     if python_paths:
         run(["uv", "run", "ruff", "check", "--", *python_paths])
         run(["uv", "run", "ruff", "format", "--check", "--", *python_paths])
@@ -421,36 +350,6 @@ def execute(paths: list[str]) -> None:
         relative_web_paths = [path.removeprefix("web/") for path in web_paths]
         run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_web_paths])
         run(["pnpm", "--dir", "web", "exec", "vitest", "run", *relative_web_paths])
-    if playwright_paths:
-        relative_paths = [path.removeprefix("web/") for path in playwright_paths]
-        run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_paths])
-        run(
-            [
-                "pnpm",
-                "--dir",
-                "web",
-                "exec",
-                "playwright",
-                "test",
-                *relative_paths,
-                "--config",
-                "playwright.config.ts",
-                "--project",
-                "chromium",
-            ]
-        )
-    if api_playwright_paths:
-        relative_paths = [path.removeprefix("web/") for path in api_playwright_paths]
-        run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_paths])
-        run(
-            [
-                "uv",
-                "run",
-                "python",
-                "services/api/tests/p1_109_playwright.py",
-                *relative_paths,
-            ]
-        )
 
 
 def execute_groups(paths: list[str], groups: list[tuple[str, list[str]]]) -> None:
@@ -473,7 +372,6 @@ def main() -> int:
     parser.add_argument("--has-paths", action="store_true")
     parser.add_argument("--label", action="store_true")
     parser.add_argument("--production", action="store_true")
-    parser.add_argument("--validate", action="store_true")
     parser.add_argument("paths_file", type=Path)
     args = parser.parse_args()
     if args.collect:
@@ -489,8 +387,6 @@ def main() -> int:
         targets, label = production_gate(paths)
         print(label if args.gate_label else targets)
         return 0
-    if args.validate:
-        return report_unsupported(paths, groups)
     if args.production:
         for path in paths:
             if test_kind(path) is None:
@@ -499,8 +395,6 @@ def main() -> int:
     if not paths or any(test_kind(path) is None for path in paths):
         return 1
     if not args.classify:
-        if unsupported_status := report_unsupported(paths, groups):
-            return unsupported_status
         execute_groups(paths, groups)
     return 0
 

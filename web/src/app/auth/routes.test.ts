@@ -1,0 +1,55 @@
+// @vitest-environment node
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+vi.mock("@workos-inc/authkit-nextjs", () => ({
+  getSignInUrl: vi.fn(),
+  handleAuth: vi.fn(),
+}));
+
+import { getSignInUrl, handleAuth } from "@workos-inc/authkit-nextjs";
+import { GET as signIn } from "./sign-in/route";
+import { GET as callback } from "./callback/route";
+
+beforeEach(() => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");
+  vi.stubEnv("GE_ENVIRONMENT_NAME", "local");
+  vi.stubEnv("GE_WEB_ORIGIN", "https://ge.test");
+});
+afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
+
+it("starts sign-in through the configured callback and preserves a local return path", async () => {
+  vi.mocked(getSignInUrl).mockResolvedValue("https://api.workos.com/user_management/authorize?state=state");
+  const response = await signIn(new NextRequest("https://ge.test/auth/sign-in?returnTo=%2Ftasks%2F123%3Ftab%3Dhistory"));
+
+  expect(getSignInUrl).toHaveBeenCalledWith({ redirectUri: "https://ge.test/auth/callback", returnTo: "/tasks/123?tab=history" });
+  expect(response.status).toBe(307);
+  expect(response.headers.get("location")).toBe("https://api.workos.com/user_management/authorize?state=state");
+  expect(response.headers.get("cache-control")).toBe("no-store");
+});
+
+it("sanitizes an external return path at the sign-in route boundary", async () => {
+  vi.mocked(getSignInUrl).mockResolvedValue("https://api.workos.com/user_management/authorize");
+  await signIn(new NextRequest("https://ge.test/auth/sign-in?returnTo=https%3A%2F%2Fattacker.invalid%2Fstolen"));
+  expect(getSignInUrl).toHaveBeenCalledWith({ redirectUri: "https://ge.test/auth/callback", returnTo: "/tasks" });
+});
+
+it("returns a non-cacheable generic error when callback verification rejects sensitive input", async () => {
+  vi.mocked(handleAuth).mockImplementation((options) => async () => {
+    return options!.onError!({ error: new Error("synthetic-sensitive-code") } as never);
+  });
+  const response = await callback(new NextRequest("https://ge.test/auth/callback?code=synthetic-sensitive-code&state=invalid"));
+
+  expect(response.status).toBe(400);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(await response.text()).toBe("Sign-in failed. Return to /auth/sign-in to try again.");
+  expect(handleAuth).toHaveBeenCalledWith(expect.objectContaining({ baseURL: "https://ge.test", returnPathname: "/tasks" }));
+});
+
+it("does not expose authentication routes in development identity mode", async () => {
+  vi.stubEnv("GE_IDENTITY__BACKEND", "dev_header");
+  expect((await signIn(new NextRequest("https://ge.test/auth/sign-in"))).status).toBe(404);
+  expect((await callback(new NextRequest("https://ge.test/auth/callback"))).status).toBe(404);
+  expect(getSignInUrl).not.toHaveBeenCalled();
+  expect(handleAuth).not.toHaveBeenCalled();
+});

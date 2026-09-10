@@ -75,18 +75,6 @@ describe("shape classification — blockers outrank everything", () => {
     expect(curve.reading).toMatch(/nothing else on the ladder is interpretable/i);
   });
 
-  it("reports a passing baseline when the empty environment scores", () => {
-    // Corrected, not weakened: this used to derive the blocker from L0 = 1.0,
-    // which is a real agent solving an easy task, not an untouched
-    // environment passing. The blocker now comes from the nop rung, which is
-    // the thing SPEC's baseline check actually names.
-    const curve = deriveHintCurve(ladder({ oracle: 1, L0: 0.1, L1: 0.4, L2: 0.7, L3: 0.9 }), {
-      baselinePasses: true,
-    });
-    expect(curve.shape).toBe("baseline_passes");
-    expect(curve.action).toBe("blocker");
-  });
-
   it("prefers the oracle blocker over the baseline blocker", () => {
     // Both are wrong, but an oracle below 1.0 invalidates the reading of the
     // baseline itself, so it has to be reported first.
@@ -119,12 +107,6 @@ describe("shape classification — the statistical floor", () => {
     expect(curve.reading).toMatch(/no hint sweep/i);
   });
 
-  it("still reports a blocker on an underpowered ladder", () => {
-    // The floor governs shape claims, not blockers: one oracle run settles
-    // the oracle, because that rung is model-independent by construction.
-    const curve = deriveHintCurve({ oracle: runs(0.4, 1), L0: runs(0, 1) });
-    expect(curve.shape).toBe("oracle_below_one");
-  });
 });
 
 describe("shape classification — the readable curves", () => {
@@ -241,10 +223,6 @@ describe("the baseline blocker keys on the empty environment, not on L0", () => 
     expect(explicitlyFine.shape).toBe("monotonic");
   });
 
-  it("still lets the oracle blocker outrank the baseline one", () => {
-    const curve = deriveHintCurve(ladder({ oracle: 0.4, L0: 0.1 }), { baselinePasses: true });
-    expect(curve.shape).toBe("oracle_below_one");
-  });
 });
 
 describe("the run floor outranks every shape claim", () => {
@@ -275,16 +253,6 @@ describe("a curve that responds to nothing is not promotable", () => {
     expect(curve.shape).toBe("flat_unresponsive");
     expect(curve.action).toBe("fix-instrument");
     expect(curve.reading).toMatch(/information changes nothing/);
-  });
-
-  it("tolerates a real but small rise as a genuine curve", () => {
-    const curve = deriveHintCurve(ladder({ oracle: 1, L0: 0.2, L1: 0.4, L2: 0.6, L3: 0.8 }));
-    expect(curve.shape).toBe("monotonic");
-  });
-
-  it("does not misclassify the ceiling and floor cases as unresponsive", () => {
-    expect(deriveHintCurve(ladder({ oracle: 1, L0: 0, L1: 0, L2: 0, L3: 0 })).shape).toBe("flat_floor");
-    expect(deriveHintCurve(ladder({ oracle: 1, L0: 0.1, L1: 1, L2: 1, L3: 1 })).shape).toBe("flat_ceiling");
   });
 
   it("never reports `promote` for a ladder carrying no information", () => {

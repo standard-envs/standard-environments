@@ -41,3 +41,19 @@ def _reset_process_docker_client_environment():
     _reset_docker_client_environment_for_testing()
     yield
     _reset_docker_client_environment_for_testing()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_implicit_dotenv(request, monkeypatch):
+    """Hermetic tests opt into fixture dotenv files; live gates keep operator config."""
+    if any(
+        request.node.get_closest_marker(m)
+        for m in ("docker", "harbor", "apex", "gcs", "live")
+    ):
+        return
+    from ge_api.settings import ApiSettings
+    from ge_core.config import Settings
+    from ge_worker.settings import WorkerSettings
+
+    for settings in (Settings, ApiSettings, WorkerSettings):
+        monkeypatch.setitem(settings.model_config, "env_file", None)

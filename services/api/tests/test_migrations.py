@@ -1939,6 +1939,7 @@ def test_job_env_mapping_policy_serializes_concurrent_changes(
         def delete_judge() -> None:
             with engine.connect() as connection:
                 transaction = connection.begin()
+                connection.execute(sa.text("SET LOCAL statement_timeout = '10s'"))
                 competing_pid.put(connection.scalar(sa.text("SELECT pg_backend_pid()")))
                 try:
                     connection.execute(
@@ -1956,27 +1957,33 @@ def test_job_env_mapping_policy_serializes_concurrent_changes(
 
         with ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(delete_judge)
-            pid = competing_pid.get(timeout=2)
-            deadline = time.monotonic() + 2
-            wait_event_type = None
-            while time.monotonic() < deadline:
-                with engine.connect() as observer:
-                    wait_event_type = observer.scalar(
-                        sa.text(
-                            "SELECT wait_event_type FROM pg_stat_activity "
-                            "WHERE pid = :pid"
-                        ),
-                        {"pid": pid},
-                    )
-                if wait_event_type == "Lock":
-                    break
-                time.sleep(0.01)
-            assert wait_event_type == "Lock"
+            try:
+                pid = competing_pid.get(timeout=2)
+                deadline = time.monotonic() + 2
+                wait_event_type = None
+                while time.monotonic() < deadline:
+                    with engine.connect() as observer:
+                        wait_event_type = observer.scalar(
+                            sa.text(
+                                "SELECT wait_event_type FROM pg_stat_activity "
+                                "WHERE pid = :pid"
+                            ),
+                            {"pid": pid},
+                        )
+                    if wait_event_type == "Lock":
+                        break
+                    time.sleep(0.01)
+                assert wait_event_type == "Lock"
 
-            blocker_transaction.commit()
-            blocker_transaction = None
-            with pytest.raises(sa.exc.IntegrityError):
-                future.result(timeout=2)
+                blocker_transaction.commit()
+                blocker_transaction = None
+                with pytest.raises(sa.exc.IntegrityError):
+                    future.result(timeout=2)
+            finally:
+                # Release the SQL blocker before the executor joins its thread.
+                if blocker_transaction is not None:
+                    blocker_transaction.rollback()
+                    blocker_transaction = None
 
         with engine.connect() as connection:
             assert connection.execute(
@@ -2050,6 +2057,7 @@ def test_diagnostic_model_identity_serializes_with_member_insertion(
         def rename_model() -> None:
             with engine.connect() as connection:
                 transaction = connection.begin()
+                connection.execute(sa.text("SET LOCAL statement_timeout = '10s'"))
                 competing_pid.put(connection.scalar(sa.text("SELECT pg_backend_pid()")))
                 try:
                     connection.execute(
@@ -2066,27 +2074,33 @@ def test_diagnostic_model_identity_serializes_with_member_insertion(
 
         with ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(rename_model)
-            pid = competing_pid.get(timeout=2)
-            deadline = time.monotonic() + 2
-            wait_event_type = None
-            while time.monotonic() < deadline:
-                with engine.connect() as observer:
-                    wait_event_type = observer.scalar(
-                        sa.text(
-                            "SELECT wait_event_type FROM pg_stat_activity "
-                            "WHERE pid = :pid"
-                        ),
-                        {"pid": pid},
-                    )
-                if wait_event_type == "Lock":
-                    break
-                time.sleep(0.01)
-            assert wait_event_type == "Lock"
+            try:
+                pid = competing_pid.get(timeout=2)
+                deadline = time.monotonic() + 2
+                wait_event_type = None
+                while time.monotonic() < deadline:
+                    with engine.connect() as observer:
+                        wait_event_type = observer.scalar(
+                            sa.text(
+                                "SELECT wait_event_type FROM pg_stat_activity "
+                                "WHERE pid = :pid"
+                            ),
+                            {"pid": pid},
+                        )
+                    if wait_event_type == "Lock":
+                        break
+                    time.sleep(0.01)
+                assert wait_event_type == "Lock"
 
-            blocker_transaction.commit()
-            blocker_transaction = None
-            with pytest.raises(sa.exc.IntegrityError, match="model identity"):
-                future.result(timeout=2)
+                blocker_transaction.commit()
+                blocker_transaction = None
+                with pytest.raises(sa.exc.IntegrityError, match="model identity"):
+                    future.result(timeout=2)
+            finally:
+                # Release the SQL blocker before the executor joins its thread.
+                if blocker_transaction is not None:
+                    blocker_transaction.rollback()
+                    blocker_transaction = None
 
         with engine.connect() as connection:
             assert (

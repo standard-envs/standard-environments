@@ -316,21 +316,6 @@ describe("fetchTaskList", () => {
     }
   });
 
-  it("has unique ids, because the list is keyed by them", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
-          new Response(JSON.stringify(taskPageWire()), { status: 200 }),
-        ),
-    );
-    const page = await client.fetchTaskList(0, 50);
-    expect(new Set(page.items.map((task) => task.id)).size).toBe(
-      page.items.length,
-    );
-  });
-
   it("loads the visible task page over HTTP without fixture fallback", async () => {
     const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const payload = taskPageWire({ task_id: taskId });

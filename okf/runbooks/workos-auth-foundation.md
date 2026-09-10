@@ -120,8 +120,9 @@ Keep configuration in an ignored local environment file or deployment secret sto
 The build derives `NEXT_PUBLIC_GE_AUTH_BACKEND` from `GE_IDENTITY__BACKEND`; rebuild
 when changing auth mode. Never prefix administrative keys or the cookie password with
 `NEXT_PUBLIC_`. Do not paste real credentials into a test fixture or commit an env file.
-The included Playwright configuration uses deliberately synthetic values and cannot
-complete a real WorkOS login. Do not use its cookie password outside that isolated test.
+Playwright was retired on 2026-09-10. Route, return-path, redaction, and proxy
+header protections run in Vitest; real-provider login and browser navigation are
+manual acceptance checks. See `docs/testing/frontend-audit.md` for the coverage map.
 
 ## User and request flow
 

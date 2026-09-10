@@ -14,9 +14,11 @@
 
 2. **The pre-push gate runs the impacted surface.** It classifies the pushed diff: metadata-only
    changes skip application tests, isolated surfaces run their focused suites, and shared or
-   ambiguous changes fall back to the full Python and web unit gate. CI owns the complete suite
-   on every PR; `make check-full` adds Playwright (`make test-e2e`, needs a `next build`) before
-   a UI-bearing merge. **The selected gate runs exactly once per push, by the pushing session,
+   ambiguous changes fall back to the full Python and web unit gate. CI owns the complete retained Python and Vitest suites
+   on every PR; `make check-full` aliases `make check`. Playwright is retired
+   (principal ruling, 2026-09-10); browser-only coverage gaps are recorded in
+   `docs/testing/frontend-audit.md`. Required CI checks must finish within ten minutes
+   of runner startup, including setup but excluding queue time and external review bots. **The selected gate runs exactly once per push, by the pushing session,
    immediately before the push (principal ruling, 2026-08-25).** Implementer agents run the
    focused suites their diff touches and report those; the controller pushes. Full suites
    overlapping on one machine

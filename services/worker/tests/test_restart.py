@@ -159,6 +159,7 @@ def _start_worker(tmp_path: Path, env: dict[str, str], name: str) -> subprocess.
     log = (tmp_path / f"{name}.log").open("w")
     return subprocess.Popen(
         [sys.executable, "-m", "ge_worker.main"],
+        cwd=tmp_path,
         env=env,
         stdout=log,
         stderr=subprocess.STDOUT,

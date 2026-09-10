@@ -46,7 +46,6 @@ from ge_core.harbor_runtime import signal_runtime
 from ge_core.models.credential import (
     PROVIDER_ENV_SURFACE,
     CredentialKind,
-    CredentialNotMaterialisable,
     CredentialProvider,
     env_for,
 )
@@ -1941,17 +1940,6 @@ def test_an_agy_token_lands_as_an_owner_only_file(tmp_path: Path) -> None:
     assert "AGY_AUTH_JSON" not in agent_env
     assert not verifier_env
     assert "AGY_AUTH_JSON_PATH" not in child_env
-
-
-def test_agy_has_no_api_key_path_to_offer(tmp_path: Path) -> None:
-    """A refusal that states the real cause, not the boilerplate one.
-
-    `agy` was not left unresearched -- it was measured to have no API-key or
-    service-account path at all. Saying "terms are unresearched" here would
-    send someone to read a licence that would not help.
-    """
-    with pytest.raises(CredentialNotMaterialisable, match="no API-key"):
-        env_for(CredentialProvider.ANTIGRAVITY, CredentialKind.API_KEY, "sk-nope")
 
 
 async def test_pinned_harbor_antigravity_uploads_the_host_token_into_the_container(

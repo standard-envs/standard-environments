@@ -123,36 +123,6 @@ def test_pytest_defaults_exclude_docker_but_explicit_selection_runs_it(
     assert "1 passed, 1 deselected" in explicit.stdout
 
 
-def test_ci_runs_full_python_and_web_tests_against_postgres() -> None:
-    workflow = (
-        Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
-    ).read_text(encoding="utf-8")
-    full_tests = workflow.split("  full-tests:\n", maxsplit=1)[1].split(
-        "\n  lint:\n", maxsplit=1
-    )[0]
-
-    assert 'NO_COLOR: "1"' in full_tests
-    assert (
-        "image: postgres:18@sha256:"
-        "06cad38a5d9f5d24b4d83d86def30795d5e4b757fedbf5281172b576dedcd941" in full_tests
-    )
-    assert re.search(
-        r"uses: actions/checkout@[0-9a-f]{40} # v[^\n]+\n"
-        r"\s+with:\n"
-        r"\s+fetch-depth: 0\n"
-        r"\s+persist-credentials: false",
-        full_tests,
-    )
-    assert "POSTGRES_DB: ge_test_ci" in full_tests
-    assert (
-        "GE_API_TEST_DATABASE_URL: "
-        "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_ci" in full_tests
-    )
-    assert "\n      - run: uv sync --locked --all-packages\n" in full_tests
-    assert "\n      - run: cd web && pnpm install --frozen-lockfile\n" in full_tests
-    assert "\n          make test\n" in full_tests
-
-
 def test_ci_okf_impact_has_history_and_runs_for_prs_and_main_pushes() -> None:
     workflow = (
         Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
@@ -433,21 +403,6 @@ def test_pre_push_does_not_run_a_deleted_test_file(tmp_path: Path):
     assert "running 1 touched Python test files" in output
 
 
-def test_pre_push_does_not_reject_a_deleted_unsupported_playwright_spec(
-    tmp_path: Path,
-):
-    path = "web/e2e/removed.spec.tsx"
-    calls, output = _hook_make_calls_for_change(
-        tmp_path,
-        path,
-        delete_paths=(path,),
-        capture_all=True,
-    )
-
-    assert calls == []
-    assert "unsupported Playwright test path" not in output
-
-
 def test_pre_push_runs_the_destination_of_a_renamed_test_file(tmp_path: Path):
     calls, _output = _hook_make_calls_for_change(
         tmp_path,
@@ -540,38 +495,6 @@ def test_pre_push_static_checks_support_data_without_runnable_pytest_modules(
     assert "contracts check-py" not in output
 
 
-def test_pre_push_routes_default_playwright_spec_to_exact_chromium_project(
-    tmp_path: Path,
-):
-    path = "web/e2e/task-run.spec.ts"
-    calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
-
-    assert calls == [
-        "pnpm <--dir> <web> <install> <--frozen-lockfile>",
-        "pnpm <--dir> <web> <exec> <playwright> <install> <chromium>",
-        "pnpm <--dir> <web> <exec> <eslint> <--> <e2e/task-run.spec.ts>",
-        "pnpm <--dir> <web> <exec> <playwright> <test> <e2e/task-run.spec.ts> "
-        "<--config> <playwright.config.ts> <--project> <chromium>",
-    ]
-    assert "test-web" not in output
-
-
-def test_pre_push_routes_live_api_playwright_spec_through_the_launcher(
-    tmp_path: Path,
-):
-    path = "web/e2e/api-harness.spec.ts"
-    calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
-
-    assert calls == [
-        "pnpm <--dir> <web> <install> <--frozen-lockfile>",
-        "pnpm <--dir> <web> <exec> <playwright> <install> <chromium>",
-        "pnpm <--dir> <web> <exec> <eslint> <--> <e2e/api-harness.spec.ts>",
-        "uv <run> <python> <services/api/tests/p1_109_playwright.py> "
-        "<e2e/api-harness.spec.ts>",
-    ]
-    assert "test-web" not in output
-
-
 def test_pre_push_runs_non_current_ref_tests_from_the_pushed_tree(tmp_path: Path):
     path = "cli/tests/test_non_current.py"
     calls, output = _hook_make_calls_for_change(
@@ -600,49 +523,6 @@ def test_pre_push_keeps_paths_associated_with_each_pushed_sha(tmp_path: Path):
     assert any(f"<{first}>" in call for call in pytest_calls)
     assert any(f"<{second}>" in call for call in pytest_calls)
     assert "contracts check-py" not in output
-
-
-def test_pre_push_comment_blocks_do_not_exceed_two_lines():
-    hook = (Path(__file__).parents[2] / ".githooks" / "pre-push").read_text()
-    longest = 0
-    current = 0
-    for line in hook.splitlines():
-        current = current + 1 if line.lstrip().startswith("#") else 0
-        longest = max(longest, current)
-
-    assert longest <= 2
-
-
-def test_pre_push_rejects_unsupported_web_spec_shape_without_full_web_gate(
-    tmp_path: Path,
-):
-    calls, output = _hook_make_calls_for_change(
-        tmp_path,
-        "web/e2e/unsupported.spec.tsx",
-        capture_all=True,
-        expect_success=False,
-    )
-
-    assert calls == []
-    assert "unsupported Playwright test path" in output
-    assert "test-web" not in output
-
-
-def test_pre_push_rejects_unsupported_web_spec_even_with_production_change(
-    tmp_path: Path,
-):
-    calls, output = _hook_make_calls_for_change(
-        tmp_path,
-        (
-            "services/worker/src/ge_worker/service.py",
-            "web/e2e/unsupported.spec.jsx",
-        ),
-        capture_all=True,
-        expect_success=False,
-    )
-
-    assert calls == []
-    assert "unsupported Playwright test path" in output
 
 
 def test_pre_push_deduplicates_test_paths_across_multiple_ref_updates(tmp_path: Path):
@@ -1065,3 +945,14 @@ def test_okf_critical_flow_policy_maps_existing_implementation() -> None:
         if not any(_rule_matches(path, rule) for rule in coverage.rules)
     ]
     assert missing == [], f"Critical implementation lacks OKF coverage: {missing}"
+
+
+def test_pre_push_comment_blocks_do_not_exceed_two_lines():
+    hook = (Path(__file__).parents[2] / ".githooks" / "pre-push").read_text()
+    longest = 0
+    current = 0
+    for line in hook.splitlines():
+        current = current + 1 if line.lstrip().startswith("#") else 0
+        longest = max(longest, current)
+
+    assert longest <= 2

@@ -51,11 +51,6 @@ if [ "$scope_known" = true ] \
 fi
 test_only=false
 if [ "$scope_known" = true ]; then
-  python3 scripts/run_touched_tests.py --validate "$test_paths_file" || {
-    status=$?
-    rm -f "$test_paths_file"
-    exit "$status"
-  }
   if python3 scripts/run_touched_tests.py --classify "$test_paths_file"; then
     test_only=true
     test_label=$(python3 scripts/run_touched_tests.py --label "$test_paths_file")

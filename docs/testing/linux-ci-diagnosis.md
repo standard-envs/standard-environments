@@ -22,5 +22,19 @@ The real-process regression intentionally kills a pre-claim supervisor without w
 - The native-tail descriptor-order test assumes filesystem enumeration order. Linux can inspect the injected failing candidate first, so the test must control traversal order to exercise its intended close-order guarantee.
 - Ten verifier-harness failures in the initial diagnostic image came from its missing `/usr/bin/python3`; Ubuntu provides that path. The diagnostic image was corrected before integrated validation.
 - The initial exported source tree lacked git history. A bundle of the repository history was imported and the diagnostic checkout anchored at the exact baseline before focused and integrated validation.
+- Invoking the new core matrix as `pytest packages/ge-core` selects that package's pytest configuration and misses root isolation fixtures. Explicit `-c pyproject.toml` keeps the repository's Docker-client and settings isolation active for every matrix surface.
+
+## Initial integrated matrix
+
+These measurements use the audit snapshot based on `1e1d5d52`, before rebasing onto subsequently merged changes. Each surface ran with two xdist workers and the planned per-test and command time limits. Matrix surfaces ran sequentially within the diagnostic container; hosted CI runs them on independent parallel runners.
+
+| Surface | Result | Pytest time |
+| --- | --- | --- |
+| API | 2,702 passed; 2 skipped | 173.03 s |
+| Tools | 844 passed; 2 skipped | 21.52 s |
+| Worker | 836 passed; 1 skipped; 1 failed | 58.25 s |
+| Core, without explicit root config | 1,957 passed; 3 failed | 44.99 s |
+
+The worker failure was the fake-Harbor acceptance test's hidden Docker-provider probe. The core failures came from missing root isolation fixtures. These are diagnostic results, not passing final acceptance; their corrections require subsequent validation.
 
 The Linux container is a useful reproduction environment, not hosted-run acceptance evidence. Hosted runner setup, architecture, resources, caches, and billing still determine whether the required checks meet the ten-minute budget.
