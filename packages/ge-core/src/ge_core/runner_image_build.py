@@ -56,7 +56,7 @@ def _parse_pushed_digest(stdout: str) -> str | None:
 
 
 def _kill_process_group(process: asyncio.subprocess.Process) -> None:
-    """SIGKILL the whole group started with `start_new_session`; fall back to the leader."""
+    """SIGKILL the group started with `start_new_session`; fall back to the leader."""
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError, OSError):
@@ -80,7 +80,7 @@ async def _run_subprocess(
             process.communicate(), timeout=_BUILD_TIMEOUT_SECONDS
         )
     except TimeoutError:
-        # `wait_for` cancelling `communicate()` never touches the child (round 1 #5/#11).
+        # `wait_for` cancelling `communicate()` never touches the child (round 1).
         _kill_process_group(process)
         await process.wait()
         raise

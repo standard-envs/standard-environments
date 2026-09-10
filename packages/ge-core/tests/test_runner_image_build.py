@@ -266,7 +266,7 @@ async def test_run_subprocess_kills_and_awaits_the_child_on_timeout(
     with pytest.raises(TimeoutError):
         await runner_image_build._run_subprocess(["true"], {}, ".")
 
-    # Round 1 #11: the whole group started with start_new_session dies, not only `uv run`.
+    # Round 1 #11: the whole start_new_session group dies, not only `uv run`.
     assert exec_kwargs["start_new_session"] is True
     assert calls == ["communicate", "killpg:4242:9", "wait"]
 

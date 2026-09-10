@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T02:54:42.767547+00:00",
+    "extracted_at": "2026-09-10T02:57:17.155566+00:00",
     "root_path": ".",
     "node_count": 326,
     "edge_count": 810,
@@ -330,7 +330,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b7b0b1bba66bfce7a25a3ec6ed94dd56246ea012cb84471c042f966d923abc7c",
+        "sha256": "9f49e98968f841b968c42844a87c966e0c3361a9711af5fed37355c6259627a4",
         "word_count": 4890,
         "verified_count": 1
       }
