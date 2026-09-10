@@ -867,6 +867,13 @@ class LocalHarborRunner:
             raise UnsafeRuntimeState(f"job {job_id} runtime is active")
         if state is RuntimeState.UNKNOWN:
             raise UnsafeRuntimeState(f"job {job_id} runtime identity is unknown")
+        self._discard_credential_channels(job_id)
+        cleanup = self._discard_inert_evidence(job_id)
+        if cleanup.complete:
+            (self.job_dir(job_id) / _EVIDENCE_HANDOFF_FILE).unlink(missing_ok=True)
+        return cleanup
+
+    def _discard_credential_channels(self, job_id: UUID) -> None:
         secrets_dir = self.job_dir(job_id) / _SECRETS_SUBDIR
         if secrets_dir.exists() or secrets_dir.is_symlink():
             if secrets_dir.is_symlink() or not secrets_dir.is_dir():
@@ -875,10 +882,6 @@ class LocalHarborRunner:
                 shutil.rmtree(secrets_dir)
             if secrets_dir.exists() or secrets_dir.is_symlink():
                 raise OSError(f"credential directory still exists for job {job_id}")
-        cleanup = self._discard_inert_evidence(job_id)
-        if cleanup.complete:
-            (self.job_dir(job_id) / _EVIDENCE_HANDOFF_FILE).unlink(missing_ok=True)
-        return cleanup
 
     def _discard_inert_evidence(self, job_id: UUID) -> EvidenceCleanupResult:
         """Advance one bounded GC pass after every deterministic session is absent."""
@@ -1390,23 +1393,28 @@ class LocalHarborRunner:
         # Cancellation may beat the supervisor's first nonce claim. Retiring
         # only our own launch intent under its lock prevents a delayed child
         # from starting; a claimed or uncertain handoff still needs exit proof.
-        launch_retired = abandon_owned_launch_intent(
-            self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE
-        )
-        if persisted.external_ref:
-            # Kill the process group: `harbor run` spawns containers and child
-            # processes, and signalling only the shell orphans them. An already
-            # dead process is not an error -- cancelling a finished job should
-            # be idempotent.
-            with contextlib.suppress(ProcessLookupError, PermissionError, ValueError):
-                os.killpg(os.getpgid(int(persisted.external_ref)), signal.SIGTERM)
-        # The supervisor may already be gone while its separately-sessioned
-        # Harbor runtime remains. The durable record is safe to signal only
-        # after its kernel start identity matches; a stale/reused pgid is left
-        # untouched and status remains nonterminal/fail-closed.
-        signal_runtime(
-            self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE, signal.SIGTERM
-        )
+        try:
+            launch_retired = abandon_owned_launch_intent(
+                self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE,
+                before_retire=lambda: self._discard_credential_channels(handle.job_id),
+            )
+        finally:
+            if persisted.external_ref:
+                # Kill the process group: `harbor run` spawns containers and child
+                # processes, and signalling only the shell orphans them. An already
+                # dead process is not an error -- cancelling a finished job should
+                # be idempotent.
+                with contextlib.suppress(
+                    ProcessLookupError, PermissionError, ValueError
+                ):
+                    os.killpg(os.getpgid(int(persisted.external_ref)), signal.SIGTERM)
+            # The supervisor may already be gone while its separately-sessioned
+            # Harbor runtime remains. The durable record is safe to signal only
+            # after its kernel start identity matches; a stale/reused pgid is left
+            # untouched and status remains nonterminal/fail-closed.
+            signal_runtime(
+                self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE, signal.SIGTERM
+            )
         if launch_retired:
             persisted.status = RunStatus.CANCELLED
             persisted.finished_at = datetime.now(UTC)

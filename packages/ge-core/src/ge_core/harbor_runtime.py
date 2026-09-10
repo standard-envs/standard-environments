@@ -18,7 +18,7 @@ import stat
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -275,8 +275,16 @@ def abandon_launch_intent(path: Path, run_id: str) -> bool:
     return abandon_owned_launch_intent(path, run_id=canonical_run_id)
 
 
-def abandon_owned_launch_intent(path: Path, *, run_id: str | None = None) -> bool:
-    """Retire launch state only when this exact process still owns it."""
+def abandon_owned_launch_intent(
+    path: Path,
+    *,
+    run_id: str | None = None,
+    before_retire: Callable[[], None] | None = None,
+) -> bool:
+    """Retire our launch state, optionally cleaning up while claims are locked.
+
+    Cleanup failure retains the intent so a later cancellation can retry.
+    """
     owner_pid = os.getpid()
     owner_identity = process_start_identity(owner_pid)
     with _launch_lock(path):
@@ -290,6 +298,8 @@ def abandon_owned_launch_intent(path: Path, *, run_id: str | None = None) -> boo
             or current.owner_start_identity != owner_identity
         ):
             return False
+        if before_retire is not None:
+            before_retire()
         _unlink_durable(path)
         return True
 

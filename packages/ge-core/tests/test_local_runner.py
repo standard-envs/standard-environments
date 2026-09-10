@@ -1293,6 +1293,13 @@ def test_cancel_before_supervisor_claim_fences_delayed_launch(tmp_path: Path) ->
     runtime_path = job_dir / "runtime.json"
     run_id = str(uuid4())
     write_launch_intent(runtime_path, run_id)
+    secrets = job_dir / "secrets"
+    secrets.mkdir(mode=0o700)
+    (secrets / "agent.json").write_text("synthetic-agent-credential")
+    (secrets / "verifier.json").write_text("synthetic-verifier-credential")
+    evidence = job_dir / "evidence"
+    evidence.mkdir()
+    (evidence / "receipt.json").write_text("{}")
 
     assert probe_runtime_state(runtime_path) is RuntimeState.UNKNOWN
     cancelled = runner._cancel_sync(handle)
@@ -1302,6 +1309,8 @@ def test_cancel_before_supervisor_claim_fences_delayed_launch(tmp_path: Path) ->
     assert probe_runtime_state(runtime_path) is RuntimeState.INACTIVE
     assert runner._status_sync(cancelled).status is RunStatus.CANCELLED
     assert not (job_dir / "exit_code").exists()
+    assert not secrets.exists()
+    assert (evidence / "receipt.json").read_text() == "{}"
 
 
 def test_delayed_sigterm_exit_remains_cancelled(
@@ -1327,6 +1336,45 @@ def test_delayed_sigterm_exit_remains_cancelled(
     assert runner._status_sync(handle).status is RunStatus.CANCELLED
 
 
+def test_early_cancel_retries_credential_cleanup_before_terminal_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core.harbor_runtime import write_launch_intent
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    handle = RunHandle(job_id=job_id, status=RunStatus.RUNNING)
+    runner._write_handle(handle)
+    runtime_path = job_dir / "runtime.json"
+    write_launch_intent(runtime_path, str(uuid4()))
+    secrets = job_dir / "secrets"
+    secrets.mkdir(mode=0o700)
+    (secrets / "agent.json").write_text("synthetic-credential")
+    cleanup = runner._discard_credential_channels
+    signals = []
+
+    def fail_cleanup(_):
+        raise OSError("credential cleanup failed")
+
+    monkeypatch.setattr(runner, "_discard_credential_channels", fail_cleanup)
+    monkeypatch.setattr(
+        local_runner_module, "signal_runtime", lambda *args: signals.append(args)
+    )
+    with pytest.raises(OSError, match="credential cleanup failed"):
+        runner._cancel_sync(handle)
+    assert runner.read_handle(job_id).status is RunStatus.RUNNING
+    assert runtime_path.exists()
+    assert secrets.exists()
+    assert signals
+
+    monkeypatch.setattr(runner, "_discard_credential_channels", cleanup)
+    assert runner._cancel_sync(handle).status is RunStatus.CANCELLED
+    assert not runtime_path.exists()
+    assert not secrets.exists()
+
+
 def test_cancel_does_not_retire_another_process_launch_intent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1343,12 +1391,17 @@ def test_cancel_does_not_retire_another_process_launch_intent(
     claimed = json.loads(runtime_path.read_text())
     claimed["owner_pid"] = os.getpid() + 1
     runtime_path.write_text(json.dumps(claimed))
+    secrets = job_dir / "secrets"
+    secrets.mkdir(mode=0o700)
+    channel = secrets / "agent.json"
+    channel.write_text("credential-for-claimed-launch")
     monkeypatch.setattr(runner, "_status_sync", lambda _: handle)
     ticks = iter([0.0, 7.0])
     monkeypatch.setattr(time, "monotonic", lambda: next(ticks))
 
     assert runner._cancel_sync(handle).status is RunStatus.RUNNING
     assert json.loads(runtime_path.read_text()) == claimed
+    assert channel.read_text() == "credential-for-claimed-launch"
     assert not (job_dir / "exit_code").exists()
 
 
