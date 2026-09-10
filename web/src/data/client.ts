@@ -1488,3 +1488,14 @@ export async function certifyEndpointJudge(
   );
   endpointModelWireSchema.parse(await endpointResponse(response));
 }
+
+
+const jobLogSchema = z.object({
+  phase: z.string(), path: z.string(),
+  status: z.enum(["available", "missing", "unavailable"]),
+  content: z.string().nullable(), truncated: z.boolean(),
+});
+
+export async function fetchJobLogs(jobId: string) {
+  return z.array(jobLogSchema).parse(await apiJson(`/jobs/${jobId}/logs`));
+}

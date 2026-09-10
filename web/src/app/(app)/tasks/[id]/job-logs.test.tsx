@@ -1,0 +1,23 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import * as api from "@/data/client";
+import { JobLogs } from "./job-logs";
+
+afterEach(() => vi.restoreAllMocks());
+
+it("shows retained pretrial failure text without a trial", async () => {
+  vi.spyOn(api, "fetchJobLogs").mockResolvedValue([{ phase: "agent", path: "harbor.log",
+    status: "available", content: "AGY_MODEL_EFFORT is missing", truncated: false }]);
+  render(<QueryClientProvider client={new QueryClient()}><JobLogs jobId="job" terminal /></QueryClientProvider>);
+  expect(await screen.findByText("AGY_MODEL_EFFORT is missing")).toBeInTheDocument();
+  expect(screen.getByText("agent / harbor.log")).toBeInTheDocument();
+});
+
+it("exposes retrieval failure and a refresh control", async () => {
+  vi.spyOn(api, "fetchJobLogs").mockRejectedValue(new Error("storage unavailable"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><JobLogs jobId="job" terminal /></QueryClientProvider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load execution logs");
+  expect(screen.getByRole("button", { name: "Refresh logs" })).toBeEnabled();
+});

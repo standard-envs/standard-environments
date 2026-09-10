@@ -9,6 +9,8 @@
  * could be swapped by editing `workbenchLayout` — no bespoke view code.
  */
 
+import { JobLogs } from "./job-logs";
+
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -364,6 +366,14 @@ export function Workbench({
               unavailableReason={targetRefusal ?? run.unavailableReason}
             />
           )}
+          {run.job && !(initialJobId && !activeTrial && !configuring) ? (
+            <details className="shrink-0 border-t border-border p-3">
+              <summary className="cursor-pointer text-xs">Execution logs</summary>
+              <div className="max-h-96 overflow-y-auto">
+                <JobLogs jobId={run.job.id} terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)} />
+              </div>
+            </details>
+          ) : null}
         </section>
       </div>
 
@@ -412,6 +422,7 @@ export function ExactRunPending({
   error: string | null;
   lanes?: readonly { readonly provider: string; readonly label: string }[];
 }) {
+  const terminal = Boolean(job && ["failed", "cancelled", "succeeded"].includes(job.status));
   const environment = job?.environment
     ? laneLabel(lanes, job.environment)
     : undefined;
@@ -432,7 +443,9 @@ export function ExactRunPending({
             ? "Loading this job’s retained execution state…"
             : error
               ? error
-              : job?.cancelRequestedAt
+              : terminal
+                ? "This job ended before a trial was retained. Available execution logs appear below."
+                : job?.cancelRequestedAt
                 ? "Cancellation was requested. Waiting for the execution lane to confirm it."
                 : "This job has not produced a retained trial yet. Execution details will appear here without changing this URL."}
         </p>
@@ -441,6 +454,7 @@ export function ExactRunPending({
             {job.lastError}
           </p>
         ) : null}
+        {job ? <JobLogs jobId={jobId} terminal={terminal} /> : null}
       </div>
     </div>
   );

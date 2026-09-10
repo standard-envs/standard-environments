@@ -5865,6 +5865,50 @@
         "description": "The complete selector objects accepted by API and runner.",
         "title": "JobEnvSelectors"
       },
+      "JobLogRead": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "path": {
+            "default": "harbor.log",
+            "title": "Path",
+            "type": "string"
+          },
+          "phase": {
+            "title": "Phase",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "missing",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "phase",
+          "status"
+        ],
+        "title": "JobLogRead",
+        "type": "object"
+      },
       "JobSubmissionRead": {
         "description": "A queued or running job. The *results* are on `/trials`.",
         "properties": {
@@ -15731,6 +15775,53 @@
           }
         },
         "summary": "Cancel a queued or running Harbor job",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/jobs/{job_id}/logs": {
+      "get": {
+        "operationId": "getJobLogs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/JobLogRead"
+                  },
+                  "title": "Response Getjoblogs",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retained Harbor logs, including failures before trial creation",
         "tags": [
           "jobs"
         ]

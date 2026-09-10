@@ -31,6 +31,7 @@ from fastapi import APIRouter, HTTPException, status
 from ge_api.db.tables import (
     DraftRevision,
     DraftRevisionRun,
+    JobProviderPhase,
     JobSubmission,
     Task,
     TaskDraft,
@@ -59,6 +60,7 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
+from ge_api.services.job_logs import JobLogRead, read_job_logs
 from ge_api.services.jobs import (
     ActiveJobInvariantError,
     DraftRunSubject,
@@ -455,3 +457,22 @@ async def retry_agent(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no credential {exc}"
         ) from exc
     return await _read(session, job)
+
+
+@router.get(
+    "/{job_id}/logs",
+    response_model=list[JobLogRead],
+    summary="Retained Harbor logs, including failures before trial creation",
+)
+async def get_job_logs(
+    principal: CurrentUser, session: DbSession, services: CoreServices, job_id: UUID
+) -> list[JobLogRead]:
+    job = await session.get(JobSubmission, job_id)
+    if job is None or not (principal.is_admin or job.submitted_by == principal.user_id):
+        raise HTTPException(status_code=404, detail=f"no job {job_id}")
+    phases = list(
+        await session.scalars(
+            sa.select(JobProviderPhase).where(JobProviderPhase.job_id == job_id)
+        )
+    )
+    return await read_job_logs(job, phases, services.settings)
