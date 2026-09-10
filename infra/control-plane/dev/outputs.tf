@@ -41,3 +41,7 @@ output "migrator_service_account" {
 output "migrator_database_user" {
   value = module.ge_database.migrator_database_user
 }
+
+output "migration_workload_identity_provider" {
+  value = google_iam_workload_identity_pool_provider.github_migrations.name
+}

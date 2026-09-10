@@ -32,4 +32,23 @@ run "dev_database_contract" {
     condition     = module.ge_database.database_collation == "en_US.UTF8"
     error_message = "GE dev must use the libc collation compatible with the local GE source database."
   }
+
+  assert {
+    condition = google_iam_workload_identity_pool_provider.github_migrations.attribute_condition == join(" && ", [
+      "assertion.repository == 'davidbzyk/general-environments'",
+      "assertion.repository_id == '1338716389'",
+      "assertion.repository_owner_id == '130847618'",
+      "assertion.actor_id == '130847618'",
+      "assertion.event_name == 'workflow_dispatch'",
+      "assertion.ref == 'refs/heads/main'",
+      "assertion.sub == 'repo:davidbzyk@130847618/general-environments@1338716389:environment:database-migration-dev'",
+      "assertion.job_workflow_ref == 'davidbzyk/general-environments/.github/workflows/migrate-database.yml@refs/heads/main'",
+    ])
+    error_message = "Migration OIDC must bind the immutable repository, protected environment, and main workflow."
+  }
+
+  assert {
+    condition     = google_service_account_iam_member.github_migrator.role == "roles/iam.workloadIdentityUser"
+    error_message = "GitHub must receive federation access only on the existing migrator service account."
+  }
 }
