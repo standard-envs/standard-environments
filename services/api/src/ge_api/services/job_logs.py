@@ -91,10 +91,12 @@ def local_log(job: JobSubmission) -> JobLogRead:
     if not job.output_dir:
         return JobLogRead(phase="execution", status="missing")
     output = Path(job.output_dir)
-    # Local runner output_dir is <run-root>/jobs/<job-id>.
-    if output.name != str(job.job_id) or output.parent.name != "jobs":
-        return JobLogRead(phase="execution", status="unavailable")
-    path = output.parent.parent / "harbor.log"
+    path = output / "harbor.log"
+    # CLI snapshots retain logs directly; local runner output is <root>/jobs/<id>.
+    if not path.exists() and not path.is_symlink():
+        if output.name != str(job.job_id) or output.parent.name != "jobs":
+            return JobLogRead(phase="execution", status="unavailable")
+        path = output.parent.parent / "harbor.log"
     if path.is_symlink():
         raise ValueError("log cannot be a symlink")
     try:

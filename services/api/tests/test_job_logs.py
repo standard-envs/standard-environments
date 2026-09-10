@@ -78,14 +78,27 @@ async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, s
         session.scalars.assert_not_called()
 
 
-def test_local_log_refuses_symlinks(tmp_path):
+@pytest.mark.parametrize("snapshot", [False, True])
+def test_local_log_refuses_symlinks(tmp_path, snapshot):
     job_id = uuid4()
     root = tmp_path / "run"
     (root / "jobs" / str(job_id)).mkdir(parents=True)
     secret = tmp_path / "secret"
     secret.write_text("secret")
-    (root / "harbor.log").symlink_to(secret)
+    output = root / "snapshot" if snapshot else root / "jobs" / str(job_id)
+    output.mkdir(parents=True, exist_ok=True)
+    (output if snapshot else root).joinpath("harbor.log").symlink_to(secret)
     with pytest.raises(ValueError):
-        local_log(
-            SimpleNamespace(job_id=job_id, output_dir=str(root / "jobs" / str(job_id)))
-        )
+        local_log(SimpleNamespace(job_id=job_id, output_dir=str(output)))
+
+
+@pytest.mark.parametrize("snapshot", [False, True])
+def test_local_log_supports_runner_and_snapshot_layouts(tmp_path, snapshot):
+    job_id = uuid4()
+    output = tmp_path / "snapshot" if snapshot else tmp_path / "jobs" / str(job_id)
+    output.mkdir(parents=True)
+    log_root = output if snapshot else tmp_path
+    (log_root / "harbor.log").write_text("retained local failure")
+    log = local_log(SimpleNamespace(job_id=job_id, output_dir=str(output)))
+    assert log.status == "available"
+    assert log.content == "retained local failure"
