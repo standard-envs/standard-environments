@@ -17,7 +17,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1
     environment: database-migration-dev
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     env:
       MIGRATION_SHA: ${{ github.sha }}
       GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
@@ -33,8 +33,8 @@ jobs:
           test "$APPROVAL_GATE" = configured
           test -n "$GCP_WORKLOAD_IDENTITY_PROVIDER"
           test -n "$GCP_MIGRATOR_SERVICE_ACCOUNT"
-          test -n "$GCP_CLOUD_SQL_INSTANCE"
-          test -n "$GE_DATABASE_NAME"
+          test "$GCP_CLOUD_SQL_INSTANCE" = general-envs-poc-20260824:us-central1:ge-dev-pg
+          test "$GE_DATABASE_NAME" = ge
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

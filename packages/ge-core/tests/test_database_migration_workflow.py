@@ -20,9 +20,15 @@ def test_migration_requires_owner_dispatch_from_main() -> None:
         "&& github.run_attempt == 1"
     )
     assert job["env"]["MIGRATION_SHA"] == "${{ github.sha }}"
+    assert job["timeout-minutes"] == "60"
     first = job["steps"][0]
     assert first["name"] == "Require the configured migration environment"
     assert 'test "$APPROVAL_GATE" = configured' in first["run"]
+    assert (
+        'test "$GCP_CLOUD_SQL_INSTANCE" = '
+        "general-envs-poc-20260824:us-central1:ge-dev-pg" in first["run"]
+    )
+    assert 'test "$GE_DATABASE_NAME" = ge' in first["run"]
     assert config["concurrency"]["cancel-in-progress"] == "false"
 
 

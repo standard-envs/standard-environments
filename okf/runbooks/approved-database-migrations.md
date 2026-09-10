@@ -10,18 +10,19 @@ tags:
   - cloud-sql
   - database
   - migration
-timestamp: "2026-09-10T22:26:00Z"
+timestamp: "2026-09-10T22:31:00Z"
 status: draft
 sources:
   - resource: "infra/control-plane/dev/github_migrations.tf"
   - resource: "services/api/scripts/migrate.py"
   - resource: "services/api/scripts/migrations_report.py"
+  - resource: "services/api/migrations/env.py"
 covers:
   - ".github/workflows/migrate-database.yml"
   - "infra/control-plane/dev/github_migrations.tf"
 verified:
   by: "terraform/1.16.0 and pytest"
-  at: "2026-09-10T22:26:00Z"
+  at: "2026-09-10T22:31:00Z"
   method: "Terraform validation and mock plan plus workflow security-contract tests"
   status: pass
 stale_after: "2026-10-10T00:00:00Z"
@@ -50,7 +51,8 @@ migrator identity. The job starts the pinned Cloud SQL Auth Proxy, installs the
 locked API environment, runs `scripts/migrate.py`, and requires
 `migrations_report.py` to report the repository head with zero pending
 migrations. Migration workflows are serialized and an in-progress migration is
-never cancelled.
+never cancelled. Alembic also holds a PostgreSQL session advisory lock, so
+operator and workflow invocations cannot migrate the database concurrently.
 
 The trust policy binds the immutable actor, repository, and owner IDs and the
 repository's immutable OIDC subject prefix. It also requires a manual dispatch,
@@ -108,3 +110,7 @@ rerun the stale job.
 If Alembic fails, leave application deployment stopped, inspect the migration
 and proxy diagnostics, and use the migration's tested recovery procedure before
 retrying.
+
+Keep migrations bounded to schema and small data changes. Run large backfills
+as resumable application jobs before or after the schema migration rather than
+holding the migration runner indefinitely.
