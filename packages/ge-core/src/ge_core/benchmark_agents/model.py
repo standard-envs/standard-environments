@@ -119,8 +119,13 @@ class Usage:
             )
         if self.model_calls > 0 and self.cached_calls == self.model_calls:
             result["cached_tokens"] = self.cached_tokens
-        if self.model_calls > 0 and self.cost_calls == self.model_calls:
-            result["cost_usd"] = self.cost_usd
+        cost = _finite_nonnegative_cost(self.cost_usd)
+        if (
+            self.model_calls > 0
+            and self.cost_calls == self.model_calls
+            and cost is not None
+        ):
+            result["cost_usd"] = cost
         return result
 
     def populate_context(self, context: AgentContext) -> None:
@@ -129,8 +134,13 @@ class Usage:
             context.n_output_tokens = self.completion_tokens
         if self.model_calls > 0 and self.cached_calls == self.model_calls:
             context.n_cache_tokens = self.cached_tokens
-        if self.model_calls > 0 and self.cost_calls == self.model_calls:
-            context.cost_usd = self.cost_usd
+        cost = _finite_nonnegative_cost(self.cost_usd)
+        if (
+            self.model_calls > 0
+            and self.cost_calls == self.model_calls
+            and cost is not None
+        ):
+            context.cost_usd = cost
 
 
 def scoped_model_kwargs(model_name: str, extra_env: dict[str, str]) -> dict[str, str]:

@@ -6,7 +6,6 @@ import copy
 import json
 import math
 import os
-import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -31,9 +30,6 @@ _USAGE_METRICS = {
     "cached_tokens": "total_cached_tokens",
     "cost_usd": "total_cost_usd",
 }
-_DATA_IMAGE = re.compile(
-    r"^data:(image/(?:png|jpeg|gif|webp))(?:;[^,]*)?,", re.IGNORECASE
-)
 
 
 def _json_text(value: Any) -> str:
@@ -42,31 +38,6 @@ def _json_text(value: Any) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, ensure_ascii=False)
-
-
-def _content_part(value: Any) -> dict[str, Any]:
-    if (
-        isinstance(value, dict)
-        and value.get("type") == "text"
-        and isinstance(value.get("text"), str)
-    ):
-        return {"type": "text", "text": value["text"]}
-    if isinstance(value, dict) and value.get("type") == "image_url":
-        image = value.get("image_url")
-        uri = image.get("url") if isinstance(image, dict) else None
-        match = _DATA_IMAGE.match(uri) if isinstance(uri, str) else None
-        if match is not None:
-            return {
-                "type": "image",
-                "source": {"media_type": match.group(1).lower(), "path": uri},
-            }
-    return {"type": "text", "text": json.dumps(value, ensure_ascii=False)}
-
-
-def _content(value: Any) -> str | list[dict[str, Any]]:
-    if isinstance(value, list):
-        return [_content_part(part) for part in value]
-    return _json_text(value)
 
 
 def _native_fields(
@@ -150,7 +121,7 @@ def messages_to_atif(
                 result_extra["native_tool_call_id"] = copy.deepcopy(call_id)
             result: dict[str, Any] = {
                 "source_call_id": call_id if owner is not None else None,
-                "content": _content(message.get("content")),
+                "content": _json_text(message.get("content")),
             }
             if result_extra:
                 result["extra"] = result_extra
@@ -171,7 +142,7 @@ def messages_to_atif(
         step: dict[str, Any] = {
             "step_id": len(steps) + 1,
             "source": source,
-            "message": _content(message.get("content")),
+            "message": _json_text(message.get("content")),
         }
         extra: dict[str, Any] = {}
         if role == "assistant":

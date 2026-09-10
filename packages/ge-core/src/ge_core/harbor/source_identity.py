@@ -55,6 +55,10 @@ def _current_harbor_source_pairs() -> tuple[tuple[str, str | None], ...]:
         or source["installed_harbor_commit"] != pin.commit
     ):
         raise ValueError(_DIRECT_PORT_SOURCE_ERROR)
+    if pin.kind == "version" and (
+        source["harbor_version"] is None or source["harbor_version"] != pin.version
+    ):
+        raise ValueError(_DIRECT_PORT_SOURCE_ERROR)
     return tuple(sorted(source.items()))
 
 
