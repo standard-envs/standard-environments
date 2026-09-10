@@ -8,6 +8,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, cast
 from uuid import UUID
@@ -82,6 +83,10 @@ class InventoryIssue:
     code: str
     detail: str
     artifact_ref: str | None = None
+
+
+class _AnalysisAmbiguousError(ValueError):
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,8 +238,8 @@ class _AnalysisIndex:
     job_id: UUID
     job_payload: dict[str, Any]
     job_digest: str
-    reports: Mapping[str, tuple[dict[str, Any], bytes]]
-    candidates: Mapping[str, tuple[str, _TrialCandidate]]
+    reports: Mapping[str, tuple[tuple[dict[str, Any], bytes], ...]]
+    candidates: Mapping[tuple[str, str], tuple[tuple[str, _TrialCandidate], ...]]
 
 
 def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
@@ -247,18 +252,21 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
     raw_results = aggregate.get("results")
     if not isinstance(raw_results, list):
         raise ValueError("analysis aggregate has no results list")
-    reports: dict[str, tuple[dict[str, Any], bytes]] = {}
+    reports: dict[str, list[tuple[dict[str, Any], bytes]]] = {}
     for value in raw_results:
         if not isinstance(value, dict):
             continue
         target = value.get("trial_name")
-        if not isinstance(target, str) or not target or target in reports:
+        if not isinstance(target, str) or not target:
             continue
-        reports[target] = (cast(dict[str, Any], value), aggregate_raw)
+        reports.setdefault(target, []).append(
+            (cast(dict[str, Any], value), aggregate_raw)
+        )
 
     batch = _read_trial_results(directory)
-    candidate_by_core: dict[str, tuple[str, _TrialCandidate]] = {}
-    duplicate_cores: set[str] = set()
+    candidate_by_target_core: dict[
+        tuple[str, str], list[tuple[str, _TrialCandidate]]
+    ] = {}
     for trial_name, candidate in _candidate_map(batch).items():
         artifact_path = directory / trial_name / "artifacts/analysis.json"
         if not artifact_path.is_file():
@@ -267,20 +275,29 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
             artifact, _ = _read_json_object(artifact_path)
         except (OSError, ValueError):
             continue
+        if not isinstance(candidate.result, Mapping):
+            continue
+        task_name = candidate.result.get("task_name")
+        if not isinstance(task_name, str) or not task_name.startswith("analyze-"):
+            continue
+        target = task_name.removeprefix("analyze-")
+        if not target:
+            continue
         core = _report_core(artifact)
-        if core in candidate_by_core:
-            duplicate_cores.add(core)
-        candidate_by_core[core] = (trial_name, candidate)
-    for core in duplicate_cores:
-        candidate_by_core.pop(core, None)
+        candidate_by_target_core.setdefault((target, core), []).append(
+            (trial_name, candidate)
+        )
     return _AnalysisIndex(
         directory=directory,
         job_ref=job_ref,
         job_id=job_id,
         job_payload=job_payload,
         job_digest=_digest(job_raw),
-        reports=reports,
-        candidates=candidate_by_core,
+        reports={target: tuple(attempts) for target, attempts in reports.items()},
+        candidates={
+            key: tuple(candidates)
+            for key, candidates in candidate_by_target_core.items()
+        },
     )
 
 
@@ -318,6 +335,78 @@ def _agent_and_model(payload: Mapping[str, Any]) -> tuple[str, str]:
     return str(agent or "unknown"), model
 
 
+def _analysis_finished_at(candidate: _TrialCandidate) -> tuple[datetime, bool] | None:
+    if not isinstance(candidate.result, Mapping):
+        return None
+    value = candidate.result.get("finished_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    was_aware = parsed.tzinfo is not None
+    normalized = parsed if was_aware else parsed.replace(tzinfo=UTC)
+    return normalized, was_aware
+
+
+def _newest_non_errored_candidate(
+    candidates: tuple[tuple[str, str, _TrialCandidate], ...],
+) -> tuple[str, str, _TrialCandidate]:
+    viable: list[tuple[datetime | None, bool | None, str, str, _TrialCandidate]] = []
+    for core, trial_name, candidate in candidates:
+        if not isinstance(candidate.result, Mapping):
+            raise ValueError("analysis trial result is invalid")
+        if candidate.result.get("exception_info"):
+            continue
+        completion = _analysis_finished_at(candidate)
+        finished_at, was_aware = completion if completion is not None else (None, None)
+        viable.append((finished_at, was_aware, core, trial_name, candidate))
+    if not viable:
+        raise ValueError("analysis aggregate has no non-errored attempt")
+    if len(viable) == 1:
+        _, _, core, trial_name, candidate = viable[0]
+        return core, trial_name, candidate
+    if (
+        any(finished_at is None for finished_at, *_ in viable)
+        or len({was_aware for _, was_aware, *_ in viable}) != 1
+    ):
+        raise _AnalysisAmbiguousError(
+            "analysis attempts lack an unambiguous completion order"
+        )
+    latest = max(cast(datetime, finished_at) for finished_at, *_ in viable)
+    newest = [attempt for attempt in viable if attempt[0] == latest]
+    if len(newest) != 1:
+        raise _AnalysisAmbiguousError(
+            "analysis attempts lack an unambiguous completion order"
+        )
+    _, _, core, trial_name, candidate = newest[0]
+    return core, trial_name, candidate
+
+
+def _newest_non_errored_attempt(
+    index: _AnalysisIndex,
+    attempts: tuple[tuple[dict[str, Any], bytes], ...],
+    *,
+    source_trial_name: str,
+) -> tuple[dict[str, Any], bytes, str, str, _TrialCandidate]:
+    reports_by_core: dict[str, tuple[dict[str, Any], bytes]] = {}
+    candidates: list[tuple[str, str, _TrialCandidate]] = []
+    for report, raw in attempts:
+        core = _report_core(report)
+        reports_by_core.setdefault(core, (report, raw))
+    for core in reports_by_core:
+        matches = index.candidates.get((source_trial_name, core))
+        if matches is None:
+            raise ValueError("analysis result does not identify one analyzer trial")
+        candidates.extend(
+            (core, trial_name, candidate) for trial_name, candidate in matches
+        )
+    core, trial_name, candidate = _newest_non_errored_candidate(tuple(candidates))
+    report, raw = reports_by_core[core]
+    return report, raw, core, trial_name, candidate
+
+
 def _analysis_for_trial(
     indexes: tuple[_AnalysisIndex, ...],
     *,
@@ -330,24 +419,35 @@ def _analysis_for_trial(
     if len(matching_indexes) != 1:
         raise ValueError("source trial must appear in exactly one analyzer job")
     index = matching_indexes[0]
-    aggregate = index.reports.get(source_trial_name)
-    if aggregate is None:
+    attempts = index.reports.get(source_trial_name)
+    if attempts is None:
         raise ValueError("analysis aggregate does not name the source trial")
-    aggregate_report, aggregate_raw = aggregate
     sidecar_path = source_directory / source_trial_name / "analysis.json"
     if sidecar_path.is_file():
         report, report_raw = _read_json_object(sidecar_path)
         if report.get("trial_name") != source_trial_name:
             raise LookupError("analysis target differs from its source trial")
-        if _report_core(report) != _report_core(aggregate_report):
+        report_core = _report_core(report)
+        if not any(
+            report_core == _report_core(attempt_report)
+            for attempt_report, _ in attempts
+        ):
             raise ValueError("retained analysis disagrees with the analyzer job")
+        matches = index.candidates.get((source_trial_name, report_core))
+        if matches is None:
+            raise ValueError("analysis result does not identify one analyzer trial")
+        _, analysis_trial_name, candidate = _newest_non_errored_candidate(
+            tuple(
+                (report_core, trial_name, candidate)
+                for trial_name, candidate in matches
+            )
+        )
     else:
-        report = aggregate_report
-        report_raw = aggregate_raw
-    matched = index.candidates.get(_report_core(report))
-    if matched is None:
-        raise ValueError("analysis result does not identify one analyzer trial")
-    analysis_trial_name, candidate = matched
+        report, report_raw, _, analysis_trial_name, candidate = (
+            _newest_non_errored_attempt(
+                index, attempts, source_trial_name=source_trial_name
+            )
+        )
     if not isinstance(candidate.result, dict):
         raise ValueError("analysis trial result is invalid")
     analysis_trial_id = _uuid(candidate.result.get("id"))
@@ -479,6 +579,11 @@ def _inventory_dataset(
                 source_directory=source_directory,
                 source_trial_name=trial_name,
             )
+        except _AnalysisAmbiguousError as exc:
+            issues.append(
+                InventoryIssue(dataset_id, "analysis_ambiguous", str(exc), trial_ref)
+            )
+            continue
         except LookupError as exc:
             issues.append(
                 InventoryIssue(
