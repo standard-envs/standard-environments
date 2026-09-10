@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import base64
 import json
 import os
 import signal
-import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -16,7 +14,9 @@ from uuid import UUID
 import boto3
 
 from ge_core.adapters.s3_storage import S3Storage
+from ge_core.aws_batch.image_staging import stage_registry_images
 from ge_core.aws_batch.objects import S3NamedObjectStore
+from ge_core.aws_batch.registry_credentials import phase_credentials
 from ge_core.gcp_batch.manifest import BatchPhase, CasLocation, SecretPayload
 from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.gcp_batch.runner import run_phase
@@ -68,24 +68,6 @@ async def wait_for_grant(
     raise RuntimeError("startup deadline expired before execution grant")
 
 
-def login_ecr(client, registry: str) -> None:
-    result = client.get_authorization_token()
-    authorization = next(
-        d
-        for d in result["authorizationData"]
-        if d["proxyEndpoint"].removeprefix("https://") == registry
-    )
-    username, password = (
-        base64.b64decode(authorization["authorizationToken"]).decode().split(":", 1)
-    )
-    subprocess.run(
-        ["docker", "login", "--username", username, "--password-stdin", registry],
-        input=password.encode(),
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
-
-
 async def execute(args) -> None:
     session = boto3.Session(region_name=args.region)
     s3 = session.client("s3")
@@ -103,8 +85,15 @@ async def execute(args) -> None:
         raise RuntimeError("judge credentials cannot enter the agent phase")
     if phase is BatchPhase.GRADER and secret.credential is not None:
         raise RuntimeError("agent credentials cannot enter the grader phase")
-    registry = args.runner_image.split("/", 1)[0]
-    await asyncio.to_thread(login_ecr, session.client("ecr"), registry)
+    credentials = phase_credentials(
+        session, args.registry_audience, args.registry_puller
+    )
+
+    def stage(images: dict[str, str]) -> None:
+        stage_registry_images(
+            images, credentials=credentials, repository=args.registry_repository
+        )
+
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
@@ -147,6 +136,7 @@ async def execute(args) -> None:
         secret=secret,
         runner_image=args.runner_image,
         stop=stop,
+        stage=stage,
         before_submit=before_submit,
         on_started=on_started,
     )
@@ -159,6 +149,9 @@ def main() -> None:
     parser.add_argument("--region", required=True)
     parser.add_argument("--bucket", required=True)
     parser.add_argument("--runner-image", required=True)
+    parser.add_argument("--registry-repository", required=True)
+    parser.add_argument("--registry-audience", required=True)
+    parser.add_argument("--registry-puller", required=True)
     parser.add_argument("--start-deadline", type=datetime.fromisoformat, required=True)
     asyncio.run(execute(parser.parse_args()))
 

@@ -17,6 +17,7 @@ from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
 from ge_core.config import RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
+from ge_core.models.sandbox_images import ImagePullPolicy
 
 _DOCKER_TIMEOUT_SECONDS = 5.0
 
@@ -125,6 +126,7 @@ class ExecutionLane:
     #: `run.parallelism` (explicit waves) is an AWS run-group control (229).
     supports_parallelism: bool
     readiness: Callable[[Services], Awaitable[list[str]]]
+    images: ImagePullPolicy
     #: Most physical executions one group may create; None leaves it to the worker caps.
     slot_ceiling: Callable[[Settings], int | None] = lambda settings: None
     #: False when the lane structurally refuses an unreviewed draft subject
@@ -139,6 +141,7 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         "this worker (docker or gke)",
         supports_parallelism=False,
         readiness=_docker_reasons,
+        images=ImagePullPolicy("environment_images", "docker_config", "none"),
     ),
     ExecutionLane(
         RunnerEnvironment.GCPBATCH.value,
@@ -146,6 +149,7 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         "GCP Batch (private VM pair)",
         supports_parallelism=False,
         readiness=_gcpbatch_reasons,
+        images=ImagePullPolicy("environment_images", "gcp_identity", "gcp_identity"),
     ),
     ExecutionLane(
         RunnerEnvironment.AWSBATCH.value,
@@ -153,6 +157,9 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         "AWS Batch (private host pair)",
         supports_parallelism=True,
         readiness=_awsbatch_reasons,
+        images=ImagePullPolicy(
+            "environment_images", "aws_phase_wif", "registry_secret"
+        ),
         slot_ceiling=lambda settings: settings.awsbatch.max_group_slots,
         accepts_drafts=False,
     ),

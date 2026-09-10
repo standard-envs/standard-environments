@@ -21,10 +21,8 @@ READINESS_CACHE_TTL_SECONDS = 60.0
 _CONTRACT_ENV = "GE_RUNNER_CONTRACT"
 _GIT_TIMEOUT_SECONDS = 5.0
 
-#: Content-hashed, relative to the repo root -- everything a runner image
-#: must agree with the worker about to execute a phase correctly. `manifest.py`
-#: is deliberately absent: `manifest_schema_hash()` below is its semantic
-#: stand-in, so a comment-only edit there does not move this digest.
+#: Content-hashed, relative to the repo root. `manifest.py` is deliberately
+#: absent: `manifest_schema_hash()` below is its semantic stand-in instead.
 CONTRACT_PATHS: tuple[str, ...] = (
     "images/batch-runner/Dockerfile",
     "packages/ge-core/src/ge_core/gcp_batch/runner.py",

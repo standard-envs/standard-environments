@@ -22,10 +22,7 @@ from ge_core.adapters.s3_storage import S3Storage, copy_bundle
 from ge_core.aws_batch.capacity import AllocationJournal, CapacityAcquirer
 from ge_core.aws_batch.client import AwsClients, AwsFleetClient, regional_capacity
 from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
-from ge_core.aws_batch.image_schema import (
-    check_manifest_schema,
-    read_runner_image_labels,
-)
+from ge_core.aws_batch.image_schema import check_manifest_schema
 from ge_core.aws_batch.journal import S3AllocationJournal
 from ge_core.aws_batch.models import (
     MANUAL_RETRY_REASONS,
@@ -40,7 +37,7 @@ from ge_core.aws_batch.registry_credentials import (
     WorkerTokenSource,
 )
 from ge_core.bundle import digest_from_bundle_path
-from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.gcp_batch.egress import require_workload_image_names, sidecar_local_name
 from ge_core.gcp_batch.manifest import (
     BUILT_AT_LABEL,
     SOURCE_BRANCH_LABEL,
@@ -56,7 +53,9 @@ from ge_core.gcp_batch.manifest import (
     manifest_object,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing
+from ge_core.gcp_batch.registry import RegistryImageResolver
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
+from ge_core.models.sandbox_images import require_registry_digest
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.storage import ObjectStorage
@@ -168,10 +167,6 @@ class AwsBatchRunner:
             prefix=prefix,
         )
 
-    def _region_images(self, region: str) -> dict[str, str]:
-        config = self.regions[region]
-        return {**config.images, sidecar_local_name(): config.egress_sidecar_image}
-
     def _control(self) -> S3NamedObjectStore:
         if self.home is None:
             raise ValueError("AWS home-region estate is not ready")
@@ -248,12 +243,21 @@ class AwsBatchRunner:
                     region.region, region.registry_secret_arn
                 )
         if not self._schema_checked:
+            # 229a #7: refuse a runner image whose baked schema disagrees,
+            # the way the GCP lane does before launch.
+            assert self.settings.registry is not None
+            source = WorkerTokenSource(self.settings.registry.puller_service_account)
+
+            async def token() -> str:
+                return (await source()).value
+
+            images = RegistryImageResolver(token=token)
             # 229a #7 / 233b: every enabled region's image is checked once per
             # digest; 233a: those labels feed provenance with no second read.
             labels_by_digest: dict[str, dict[str, str] | None] = {}
-            for name, runner_image, digest in _unique_runner_images(self.regions):
+            for _, runner_image, digest in _unique_runner_images(self.regions):
                 labels_by_digest[digest] = await check_manifest_schema(
-                    self.clients, name, runner_image
+                    images, runner_image
                 )
             await self._surface_runner_image_provenance(labels_by_digest)
             self._schema_checked = True
@@ -270,10 +274,6 @@ class AwsBatchRunner:
         for region_name, config in self.regions.items():
             image = config.runner_image
             digest = _digest_of(image)
-            if digest not in by_digest:
-                by_digest[digest] = await read_runner_image_labels(
-                    self.clients, config.region, image
-                )
             labels = by_digest[digest]
             if labels is None:
                 continue
@@ -286,8 +286,8 @@ class AwsBatchRunner:
         self, image: str, labels: dict[str, str], worker_contract: str | None
     ) -> dict[str, str | None]:
         """Log the INFO/WARNING lines at most once per digest (review #3),
-        not per reference -- the same digest replicated to two regions'
-        ECRs must not double-log. Git probes run off the event loop (#5)."""
+        not per reference -- regions sharing a digest must not double-log.
+        Git probes run off the event loop (#5)."""
         digest = _digest_of(image)
         raw_commit = labels.get(SOURCE_COMMIT_LABEL)
         image_commit = build_info.validate_commit(raw_commit)
@@ -556,6 +556,7 @@ class AwsBatchRunner:
         return (await self.admit(job_id, {job_id: resources}, phase=phase))[job_id]
 
     async def submit(self, spec: JobSpec) -> RunHandle:
+        require_workload_image_names(spec.environment_kwargs.get("images", {}))
         await self.ensure_ready()
         existing = await self._load(spec.job_id)
         if existing and (existing.staged or existing.terminal_status):
@@ -628,15 +629,18 @@ class AwsBatchRunner:
             {"action": "regrade", "type": "local", "path": SOURCE_PATH_PLACEHOLDER}
         ]
         frozen_images = dict(spec.environment_kwargs.get("images", {}))
-        regional_images = self._region_images(region)
-        if any(
-            ref not in regional_images
-            or regional_images[ref].rsplit("@", 1)[-1] != image.rsplit("@", 1)[-1]
-            for ref, image in frozen_images.items()
-        ):
+        assert self.settings.registry is not None
+        try:
+            images = {
+                ref: require_registry_digest(image, self.settings.registry.repository)
+                for ref, image in frozen_images.items()
+            }
+            images[sidecar_local_name()] = require_registry_digest(
+                self.regions[region].egress_sidecar_image,
+                self.settings.registry.repository,
+            )
+        except ValueError:
             return await self._fail(typed, "task_images_unavailable")
-        images = {ref: regional_images[ref] for ref in frozen_images}
-        images[sidecar_local_name()] = regional_images[sidecar_local_name()]
         for phase, config, payload in (
             (
                 BatchPhase.AGENT,
@@ -955,6 +959,7 @@ class AwsBatchRunner:
             await self.registry_credentials.ensure(
                 record.region, config.registry_secret_arn
             )
+        assert self.settings.registry is not None
         record.submission_name = f"ge-{typed.job_id}-{typed.phase.value}"
         record.submission_intended = True
         await self._save(typed)
@@ -983,6 +988,12 @@ class AwsBatchRunner:
                     record.bucket,
                     "--runner-image",
                     config.runner_image,
+                    "--registry-repository",
+                    self.settings.registry.repository,
+                    "--registry-audience",
+                    self.settings.registry.audience,
+                    "--registry-puller",
+                    self.settings.registry.puller_service_account,
                     "--start-deadline",
                     deadline.isoformat(),
                 ],
@@ -1178,11 +1189,6 @@ class AwsBatchRunner:
         )
         if region != agent.region:
             destination = self.regions[region]
-            regional_images = self._region_images(region)
-            if set(manifest.images) - set(regional_images):
-                await self._fail(typed, "grader_images_unavailable")
-                return
-            manifest.images = {key: regional_images[key] for key in manifest.images}
             manifest.task_cas = CasLocation(
                 bucket=destination.bucket, project=self.settings.account_id
             )

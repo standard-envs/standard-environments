@@ -16,3 +16,11 @@ resource "aws_iam_role_policy" "registry_execution" {
   }] })
 }
 output "registry_secret_arn" { value = aws_secretsmanager_secret.registry.arn }
+
+locals {
+  registry_pull_hosts = toset([
+    "us-east1-docker.pkg.dev", "storage.googleapis.com", "sts.googleapis.com",
+    "iamcredentials.googleapis.com", "oauth2.googleapis.com"
+  ])
+}
+output "registry_pull_hosts" { value = sort(tolist(local.registry_pull_hosts)) }
