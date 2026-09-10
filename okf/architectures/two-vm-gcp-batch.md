@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-09-09T22:54:38Z"
+timestamp: "2026-09-10T00:17:07Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
@@ -21,9 +21,9 @@ sources:
   - resource: "services/api/src/ge_api/services/sandbox.py"
   - resource: "services/api/src/ge_api/services/task_runtime_backfill.py"
 verified:
-  by: "claude/lane-233a-provenance"
-  at: "2026-09-09T22:54:38Z"
-  method: "233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/ge-265b"
+  at: "2026-09-10T00:17:07Z"
+  method: "GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: 233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -179,7 +179,15 @@ AWS phase runner while preserving separate agent and grader allocations.
 
 The nullable `runtime_image_policy` index is populated during ingestion/backfill.
 Deploy migration `265a1b2c3d4e` and runner images carrying
-`PhaseManifest.source_build_protocol = 1` before launching opted-in tasks. The
+`PhaseManifest.source_build_protocol = 2` before launching opted-in tasks. The
 compatibility hash rejects older runner images. Local Docker tests establish build,
 trial isolation, cancellation, timeout, and cleanup behavior; actual Terminal Bench
 2 then 4 cloud runs remain separate acceptance work.
+
+## Immutable source dependencies (GE-265B)
+
+Both phase manifests retain the same approved dependency set and task archive
+identity. The grader verifies that contract and rebuilds its local source
+closure; generated task OCI images are not transferred between VMs.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.

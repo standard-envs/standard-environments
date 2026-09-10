@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-09T21:38:50Z"
+timestamp: "2026-09-10T00:17:07Z"
 status: stable
 verified:
-  by: "claude/lane-233b-gateway"
-  at: "2026-09-09T21:38:50Z"
-  method: "233b round one: PhaseManifest.gateway_channel is a typed field feeding manifest_schema_hash (0aaf70d6b85b8355 -> 75363181e3f864ba) so pre-233b runner images are refused by the existing schema label check; legacy active jobs dedupe with the derived channel excluded from intent comparison; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/ge-265b"
+  at: "2026-09-10T00:17:07Z"
+  method: "GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Prior merged evidence: 233b round one: PhaseManifest.gateway_channel is a typed field feeding manifest_schema_hash (0aaf70d6b85b8355 -> 75363181e3f864ba) so pre-233b runner images are refused by the existing schema label check; legacy active jobs dedupe with the derived channel excluded from intent comparison; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 covers:
   - "services/api/openapi.json"
@@ -179,6 +179,14 @@ bytes. The worker preserves these references through agent and grader phases.
 Individual and grouped GCP/AWS submissions inspect explicitly opted-in source
 bundles and exclude source output aliases from registry requirements. For these
 tasks, the immutable bundle takes precedence over stale flattened image indexes.
-Image-only Compose services still use normal registry mappings. Existing shared-image
-inventories retain their indexed fast path. Provider enablement, resource admission,
+Image-only Compose services use the same immutable task approvals. Shared-image
+inventories retain their catalog mapping behavior. Provider enablement, resource admission,
 and credential requirements continue to gate launch.
+
+## Immutable source dependencies (GE-265B)
+
+Both providers require an accepted source task and its exact stored approvals.
+Missing, foreign, mutable, or unavailable digests produce named admission
+refusals; source dependency failures never trigger per-task image publishing.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.
