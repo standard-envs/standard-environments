@@ -10,7 +10,7 @@ tags:
   - cloud-sql
   - database
   - migration
-timestamp: "2026-09-10T22:31:00Z"
+timestamp: "2026-09-10T22:38:00Z"
 status: draft
 sources:
   - resource: "infra/control-plane/dev/github_migrations.tf"
@@ -22,7 +22,7 @@ covers:
   - "infra/control-plane/dev/github_migrations.tf"
 verified:
   by: "terraform/1.16.0 and pytest"
-  at: "2026-09-10T22:31:00Z"
+  at: "2026-09-10T22:38:00Z"
   method: "Terraform validation and mock plan plus workflow security-contract tests"
   status: pass
 stale_after: "2026-10-10T00:00:00Z"

@@ -33,7 +33,7 @@ jobs:
           test "$APPROVAL_GATE" = configured
           test -n "$GCP_WORKLOAD_IDENTITY_PROVIDER"
           test -n "$GCP_MIGRATOR_SERVICE_ACCOUNT"
-          test "$GCP_CLOUD_SQL_INSTANCE" = general-envs-poc-20260824:us-central1:ge-dev-pg
+          test "$GCP_CLOUD_SQL_INSTANCE" = general-envs-poc-20260824:us-east1:ge-dev-pg
           test "$GE_DATABASE_NAME" = ge
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
