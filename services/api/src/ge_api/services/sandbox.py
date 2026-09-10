@@ -18,7 +18,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables.catalog import EnvironmentImage
+from ge_api.db.tables.catalog import EnvironmentImage, TaskEnvironmentImage
 from ge_api.schemas import SandboxSelection
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.regrade import task_regrade_reasons
@@ -28,6 +28,7 @@ from ge_core.adapters.gcp_batch_runner import preflight_reasons
 from ge_core.aws_batch.resources import task_resources
 from ge_core.bundle import materialise_bundle
 from ge_core.config import MeterSettings, RunnerEnvironment, Settings, StorageBackend
+from ge_core.gcp_batch.egress import require_workload_image_names
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.image_sources import (
     ImageSourceError,
@@ -94,28 +95,44 @@ def _admission_sources(root: Path, provider: str) -> ImageSources | None:
 
 
 async def registry_image_map(
-    session: AsyncSession, references: list[str]
+    session: AsyncSession, references: list[str], *, task_id: UUID | None = None
 ) -> tuple[dict[str, str], list[str]]:
     """`(local ref -> registry@digest, unmapped refs)` from `environment_images`."""
     if not references:
         return {}, []
+    query = sa.select(EnvironmentImage)
+    if task_id is not None:
+        query = query.where(
+            sa.exists().where(
+                TaskEnvironmentImage.task_id == task_id,
+                TaskEnvironmentImage.image_id == EnvironmentImage.image_id,
+            )
+        )
     rows = await session.scalars(
-        sa.select(EnvironmentImage)
-        .where(
+        query.where(
             EnvironmentImage.reference.in_(references),
             EnvironmentImage.registry_host.is_not(None),
             EnvironmentImage.resolved_digest.is_not(None),
             EnvironmentImage.digest_source == ImageDigestSource.REGISTRY_DIGEST,
-        )
-        .order_by(
+        ).order_by(
             EnvironmentImage.resolved_at.desc().nulls_last(),
             EnvironmentImage.image_id.desc(),
         )
     )
-    # Ordered newest first, so a republished reference maps to its latest digest.
+    # Task bindings must be unambiguous; legacy publication lookups use newest first.
     mapping: dict[str, str] = {}
+    ambiguous: set[str] = set()
     for row in rows:
-        mapping.setdefault(row.reference, f"{row.repository}@{row.resolved_digest}")
+        target = f"{row.repository}@{row.resolved_digest}"
+        if (
+            task_id is not None
+            and row.reference in mapping
+            and mapping[row.reference] != target
+        ):
+            ambiguous.add(row.reference)
+        mapping.setdefault(row.reference, target)
+    for reference in ambiguous:
+        mapping.pop(reference, None)
     return mapping, [r for r in references if r not in mapping]
 
 
@@ -155,6 +172,7 @@ async def resolve_sandbox(
             bundle_root=bundle_root,
             gateway=gateway,
             session=session,
+            image_liveness=image_liveness,
         )
 
     kwargs: dict[str, Any] = dict(selection.kwargs())
@@ -268,6 +286,7 @@ async def resolve_run_group_sandboxes(
                 bundle_root=bundle_root,
                 gateway=gateway,
                 session=session,
+                image_liveness=image_liveness,
             )
             for task in tasks
         ]
@@ -439,6 +458,7 @@ async def resolve_aws_sandbox(
     bundle_root: Path,
     gateway: str | None,
     session: AsyncSession | None = None,
+    image_liveness: ImageLiveness | None = None,
 ) -> tuple[str, dict[str, Any]]:
     reasons = settings.awsbatch.missing()
     if task.task_id is None or task.state is not ReviewState.ACCEPTED:
@@ -464,6 +484,9 @@ async def resolve_aws_sandbox(
     sources = _admission_sources(root, "awsbatch")
     all_refs = inspect_image_references(root, include_pinned=True)
     try:
+        require_workload_image_names(
+            [*all_refs, *(sources.base_images if sources else ())]
+        )
         size_refs = list(
             dict.fromkeys([*all_refs, *(sources.base_images if sources else ())])
         )
@@ -476,26 +499,51 @@ async def resolve_aws_sandbox(
         for r in settings.awsbatch.regions
     ):
         reasons.append("no AWS estate has the requested CPU and disk host class")
+    from ge_core.models.sandbox_images import require_registry_digest
+
+    assert task.task_id is not None
     refs = local_image_references(root)
-    for ref in set(all_refs) - set(refs):
-        reasons.append(
-            f"embedded pinned image {ref!r} cannot be regionally remapped; "
-            "publish a task version using a mirrored image alias"
+    images: dict[str, str]
+    if refs and session is None:
+        reasons.append("central registry image resolution requires the catalog")
+        images = {}
+    else:
+        images, missing = (
+            await registry_image_map(session, refs, task_id=task.task_id)
+            if session is not None
+            else ({}, [])
         )
-    home = next(
-        r
-        for r in settings.awsbatch.regions
-        if r.region == settings.awsbatch.home_region
-    )
-    for ref in refs:
-        if ref not in home.images:
-            reasons.append(f"image {ref!r} has no published AWS registry digest")
+        reasons.extend(
+            f"image {ref!r} has no recorded central registry digest "
+            "for this task version; "
+            "publish and review a version with a pinned registry digest"
+            for ref in missing
+        )
+    if sources and session is not None:
+        optional, _ = await registry_image_map(
+            session, list(sources.base_images), task_id=task.task_id
+        )
+        images = {**optional, **images}
+    assert settings.awsbatch.registry is not None
+    for ref in sources.base_images if sources else ():
+        if ref.startswith(settings.awsbatch.registry.repository.rstrip("/") + "/"):
+            images[ref] = ref
+    for ref in set(all_refs) - set(refs):
+        images[ref] = ref
+    for image in images.values():
+        try:
+            require_registry_digest(image, settings.awsbatch.registry.repository)
+        except ValueError as exc:
+            reasons.append(str(exc))
     if reasons:
         raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
-    base_images = sources.base_images if sources else ()
+    images, stale = await _demote_stale(images, image_liveness)
+    reasons.extend(
+        f"image {ref!r} is no longer live in the central registry" for ref in stale
+    )
+    if stale:
+        raise JobSubmissionRefused("awsbatch refused at submit: " + "; ".join(reasons))
     return "awsbatch", {
         "resources": resources.model_dump(),
-        "images": {
-            ref: home.images[ref] for ref in [*refs, *base_images] if ref in home.images
-        },
+        "images": images,
     }

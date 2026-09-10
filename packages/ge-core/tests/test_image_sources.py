@@ -276,3 +276,16 @@ def test_context_can_share_files_within_its_role(tmp_path):
         "environment",
         "tests",
     ]
+
+
+@pytest.mark.parametrize("prefix", ["", "docker.io/library/"])
+def test_source_inspection_rejects_the_platform_sidecar_alias(tmp_path, prefix):
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    source_task(tmp_path)
+    manifest = tmp_path / "task.toml"
+    manifest.write_text(
+        manifest.read_text().replace("task-base:1", prefix + sidecar_local_name())
+    )
+    with pytest.raises(ImageSourceError, match="reserved platform image"):
+        inspect_image_sources(tmp_path)

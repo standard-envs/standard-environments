@@ -434,3 +434,97 @@ def test_plan_summary_allows_an_in_region_resource(tmp_path, monkeypatch):
     summary = estate.plan_summary(tmp_path, tmp_path, plan, "us-east-2")
     assert summary["actions"] == {"create": 1}
     assert plan.exists()
+
+
+@pytest.mark.parametrize("role", ["runner", "egress-sidecar"])
+def test_explicit_legacy_digest_overrides_a_configured_central_image(
+    tmp_path, monkeypatch, role
+):
+    import sys
+
+    estate = _load()
+    account = "076463784618"
+    central = (
+        "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/image@sha256:" + "a" * 64
+    )
+    requested = "sha256:" + "b" * 64
+    monkeypatch.setattr(estate, "ESTATES", tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", [str(SCRIPT), "plan", "--" + role + "-digest", requested]
+    )
+    client = SimpleNamespace(
+        get_caller_identity=lambda: {"Account": account},
+        describe_regions=lambda: {"Regions": [{"RegionName": "us-east-2"}]},
+    )
+    monkeypatch.setattr(
+        estate.boto3,
+        "Session",
+        lambda **kwargs: SimpleNamespace(
+            client=lambda name: client, get_available_regions=lambda name: ["us-east-2"]
+        ),
+    )
+
+    def terraform(module, work, *args, **kwargs):
+        if args[0] == "output":
+            return json.dumps(
+                {
+                    "configuration": {
+                        "value": {
+                            "runner_image": central,
+                            "egress_sidecar_image": central,
+                        }
+                    }
+                }
+            )
+        return ""
+
+    monkeypatch.setattr(estate, "terraform", terraform)
+    monkeypatch.setattr(estate, "plan_summary", lambda *args, **kwargs: {})
+    estate.main()
+    variables = json.loads(
+        (tmp_path / account / "us-east-2" / "variables.auto.tfvars.json").read_text()
+    )
+    key = role.replace("-", "_")
+    assert variables[key + "_digest"] == requested
+    assert key + "_image" not in variables
+
+
+def test_registry_configuration_exports_as_reloadable_json(tmp_path, monkeypatch):
+    import sys
+
+    estate = _load()
+    account = "076463784618"
+    registry_file = tmp_path / "registry.json"
+    registry_file.write_text(
+        json.dumps({"audience": "test", "puller_service_account": "puller"})
+    )
+    monkeypatch.setattr(estate, "ESTATES", tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", [str(SCRIPT), "outputs", "--registry-config", str(registry_file)]
+    )
+    client = SimpleNamespace(
+        get_caller_identity=lambda: {"Account": account},
+        describe_regions=lambda: {"Regions": [{"RegionName": "us-east-2"}]},
+    )
+    monkeypatch.setattr(
+        estate.boto3,
+        "Session",
+        lambda **kwargs: SimpleNamespace(
+            client=lambda name: client, get_available_regions=lambda name: ["us-east-2"]
+        ),
+    )
+    monkeypatch.setattr(
+        estate,
+        "terraform",
+        lambda *args, **kwargs: json.dumps(
+            {
+                "configuration": {"value": {"region": "us-east-2"}},
+            }
+        ),
+    )
+    estate.main()
+    from ge_core.aws_batch.models import RegistrySettings
+
+    exported = json.loads((tmp_path / account / "configuration.json").read_text())
+    registry = RegistrySettings.model_validate(exported["registry"])
+    assert registry.authorized_regions == ["us-east-2"]
