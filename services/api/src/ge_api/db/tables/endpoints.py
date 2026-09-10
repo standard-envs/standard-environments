@@ -134,6 +134,21 @@ class EndpointModel(Base):
             "context_length IS NULL OR context_length > 0",
             name="context_length_positive",
         ),
+        sa.CheckConstraint(
+            "training_context_length IS NULL OR training_context_length > 0",
+            name="training_context_length_positive",
+        ),
+        sa.CheckConstraint(
+            "parameter_count IS NULL OR parameter_count > 0",
+            name="parameter_count_positive",
+        ),
+        sa.CheckConstraint(
+            "size_bytes IS NULL OR size_bytes > 0", name="size_bytes_positive"
+        ),
+        sa.CheckConstraint(
+            "parallel_slots IS NULL OR parallel_slots > 0",
+            name="parallel_slots_positive",
+        ),
     )
 
     endpoint_id: Mapped[UUID] = mapped_column(
@@ -151,6 +166,15 @@ class EndpointModel(Base):
     supports_reasoning: Mapped[bool | None] = mapped_column(sa.Boolean)
     context_length: Mapped[int | None] = mapped_column(sa.Integer)
     loaded: Mapped[bool | None] = mapped_column(sa.Boolean)
+    #: Reproducibility facts advertised by the server; paths are never retained.
+    model_format: Mapped[str | None] = mapped_column(sa.Text)
+    quantization: Mapped[str | None] = mapped_column(sa.Text)
+    training_context_length: Mapped[int | None] = mapped_column(sa.Integer)
+    parameter_count: Mapped[int | None] = mapped_column(sa.BigInteger)
+    size_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
+    parallel_slots: Mapped[int | None] = mapped_column(sa.Integer)
+    speculative_decoding: Mapped[bool | None] = mapped_column(sa.Boolean)
+    server_build: Mapped[str | None] = mapped_column(sa.Text)
     #: Set only by a passed RewardKit-shaped certification probe.
     judge_certified_at: Mapped[datetime | None] = mapped_column(Timestamp)
     judge_certification_reason: Mapped[str | None] = mapped_column(sa.Text)

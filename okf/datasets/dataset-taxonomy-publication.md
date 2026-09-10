@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-10T18:00:13Z"
+timestamp: "2026-09-10T20:05:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -20,8 +20,8 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "controller"
-  at: "2026-09-10T18:00:13Z"
-  method: "Published task inspection now collects every manifest page and reads one authorized, bounded, digest-verified UTF-8 layer object per click. Verified against live GCS through the local UI plus 13 focused API tests, 1,381 web tests, TypeScript, and ESLint; then as before: 233c-2b launch-path and admission-gate evidence remains unchanged."
+  at: "2026-09-10T20:05:00Z"
+  method: "Re-attested after additive self-hosted fields in the shared API schema and generated OpenAPI document; dataset taxonomy and publication behavior are unchanged. OpenAPI contract and the 5,197-test pre-push gate passed. Prior evidence: Published task inspection now collects every manifest page and reads one authorized, bounded, digest-verified UTF-8 layer object per click. Verified against live GCS through the local UI plus 13 focused API tests, 1,381 web tests, TypeScript, and ESLint; then as before: 233c-2b launch-path and admission-gate evidence remains unchanged."
   status: pass
 stale_after: "2027-08-29"
 related:

@@ -4725,14 +4725,91 @@
             ],
             "title": "Loaded"
           },
+          "model_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Format"
+          },
           "model_id": {
             "title": "Model Id",
             "type": "string"
+          },
+          "parallel_slots": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parallel Slots"
+          },
+          "parameter_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameter Count"
+          },
+          "quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantization"
           },
           "seen_at": {
             "format": "date-time",
             "title": "Seen At",
             "type": "string"
+          },
+          "server_build": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Build"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "speculative_decoding": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Speculative Decoding"
           },
           "supports_reasoning": {
             "anyOf": [
@@ -4766,6 +4843,17 @@
               }
             ],
             "title": "Supports Vision"
+          },
+          "training_context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Context Length"
           }
         },
         "required": [
@@ -4778,6 +4866,14 @@
           "supports_reasoning",
           "context_length",
           "loaded",
+          "model_format",
+          "quantization",
+          "training_context_length",
+          "parameter_count",
+          "size_bytes",
+          "parallel_slots",
+          "speculative_decoding",
+          "server_build",
           "judge_certified",
           "judge_certified_at",
           "judge_certification_reason",

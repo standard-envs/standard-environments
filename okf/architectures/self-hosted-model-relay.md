@@ -11,7 +11,7 @@ tags:
   - litellm
   - model-gateway
   - lm-studio
-timestamp: "2026-09-02T14:00:00Z"
+timestamp: "2026-09-10T19:50:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/endpoints.py"
@@ -23,10 +23,10 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-02T14:00:00Z"
-  method: "automated-schema-check; ticket-144 unit and API suites; live relay and LM Studio probe on 2026-09-02"
+  at: "2026-09-10T19:50:00Z"
+  method: "automated-schema-check; unit and API suites; live keyless Unsloth llama.cpp probe and judge certification on 2026-09-10"
   status: pass
-stale_after: "2027-09-02"
+stale_after: "2027-09-10"
 related:
   - "okf/architectures/harbor-harness-matrix.md"
   - "okf/architectures/oidc-byok-vaulting.md"
@@ -79,7 +79,7 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
 | Plugin route | `ge_api/routers/relay_plugin.py` → `services/relay_plugin.py` | `POST /relay/plugin/<token>`; constant-time token checks; decides every login and proxy |
 | Slot allocator | `ge_api/services/relay_slots.py` | `SELECT … FOR UPDATE SKIP LOCKED` on the lowest free port in the configured range; release on revoke |
 | Endpoint service | `ge_api/services/endpoints.py` | create, list, read, revoke, refresh (probe + register), certify judge, catalog projection |
-| Probe | `ge_core/adapters/self_hosted_probe.py` | Ordered `KIND_PROBES`; pinned-IP transport, no redirects, 2 MiB cap; `/v1/messages` dialect check |
+| Probe | `ge_core/adapters/self_hosted_probe.py` | Ordered `KIND_PROBES`; pinned-IP transport, no redirects, 2 MiB cap; `/v1/messages` dialect check; safe llama.cpp build facts from `/v1/models`, `/props`, and `/slots` |
 | Judge certification | `ge_core/adapters/self_hosted_judge.py` | The exact RewardKit-shaped request through the gateway under a scoped, immediately revoked key |
 | LiteLLM client | `ge_core/adapters/litellm_proxy.py` | `add_model` / `delete_model` (`store_model_in_db`), `mint_scoped_key`, `extra_models` on route requests |
 | Harness admission | `ge_core/harbor/harness_registry.py` | `self_hosted_smoke_proven` per harness from retained proofs; `self_hosted_plan(harnesses, alias)` |
@@ -106,6 +106,9 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
 - `endpoint_models` — `(endpoint_id, model_id)`, `display_name`,
   `gateway_alias` (unique, regex-checked), tri-state `supports_tools` /
   `supports_vision` / `supports_reasoning`, `context_length`, `loaded`,
+  `model_format`, `quantization`, `training_context_length`,
+  `parameter_count`, `size_bytes`, `parallel_slots`, `speculative_decoding`,
+  `server_build`,
   `judge_certified_at`, `judge_certification_reason`, `seen_at`,
   `disappeared_at`, `gateway_detached_at`. `gateway_detached_at` is null
   until the gateway confirmed the deployment is gone; a null on a
@@ -138,6 +141,11 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
    which drops the endpoint off the run surface rather than certifying a
    model list nobody observed. A probe whose connector was replaced while it
    ran is discarded the same way, with reason `connector_replaced`.
+   A generic llama.cpp server with one loaded model is enriched from `/props`:
+   only safe derived fields such as `GGUF` and `UD-IQ1_M` are stored; its local
+   filesystem path is discarded. `/props` also supplies chat-template
+   capabilities, parallel slots, and the llama.cpp build; `/slots` reports
+   whether speculative decoding is active.
 4. **Certify judge** — mint a key scoped to the alias, send the
    RewardKit-shaped request (strict `{verdict, reason}` schema,
    `reasoning_effort: "medium"`, no `max_tokens`), revoke the key, record
@@ -229,6 +237,21 @@ lane needs no credential because the verifier reaches the alias through
 `OPENAI_BASE_URL` under the run's key. The remaining harnesses (claude-code,
 codex, qwen-coder, aider, trae, pi) are still unproven and stay off the
 self-hosted roster until their own canary is retained.
+
+## Unsloth Studio live evidence (2026-09-10)
+
+Unsloth Studio's stable UI port `8888` returned `401` from `/v1/models`
+without a Studio token. Its loaded llama.cpp runtime on port `61279` returned
+the OpenAI model catalog without authentication. A separate Cloudflare tunnel
+to that runtime registered as a tokenless public endpoint, exposed
+`unsloth/Qwen3.8-Flash-Next-GGUF`, and passed the exact RewardKit-shaped judge
+certification through the platform gateway. The server reported GGUF
+`UD-IQ1_M`, 128,512 runtime context, 262,144 training context,
+176,943,899,520 parameters, and 74,527,731,200 bytes. The runtime port is
+process-specific. Four 128,512-token slots had speculative decoding enabled;
+the chat template advertised tool calls, parallel tool calls, preserved
+reasoning, and reasoning-effort support. The quick-tunnel setup must be
+refreshed after a model reload.
 
 ## Known shortcomings and follow-ups (2026-09-02)
 

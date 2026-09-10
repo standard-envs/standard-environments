@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T18:32:18.016887+00:00",
+    "extracted_at": "2026-09-10T20:00:27.433539+00:00",
     "root_path": ".",
     "node_count": 326,
     "edge_count": 813,
@@ -659,12 +659,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-10T18:00:13Z",
+      "timestamp": "2026-09-10T20:05:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f648c2a86ac5ae96aa325374f3ca60891776024dfd28fdc145455a64c33aeb34",
+        "sha256": "5a9765ce55ef33458d89a9aad9ad59848d3d30421fc46ac7cded0623942f090f",
         "word_count": 2374,
         "verified_count": 1
       }
@@ -684,12 +684,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-10T03:42:13Z",
+      "timestamp": "2026-09-10T20:05:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b2f8b79de0dea4c56afcda3ff7070d1093fe4aa12843c305eb191138030fc13f",
+        "sha256": "c000bd0960c3bf3b769933f16213b9db2505857fb7abe52a14369db71e85cd88",
         "word_count": 1632,
         "verified_count": 1
       }
@@ -747,13 +747,13 @@
       ],
       "description": "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it.",
       "resource": "services/api/src/ge_api/services/endpoints.py",
-      "timestamp": "2026-09-02T14:00:00Z",
-      "stale_after": "2027-09-02T00:00:00",
+      "timestamp": "2026-09-10T19:50:00Z",
+      "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0041903d6ae8f6a6a353df96fddcefc3011b6e50c765ef8dea87f114ec217c66",
-        "word_count": 2139,
+        "sha256": "699bea9c057ae1605a1db4d3ce3a716ffab4c38e7001bacb9676056e87aa27fb",
+        "word_count": 2315,
         "verified_count": 1
       }
     },
@@ -913,12 +913,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-10T18:00:13Z",
+      "timestamp": "2026-09-10T20:05:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "af7e3121978608d629f9d6e0aabe07066650acdfff21acf6a73b5b43e0c3cc6c",
+        "sha256": "6279b09be6b1a359204d78e2e36a0d51319a767e6a4020487339e0040b80bf2a",
         "word_count": 666,
         "verified_count": 1
       }
@@ -1007,7 +1007,7 @@
     },
     {
       "id": "okf/research/local-model-server-facts.md",
-      "label": "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)",
+      "label": "Research: Local Model Server Facts",
       "concept_type": "research",
       "file_type": "okf_concept",
       "domain": "research",
@@ -1020,17 +1020,19 @@
         "ollama",
         "vllm",
         "litellm",
+        "llama-cpp",
+        "unsloth",
         "self-hosted"
       ],
-      "description": "Verified interface facts for the four self-hosted server kinds the platform probes and routes to: ports, binding, authentication headers, model-list schemas, dialects, and loading behaviour.",
+      "description": "Verified interface facts for the self-hosted servers the platform probes and routes to, including llama.cpp runtimes launched by Unsloth Studio: ports, authentication, model schemas, metadata, dialects, and loading behaviour.",
       "resource": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py",
-      "timestamp": "2026-09-02T14:00:00Z",
-      "stale_after": "2027-09-02T00:00:00",
+      "timestamp": "2026-09-10T19:50:00Z",
+      "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e14e05904e823c3a8dcaae955bd6c92628d846c6c1ec577888e3bead3177c15c",
-        "word_count": 903,
+        "sha256": "661830da05748fb29b5e8bddb117f8c51b6b165636e7272c03bfbee45ef4c5cf",
+        "word_count": 1154,
         "verified_count": 1
       }
     },
@@ -1411,13 +1413,13 @@
       ],
       "description": "User-facing steps to register LM Studio, Ollama, vLLM, or a LiteLLM proxy with the platform through the relay connector or a public HTTPS URL, refresh its models, and certify one as a judge.",
       "resource": "web/src/modules/self-hosted-servers/module.tsx",
-      "timestamp": "2026-09-02T14:00:00Z",
-      "stale_after": "2027-09-02T00:00:00",
+      "timestamp": "2026-09-10T19:50:00Z",
+      "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f4baf03112a6b22bd307c8ad0a209a26b08c1b1f53c846a5a6e494c3235875e6",
-        "word_count": 750,
+        "sha256": "1903753f4ec54be95d0efeb6a203d2518537546d4dd5d8018d42baae97f4c41b",
+        "word_count": 929,
         "verified_count": 1
       }
     },
@@ -1578,12 +1580,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-10T13:47:30Z",
+      "timestamp": "2026-09-10T20:05:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "577e8181029940baf21ea42db511ac15efe47d166d58a723fae8b46819bccf47",
+        "sha256": "6eff7c3334c6b330c9c239b11416f96ba4c2d33f180069d35455c30dee4c2282",
         "word_count": 2316,
         "verified_count": 1
       }
@@ -1604,12 +1606,12 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-10T03:42:13Z",
+      "timestamp": "2026-09-10T20:05:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f31241030777d5f473a48884667cdbed25e13c966dce2f92780522baaac9f11f",
+        "sha256": "3ba5ab40cacb00454a712e457dacad95b62c9b83444940b0e4fa5ce830210185",
         "word_count": 856,
         "verified_count": 1
       }
@@ -1631,12 +1633,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-09T17:24:14Z",
+      "timestamp": "2026-09-10T20:05:00Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6b592f94d9cd025cbc89b2087ed2a51e0ab71ed4a66f5d365b5f8bb290c3efd3",
+        "sha256": "eaa658c6c62ead3711ed3de071680dcfcc3f15bdcd18ff0100395b6cfb23f7d0",
         "word_count": 802,
         "verified_count": 1
       }
@@ -12200,7 +12202,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "harness registry contract",
-        "line_number": 249,
+        "line_number": 272,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -12214,7 +12216,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 249,
+        "line_number": 272,
         "raw_target": "security-threat-model.md"
       }
     },

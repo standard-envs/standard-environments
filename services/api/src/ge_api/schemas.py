@@ -1837,6 +1837,14 @@ class EndpointModelRead(BaseModel):
     supports_reasoning: bool | None
     context_length: int | None
     loaded: bool | None
+    model_format: str | None
+    quantization: str | None
+    training_context_length: int | None
+    parameter_count: int | None
+    size_bytes: int | None
+    parallel_slots: int | None
+    speculative_decoding: bool | None
+    server_build: str | None
     judge_certified: bool
     judge_certified_at: datetime | None
     judge_certification_reason: str | None

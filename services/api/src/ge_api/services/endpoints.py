@@ -589,6 +589,7 @@ async def refresh_endpoint(
     for probed in result.models:
         seen.add(probed.model_id)
         row = existing.get(probed.model_id)
+        existed = row is not None
         if row is None:
             row = EndpointModel(
                 endpoint_id=endpoint.endpoint_id,
@@ -599,12 +600,70 @@ async def refresh_endpoint(
             )
             session.add(row)
             endpoint.models.append(row)
+        supports_tools = (
+            probed.supports_tools
+            if probed.supports_tools is not None
+            else row.supports_tools
+        )
+        supports_vision = (
+            probed.supports_vision
+            if probed.supports_vision is not None
+            else row.supports_vision
+        )
+        supports_reasoning = (
+            probed.supports_reasoning
+            if probed.supports_reasoning is not None
+            else row.supports_reasoning
+        )
+        context_length = (
+            probed.context_length
+            if probed.context_length is not None
+            else row.context_length
+        )
+        loaded = probed.loaded if probed.loaded is not None else row.loaded
+        model_format = probed.model_format or row.model_format
+        quantization = probed.quantization or row.quantization
+        if (
+            existed
+            and not probed.llama_cpp_enriched
+            and probed.quantization is not None
+            and row.quantization is not None
+            and row.quantization.removeprefix("UD-") == probed.quantization
+        ):
+            # `/v1/models` reports the family (IQ1_M); `/props` supplies the
+            # exact Unsloth dynamic build (UD-IQ1_M). Do not degrade it during
+            # a transient `/props` outage, but accept a genuinely new family.
+            quantization = row.quantization
+        training_context_length = (
+            probed.training_context_length or row.training_context_length
+        )
+        parameter_count = probed.parameter_count or row.parameter_count
+        size_bytes = probed.size_bytes or row.size_bytes
+        parallel_slots = (
+            probed.parallel_slots
+            if probed.parallel_slots is not None
+            else row.parallel_slots
+        )
+        speculative_decoding = (
+            probed.speculative_decoding
+            if probed.speculative_decoding is not None
+            else row.speculative_decoding
+        )
+        server_build = probed.server_build or row.server_build
         facts = (
             probed.display_name,
-            probed.supports_tools,
-            probed.supports_vision,
-            probed.supports_reasoning,
-            probed.context_length,
+            supports_tools,
+            supports_vision,
+            supports_reasoning,
+            context_length,
+            model_format,
+            quantization,
+            training_context_length,
+            parameter_count,
+            size_bytes,
+            parallel_slots,
+            speculative_decoding,
+            server_build,
         )
         served_before = (
             row.display_name,
@@ -612,6 +671,14 @@ async def refresh_endpoint(
             row.supports_vision,
             row.supports_reasoning,
             row.context_length,
+            row.model_format,
+            row.quantization,
+            row.training_context_length,
+            row.parameter_count,
+            row.size_bytes,
+            row.parallel_slots,
+            row.speculative_decoding,
+            row.server_build,
         )
         if row.judge_certified_at is not None and (
             row.disappeared_at is not None or facts != served_before
@@ -619,11 +686,19 @@ async def refresh_endpoint(
             row.judge_certified_at = None
             row.judge_certification_reason = "the served model changed; certify again"
         row.display_name = probed.display_name
-        row.supports_tools = probed.supports_tools
-        row.supports_vision = probed.supports_vision
-        row.supports_reasoning = probed.supports_reasoning
-        row.context_length = probed.context_length
-        row.loaded = probed.loaded
+        row.supports_tools = supports_tools
+        row.supports_vision = supports_vision
+        row.supports_reasoning = supports_reasoning
+        row.context_length = context_length
+        row.loaded = loaded
+        row.model_format = model_format
+        row.quantization = quantization
+        row.training_context_length = training_context_length
+        row.parameter_count = parameter_count
+        row.size_bytes = size_bytes
+        row.parallel_slots = parallel_slots
+        row.speculative_decoding = speculative_decoding
+        row.server_build = server_build
         row.seen_at = now
         row.disappeared_at = None
         # Without a gateway there is no deployment to detach later.

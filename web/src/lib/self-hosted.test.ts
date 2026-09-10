@@ -22,6 +22,14 @@ function model(overrides: Partial<EndpointModel> = {}): EndpointModel {
     supportsReasoning: null,
     contextLength: null,
     loaded: null,
+    modelFormat: null,
+    quantization: null,
+    trainingContextLength: null,
+    parameterCount: null,
+    sizeBytes: null,
+    parallelSlots: null,
+    speculativeDecoding: null,
+    serverBuild: null,
     judgeCertified: false,
     seenAt: "2026-09-02T10:00:00Z",
     ...overrides,
@@ -56,6 +64,35 @@ describe("capabilityChips", () => {
     ).map((chip) => chip.label);
     expect(chips).toEqual(["tools", "reasoning", "40,553 ctx", "not loaded"]);
   });
+
+  it("shows reproducibility metadata reported by a loaded GGUF server", () => {
+    const chips = capabilityChips(
+      model({
+        modelFormat: "gguf",
+        quantization: "UD-IQ1_M",
+        parameterCount: 176943899520,
+        sizeBytes: 74527731200,
+        contextLength: 128512,
+        trainingContextLength: 262144,
+        parallelSlots: 4,
+        speculativeDecoding: true,
+        serverBuild: "b10840-58670d128",
+        loaded: true,
+      }),
+    ).map((chip) => chip.label);
+    expect(chips).toEqual([
+      "GGUF",
+      "UD-IQ1_M",
+      "176.9B params",
+      "74.5 GB",
+      "128,512 ctx",
+      "262,144 train ctx",
+      "4 slots",
+      "speculative",
+      "llama.cpp b10840-58670d128",
+      "loaded",
+    ]);
+  });
 });
 
 describe("presentation tables", () => {
@@ -85,6 +122,12 @@ describe("presentation tables", () => {
     );
     expect(probeReasonLabel("connector_replaced")).toBe(
       "the connector was replaced during the probe; refresh again",
+    );
+    expect(probeReasonLabel("credential_unusable", false)).toBe(
+      "the server requires authentication; no server token is stored",
+    );
+    expect(probeReasonLabel("credential_unusable", true)).toBe(
+      "the stored server token was refused",
     );
     expect(probeReasonLabel("solar_flare")).toBe("solar_flare");
   });

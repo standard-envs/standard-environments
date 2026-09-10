@@ -261,7 +261,8 @@ function EndpointRow({
           </div>
           {endpoint.probeReason ? (
             <p className="mt-1 text-[11px] text-warn">
-              last probe failed: {probeReasonLabel(endpoint.probeReason)}
+              last probe failed:{" "}
+              {probeReasonLabel(endpoint.probeReason, endpoint.hasUpstreamKey)}
             </p>
           ) : null}
         </div>
