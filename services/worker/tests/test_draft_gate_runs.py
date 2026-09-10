@@ -794,6 +794,7 @@ async def test_approved_fork_preserves_parent_digest_and_benchmark_provenance(
         )
     )
     assert successor_task is not None
+    await session.refresh(parent)
     assert successor_task.forked_from_digest == parent.digest
     assert successor_task.version == 2
     await session.refresh(task)
@@ -1154,6 +1155,7 @@ async def test_successor_approval_and_edit_share_task_then_draft_lock_order(
                 expected_revision_id=draft.current_revision_id,
             )
             await claim(setup, submission, reviewer)
+            await setup.refresh(base)
             base_task_id = base.task_id
             draft_id = draft.draft_id
             revision_id = draft.current_revision_id
@@ -2018,6 +2020,7 @@ async def test_draft_trials_do_not_auto_resolve_an_existing_task_by_same_digest(
         sa.select(Trial).where(Trial.job_id == queued.job.job_id)
     )
     assert trial is not None
+    await session.refresh(task)
     assert trial.task_digest == task.digest
     assert trial.task_id is None
     assert (

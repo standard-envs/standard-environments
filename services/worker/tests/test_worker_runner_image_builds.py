@@ -410,8 +410,10 @@ async def test_bounded_heartbeat_loss_stops_the_build(
     factory = async_sessionmaker(engine, expire_on_commit=False)
     build = await _create_build(factory)
     cancelled = asyncio.Event()
+    started = asyncio.Event()
 
     async def never_finishes(digest: str, settings: object) -> _Outcome:
+        started.set()
         try:
             await asyncio.sleep(60)
         except asyncio.CancelledError:
@@ -420,6 +422,7 @@ async def test_bounded_heartbeat_loss_stops_the_build(
         raise AssertionError("unreachable")
 
     async def broken_heartbeat(session, build_id):  # noqa: ANN001
+        await started.wait()
         raise RuntimeError("db unreachable")
 
     monkeypatch.setitem(
