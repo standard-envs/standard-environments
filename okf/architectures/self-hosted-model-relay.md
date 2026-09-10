@@ -279,3 +279,11 @@ model compatibility. This documentation pass did not contact a relay or model.
 Use the [harness registry contract](harbor-harness-matrix.md) for current admission
 and the [threat model](security-threat-model.md) for required controls that remain
 unproven, including serving-path egress treatment.
+
+## Shared registration isolation — 2026-09-10
+
+CheaperInference exact-model rows and self-hosted deployments share LiteLLM's
+database but not lifecycle ownership. Provider catalog retirement selects only
+rows tagged `ge_platform_provider=cheaperinference`; endpoint detach continues
+to select its existing self-hosted provenance fields. Focused sync tests prove
+that stale provider cleanup does not delete unrelated registrations.

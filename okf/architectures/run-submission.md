@@ -253,3 +253,12 @@ failure propagation and the claim gate are provider-scoped: a GCP build cannot
 release AWS work. Before dispatch, the worker adopts the latest successful
 immutable reference for the selected provider and contract. See [worker recovery](../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10)
 for Beast execution, verification, bounded retries, migration and evidence limits.
+
+## Provider-qualified platform intent — 2026-09-10
+
+Explicit `gateway: "litellm"` submission canonicalizes an unqualified legacy
+model to OpenRouter, while a registered prefix such as
+`cheaperinference/gpt-4.1-nano` remains unchanged. Unknown prefixes and malformed
+ids fail before a key is minted. The browser uses the same qualified roster id
+when deciding whether a selection needs the gateway, so it cannot silently
+reinterpret a CheaperInference choice as OpenRouter.

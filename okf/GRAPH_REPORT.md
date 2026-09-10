@@ -1,6 +1,6 @@
 # OKF Structural Knowledge Graph Report
 
-**Extracted At:** `2026-09-10T21:20:46.813040+00:00`
+**Extracted At:** `2026-09-10T22:25:06.675402+00:00`
 **Knowledge Base Root:** `.`
 **Graph Name:** `general-environments-okf-graph` (`v0.2.0`)
 
@@ -10,9 +10,9 @@
 
 | Metric | Value |
 | :--- | :--- |
-| **Total Nodes** | 326 |
-| **Total Edges** | 813 |
-| **Graph Density** | 0.007673 |
+| **Total Nodes** | 327 |
+| **Total Edges** | 816 |
+| **Graph Density** | 0.007655 |
 | **Directed Acyclic Graph (DAG)** | ✅ Yes |
 | **Active Domains** | 10 (`..`, `adrs`, `architectures`, `codebase`, `datasets`, `legacy`, `research`, `root`, `runbooks`, `schemas`) |
 
@@ -22,8 +22,8 @@
 
 | Domain | Node Count | Percentage |
 | :--- | :---: | :---: |
-| `codebase` | 115 | 35.3% |
-| `research` | 70 | 21.5% |
+| `codebase` | 116 | 35.5% |
+| `research` | 70 | 21.4% |
 | `legacy` | 45 | 13.8% |
 | `external` | 35 | 10.7% |
 | `architectures` | 19 | 5.8% |
@@ -40,12 +40,12 @@
 
 | Relation Type | Count | Percentage |
 | :--- | :---: | :---: |
-| `sources_from` | 259 | 31.9% |
-| `references` | 216 | 26.6% |
-| `related_to` | 179 | 22.0% |
-| `implements_resource` | 55 | 6.8% |
+| `sources_from` | 262 | 32.1% |
+| `references` | 216 | 26.5% |
+| `related_to` | 179 | 21.9% |
+| `implements_resource` | 55 | 6.7% |
 | `depends_on` | 39 | 4.8% |
-| `supersedes` | 33 | 4.1% |
+| `supersedes` | 33 | 4.0% |
 | `implements` | 22 | 2.7% |
 | `contains` | 10 | 1.2% |
 
@@ -57,7 +57,7 @@
 | :---: | :--- | :--- | :---: | :---: | :---: |
 | 1 | `okf/architectures/two-vm-gcp-batch.md` | `architectures` | 18 | 18 | 36 |
 | 2 | `okf/architectures/harbor-harness-matrix.md` | `architectures` | 16 | 11 | 27 |
-| 3 | `okf/adrs/adr-0003-provider-neutral-model-gateway.md` | `adrs` | 15 | 10 | 25 |
+| 3 | `okf/adrs/adr-0003-provider-neutral-model-gateway.md` | `adrs` | 15 | 11 | 26 |
 | 4 | `okf/architectures/oidc-byok-vaulting.md` | `architectures` | 14 | 18 | 32 |
 | 5 | `okf/architectures/content-addressed-storage.md` | `architectures` | 14 | 11 | 25 |
 

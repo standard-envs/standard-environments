@@ -9,16 +9,18 @@ tags:
   - provider-matrix
   - credential-isolation
   - openrouter
+  - cheaperinference
   - oidc
-timestamp: "2026-09-08T14:00:00Z"
+timestamp: "2026-09-10T22:15:02Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/ports/model_gateway.py"
+  - "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "claude/lane-193"
-  at: "2026-09-08T14:00:00Z"
-  method: "source review; re-attested for ticket 193, which widened ModelGateway.list_models' credential parameter to Optional so a catalog_public provider row can be enumerated with no caller credential -- an extension of, not a break from, the provider-neutral catalog/route contract this ADR documents"
+  by: "codex/cheaperinference-provider"
+  at: "2026-09-10T22:15:02Z"
+  method: "Added a registry-driven platform provider boundary and verified OpenRouter and CheaperInference admission, live catalog registration, and a paid Cloud Run LiteLLM canary."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -59,6 +61,14 @@ We establish a **Provider-Neutral Model Gateway & Gating Architecture**:
 3. **Static Model Gating**:
    - Every agent harness must have a verified provider gate in `ge_core/harbor/provider_support.py`.
    - Submitting jobs with unverified provider-harness combinations or incompatible model name formats (e.g. `:` vs `/`) fails closed at job validation time.
+4. **Operator Provider Registry and Dynamic Rows**:
+   - Platform-funded providers use a provider-qualified name. Unqualified legacy
+     names remain OpenRouter; `cheaperinference/<model>` never aliases to it.
+   - Dynamic provider catalogs are stored as provider-tagged LiteLLM database
+     rows. Rows reference a process environment variable and never contain the
+     upstream API key value.
+   - Catalog pricing is an estimate. Provider usage records remain authoritative
+     when a marketplace route settles at a different price.
 
 ## Consequences
 

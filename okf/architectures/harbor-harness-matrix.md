@@ -10,13 +10,14 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-08T22:20:47+00:00"
+  - cheaperinference
+timestamp: "2026-09-10T21:37:24Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "codex/ge-265-gcp-auth-host"
-  at: "2026-09-10T01:40:00Z"
+  at: "2026-09-10T21:37:24Z"
   method: "PR303 main-conflict integration: mechanical Ruff line wrapping in API settings and dataset activities preserves identical Python ASTs; import sorting only in the dataset import test. Ruff passes. Prior evidence: source-bound registry tests, scoped credential tests, local gateway and MCP canaries; per-route evidence and remaining blockers in the route matrix. ticket 403: removed the OpenAPI-only x_dev_user parameter from get_current_user and the dead devUserId argument from every web data client; DevHeaderIdentity still reads request.headers directly and identity now travels via the ge-dev-user cookie through the /api/ge bridge, so harness/roster routing through this dependency is unaffected."
   status: pass
 stale_after: "2027-03-07"
@@ -258,3 +259,11 @@ Historical proofs are preserved and never relabeled. Local GCP/AWS runner and
 verifier images contain the pinned wheels and pass runtime/source checks.
 These local builds have not been published or deployed. API/worker dependencies,
 proof seed, runner images, and task verifier images must advance together.
+
+## Provider-qualified gateway catalogs — 2026-09-10
+
+The retained smoke still proves a harness protocol, not a vendor. Once proven,
+the roster can offer every platform provider whose namespace is registered and
+whose catalog is available through the LiteLLM control plane. OpenRouter keeps
+its historical bare selection ids; CheaperInference selections retain the
+`cheaperinference/` prefix. This does not upgrade any unproven harness row.
