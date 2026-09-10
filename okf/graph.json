@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-09T23:24:21.671276+00:00",
+    "extracted_at": "2026-09-10T00:17:15.020730+00:00",
     "root_path": ".",
     "node_count": 318,
     "edge_count": 794,
@@ -157,12 +157,12 @@
       ],
       "description": "Architectural Decision Record mandating separate agent and grader virtual machines for secure, untrusted benchmark evaluation on GCP Batch.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-09T22:54:37Z",
+      "timestamp": "2026-09-10T00:17:12Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a3c0e7e52625ebf73286fd77d5b4de6c9ccb358c7f08277d33b3e6303ff6ed7f",
+        "sha256": "f5c47ca9813ac50a8492f9b9573640d95f96db552bf955058b4f3a3c953eedae",
         "word_count": 389,
         "verified_count": 1
       }
@@ -404,13 +404,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-09T23:24:19Z",
+      "timestamp": "2026-09-10T00:17:13Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "36a4ac432410b152d9f8a12321b745a4b6ea69bd72140cfa42946de82c9c6c81",
-        "word_count": 890,
+        "sha256": "9dd400b0bc7be8fa9d00b3441439f90725028133afa88af18ffb98ff1ed0ea0f",
+        "word_count": 959,
         "verified_count": 1
       }
     },
@@ -489,17 +489,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-09T21:38:57Z",
+      "timestamp": "2026-09-10T00:17:12Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3238f8a8618b71b0df697888893f58d3e9326dadad7a8d58081d3a065dd99e98",
+        "sha256": "f7536a199a0ec2b0c4fe771ac0963d72f7731e2b65c70d7a49bdcbe46eefebc5",
         "word_count": 3777,
         "verified_count": 1,
         "generated": {
-          "by": "claude/lane-233a-provenance",
-          "at": "2026-09-09T21:38:57Z",
+          "by": "controller",
+          "at": "2026-09-10T00:17:12Z",
           "tool": null,
           "metadata": {}
         }
@@ -684,13 +684,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-09T21:38:50Z",
+      "timestamp": "2026-09-10T00:17:13Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f3affae65f59a6ab300d6d7ad096278b3ac487af91227c6f9c3bd50284961c1e",
-        "word_count": 1020,
+        "sha256": "f8b57e70f60f1e1957fae5236662c6bb29601646ee9fe8b04b997a8f96660249",
+        "word_count": 1079,
         "verified_count": 1
       }
     },
@@ -803,12 +803,12 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-09T22:54:38Z",
+      "timestamp": "2026-09-10T00:17:12Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "24f9026ecaa63536d1b3161c6afd0c7a80051fd43de263b536409ac442798e41",
+        "sha256": "0bb4d34334870267058f44530c440d416c3e40eafdadaf4fceff5878d81d7a78",
         "word_count": 1339,
         "verified_count": 1
       }
