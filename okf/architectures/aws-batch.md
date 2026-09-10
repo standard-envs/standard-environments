@@ -4,7 +4,7 @@ title: "AWS Batch Resilience Lane"
 description: "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery."
 resource: "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
 tags: [aws, batch, resiliency, execution, capacity]
-timestamp: "2026-09-10T00:55:52Z"
+timestamp: "2026-09-10T01:00:15Z"
 status: stable
 sources:
   - resource: "docs/implementation/aws-batch.md"
@@ -12,8 +12,8 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "codex/ticket-232-runtime-followup"
-  at: "2026-09-10T00:55:52Z"
-  method: "232 follow-up source inspection at fee32776; 76 focused tests passed with 9 Docker tests deselected, 2 mocked Terraform policy plans passed, Terraform validate and focused Ruff/mypy passed. Verified execution-role log and legacy-only ECR permissions, task-bound disk sizing, and Compose network admission/runtime refusals. No cloud deployment or BuildKit metadata-isolation proof."
+  at: "2026-09-10T01:00:15Z"
+  method: "Merged reviewed source provenance from main 82257d9e while preserving runtime admission controls; 95 focused Compose, AWS admission and approval tests passed, with 3 Docker tests deselected. Three mocked Terraform execution plans pass, including no ECR access for an empty bootstrap. Prior focused evidence: 232 follow-up source inspection at fee32776; 76 focused tests passed with 9 Docker tests deselected, 2 mocked Terraform policy plans passed, Terraform validate and focused Ruff/mypy passed. Verified execution-role log and legacy-only ECR permissions, task-bound disk sizing, and Compose network admission/runtime refusals. No cloud deployment or BuildKit metadata-isolation proof."
   status: pass
 stale_after: "2027-03-08"
 related:
@@ -165,10 +165,10 @@ digest instead of changing a previously accepted task's image identity.
 
 The ECS execution role grants `logs:CreateLogStream` and `logs:PutLogEvents`
 only for streams in the Batch log group, in addition to reading the dedicated
-registry-token secret. While `runner_image` is null, the retained ECR fallback
+registry-token secret. While `runner_image` is null and a legacy `runner_digest` is configured, the retained ECR fallback
 also receives `ecr:GetAuthorizationToken` and layer/image reads scoped to this
 account and region's `ge-awsbatch` repository. A configured central runner image
-removes those ECR grants. Mocked Terraform plans verify both configurations;
+removes those ECR grants. Empty bootstrap also receives no ECR grants. Mocked Terraform plans verify all three configurations;
 these checks do not establish a deployed permission change.
 
 AWS disk admission selects recorded image sizes through the accepted task's
@@ -190,3 +190,14 @@ These tests establish Compose rejection at the admission and runtime boundaries.
 BuildKit's own build-time network isolation remains separate work in
 [PR #298](https://github.com/davidbzyk/general-environments/pull/298); this change
 makes no live metadata-isolation or source-build security acceptance claim.
+
+## Immutable source dependencies (GE-265B)
+
+Source tasks use their reviewed dependency digests without catalog alias lookup.
+Admission permits an explicitly configured mirror only for that approved content
+and requires the selected target to be in the configured central registry before
+allocation. Placement and grader relocation preserve the frozen reference.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.
+
+The AWS grader transition preserves protocol-1 manifests for in-flight shared-image jobs while new submissions emit protocol 2. Legacy source jobs must be drained before rollout; old frozen runner images cannot enforce the new source approval boundary.

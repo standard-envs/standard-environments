@@ -280,6 +280,7 @@ class ImageSources:
     external_images: tuple[str, ...]
     image_services: dict[str, str] = field(default_factory=dict)
     image_service_platforms: dict[str, str] = field(default_factory=dict)
+    task_root: Path | None = None
 
     @property
     def base_images(self) -> tuple[str, ...]:
@@ -480,8 +481,9 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
                 alias for alias in image_services.values() if alias not in aliases
             )
         ),
-        image_services,
-        image_service_platforms,
+        image_services=image_services,
+        image_service_platforms=image_service_platforms,
+        task_root=root,
     )
     for key, alias in image_services.items():
         producer = result.aliases.get(alias)

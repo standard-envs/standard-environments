@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-10T00:55:52Z"
+timestamp: "2026-09-10T01:00:15Z"
 status: stable
 verified:
   by: "codex/ticket-232-runtime-followup"
-  at: "2026-09-10T00:55:52Z"
-  method: "232 follow-up source inspection at fee32776 and focused AWS admission tests: task-bound large-image regression retains a 120 GiB reservation despite a newer small alias row and refuses a 100 GiB estate. Compose network overrides refuse via task_resources before allocation; frozen selection, leases, retry lineage and route persistence unchanged."
+  at: "2026-09-10T01:00:15Z"
+  method: "Merged reviewed source provenance from main 82257d9e while preserving runtime admission controls; 95 focused Compose, AWS admission and approval tests passed, with 3 Docker tests deselected. Three mocked Terraform execution plans pass, including no ECR access for an empty bootstrap. Prior focused evidence: 232 follow-up source inspection at fee32776 and focused AWS admission tests: task-bound large-image regression retains a 120 GiB reservation despite a newer small alias row and refuses a 100 GiB estate. Compose network overrides refuse via task_resources before allocation; frozen selection, leases, retry lineage and route persistence unchanged."
   status: pass
 covers:
   - "services/api/openapi.json"
@@ -179,8 +179,8 @@ bytes. The worker preserves these references through agent and grader phases.
 Individual and grouped GCP/AWS submissions inspect explicitly opted-in source
 bundles and exclude source output aliases from registry requirements. For these
 tasks, the immutable bundle takes precedence over stale flattened image indexes.
-Image-only Compose services still use normal registry mappings. Existing shared-image
-inventories retain their indexed fast path. Provider enablement, resource admission,
+Image-only Compose services use the same immutable task approvals. Shared-image
+inventories retain their catalog mapping behavior. Provider enablement, resource admission,
 and credential requirements continue to gate launch.
 
 ## AWS image and network admission (232 follow-up)
@@ -197,3 +197,11 @@ nondefault attachment options, includes and extensions. The direct Harbor runtim
 rechecks these controls before startup, including extra Compose overlays.
 Frozen task selection, durable leases, retry lineage and gateway-route persistence
 retain their existing contracts.
+
+## Immutable source dependencies (GE-265B)
+
+Both providers require an accepted source task and its exact stored approvals.
+Missing, foreign, mutable, or unavailable digests produce named admission
+refusals; source dependency failures never trigger per-task image publishing.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.

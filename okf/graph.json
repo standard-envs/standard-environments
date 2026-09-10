@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T00:55:52.299411+00:00",
+    "extracted_at": "2026-09-10T01:00:15.739355+00:00",
     "root_path": ".",
-    "node_count": 319,
-    "edge_count": 796,
-    "density": 0.007847,
+    "node_count": 324,
+    "edge_count": 807,
+    "density": 0.007711,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -242,13 +242,13 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-10T00:55:52Z",
+      "timestamp": "2026-09-10T01:00:15Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8a068562c63ce90380ab127a11e4d34520adc01cf2cc1e7e525c4ae5da025df0",
-        "word_count": 971,
+        "sha256": "60c6a7e24502fdeb1a2bd40c91f3cfb04d7f22f80fbfabe342fe81e1bd162f9f",
+        "word_count": 1018,
         "verified_count": 1
       }
     },
@@ -404,13 +404,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-10T00:55:52Z",
+      "timestamp": "2026-09-10T01:00:15Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8324e1fca8d6dc6d1f7389e519cfcb6444189b4fcb01ae21697debc0659d25d9",
-        "word_count": 1201,
+        "sha256": "87bff1ec1fbbc27f01f89bf3f63f33e1f8d1b30a0faecfdbabf9403826041916",
+        "word_count": 1315,
         "verified_count": 1
       }
     },
@@ -632,13 +632,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-10T00:55:52Z",
+      "timestamp": "2026-09-10T01:00:15Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b15b69f69fb7c3e9a9969f9f6536cb7216b1f5bcd783a67964fda7ce2cc0e1f7",
-        "word_count": 930,
+        "sha256": "04c8d714de35f247afccff68b7d49c53cb5110957eae9f91536be22c2c60ebdb",
+        "word_count": 1011,
         "verified_count": 1
       }
     },
@@ -684,13 +684,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-10T00:55:52Z",
+      "timestamp": "2026-09-10T01:00:15Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "420fdc05133d1ffb77c7c7d0efe6eaabef7f1197c6cd69f46b7f64726f4481f2",
-        "word_count": 1192,
+        "sha256": "c3607e48f325067f059698c7c661c89e936597e3eae34961c93502fd964abe6c",
+        "word_count": 1242,
         "verified_count": 1
       }
     },
@@ -803,13 +803,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-10T00:55:52Z",
+      "timestamp": "2026-09-10T01:00:15Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "afc182138248c46a09c885bb5a0fbc7d3cc50dc28507fa782bc1555a67fea2c1",
-        "word_count": 1439,
+        "sha256": "1283ee551b10f7e92117609c75866413470fb6ec031e173aea656f28a9967941",
+        "word_count": 1492,
         "verified_count": 1
       }
     },
@@ -1439,13 +1439,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-10T00:55:52Z",
+      "timestamp": "2026-09-10T01:00:15Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cee2b41c2eada3fa6a866b9a7c4ac045ae001d005633323a1c40d668581bb163",
-        "word_count": 879,
+        "sha256": "45a39d2875ebcde8a600644161547ae0d0f924f583cd09d82cb2bb5f37450409",
+        "word_count": 1130,
         "verified_count": 1
       }
     },
@@ -1552,13 +1552,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-09T22:03:57Z",
+      "timestamp": "2026-09-09T22:46:22Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2892a3e3fde935e1e16aaa4ef8c1b406833ea4e90ace8e823557a591b3727993",
-        "word_count": 1325,
+        "sha256": "db0bd172dbfb16d4b7d04f2e8b70126c78da382baa40db971756dc7b80cc8f2a",
+        "word_count": 1421,
         "verified_count": 1
       }
     },
@@ -2390,6 +2390,25 @@
         "legacy"
       ],
       "description": "Referenced target: .notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "../../docs/source-image-approval.md",
+      "label": "Source Image Approval",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "..",
+      "source_file": "../../docs/source-image-approval.md",
+      "status": "unverified",
+      "tags": [
+        ".."
+      ],
+      "description": "Referenced target: ../../docs/source-image-approval.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -5913,6 +5932,82 @@
       "metadata": {}
     },
     {
+      "id": "packages/ge-core/src/ge_core/harbor/source_approval.py",
+      "label": "Source Approval",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/source_approval.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/source_approval.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/harbor/image_build.py",
+      "label": "Image Build",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/image_build.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/image_build.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/harbor/image_sources.py",
+      "label": "Image Sources",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/image_sources.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/image_sources.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/harbor/source_environment.py",
+      "label": "Source Environment",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/source_environment.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/source_environment.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": ".notes/tickets/functional/179-per-dataset-image-prepublish.md",
       "label": "179 Per Dataset Image Prepublish",
       "concept_type": "LegacyDoc",
@@ -8699,6 +8794,20 @@
       }
     },
     {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "../../docs/source-image-approval.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source image approval",
+        "line_number": 163,
+        "raw_target": "../../docs/source-image-approval.md"
+      }
+    },
+    {
       "source": "okf/adrs/adr-0008-platform-owned-subscription-refresh.md",
       "target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
       "relation": "depends_on",
@@ -9652,6 +9761,20 @@
         "text": "PR #298",
         "line_number": 189,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "../../docs/source-image-approval.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source image approval",
+        "line_number": 196,
+        "raw_target": "../../docs/source-image-approval.md"
       }
     },
     {
@@ -11110,6 +11233,20 @@
       }
     },
     {
+      "source": "okf/architectures/platform-gateway.md",
+      "target": "../../docs/source-image-approval.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source image approval",
+        "line_number": 189,
+        "raw_target": "../../docs/source-image-approval.md"
+      }
+    },
+    {
       "source": "okf/architectures/run-outcome-classification.md",
       "target": "okf/adrs/adr-0004-two-vm-isolated-execution.md",
       "relation": "depends_on",
@@ -11321,6 +11458,20 @@
         "text": "AWS Batch lane",
         "line_number": 141,
         "raw_target": "aws-batch.md"
+      }
+    },
+    {
+      "source": "okf/architectures/run-submission.md",
+      "target": "../../docs/source-image-approval.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source image approval",
+        "line_number": 203,
+        "raw_target": "../../docs/source-image-approval.md"
       }
     },
     {
@@ -12355,6 +12506,20 @@
         "text": "PR #298",
         "line_number": 197,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
+      }
+    },
+    {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "../../docs/source-image-approval.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source image approval",
+        "line_number": 204,
+        "raw_target": "../../docs/source-image-approval.md"
       }
     },
     {
@@ -15173,6 +15338,54 @@
     },
     {
       "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": "packages/ge-core/src/ge_core/harbor/source_approval.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/source_approval.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": "packages/ge-core/src/ge_core/harbor/image_build.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/image_build.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": "packages/ge-core/src/ge_core/harbor/image_sources.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/image_sources.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": "packages/ge-core/src/ge_core/harbor/source_environment.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/source_environment.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/dataset-image-readiness.md",
       "target": ".notes/tickets/functional/179-per-dataset-image-prepublish.md",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -15217,6 +15430,20 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/architectures/two-vm-gcp-batch.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": "../../docs/source-image-approval.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source image approval",
+        "line_number": 150,
+        "raw_target": "../../docs/source-image-approval.md"
       }
     },
     {
@@ -15641,7 +15868,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS lane",
-        "line_number": 55,
+        "line_number": 57,
         "raw_target": "../architectures/aws-batch.md"
       }
     },
@@ -15655,7 +15882,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 78,
+        "line_number": 80,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -15669,8 +15896,22 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 168,
+        "line_number": 170,
         "raw_target": "../architectures/run-outcome-classification.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/worker-loop.md",
+      "target": "../../docs/source-image-approval.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source image approval",
+        "line_number": 220,
+        "raw_target": "../../docs/source-image-approval.md"
       }
     },
     {

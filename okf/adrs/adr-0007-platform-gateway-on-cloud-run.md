@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-10T00:55:52Z"
+timestamp: "2026-09-10T01:00:15Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "codex/ticket-232-runtime-followup"
-  at: "2026-09-10T00:55:52Z"
-  method: "232 follow-up bounded source/diff inspection at fee32776: sandbox.py changes only AWS task-bound image sizing; gateway reachability checks, Cloud Run configuration, key storage and route construction are unchanged. No deployment or gateway call performed."
+  at: "2026-09-10T01:00:15Z"
+  method: "Merged reviewed source provenance from main 82257d9e while preserving runtime admission controls; 95 focused Compose, AWS admission and approval tests passed, with 3 Docker tests deselected. Three mocked Terraform execution plans pass, including no ECR access for an empty bootstrap. Prior focused evidence: 232 follow-up bounded source/diff inspection at fee32776: sandbox.py changes only AWS task-bound image sizing; gateway reachability checks, Cloud Run configuration, key storage and route construction are unchanged. No deployment or gateway call performed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -157,3 +157,11 @@ The `fee32776` sandbox change scopes AWS image-size lookup to the accepted task
 version. Inspection confirms that gateway reachability checks, per-lane runtime
 origins, virtual-key handling, and this Cloud Run/Cloud SQL decision are unchanged.
 This is a source-level attestation; no gateway deployment or live call was made.
+
+## Immutable source dependencies (GE-265B)
+
+Cloud source images now require task-bound immutable dependency approvals.
+This does not change gateway identity or credential custody; build-time network
+isolation remains the separate GE-265A acceptance gate.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.

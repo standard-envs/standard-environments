@@ -25,6 +25,9 @@ variables {
 
 run "execution_integrations" {
   command = plan
+  variables {
+    runner_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
   plan_options {
     target = [aws_iam_role_policy.registry_execution, aws_cloudwatch_log_group.jobs]
   }
@@ -77,5 +80,18 @@ run "central_execution_has_no_ecr_access" {
       "logs:CreateLogStream", "logs:PutLogEvents", "secretsmanager:GetSecretValue"
     ])
     error_message = "Central runner initialization needs only scoped logs and registry-token reads."
+  }
+}
+
+run "empty_bootstrap_has_no_ecr_access" {
+  command = plan
+  plan_options {
+    target = [aws_iam_role_policy.registry_execution, aws_cloudwatch_log_group.jobs]
+  }
+  assert {
+    condition = alltrue(flatten([for statement in jsondecode(aws_iam_role_policy.registry_execution.policy).Statement :
+      [for action in statement.Action : !startswith(action, "ecr:")]
+    ]))
+    error_message = "An empty bootstrap has no legacy runner requiring ECR access."
   }
 }

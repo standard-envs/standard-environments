@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-10T00:55:52Z"
+timestamp: "2026-09-10T01:00:15Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -23,8 +23,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "codex/ticket-232-runtime-followup"
-  at: "2026-09-10T00:55:52Z"
-  method: "232 follow-up bounded source/diff inspection at fee32776: AWS image sizing and Compose network restrictions do not change gateway host validation, frozen route payloads, model credential channels, or key allocation/revocation. No gateway deployment or live call performed."
+  at: "2026-09-10T01:00:15Z"
+  method: "Merged reviewed source provenance from main 82257d9e while preserving runtime admission controls; 95 focused Compose, AWS admission and approval tests passed, with 3 Docker tests deselected. Three mocked Terraform execution plans pass, including no ECR access for an empty bootstrap. Prior focused evidence: 232 follow-up bounded source/diff inspection at fee32776: AWS image sizing and Compose network restrictions do not change gateway host validation, frozen route payloads, model credential channels, or key allocation/revocation. No gateway deployment or live call performed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -170,7 +170,7 @@ and private Ticket 177.
 
 ## Per-task source builds (GE-265)
 
-`PhaseManifest.source_build_protocol = 1` participates in the runner compatibility
+`PhaseManifest.source_build_protocol = 2` participates in the runner compatibility
 hash; deploy rebuilt agent and grader runner images with source-build admission.
 Task Dockerfiles build before agent/judge execution. Build subprocesses receive only
 the frozen Docker client environment, not model or judge environment credentials.
@@ -183,3 +183,13 @@ host validation, frozen runtime origins, or virtual-key allocation and revocatio
 Task-authored Compose network overrides now refuse before direct Harbor startup,
 including for source-build tasks. This validates Compose configuration; it does
 not establish BuildKit metadata isolation or a new gateway deployment.
+
+## Immutable source dependencies (GE-265B)
+
+Source protocol version 2 participates in the compatibility hash. Task-image
+approvals are non-secret manifest data, validated before image staging; gateway
+credentials remain outside dependency evidence.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.
+
+Protocol 2 remains the default for new phase manifests; readers also accept protocol 1 for shared-image jobs already in flight. This preserves the frozen protocol when workers attach agent output instead of breaking durable grader transitions.

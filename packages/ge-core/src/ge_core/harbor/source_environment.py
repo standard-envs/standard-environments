@@ -29,7 +29,7 @@ class SourceDockerEnvironment(DockerEnvironment):
     ):
         super().__init__(*args, **kwargs)
         self._source_state = Path(source_build_state) if source_build_state else None
-        self._source_images = source_build_images or {}
+        self._source_images = source_build_images
 
     @property
     def _docker_compose_paths(self) -> list[Path]:
@@ -49,7 +49,10 @@ class SourceDockerEnvironment(DockerEnvironment):
             return
         sources = inspect_image_sources(root)
         role = self.environment_dir.name
-        if sources is None or not sources.ordered(role):
+        if sources is None or (
+            not sources.ordered(role)
+            and not any(key.startswith(role + "/") for key in sources.image_services)
+        ):
             await super().start(force_build)
             return
         self._source_builder = builder = TaskImageBuilder(

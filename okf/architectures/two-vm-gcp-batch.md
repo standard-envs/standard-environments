@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-09-10T00:55:52Z"
+timestamp: "2026-09-10T01:00:15Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
@@ -22,8 +22,8 @@ sources:
   - resource: "services/api/src/ge_api/services/task_runtime_backfill.py"
 verified:
   by: "codex/ticket-232-runtime-followup"
-  at: "2026-09-10T00:55:52Z"
-  method: "232 follow-up bounded source/diff inspection at fee32776: AWS-specific sandbox sizing does not change GCP admission or two-VM phase handoff. Shared SourceDockerEnvironment Compose validation is covered by prebuilt/on-demand direct-runtime tests; BuildKit metadata isolation and live cloud acceptance remain unverified here."
+  at: "2026-09-10T01:00:15Z"
+  method: "Merged reviewed source provenance from main 82257d9e while preserving runtime admission controls; 95 focused Compose, AWS admission and approval tests passed, with 3 Docker tests deselected. Three mocked Terraform execution plans pass, including no ECR access for an empty bootstrap. Prior focused evidence: 232 follow-up bounded source/diff inspection at fee32776: AWS-specific sandbox sizing does not change GCP admission or two-VM phase handoff. Shared SourceDockerEnvironment Compose validation is covered by prebuilt/on-demand direct-runtime tests; BuildKit metadata isolation and live cloud acceptance remain unverified here."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -179,7 +179,7 @@ AWS phase runner while preserving separate agent and grader allocations.
 
 The nullable `runtime_image_policy` index is populated during ingestion/backfill.
 Deploy migration `265a1b2c3d4e` and runner images carrying
-`PhaseManifest.source_build_protocol = 1` before launching opted-in tasks. The
+`PhaseManifest.source_build_protocol = 2` before launching opted-in tasks. The
 compatibility hash rejects older runner images. Local Docker tests establish build,
 trial isolation, cancellation, timeout, and cleanup behavior; actual Terminal Bench
 2 then 4 cloud runs remain separate acceptance work.
@@ -198,3 +198,11 @@ The direct-runtime tests exercise prebuilt and on-demand tasks without launching
 cloud VMs. They do not prove GCP or AWS BuildKit metadata isolation; the separate
 source-build correction is tracked in
 [PR #298](https://github.com/davidbzyk/general-environments/pull/298).
+
+## Immutable source dependencies (GE-265B)
+
+Both phase manifests retain the same approved dependency set and task archive
+identity. The grader verifies that contract and rebuilds its local source
+closure; generated task OCI images are not transferred between VMs.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.
