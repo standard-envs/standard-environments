@@ -190,9 +190,13 @@ async def sweep_stale_running_builds(
         .values(
             status=RunStatus.FAILED, finished_at=datetime.now(UTC), error="worker lost"
         )
-        .returning(RunnerImageBuild.id)
+        .returning(RunnerImageBuild.id, RunnerImageBuild.contract_digest)
     )
-    swept = [row[0] for row in result.all()]
+    swept = result.all()
+    for _build_id, digest in swept:  # 233c-2b: waiting jobs learn the build died
+        await fail_jobs_awaiting_build(
+            session, contract_digest=digest, error="worker lost"
+        )
     await session.flush()
     return len(swept)
 
