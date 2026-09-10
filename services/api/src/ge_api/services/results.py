@@ -1495,15 +1495,7 @@ async def prelock_trial_identities(
     *,
     scrub: Callable[[str], str] = shape_scrub,
 ) -> None:
-    """Intern a batch's shared identities in one deterministic lock order.
-
-    A CLI backfill imports each dataset in one transaction. Two datasets may
-    name the same agents in opposite trial order, so interning lazily while
-    projecting trials can make their unique-key upserts deadlock. Acquiring
-    every agent lock, then every model lock, in sorted identity order removes
-    that cycle while leaving the existing per-trial upserts and transaction
-    boundary unchanged.
-    """
+    """Intern shared identities in deterministic agent-then-model lock order."""
     agents: dict[tuple[str, str], dict[str, Any]] = {}
     models: dict[tuple[str, str], dict[str, Any]] = {}
     for trial_result in trial_results:
