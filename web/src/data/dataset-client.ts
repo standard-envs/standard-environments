@@ -850,6 +850,43 @@ export async function fetchTaskManifest(
   }));
 }
 
+export interface TaskFile {
+  readonly path: string;
+  readonly content: string;
+  readonly digest: string;
+  readonly sizeBytes: number;
+  readonly mode: string;
+}
+
+const taskFileWireSchema = z.object({
+  path: z.string().min(1),
+  content: z.string(),
+  digest: z.string(),
+  size_bytes: z.number().int().nonnegative(),
+  mode: z.string(),
+});
+
+/** One bounded UTF-8 file, authorized through its published task manifest. */
+export async function fetchTaskFile(
+  taskId: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<TaskFile> {
+  const query = new URLSearchParams({ path });
+  const payload = await datasetJson(
+    `/tasks/${encodeURIComponent(taskId)}/file?${query}`,
+    signal,
+  );
+  const file = taskFileWireSchema.parse(payload);
+  return {
+    path: file.path,
+    content: file.content,
+    digest: file.digest,
+    sizeBytes: file.size_bytes,
+    mode: file.mode,
+  };
+}
+
 export interface TaskGate {
   readonly checks: readonly GateCheck[];
   readonly outcome: string;

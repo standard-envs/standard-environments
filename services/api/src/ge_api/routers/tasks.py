@@ -42,6 +42,7 @@ from ge_api.schemas import (
     TaskFacetField,
     TaskFacetRead,
     TaskFacetValueRead,
+    TaskFileRead,
     TaskRead,
     TaskTreeEntryRead,
     TaskTreeRead,
@@ -64,8 +65,12 @@ from ge_api.services.gate import (
 from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.submission_eligibility import read_credential_provenance
 from ge_api.services.task_tree import (
+    TaskFileNotFound,
+    TaskFileTooLarge,
+    TaskFileUnsupported,
     TaskTreeNotFound,
     TaskTreeUnavailable,
+    read_task_file,
     read_task_tree,
 )
 from ge_api.services.visibility import (
@@ -392,6 +397,40 @@ async def list_task_tree(
         limit=limit,
         offset=offset,
     )
+
+
+@router.get(
+    "/{task_id}/file",
+    response_model=TaskFileRead,
+    summary="Preview one published task file",
+)
+async def get_task_file(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    task_id: UUID,
+    path: Annotated[str, Query(min_length=1)],
+) -> TaskFileRead:
+    """Fetch one verified UTF-8 blob through its visible task manifest."""
+    try:
+        file = await read_task_file(session, storage, principal, task_id, path)
+    except (TaskTreeNotFound, TaskFileNotFound) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except TaskFileUnsupported as exc:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)
+        ) from exc
+    except TaskFileTooLarge as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc)
+        ) from exc
+    except TaskTreeUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    return TaskFileRead.model_validate(file)
 
 
 @router.get(

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T15:59:53.328328+00:00",
+    "extracted_at": "2026-09-10T18:05:48.981115+00:00",
     "root_path": ".",
     "node_count": 326,
     "edge_count": 810,
@@ -659,13 +659,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-10T01:54:21Z",
+      "timestamp": "2026-09-10T18:00:13Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "88ad890a083bf47b458517e520fcc9c771289029bc40c86ad92bbf140dde9590",
-        "word_count": 2351,
+        "sha256": "1ada2ff2ee887881dd52feb12f636b7ef66ce8930d1b57d7a295978f57cbbb85",
+        "word_count": 2374,
         "verified_count": 1
       }
     },
@@ -829,15 +829,15 @@
         "workbench",
         "sse-streaming"
       ],
-      "description": "Frontend architecture for the Task Authoring Workbench, App Selector, Dataset Catalog Admin Console, and Live Trajectory Streaming.",
-      "resource": "web/src/app/(app)/tasks/page.tsx",
-      "timestamp": "2026-09-08T22:20:47Z",
+      "description": "Frontend architecture for task authoring, bundle inspection, catalog administration, and live trajectory streaming.",
+      "resource": "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx",
+      "timestamp": "2026-09-10T18:00:13Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d16f8cbdfcc63a5f7c693959049a9925fa5a7c1d8f486be926abe0b3d7b5839a",
-        "word_count": 467,
+        "sha256": "b53e0c185c82a1e4a0777b12943a7138b7c440f9333550ac3a5806684c189e32",
+        "word_count": 544,
         "verified_count": 1
       }
     },
@@ -913,13 +913,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-10T03:42:13Z",
+      "timestamp": "2026-09-10T18:00:13Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "70d435bba20af1ccba00e599486b7e528ee4334621543b5f58367b42219f729d",
-        "word_count": 580,
+        "sha256": "5afcbad774e866a52b67c47f94a222ff349ce1b34230478559a522178ee7b9ea",
+        "word_count": 629,
         "verified_count": 1
       }
     },
@@ -4203,17 +4203,17 @@
       "metadata": {}
     },
     {
-      "id": "web/src/app/(app)/tasks/page.tsx",
-      "label": "Page",
+      "id": "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx",
+      "label": "Hero Task Inspector View",
       "concept_type": "SourceCode",
       "file_type": "source_code",
       "domain": "codebase",
-      "source_file": "web/src/app/(app)/tasks/page.tsx",
+      "source_file": "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx",
       "status": "unverified",
       "tags": [
         "codebase"
       ],
-      "description": "Referenced target: web/src/app/(app)/tasks/page.tsx",
+      "description": "Referenced target: web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -12686,14 +12686,14 @@
     },
     {
       "source": "okf/architectures/ui-lab-consoles.md",
-      "target": "web/src/app/(app)/tasks/page.tsx",
+      "target": "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx",
       "relation": "implements_resource",
       "confidence": "EXTRACTED",
       "confidence_score": 0.9,
       "provenance": "frontmatter:resource",
       "weight": 0.9,
       "metadata": {
-        "raw_target": "web/src/app/(app)/tasks/page.tsx"
+        "raw_target": "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx"
       }
     },
     {

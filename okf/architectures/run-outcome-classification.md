@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-10T01:54:21Z"
+timestamp: "2026-09-10T18:00:13Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-10T01:54:21Z"
-  method: "Re-attested after merging main into 233c-2a; then as before: Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
+  at: "2026-09-10T18:00:13Z"
+  method: "Confirmed the task file preview is a read-only catalog operation that creates no trial, run, evidence, or outcome record. Existing run-outcome behavior remains unchanged; 13 focused API tests, 1,380 web tests, TypeScript, and ESLint passed. No cloud deployment or production backfill is claimed."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -66,6 +66,9 @@ Harbor reports a job as succeeded when its pipeline ran. That is not the same
 as "the agent answered and the grader judged it". Ticket 166 introduced one
 classification, decided once at ingest and read everywhere else, so the run
 list, the run-group panel, the trial page and the persisted rows all agree.
+
+The published task file preview is catalog inspection only. Reading a bundle
+file creates no execution, trial evidence, grading event, or outcome projection.
 
 ## The classification (decided at ingest)
 

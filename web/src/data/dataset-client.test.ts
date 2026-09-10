@@ -10,6 +10,7 @@ import {
   fetchTaxonomyFacets,
   fetchTaskInspection,
   fetchTaskManifest,
+  fetchTaskFile,
   fetchTaskRuns,
 } from "./dataset-client";
 import { apiUrl } from "./test-support";
@@ -559,6 +560,33 @@ describe("fetchTaskManifest", () => {
 
     await expect(fetchTaskManifest(TASK_ID)).resolves.toBe(
       undefined,
+    );
+  });
+});
+
+describe("fetchTaskFile", () => {
+  it("maps one manifest-authorized text file and encodes its path", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      json({
+        path: "tests/check me.py",
+        content: "assert True\n",
+        digest: DIGEST,
+        size_bytes: 12,
+        mode: "0644",
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchTaskFile(TASK_ID, "tests/check me.py")).resolves.toEqual({
+      path: "tests/check me.py",
+      content: "assert True\n",
+      digest: DIGEST,
+      sizeBytes: 12,
+      mode: "0644",
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining("path=tests%2Fcheck+me.py"),
+      { method: "GET", signal: undefined },
     );
   });
 });

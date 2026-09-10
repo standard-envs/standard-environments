@@ -110,6 +110,8 @@ export const queryKeys = {
     ["task", taskId, devUserId, "inspection"] as const,
   taskManifest: (taskId: string, devUserId: string) =>
     ["task", taskId, devUserId, "manifest"] as const,
+  taskFile: (taskId: string, path: string | null, devUserId: string) =>
+    ["task", taskId, devUserId, "file", path] as const,
   taxonomyFacets: (field: datasetApi.TaxonomyField, devUserId: string) =>
     ["taxonomy-facets", field, devUserId] as const,
   benchmarkTaxonomyFacets: (
@@ -458,6 +460,21 @@ export function useTaskManifest(taskId: string, devUserId: string) {
     queryKey: queryKeys.taskManifest(taskId, devUserId),
     queryFn: async ({ signal }) =>
       (await datasetApi.fetchTaskManifest(taskId, signal)) ?? null,
+  });
+}
+
+export function useTaskFile(
+  taskId: string,
+  path: string | null,
+  devUserId: string,
+) {
+  return useQuery({
+    queryKey: queryKeys.taskFile(taskId, path, devUserId),
+    queryFn: async ({ signal }) =>
+      path === null
+        ? null
+        : datasetApi.fetchTaskFile(taskId, path, signal),
+    enabled: path !== null,
   });
 }
 
