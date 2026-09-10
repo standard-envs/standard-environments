@@ -115,3 +115,29 @@ and stable image-build recovery-page ID capture. New upstream admission, build-f
 and redaction tests remain because they exercise distinct pending-digest states.
 The inventory current-count column reflects the rebased tree; baseline runtime
 columns retain their historical meaning.
+
+## First hosted-run follow-up
+
+The first hosted run after billing recovery exposed two worker failures on
+`a8cae24c` that passed on macOS and the Linux ARM64 diagnostic machine.
+
+- **PY-R4:** `test_aws_dispatch_does_not_inherit_local_or_gcp_caps[500]`
+  exceeded the 60-second per-test limit. A local SQL probe counted **18,853
+  statements, including 15,548 SELECTs**, for one case (7.30s call locally).
+  The 1/10/500 repeated full lifecycles now become one real two-job concurrent
+  dispatch with other-lane caps set to one, plus real-SQL selection tests at
+  AWS limits one and 500 over 501 pending rows. Three collected cases remain.
+  Their combined probe used 2,583 SQL statements including fixture migrations;
+  the concurrent call took 0.22s and the 500-boundary call 0.04s. Inheriting the
+  local cap and selecting 501 rows each fail the appropriate replacement test.
+- **PY-R5:** cancellation commits durable Harbor terminal proof before completing
+  cleanup. A second worker can claim the cancellation row during that handoff;
+  the old implementation calls `runner.cancel` again. The existing concurrency
+  test now forces both the held-row-lock boundary and the committed-proof
+  boundary. It failed in 1.99s before a four-line production correction reused
+  the retained terminal handle and existing terminalization path, then passed
+  in 1.90s. Exactly-one cancellation and persisted CANCELLED state are asserted.
+  This repairs production behavior; no expected cancellation count was relaxed.
+
+The full durability and AWS files pass together: **164 tests in 23.45s**.
+Hosted evidence remains required on the final revision.

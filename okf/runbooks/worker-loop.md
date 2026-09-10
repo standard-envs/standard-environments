@@ -273,3 +273,12 @@ This closes the Linux credential-renewal cancellation loop reproduced during the
 CI audit, without treating a timeout as proof that a runtime stopped. The real
 child-process regression failed before the change; it and the phase-renewal and
 staged-unknown cases passed afterward. See `docs/testing/linux-ci-diagnosis.md`.
+
+### Durable cancellation handoff
+
+A cancellation lane can publish Harbor terminal evidence before completing all
+cleanup. A second worker may claim that still-pending cancellation row during
+this handoff. Once `terminal_status` is durable, it reuses the retained terminal
+handle and existing terminalization path; it must not call `runner.cancel` again.
+The cancellation lane continues to own cleanup and retries rather than excluding
+these rows and stranding their unfinished work.

@@ -1815,6 +1815,10 @@ class JobService:
             output_dir=Path(job.output_dir) if job.output_dir else None,
             started_at=job.started_at,
         )
+        if job.terminal_status is not None:
+            return await self._claim_and_finish_observed_terminal(
+                session, job, handle, _terminal_handle_from_row(job, handle)
+            )
         runtime_state = await self._runtime_state(job)
         if runtime_state is RuntimeState.UNKNOWN:
             await store.heartbeat(

@@ -1468,8 +1468,10 @@ async def test_slow_launch_cancellation_is_attempted_only_once_in_the_tick(
             )
 
 
-async def test_cancellation_lane_excludes_concurrent_adoption(engine) -> None:
-    """A second worker cannot cancel a row while its lane owner holds the lock."""
+async def test_cancellation_lane_excludes_concurrent_adoption(
+    engine, monkeypatch
+) -> None:
+    """Cancellation stays exclusive through row locking and terminal-proof handoff."""
     from ge_core.adapters.factory import build_services
 
     class BlockingCancelRunner(FakeRunner):
@@ -1477,15 +1479,12 @@ async def test_cancellation_lane_excludes_concurrent_adoption(engine) -> None:
             super().__init__()
             self.collect_error = FileNotFoundError("cancelled run wrote no aggregate")
             self.first_entered = asyncio.Event()
-            self.second_entered = asyncio.Event()
             self.release = asyncio.Event()
 
         async def cancel(self, handle: RunHandle) -> RunHandle:
             self.cancellations.append(handle.job_id)
             if len(self.cancellations) == 1:
                 self.first_entered.set()
-            else:
-                self.second_entered.set()
             await self.release.wait()
             return handle.model_copy(update={"status": RunStatus.CANCELLED})
 
@@ -1515,18 +1514,39 @@ async def test_cancellation_lane_excludes_concurrent_adoption(engine) -> None:
         )
         await setup.commit()
 
+    terminal_committed = asyncio.Event()
+    release_terminal = asyncio.Event()
+    claim_terminalization = store.claim_terminalization
+
+    async def pause_first_terminal_handoff(session, **kwargs):
+        if kwargs.get("job_id") == job_id and not terminal_committed.is_set():
+            terminal_committed.set()
+            await release_terminal.wait()
+        return await claim_terminalization(session, **kwargs)
+
+    monkeypatch.setattr(store, "claim_terminalization", pause_first_terminal_handoff)
     first_tick = asyncio.create_task(workers[0].tick())
     second_tick: asyncio.Task[int] | None = None
     try:
         await asyncio.wait_for(runner.first_entered.wait(), timeout=1)
         second_tick = asyncio.create_task(workers[1].tick())
-        with pytest.raises(TimeoutError):
-            await asyncio.wait_for(
-                asyncio.shield(runner.second_entered.wait()), timeout=0.25
-            )
+        await asyncio.wait_for(second_tick, timeout=2)
+        assert runner.cancellations == [job_id]
+
+        runner.release.set()
+        await asyncio.wait_for(terminal_committed.wait(), timeout=2)
+        second_tick = asyncio.create_task(workers[1].tick())
+        await asyncio.wait_for(second_tick, timeout=2)
+        assert runner.cancellations == [job_id]
+        async with factory() as check:
+            finished = await check.get(JobSubmission, job_id)
+            assert finished is not None
+            assert finished.status is RunStatus.CANCELLED
+            assert finished.terminal_status is RunStatus.CANCELLED
     finally:
         runner.release.set()
-        await asyncio.gather(
+        release_terminal.set()
+        results = await asyncio.gather(
             first_tick,
             *(task for task in (second_tick,) if task is not None),
             return_exceptions=True,
@@ -1537,6 +1557,8 @@ async def test_cancellation_lane_excludes_concurrent_adoption(engine) -> None:
             )
 
     assert runner.cancellations == [job_id]
+
+    assert not [result for result in results if isinstance(result, BaseException)]
 
 
 # --------------------------------------------------------------------------
