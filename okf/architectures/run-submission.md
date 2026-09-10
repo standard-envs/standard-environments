@@ -295,8 +295,10 @@ creates a trial nor changes job status.
 
 Explicit `gateway: "litellm"` submission canonicalizes an unqualified legacy
 model to OpenRouter, while a registered prefix such as
-`cheaperinference/gpt-4.1-nano` remains unchanged. Unknown prefixes and malformed
-ids fail before a key is minted. The browser uses the same qualified roster id
+`cheaperinference/gpt-4.1-nano` remains unchanged. For compatibility, any
+unregistered qualified-looking value remains an unqualified legacy OpenRouter
+model id; malformed ids and invalid registered-provider ids fail before a key
+is minted. The browser uses the same qualified roster id
 when deciding whether a selection needs the gateway, so it cannot silently
 reinterpret a CheaperInference choice as OpenRouter.
 The run-setup credential selector delegates that comparison to the shared

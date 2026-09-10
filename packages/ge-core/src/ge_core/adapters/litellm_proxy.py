@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from ipaddress import ip_address
+from time import monotonic
 from typing import Any
 from urllib.parse import quote, urlsplit
 from uuid import UUID
@@ -17,12 +19,18 @@ from pydantic import BaseModel, Field, SecretStr
 
 from ge_core.models.platform_gateway_providers import PlatformGatewayProvider
 from ge_core.ports.gateway_route import GatewayRuntime, GatewayUsage
-from ge_core.ports.model_gateway import CatalogModel, ModelPrice
+from ge_core.ports.model_gateway import (
+    CatalogModel,
+    CatalogUnavailableReason,
+    ModelPrice,
+)
 
 logger = logging.getLogger(__name__)
 # Observed on 1.97.0: delete -> "Model with id=<x> not found in db",
 # update -> "Authentication Error, model not found".
 _MISSING_MODEL = re.compile(r"(Model with id=\S+ not found in db|, model not found$)")
+_PLATFORM_CATALOG_CACHE_SECONDS = 30.0
+_PLATFORM_CATALOG_FRESH_SECONDS = 24 * 60 * 60
 
 
 class LiteLlmProxyError(RuntimeError):
@@ -135,6 +143,13 @@ class LiteLlmProxyClient:
         self._master_key = master_key
         self._http = http
         self._timeout = timeout_seconds
+        self._platform_model_cache: dict[
+            str, tuple[float, tuple[CatalogModel, ...]]
+        ] = {}
+        self._platform_model_error_cache: dict[
+            str, tuple[float, LiteLlmProxyError]
+        ] = {}
+        self._platform_model_locks: dict[str, asyncio.Lock] = {}
 
     async def is_ready(self) -> bool:
         try:
@@ -232,6 +247,52 @@ class LiteLlmProxyClient:
     async def platform_models(
         self, provider: PlatformGatewayProvider
     ) -> tuple[CatalogModel, ...]:
+        cached = self._platform_model_cache.get(provider.id)
+        now = monotonic()
+        if cached is not None and now < cached[0]:
+            return cached[1]
+        cached_error = self._platform_model_error_cache.get(provider.id)
+        if cached_error is not None and now < cached_error[0]:
+            raise LiteLlmProxyError(
+                str(cached_error[1]), status_code=cached_error[1].status_code
+            )
+        lock = self._platform_model_locks.setdefault(provider.id, asyncio.Lock())
+        async with lock:
+            cached = self._platform_model_cache.get(provider.id)
+            now = monotonic()
+            if cached is not None and now < cached[0]:
+                return cached[1]
+            cached_error = self._platform_model_error_cache.get(provider.id)
+            if cached_error is not None and now < cached_error[0]:
+                raise LiteLlmProxyError(
+                    str(cached_error[1]), status_code=cached_error[1].status_code
+                )
+            try:
+                async with asyncio.timeout(min(self._timeout, 2.0)):
+                    models = await self._load_platform_models(provider)
+            except TimeoutError:
+                error = LiteLlmProxyError("LiteLLM platform catalog timed out")
+                self._platform_model_error_cache[provider.id] = (
+                    monotonic() + _PLATFORM_CATALOG_CACHE_SECONDS,
+                    error,
+                )
+                raise error from None
+            except LiteLlmProxyError as error:
+                self._platform_model_error_cache[provider.id] = (
+                    monotonic() + _PLATFORM_CATALOG_CACHE_SECONDS,
+                    error,
+                )
+                raise
+            self._platform_model_error_cache.pop(provider.id, None)
+            self._platform_model_cache[provider.id] = (
+                now + _PLATFORM_CATALOG_CACHE_SECONDS,
+                models,
+            )
+            return models
+
+    async def _load_platform_models(
+        self, provider: PlatformGatewayProvider
+    ) -> tuple[CatalogModel, ...]:
         models: list[CatalogModel] = []
         for row in await self._platform_model_rows(provider):
             alias = row.get("model_name")
@@ -240,6 +301,16 @@ class LiteLlmProxyClient:
                 continue
             observed_at = self._datetime(info.get("pricing_checked_at"))
             price = self._model_price(info, observed_at)
+            age = (
+                (datetime.now(UTC) - observed_at).total_seconds()
+                if observed_at is not None
+                else None
+            )
+            availability_reason = (
+                None
+                if age is not None and -300 <= age < _PLATFORM_CATALOG_FRESH_SECONDS
+                else CatalogUnavailableReason.CACHE_EXPIRED
+            )
             context = info.get("context_window")
             models.append(
                 CatalogModel(
@@ -250,6 +321,7 @@ class LiteLlmProxyClient:
                         context if isinstance(context, int) and context > 0 else None
                     ),
                     price=price,
+                    availability_reason=availability_reason,
                 )
             )
         return tuple(sorted(models, key=lambda model: model.provider_model_id))

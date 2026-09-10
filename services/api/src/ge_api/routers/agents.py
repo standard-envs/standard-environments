@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Annotated
 
@@ -51,17 +52,34 @@ async def list_agents(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> Page[AgentRosterRead]:
     limit = min(limit, settings.max_page_size)
-    platform_gateway_models: tuple[CatalogModel, ...] = ()
+    platform_gateway_models: list[CatalogModel] = []
     if (
         services.gateway_route_lifecycle is not None
         and services.litellm_proxy is not None
     ):
-        try:
-            platform_gateway_models = await services.litellm_proxy.platform_models(
-                PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
-            )
-        except LiteLlmProxyError as exc:
-            logger.warning("platform gateway catalog unavailable: %s", exc)
+        providers = tuple(
+            provider
+            for provider in PLATFORM_GATEWAY_PROVIDERS.values()
+            if provider.id != "openrouter"
+        )
+        results = await asyncio.gather(
+            *(
+                services.litellm_proxy.platform_models(provider)
+                for provider in providers
+            ),
+            return_exceptions=True,
+        )
+        for provider, result in zip(providers, results, strict=True):
+            if isinstance(result, BaseException):
+                if isinstance(result, LiteLlmProxyError):
+                    logger.warning(
+                        "platform gateway catalog unavailable for %s: %s",
+                        provider.id,
+                        result,
+                    )
+                    continue
+                raise result
+            platform_gateway_models.extend(result)
     roster = await list_agent_roster(
         session,
         user_id=principal.user_id,
@@ -69,7 +87,7 @@ async def list_agents(
         model_catalogs=settings.credential_model_catalogs,
         harness_registry=registry,
         platform_gateway_available=services.gateway_route_lifecycle is not None,
-        platform_gateway_models=platform_gateway_models,
+        platform_gateway_models=tuple(platform_gateway_models),
         self_hosted_catalog=await endpoint_catalog(session, user_id=principal.user_id),
     )
     return Page(

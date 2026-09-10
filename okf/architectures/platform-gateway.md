@@ -149,12 +149,14 @@ the gateway-proven roster; a provider-qualified model remains unambiguous at
 job admission and is forwarded through the same per-job virtual key.
 
 Catalog prices are discovery and budget estimates. CheaperInference's settled
-`billed_cost_usd` is authoritative: market routing can settle below the catalog
-ceiling, so `ge_cost_reconciliation=cheaperinference_usage_api` records the
-required reconciliation source.
+`billed_cost_usd` is authoritative because market routing can settle below the
+catalog ceiling. The model registration's
+`ge_cost_reconciliation=cheaperinference_usage_api` tag records the required
+future reconciliation source; automated provider-usage ingestion is not yet
+implemented, so trial spend remains LiteLLM's estimate today.
 
 Terraform root: `infra/litellm/gcp`, state prefix `litellm` in the shared
-`<project>-tfstate` bucket. The service account can read exactly the four
+`<project>-tfstate` bucket. The service account can read exactly the five
 secrets and connect to the one instance. Ingress is public; authorization is
 LiteLLM's key check. Sizing facts from the first apply: the container needs more
 than 1 GiB at startup (Prisma client generation), the Cloud SQL API defaults to

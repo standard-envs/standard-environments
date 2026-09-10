@@ -247,6 +247,19 @@ export function OpenRouterModelCombobox({
     return mergeModelOptions(embedded, overlay);
   }, [fetcher, liveItems, liveError, liveResult, agent, liveRoute, liveRoutes]);
 
+  const independentPlatformRegistrations = useMemo(
+    () =>
+      new Set(
+        (agent.gatewayModels?.models ?? [])
+          .filter(
+            (model) =>
+              model.harborModelName !== `openrouter/${model.providerModelId}`,
+          )
+          .map((model) => model.providerModelId),
+      ),
+    [agent.gatewayModels],
+  );
+
   const merged = useMemo(() => {
     const base = mergeModelOptions(directOptions, platformModelOptions(agent));
     if (liveResult?.freshness !== "unavailable" && liveResult?.freshness !== "stale") {
@@ -257,7 +270,9 @@ export function OpenRouterModelCombobox({
     if (liveRoute === "platform") {
       const smoke = gatewayModelId(agent);
       return base.map((option) =>
-        option.routes.includes("platform") && option.providerModelId !== smoke
+        option.routes.includes("platform") &&
+        option.providerModelId !== smoke &&
+        !independentPlatformRegistrations.has(option.providerModelId)
           ? {
               ...option,
               available: false,
@@ -273,7 +288,13 @@ export function OpenRouterModelCombobox({
         ? { ...option, routes: option.routes.filter((route) => route !== "direct") }
         : option,
     );
-  }, [directOptions, agent, liveResult, liveRoute]);
+  }, [
+    directOptions,
+    agent,
+    independentPlatformRegistrations,
+    liveResult,
+    liveRoute,
+  ]);
   const ranked = useMemo(
     () => rankAndFilterModelOptions(merged, { query, freeOnly }),
     [merged, query, freeOnly],

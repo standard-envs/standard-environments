@@ -47,6 +47,7 @@ from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
+    CatalogUnavailableReason,
     ModelCatalog,
 )
 
@@ -138,6 +139,7 @@ def _platform_gateway_catalog(
             state=ModelCatalogState.GATEWAY_PROVEN,
         )
     registered_models = sorted(registered, key=lambda model: model.provider_model_id)
+    registered_fresh = any(model.available for model in registered_models)
     registered_ids = {model.provider_model_id for model in registered_models}
     models = registered_models + [
         model
@@ -153,7 +155,16 @@ def _platform_gateway_catalog(
     return AgentModelCatalogRead(
         state=ModelCatalogState.GATEWAY_PROVEN,
         choices=[model.harbor_model_name for model in page],
-        freshness=CatalogFreshness.FRESH,
+        freshness=(
+            CatalogFreshness.FRESH
+            if openrouter_models or registered_fresh
+            else CatalogFreshness.UNAVAILABLE
+        ),
+        reason=(
+            None
+            if openrouter_models or registered_fresh
+            else CatalogUnavailableReason.CACHE_EXPIRED
+        ),
         models=[_catalog_model(model) for model in page],
         observed_at=min(observed) if observed else None,
         provider_total=len(models),

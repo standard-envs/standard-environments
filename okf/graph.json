@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T22:38:49.900062+00:00",
+    "extracted_at": "2026-09-10T22:49:51.006601+00:00",
     "root_path": ".",
     "node_count": 329,
     "edge_count": 818,
@@ -639,8 +639,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "398801c3e4e533411414b74322ce5ad036fa6883fb06807733f8bc1dda44f6d3",
-        "word_count": 1303,
+        "sha256": "97e64c0f840ac06decaf6d5ea4b1d8b67ad0f5bdb060b0e2100a6dbf06cf669b",
+        "word_count": 1322,
         "verified_count": 1
       }
     },
@@ -691,8 +691,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1e8d156406350839add2cbf7461b5499f580638a5210faa2a62a91cca57fda68",
-        "word_count": 2063,
+        "sha256": "c5f873bd53550aa4eacc1b12e7c334993b981ecaae304a93a5ef2d7db92e5ef0",
+        "word_count": 2077,
         "verified_count": 1
       }
     },
@@ -1506,8 +1506,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0f3cb5ba3d9a914f3398511851aa1ec49c5ad376554dcc0e97064567149766b5",
-        "word_count": 1857,
+        "sha256": "d02a1807799affa08702c5719a0ce6bc8aa5b33cb44121a55d318b4bd4a8668d",
+        "word_count": 1853,
         "verified_count": 1
       }
     },
@@ -11392,7 +11392,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 186,
+        "line_number": 188,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -11406,7 +11406,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 186,
+        "line_number": 188,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -11420,7 +11420,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 213,
+        "line_number": 215,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15849,7 +15849,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Cloud SQL instance settings",
-        "line_number": 210,
+        "line_number": 211,
         "raw_target": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance"
       }
     },

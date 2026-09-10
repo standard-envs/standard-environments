@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 import httpx
+import pytest
 
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
@@ -122,3 +123,38 @@ async def test_sync_rejects_an_unusable_provider_catalog() -> None:
             assert str(exc) == "CheaperInference catalog is invalid"
         else:
             raise AssertionError("invalid catalog was accepted")
+
+
+async def test_sync_rejects_more_models_than_the_roster_can_expose() -> None:
+    model = {
+        "id": "gpt-4.1-nano",
+        "type": "text",
+        "endpoint": "/v1/chat/completions",
+        "capabilities": {"streaming": True},
+        "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.1",
+            "output_per_million": "0.2",
+        },
+    }
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "pricing_version": "v1",
+                "pricing_checked_at": "2026-09-10T21:01:09Z",
+                "data": [{**model, "id": f"model-{index}"} for index in range(201)],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        with pytest.raises(ValueError, match="exceeds the roster page limit"):
+            await sync_cheaperinference_catalog(
+                proxy=proxy,
+                api_key="ci-secret",
+                http=http,
+            )
