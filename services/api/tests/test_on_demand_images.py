@@ -17,6 +17,14 @@ from ge_core.ports.identity import Principal, Role
 APPROVED = "registry.example/base/alpine@sha256:" + "a" * 64
 
 
+def source_settings():
+    settings = Settings()
+    settings.gcpbatch.egress_sidecar_image = (
+        "registry.example/platform/egress@sha256:" + "e" * 64
+    )
+    return settings
+
+
 class PortfolioOnly:
     async def run(self, command, **kwargs):
         assert "portfolio.toml" in command
@@ -36,6 +44,8 @@ async def ingest_source_task(session, storage, root, approved=APPROVED):
         .replace("cpus = 1", "cpus = 2")
         .replace("[environment]\n", '[environment]\ndocker_image="terminal-local:1"\n')
         + '\n[metadata.ge]\nimage_policy="on_demand"\n'
+        + '\n[metadata.ge.build_network]\nmode="allowlist"\n'
+        + 'allowed_hosts=["registry.example"]\n'
         + (
             f'\n[metadata.ge.source_images]\n"alpine:3.22"="{approved}"\n'
             if approved is not None
@@ -135,7 +145,7 @@ async def test_individual_and_group_admission_ignore_stale_source_alias_index(
     selection = SandboxSelection(provider="gcpbatch", project_id="p", region="r")
     _, individual = await resolve_sandbox(
         selection,
-        settings=Settings(),
+        settings=source_settings(),
         storage=bundle_storage,
         task=task,
         bundle_root=tmp_path / "materialized",
@@ -143,7 +153,7 @@ async def test_individual_and_group_admission_ignore_stale_source_alias_index(
     )
     grouped = await resolve_run_group_sandboxes(
         selection,
-        settings=Settings(),
+        settings=source_settings(),
         tasks=[task],
         session=session,
         storage=bundle_storage,
@@ -204,7 +214,7 @@ async def test_newer_unrelated_catalog_row_cannot_replace_approved_source(
 
         for group in (False, True):
             kwargs = dict(
-                settings=Settings(),
+                settings=source_settings(),
                 storage=bundle_storage,
                 session=session,
                 bundle_root=tmp_path / "materialized",
@@ -262,7 +272,7 @@ async def test_invalid_source_is_a_bundle_error_and_named_admission_refusal(
     )
     selection = SandboxSelection(provider="gcpbatch", project_id="p", region="r")
     for provider, settings in [
-        (selection, Settings()),
+        (selection, source_settings()),
         (SandboxSelection(provider="awsbatch"), configured()),
     ]:
         with pytest.raises(JobSubmissionRefused, match="invalid task image source"):
@@ -277,7 +287,7 @@ async def test_invalid_source_is_a_bundle_error_and_named_admission_refusal(
     with pytest.raises(JobSubmissionRefused, match="invalid task image source"):
         await resolve_run_group_sandboxes(
             selection,
-            settings=Settings(),
+            settings=source_settings(),
             tasks=[task],
             session=session,
             storage=bundle_storage,
@@ -313,7 +323,7 @@ async def test_source_approval_refused_across_all_admission_routes(
     monkeypatch.setattr(
         "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
     )
-    settings = configured() if provider == "awsbatch" else Settings()
+    settings = configured() if provider == "awsbatch" else source_settings()
     selection = SandboxSelection(provider=provider)
     kwargs = dict(
         settings=settings,
@@ -346,7 +356,7 @@ async def test_group_keeps_colliding_alias_approvals_per_task(
     result = await resolve_run_group_sandboxes(
         SandboxSelection(provider="gcpbatch"),
         tasks=tasks,
-        settings=Settings(),
+        settings=source_settings(),
         storage=bundle_storage,
         session=session,
         bundle_root=tmp_path / "materialized",
@@ -398,7 +408,8 @@ async def test_group_index_failure_cannot_skip_scratch_source_approval(
     toml = root / "task.toml"
     toml.write_text(
         toml.read_text()
-        + '\n[metadata.ge]\nimage_policy="on_demand"\n[metadata.ge.source_images]\n'
+        + '\n[metadata.ge]\nimage_policy="on_demand"\n'
+        + '[metadata.ge.build_network]\nmode="none"\n[metadata.ge.source_images]\n'
     )
     for role in ("environment", "tests"):
         (root / role / "Dockerfile").write_text("FROM scratch\n")
@@ -426,7 +437,7 @@ async def test_group_index_failure_cannot_skip_scratch_source_approval(
     ):
         await resolve_run_group_sandboxes(
             SandboxSelection(provider="gcpbatch", project_id="p", region="r"),
-            settings=Settings(),
+            settings=source_settings(),
             tasks=[task],
             session=session,
             storage=bundle_storage,

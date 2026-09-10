@@ -4,7 +4,7 @@ title: "AWS Batch Resilience Lane"
 description: "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery."
 resource: "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
 tags: [aws, batch, resiliency, execution, capacity]
-timestamp: "2026-09-10T01:00:15Z"
+timestamp: "2026-09-10T01:18:39Z"
 status: stable
 sources:
   - resource: "docs/implementation/aws-batch.md"
@@ -12,8 +12,8 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "codex/ticket-232-runtime-followup"
-  at: "2026-09-10T01:00:15Z"
-  method: "Merged reviewed source provenance from main 82257d9e while preserving runtime admission controls; 95 focused Compose, AWS admission and approval tests passed, with 3 Docker tests deselected. Three mocked Terraform execution plans pass, including no ECR access for an empty bootstrap. Prior focused evidence: 232 follow-up source inspection at fee32776; 76 focused tests passed with 9 Docker tests deselected, 2 mocked Terraform policy plans passed, Terraform validate and focused Ruff/mypy passed. Verified execution-role log and legacy-only ECR permissions, task-bound disk sizing, and Compose network admission/runtime refusals. No cloud deployment or BuildKit metadata-isolation proof."
+  at: "2026-09-10T01:18:39Z"
+  method: "232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
   status: pass
 stale_after: "2027-03-08"
 related:
@@ -27,6 +27,7 @@ covers:
   - "packages/ge-core/src/ge_core/harbor/compose_networks.py"
   - "packages/ge-core/src/ge_core/harbor/source_environment.py"
   - "services/api/src/ge_api/services/sandbox.py"
+  - "packages/ge-core/src/ge_core/source_token_channel.py"
   - "packages/ge-core/src/ge_core/models/sandbox_images.py"
   - "services/api/src/ge_api/services/run_group_lanes.py"
   - "infra/gcpbatch/aws_registry.tf"
@@ -163,20 +164,31 @@ digest instead of changing a previously accepted task's image identity.
 
 ## Late registry runtime review corrections (232 follow-up)
 
-The ECS execution role grants `logs:CreateLogStream` and `logs:PutLogEvents`
-only for streams in the Batch log group, in addition to reading the dedicated
-registry-token secret. While `runner_image` is null and a legacy `runner_digest` is configured, the retained ECR fallback
-also receives `ecr:GetAuthorizationToken` and layer/image reads scoped to this
-account and region's `ge-awsbatch` repository. A configured central runner image
-removes those ECR grants. Empty bootstrap also receives no ECR grants. Mocked Terraform plans verify all three configurations;
-these checks do not establish a deployed permission change.
+The original ECS execution role keeps its ARN and permissions for retained job
+revisions: Batch log-stream creation/writes, the dedicated registry-token secret,
+and ECR authentication plus reads scoped to this account and region's
+`ge-awsbatch` repository. Choosing a central runner or clearing desired runner
+inputs does not prove these older revisions have drained. Retirement belongs to
+the estate cleanup layer after retained consumers are accounted for.
+
+New central job definitions select a distinct registry execution role with only
+scoped log-stream writes and the registry-token secret. Legacy definitions retain
+the original role. Three mocked Terraform transitions check legacy, central and
+empty desired configurations, including retained ECR permissions and distinct
+role selection. No live IAM update was performed.
 
 AWS disk admission selects recorded image sizes through the accepted task's
 `TaskEnvironmentImage` bindings, matching its frozen image selection. A newer,
 smaller catalog image under the same alias cannot shrink an older task version's
 reservation. The regression binds a 50 GiB image, adds a newer small image, and
 still reserves 120 GiB; a 100 GiB estate refuses before allocation. Unknown sizes
-remain best-effort zero, and distinct task references contribute once.
+remain best-effort zero. Immutable ancillary references need no mutable task
+binding: sizes inspected under an exact pinned reference remain valid even when
+Docker's first RepoDigest names another registry copy. Repository/alias fallback
+requires the requested resolved digest. Duplicate content evidence contributes
+its maximum recorded size once; a newer alias at a different digest cannot shrink
+or inflate the reservation. Pinned Compose and approved source-base regressions
+exercise the actual image-inspection parser and the 100/200 GiB admission cases.
 
 Task-authored Compose must use default managed bridge definitions and attachment
 options. Admission and `SourceDockerEnvironment.start` reject `network_mode`,
@@ -187,9 +199,16 @@ bridges covered by the host's pre-DNAT metadata deny rule while preserving the
 trusted runner's `docker0` access.
 
 These tests establish Compose rejection at the admission and runtime boundaries.
-BuildKit's own build-time network isolation remains separate work in
-[PR #298](https://github.com/davidbzyk/general-environments/pull/298); this change
-makes no live metadata-isolation or source-build security acceptance claim.
+BuildKit's build-time network isolation arrived separately through
+[PR #298](https://github.com/davidbzyk/general-environments/pull/298) and is preserved
+by the main merge. This follow-up makes no live metadata-isolation or source-build
+security acceptance claim.
+
+`extra_docker_compose` is a Harbor trial/job environment setting, not a task.toml
+environment field. The accepted-task API rejects this extra sandbox input and its
+generated job configuration does not include environment overrides. There is no
+accepted-task overlay field to validate during AWS admission; direct Harbor callers
+retain the explicit extra-overlay check before startup.
 
 ## Immutable source dependencies (GE-265B)
 
@@ -200,4 +219,25 @@ allocation. Placement and grader relocation preserve the frozen reference.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
 
-The AWS grader transition preserves protocol-1 manifests for in-flight shared-image jobs while new submissions emit protocol 2. Legacy source jobs must be drained before rollout; old frozen runner images cannot enforce the new source approval boundary.
+The AWS grader transition preserves protocol-1 and protocol-2 manifests for in-flight shared-image jobs while new submissions emit protocol 3. Legacy source jobs must be drained before rollout; old frozen runner images cannot enforce the new source approval boundary.
+
+
+## Isolated source-build networking (GE-265A)
+
+Source-build phase manifests stage only the trusted egress helper with host Docker. Approved task dependencies and image-only services are imported through isolated BuildKit, then exposed as disposable local tags. Agent and grader enforce the same independent build policy on their separate VMs; rollout still needs provider-specific metadata/private-service evidence.
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.
+
+For long GCP phases, every source recipe/import refreshes the private client token
+for the exact registry authorized by the GCP runner, intersected with approved
+platform dependency hosts. The fixed metadata request bypasses environment proxies
+and rejects redirects; task kwargs cannot grant this capability, and cleanup does
+not depend on metadata. AWS source phases refresh repository pull tokens through a private expiring file
+owned by the trusted phase process; ECS/WIF credentials do not enter Harbor.
+Only approved dependencies at the bootstrap registry origin enable this channel.
+Every recipe/import validates its host and expiry before copying the token into
+the private Docker config. Renewal failure cancels Harbor and fails the phase;
+all exit paths remove the file outside uploaded artifacts. Shared, scratch and
+public-only tasks create no channel. Local authentication remains unchanged.

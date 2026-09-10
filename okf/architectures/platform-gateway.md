@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-10T01:00:15Z"
+timestamp: "2026-09-10T01:18:39Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -23,8 +23,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "codex/ticket-232-runtime-followup"
-  at: "2026-09-10T01:00:15Z"
-  method: "Merged reviewed source provenance from main 82257d9e while preserving runtime admission controls; 95 focused Compose, AWS admission and approval tests passed, with 3 Docker tests deselected. Three mocked Terraform execution plans pass, including no ECR access for an empty bootstrap. Prior focused evidence: 232 follow-up bounded source/diff inspection at fee32776: AWS image sizing and Compose network restrictions do not change gateway host validation, frozen route payloads, model credential channels, or key allocation/revocation. No gateway deployment or live call performed."
+  at: "2026-09-10T01:18:39Z"
+  method: "232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -170,7 +170,7 @@ and private Ticket 177.
 
 ## Per-task source builds (GE-265)
 
-`PhaseManifest.source_build_protocol = 2` participates in the runner compatibility
+`PhaseManifest.source_build_protocol = 3` participates in the runner compatibility
 hash; deploy rebuilt agent and grader runner images with source-build admission.
 Task Dockerfiles build before agent/judge execution. Build subprocesses receive only
 the frozen Docker client environment, not model or judge environment credentials.
@@ -186,10 +186,25 @@ not establish BuildKit metadata isolation or a new gateway deployment.
 
 ## Immutable source dependencies (GE-265B)
 
-Source protocol version 2 participates in the compatibility hash. Task-image
+Source protocol version 3 participates in the compatibility hash. Task-image
 approvals are non-secret manifest data, validated before image staging; gateway
 credentials remain outside dependency evidence.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
 
-Protocol 2 remains the default for new phase manifests; readers also accept protocol 1 for shared-image jobs already in flight. This preserves the frozen protocol when workers attach agent output instead of breaking durable grader transitions.
+Protocol 3 is the default for new phase manifests; readers also accept protocols 1 and 2 for shared-image jobs already in flight. This preserves the frozen protocol when workers attach agent output instead of breaking durable grader transitions.
+
+
+## Isolated source-build networking (GE-265A)
+
+Source-build protocol 3 adds mandatory build-network enforcement to the immutable dependency contract. The compatibility hash refuses older runners. Runtime gateway authorization remains separate: build permissions admit exact public HTTP/HTTPS destinations through the owned proxy, never model or judge credentials.
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.
+
+For long GCP phases, every source recipe/import refreshes the private client token
+for the exact registry authorized by the GCP runner, intersected with approved
+platform dependency hosts. The fixed metadata request bypasses environment proxies
+and rejects redirects; task kwargs cannot grant this capability, and cleanup does
+not depend on metadata. AWS and local authentication behavior remains unchanged.

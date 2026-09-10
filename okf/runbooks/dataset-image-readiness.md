@@ -10,7 +10,7 @@ tags:
   - registry
   - pre-publish
   - verification
-timestamp: "2026-09-10T01:00:15Z"
+timestamp: "2026-09-10T01:18:39Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/sandbox.py"
@@ -22,8 +22,8 @@ sources:
   - ".notes/tickets/functional/179-per-dataset-image-prepublish.md"
 verified:
   by: "codex/ticket-232-runtime-followup"
-  at: "2026-09-10T01:00:15Z"
-  method: "Merged reviewed source provenance from main 82257d9e while preserving runtime admission controls; 95 focused Compose, AWS admission and approval tests passed, with 3 Docker tests deselected. Three mocked Terraform execution plans pass, including no ECR access for an empty bootstrap. Prior focused evidence: 232 follow-up bounded source/diff inspection at fee32776 and AWS admission regression: task-bound recorded sizes now govern AWS disk reservation. Dataset plan/verify/publish and registry liveness logic unchanged; no dataset publishing, paid execution or live image probe performed."
+  at: "2026-09-10T01:18:39Z"
+  method: "232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
   status: pass
 stale_after: "2027-09-05"
 related:
@@ -169,3 +169,24 @@ A missing source dependency appears as `unavailable` with its exact target in
 exits nonzero. Planning retains shared-image `--force` and unplannable-image
 error behavior. The publication workflow receives only publishable shared
 references, so it never pushes task-local recipes or approved source inputs.
+
+## Isolated source-build networking (GE-265A)
+
+Add [metadata.ge.build_network] with mode="allowlist" and exact lowercase allowed_hosts for registry/auth/CDN and package destinations, or mode="none" for builds requiring no fetches. Missing/invalid build permissions fail readiness and cloud admission. Immutable source_images approval remains independently required; do not derive build hosts from runtime allowlists. See [source build networking](../../docs/source-build-network.md).
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.
+
+For long GCP phases, every source recipe/import refreshes the private client token
+for the exact registry authorized by the GCP runner, intersected with approved
+platform dependency hosts. The fixed metadata request bypasses environment proxies
+and rejects redirects; task kwargs cannot grant this capability, and cleanup does
+not depend on metadata. AWS and local authentication behavior remains unchanged.
+
+
+Exact digest-pinned ancillary images are sized without mutable task bindings.
+Exact-reference inspection evidence is retained across registry-copy RepoDigest
+differences; repository/alias fallback requires matching the pulled digest.
+Duplicate content sizes use the maximum once, and unrelated mutable aliases remain
+restricted to the accepted task's bindings.

@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-10T01:00:15Z"
+timestamp: "2026-09-10T01:18:39Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "codex/ticket-232-runtime-followup"
-  at: "2026-09-10T01:00:15Z"
-  method: "Merged reviewed source provenance from main 82257d9e while preserving runtime admission controls; 95 focused Compose, AWS admission and approval tests passed, with 3 Docker tests deselected. Three mocked Terraform execution plans pass, including no ECR access for an empty bootstrap. Prior focused evidence: 232 follow-up bounded source/diff inspection at fee32776: sandbox.py changes only AWS task-bound image sizing; gateway reachability checks, Cloud Run configuration, key storage and route construction are unchanged. No deployment or gateway call performed."
+  at: "2026-09-10T01:18:39Z"
+  method: "232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -165,3 +165,18 @@ This does not change gateway identity or credential custody; build-time network
 isolation remains the separate GE-265A acceptance gate.
 See [source image approval](../../docs/source-image-approval.md) for the metadata
 contract, supported dependency forms, receipts, and rollout limits.
+
+
+## Isolated source-build networking (GE-265A)
+
+Source builds now require an explicit build-network policy separate from runtime egress. Both BuildKit daemon fetches and nested RUN traffic are constrained before untrusted work starts; only the owned allowlisted proxy can leave the namespace. Gateway/model/judge credentials are not build inputs. See [source build networking](../../docs/source-build-network.md).
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.
+
+For long GCP phases, every source recipe/import refreshes the private client token
+for the exact registry authorized by the GCP runner, intersected with approved
+platform dependency hosts. The fixed metadata request bypasses environment proxies
+and rejects redirects; task kwargs cannot grant this capability, and cleanup does
+not depend on metadata. AWS and local authentication behavior remains unchanged.

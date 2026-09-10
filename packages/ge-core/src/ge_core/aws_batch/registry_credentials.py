@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 import google.auth
@@ -79,8 +80,15 @@ def worker_credentials(puller: str) -> Any:
     )
 
 
-def refresh_token(credentials: Any) -> PullToken:
-    credentials.refresh(Request())
+def refresh_token(
+    credentials: Any, *, request_timeout: float | None = None
+) -> PullToken:
+    request = Request()
+    credentials.refresh(
+        request
+        if request_timeout is None
+        else partial(request, timeout=request_timeout)
+    )
     if not credentials.token or credentials.expiry is None:
         raise RuntimeError("registry identity did not return an expiring token")
     return PullToken(str(credentials.token), credentials.expiry.replace(tzinfo=UTC))

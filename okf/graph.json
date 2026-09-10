@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T01:00:15.739355+00:00",
+    "extracted_at": "2026-09-10T01:18:39.886054+00:00",
     "root_path": ".",
-    "node_count": 324,
-    "edge_count": 807,
-    "density": 0.007711,
+    "node_count": 325,
+    "edge_count": 809,
+    "density": 0.007683,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -157,12 +157,12 @@
       ],
       "description": "Architectural Decision Record mandating separate agent and grader virtual machines for secure, untrusted benchmark evaluation on GCP Batch.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-09T22:54:37Z",
+      "timestamp": "2026-09-10T00:17:12Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a3c0e7e52625ebf73286fd77d5b4de6c9ccb358c7f08277d33b3e6303ff6ed7f",
+        "sha256": "f5c47ca9813ac50a8492f9b9573640d95f96db552bf955058b4f3a3c953eedae",
         "word_count": 389,
         "verified_count": 1
       }
@@ -242,13 +242,13 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-10T01:00:15Z",
+      "timestamp": "2026-09-10T01:18:39Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "60c6a7e24502fdeb1a2bd40c91f3cfb04d7f22f80fbfabe342fe81e1bd162f9f",
-        "word_count": 1018,
+        "sha256": "4a15b581bdb470d6ce62bfb5b46c894ba5dde280346d8ffbbb3c1e37d7d4b7f0",
+        "word_count": 1158,
         "verified_count": 1
       }
     },
@@ -404,13 +404,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-10T01:00:15Z",
+      "timestamp": "2026-09-10T01:18:39Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "87bff1ec1fbbc27f01f89bf3f63f33e1f8d1b30a0faecfdbabf9403826041916",
-        "word_count": 1315,
+        "sha256": "399bfe4dadaa3be4b50acf9a4b811dbedbf82a3ac7d09e4ac2d699fa08c956d8",
+        "word_count": 1685,
         "verified_count": 1
       }
     },
@@ -489,17 +489,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-09T21:38:57Z",
+      "timestamp": "2026-09-10T00:17:12Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3238f8a8618b71b0df697888893f58d3e9326dadad7a8d58081d3a065dd99e98",
+        "sha256": "f7536a199a0ec2b0c4fe771ac0963d72f7731e2b65c70d7a49bdcbe46eefebc5",
         "word_count": 3777,
         "verified_count": 1,
         "generated": {
-          "by": "claude/lane-233a-provenance",
-          "at": "2026-09-09T21:38:57Z",
+          "by": "controller",
+          "at": "2026-09-10T00:17:12Z",
           "tool": null,
           "metadata": {}
         }
@@ -632,13 +632,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-10T01:00:15Z",
+      "timestamp": "2026-09-10T01:18:39Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "04c8d714de35f247afccff68b7d49c53cb5110957eae9f91536be22c2c60ebdb",
-        "word_count": 1011,
+        "sha256": "0bc7a72b693d9aa934c3a62873796db1d037a6c3f11ef61e261e2dd3eda6339c",
+        "word_count": 1147,
         "verified_count": 1
       }
     },
@@ -684,13 +684,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-10T01:00:15Z",
+      "timestamp": "2026-09-10T01:18:39Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c3607e48f325067f059698c7c661c89e936597e3eae34961c93502fd964abe6c",
-        "word_count": 1242,
+        "sha256": "aef617378bac1007992c312bbe16c3771520173138ea11003f1725a359a7714c",
+        "word_count": 1421,
         "verified_count": 1
       }
     },
@@ -803,13 +803,13 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-10T01:00:15Z",
+      "timestamp": "2026-09-10T01:18:39Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1283ee551b10f7e92117609c75866413470fb6ec031e173aea656f28a9967941",
-        "word_count": 1492,
+        "sha256": "58e4d851f6b9b344ff95acbbada11d7c2344992ee02424e484292b96a689a0d1",
+        "word_count": 1712,
         "verified_count": 1
       }
     },
@@ -1439,13 +1439,13 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-10T01:00:15Z",
+      "timestamp": "2026-09-10T01:18:39Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "45a39d2875ebcde8a600644161547ae0d0f924f583cd09d82cb2bb5f37450409",
-        "word_count": 1130,
+        "sha256": "8cd259db9e10ad3bfc24add959b6e3633a16c713a83de2ccef33f5afeacd1038",
+        "word_count": 1315,
         "verified_count": 1
       }
     },
@@ -1557,8 +1557,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "db0bd172dbfb16d4b7d04f2e8b70126c78da382baa40db971756dc7b80cc8f2a",
-        "word_count": 1421,
+        "sha256": "9bba26ffcd581dc7a0236f1f44f630a8069b97b4983a4a8dc24e3b055c6ac5d3",
+        "word_count": 1641,
         "verified_count": 1
       }
     },
@@ -2409,6 +2409,25 @@
         ".."
       ],
       "description": "Referenced target: ../../docs/source-image-approval.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "../../docs/source-build-network.md",
+      "label": "Source Build Network",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "..",
+      "source_file": "../../docs/source-build-network.md",
+      "status": "unverified",
+      "tags": [
+        ".."
+      ],
+      "description": "Referenced target: ../../docs/source-build-network.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -8808,6 +8827,20 @@
       }
     },
     {
+      "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "target": "../../docs/source-build-network.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source build networking",
+        "line_number": 172,
+        "raw_target": "../../docs/source-build-network.md"
+      }
+    },
+    {
       "source": "okf/adrs/adr-0008-platform-owned-subscription-refresh.md",
       "target": "okf/adrs/adr-0003-provider-neutral-model-gateway.md",
       "relation": "depends_on",
@@ -9759,7 +9792,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 189,
+        "line_number": 201,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -9773,7 +9806,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 196,
+        "line_number": 215,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15444,6 +15477,20 @@
         "text": "source image approval",
         "line_number": 150,
         "raw_target": "../../docs/source-image-approval.md"
+      }
+    },
+    {
+      "source": "okf/runbooks/dataset-image-readiness.md",
+      "target": "../../docs/source-build-network.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "source build networking",
+        "line_number": 175,
+        "raw_target": "../../docs/source-build-network.md"
       }
     },
     {

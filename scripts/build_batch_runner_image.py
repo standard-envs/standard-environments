@@ -27,6 +27,7 @@ from pathlib import Path
 
 from ge_core.gcp_batch.manifest import manifest_schema_hash
 from ge_core.harbor.pin import HarborPin
+from ge_core.runner_contract import runner_contract_digest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GE_CORE = REPO_ROOT / "packages" / "ge-core"
@@ -82,6 +83,8 @@ class BuildInputs:
     source_commit: str
     source_branch: str
     built_at: str
+    #: 233c: `runner_contract_digest()` of this checkout, baked alongside them.
+    runner_contract: str
     tag: str
     provider: str = "gcpbatch"
 
@@ -96,6 +99,7 @@ class BuildInputs:
             "GE_SOURCE_COMMIT": self.source_commit,
             "GE_SOURCE_BRANCH": self.source_branch,
             "GE_BUILT_AT": self.built_at,
+            "GE_RUNNER_CONTRACT": self.runner_contract,
         }
 
     def docker_command(
@@ -227,6 +231,7 @@ def stage(stage_dir: Path = STAGE_DIR, *, allow_dirty: bool = False) -> BuildInp
             source_commit=_current_source_commit(),
             source_branch=_current_source_branch(),
             built_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            runner_contract=runner_contract_digest(REPO_ROOT),
             tag="",
         )
     except KeyError as exc:

@@ -66,8 +66,8 @@ using `SourceDockerEnvironment` locally enforces the same immutable-image
 contract. Terminal Bench 2, then Terminal Bench 4, remains pending dataset
 packaging and separately authorized cloud acceptance for both security layers.
 
-New manifests emit source-build protocol 2. Readers retain protocol 1 for shared
+New manifests emit source-build protocol 3. Readers retain protocols 1 and 2 for shared
 image jobs already in flight, preserving that protocol while attaching agent
-outputs. A new runner refuses protocol 1 when it materializes a source task.
+outputs. A new runner refuses protocols 1 and 2 when it materializes a source task.
 Before deploying this upgrade, drain legacy source jobs: their frozen old runner
-images cannot acquire the new approval controls through a worker upgrade.
+images cannot acquire the new approval and network controls through a worker upgrade.
