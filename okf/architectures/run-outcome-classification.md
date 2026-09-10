@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-10T18:00:13Z"
+timestamp: "2026-09-10T19:24:43Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-10T18:00:13Z"
-  method: "Confirmed the task file preview is a read-only catalog operation that creates no trial, run, evidence, or outcome record. Existing run-outcome behavior remains unchanged; 13 focused API tests, 1,381 web tests, TypeScript, and ESLint passed. No cloud deployment or production backfill is claimed."
+  at: "2026-09-10T19:24:43Z"
+  method: "Confirmed concurrent historical CLI imports pre-intern all pending agent and model identities in one deterministic order before projecting trials. A two-session PostgreSQL regression with reversed trial order completed both atomic imports and converged on unique identities; focused API tests, Ruff, mypy, strict OKF validation, and impact validation passed. No production import was run."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -140,6 +140,14 @@ source job through one loader (`_load_job` in `trial_analysis.py`) that reloads 
 row with its credentials and gateway route in a single awaited query, so an expired
 identity-map instance never lazy-refreshes under asyncpg (PR 238). A gateway-routed
 source job is reported `unsupported_route`; a job without a retained model, `model_unknown`.
+
+Historical CLI-run backfills keep each dataset in one transaction. Before any
+pending trial or analysis projection, the importer scrubs and deduplicates every
+agent and model identity in that dataset, then interns all agents and all models in
+sorted identity order. Concurrent datasets therefore acquire shared unique-key
+locks in the same order even when their source trials list those identities in
+opposite orders. The normal per-trial upserts still return the existing identity,
+and any later conflict rolls the pre-interning back with the dataset transaction.
 
 ## Backfill
 
