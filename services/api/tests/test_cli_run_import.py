@@ -60,11 +60,11 @@ ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
 async def test_prelock_trial_identities_has_one_order_for_reversed_datasets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    calls: list[tuple[str, str, str]] = []
+    calls: list[int] = []
 
-    async def lock_identity(session, kind, identity):
+    async def lock_identity(session, lock_key):
         del session
-        calls.append((kind, *identity))
+        calls.append(lock_key)
 
     monkeypatch.setattr(results, "_lock_runtime_identity", lock_identity)
     alpha = {
@@ -91,16 +91,8 @@ async def test_prelock_trial_identities_has_one_order_for_reversed_datasets(
         object(), [alpha, beta, alpha]
     )
 
-    assert (
-        tuple(calls)
-        == forward
-        == (
-            ("agent", "agy", "2"),
-            ("agent", "claude-code", "1"),
-            ("model", "claude-sonnet", "anthropic"),
-            ("model", "gpt-5.5", "openai"),
-        )
-    )
+    assert tuple(calls) == forward
+    assert len(calls) == 4
 
     reserved_cycle: dict[str, object] = {}
     reserved_cycle["self"] = reserved_cycle
@@ -109,9 +101,41 @@ async def test_prelock_trial_identities_has_one_order_for_reversed_datasets(
         object(), [{**alpha, "_ge_excessive": reserved_cycle}]
     )
     assert calls == [
-        ("agent", "agy", "2"),
-        ("model", "gpt-5.5", "openai"),
+        results._runtime_identity_lock_key("agent", ("agy", "2")),
+        results._runtime_identity_lock_key("model", ("gpt-5.5", "openai")),
     ]
+
+
+async def test_prelock_trial_identities_bounds_lock_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[int] = []
+
+    async def lock_identity(session, lock_key):
+        del session
+        calls.append(lock_key)
+
+    monkeypatch.setattr(results, "_lock_runtime_identity", lock_identity)
+    trials = [
+        {
+            "agent_info": {
+                "name": f"agent-{index}",
+                "version": "1",
+                "model_info": {
+                    "name": f"model-{index}",
+                    "provider": "provider",
+                },
+            }
+        }
+        for index in range(5_000)
+    ]
+
+    await results.prelock_trial_identities(  # type: ignore[arg-type]
+        object(), trials
+    )
+
+    assert len(calls) <= 2 * results._RUNTIME_IDENTITY_LOCK_STRIPES
+    assert len(calls) == len(set(calls))
 
 
 def test_runtime_identity_lock_keys_are_stable_and_domain_separated() -> None:
@@ -569,7 +593,7 @@ async def test_reversed_dataset_identity_orders_do_not_deadlock(
     original_lock_identity = results._lock_runtime_identity
     original_intern_agent = results._intern_agent
 
-    async def synchronize_first_identity_lock(session, kind, identity):
+    async def synchronize_first_identity_lock(session, lock_key):
         task = asyncio.current_task()
         assert task is not None
         prelocked_tasks.add(task)
@@ -577,7 +601,7 @@ async def test_reversed_dataset_identity_orders_do_not_deadlock(
         lock_calls_by_task[task] = call_count + 1
         if call_count == 0:
             await asyncio.wait_for(first_locks.wait(), timeout=5)
-        return await original_lock_identity(session, kind, identity)
+        return await original_lock_identity(session, lock_key)
 
     async def synchronize_unordered_agent_upsert(session, agent_info):
         task = asyncio.current_task()

@@ -142,12 +142,14 @@ identity-map instance never lazy-refreshes under asyncpg (PR 238). A gateway-rou
 source job is reported `unsupported_route`; a job without a retained model, `model_unknown`.
 
 Batch result ingestion strips reserved fields, scrubs, and deduplicates its agent
-and model identities, then takes transaction-scoped advisory locks for all agents
-and all models in sorted identity order before projecting trials. Historical
+and model identities, then takes transaction-scoped advisory locks from a fixed
+set of deterministic stripes: every agent stripe first, then every model stripe,
+with each group sorted by lock key. Historical
 CLI-run backfills apply the same protocol across every pending trial and analysis
 before their per-dataset transaction begins projection. Concurrent paths therefore
-acquire the same stable, domain-separated identity locks in the same order even
-when source trials reverse those identities. The normal per-trial upserts stay
+acquire the same stable, domain-separated stripes in the same order even when
+source trials reverse those identities, while lock-table use stays bounded. The
+normal per-trial upserts stay
 inside each trial savepoint, so malformed trials retain quarantine behavior without
 leaving orphan identity rows.
 

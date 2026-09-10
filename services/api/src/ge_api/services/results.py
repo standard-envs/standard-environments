@@ -1538,29 +1538,39 @@ async def prelock_trial_identities(
             if isinstance(provider, str):
                 models.add((model_name, provider))
 
-    for identity in sorted(agents):
-        await _lock_runtime_identity(session, "agent", identity)
-    for identity in sorted(models):
-        await _lock_runtime_identity(session, "model", identity)
+    # Lock stripes bound shared-lock-table use for large imports. Deliberate
+    # stripe collisions only serialize otherwise independent imports.
+    for kind, identities in (("agent", agents), ("model", models)):
+        lock_keys = sorted(
+            {_runtime_identity_lock_key(kind, identity) for identity in identities}
+        )
+        for lock_key in lock_keys:
+            await _lock_runtime_identity(session, lock_key)
+
+
+_RUNTIME_IDENTITY_LOCK_STRIPES = 256
 
 
 def _runtime_identity_lock_key(kind: str, identity: tuple[str, str]) -> int:
-    material = json.dumps(
-        ["ge-runtime-identity-v1", kind, *identity],
+    identity_material = json.dumps(
+        [kind, *identity],
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode()
-    return int.from_bytes(hashlib.sha256(material).digest()[:8], "big", signed=True)
-
-
-async def _lock_runtime_identity(
-    session: AsyncSession, kind: str, identity: tuple[str, str]
-) -> None:
-    await session.execute(
-        sa.select(
-            sa.func.pg_advisory_xact_lock(_runtime_identity_lock_key(kind, identity))
-        )
+    stripe = (
+        int.from_bytes(hashlib.sha256(identity_material).digest()[:8], "big")
+        % _RUNTIME_IDENTITY_LOCK_STRIPES
     )
+    lock_material = json.dumps(
+        ["ge-runtime-identity-lock-v2", kind, stripe], separators=(",", ":")
+    ).encode()
+    return int.from_bytes(
+        hashlib.sha256(lock_material).digest()[:8], "big", signed=True
+    )
+
+
+async def _lock_runtime_identity(session: AsyncSession, lock_key: int) -> None:
+    await session.execute(sa.select(sa.func.pg_advisory_xact_lock(lock_key)))
 
 
 async def _intern_model(
