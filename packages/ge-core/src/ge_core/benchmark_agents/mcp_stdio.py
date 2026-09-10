@@ -139,13 +139,21 @@ class ServerSession:
         *,
         deadline: float | None = None,
     ) -> dict[str, Any]:
-        async with self._lock:
+        if deadline is None:
+            deadline = time.monotonic() + self.timeout
+        try:
+            await asyncio.wait_for(
+                self._lock.acquire(), max(0, deadline - time.monotonic())
+            )
+        except AsyncioTimeoutError as error:
+            raise TransportFailure("mcp_timeout") from error
+        try:
+            if time.monotonic() >= deadline:
+                raise TransportFailure("mcp_timeout")
             if self._broken:
                 raise TransportFailure("mcp_session_unavailable")
             request_id = self._next_id
             self._next_id += 1
-            if deadline is None:
-                deadline = time.monotonic() + self.timeout
             response: asyncio.Future[dict[str, Any]] = (
                 asyncio.get_running_loop().create_future()
             )
@@ -183,6 +191,8 @@ class ServerSession:
                 self._pending = None
                 if response.done() and not response.cancelled():
                     response.exception()
+        finally:
+            self._lock.release()
 
     async def list_tools(
         self, *, deadline: float | None = None
@@ -192,6 +202,12 @@ class ServerSession:
         try:
             return await self._list_tools(deadline)
         except BaseException as error:
+            if not self._broken and (
+                isinstance(error, asyncio.CancelledError)
+                or isinstance(error, TransportFailure)
+                and error.category == "mcp_timeout"
+            ):
+                raise
             if (
                 isinstance(error, TransportFailure)
                 and error.category == "mcp_json_rpc_failure"
@@ -205,9 +221,15 @@ class ServerSession:
         tools: list[dict[str, Any]] = []
         cursor: str | None = None
         seen: set[str] = set()
+        total_bytes = 0
+        pages = 0
         while True:
             params = {} if cursor is None else {"cursor": cursor}
             result = await self.request("tools/list", params, deadline=deadline)
+            total_bytes += len(json.dumps(result, separators=(",", ":")).encode())
+            pages += 1
+            if total_bytes > MAX_RESPONSE or pages > MAX_TOOLS:
+                raise TransportFailure("tool_catalog_too_large")
             page = result.get("tools")
             if not isinstance(page, list) or not all(
                 isinstance(item, dict) for item in page
@@ -389,12 +411,19 @@ class Helper:
         operation = request.get("op")
         if operation == "list":
             catalog: list[dict[str, Any]] = []
+            total_bytes = len(b'{"ok":true,"result":[]}\n')
             deadline = time.monotonic() + min(
                 (session.timeout for session in self.sessions), default=0
             )
             for session in self.sessions:
                 for tool in await session.list_tools(deadline=deadline):
-                    catalog.append({"server": session.name, "tool": tool})
+                    entry = {"server": session.name, "tool": tool}
+                    total_bytes += len(
+                        json.dumps(entry, separators=(",", ":")).encode()
+                    ) + bool(catalog)
+                    if total_bytes > MAX_RESPONSE:
+                        raise TransportFailure("tool_catalog_too_large")
+                    catalog.append(entry)
                     if len(catalog) > MAX_TOOLS:
                         raise TransportFailure("tool_catalog_too_large")
             return catalog
