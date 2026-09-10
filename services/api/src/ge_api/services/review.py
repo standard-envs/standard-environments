@@ -624,6 +624,7 @@ async def _seal_draft_submission(
         runtime_verifier_environment_mode=metadata.runtime_verifier_environment_mode,
         runtime_has_explicit_steps=metadata.runtime_has_explicit_steps,
         runtime_image_references=metadata.runtime_image_references,
+        runtime_image_policy=metadata.runtime_image_policy,
     )
     session.add(task)
     await session.flush()
