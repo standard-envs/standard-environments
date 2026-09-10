@@ -10339,6 +10339,40 @@
         "title": "TaskFacetValueRead",
         "type": "object"
       },
+      "TaskFileRead": {
+        "description": "One verified text file from a published task's immutable bundle.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "content",
+          "digest",
+          "size_bytes",
+          "mode"
+        ],
+        "title": "TaskFileRead",
+        "type": "object"
+      },
       "TaskForkLineageRead": {
         "properties": {
           "drafts": {
@@ -18305,6 +18339,60 @@
         "summary": "Create or resume an authoring draft",
         "tags": [
           "authoring"
+        ]
+      }
+    },
+    "/tasks/{task_id}/file": {
+      "get": {
+        "description": "Fetch one verified UTF-8 blob through its visible task manifest.",
+        "operationId": "getTaskFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskFileRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview one published task file",
+        "tags": [
+          "tasks"
         ]
       }
     },

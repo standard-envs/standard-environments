@@ -122,6 +122,61 @@ async def test_tree_returns_paths_sizes_digests_and_modes(client, published) -> 
     assert directory["mode"] is None
 
 
+async def test_file_returns_selected_verified_text_without_materialising_bundle(
+    client, published
+) -> None:
+    response = await client.get(
+        f"/tasks/{published.task_id}/file",
+        params={"path": "instruction.md"},
+        headers=as_user(STRANGER),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "path": "instruction.md",
+        "content": "Do the thing.\n",
+        "digest": digest_bytes(b"Do the thing.\n"),
+        "size_bytes": len(b"Do the thing.\n"),
+        "mode": "0644",
+    }
+
+
+async def test_file_refuses_directories_and_unknown_paths(client, published) -> None:
+    directory = await client.get(
+        f"/tasks/{published.task_id}/file",
+        params={"path": "tests"},
+        headers=as_user(AUTHOR),
+    )
+    assert directory.status_code == 415, directory.text
+    assert "directory" in directory.json()["detail"]
+
+    missing = await client.get(
+        f"/tasks/{published.task_id}/file",
+        params={"path": "solution/absent.py"},
+        headers=as_user(AUTHOR),
+    )
+    assert missing.status_code == 404, missing.text
+
+
+async def test_file_preserves_task_visibility_before_reading_content(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    private = await _published_task(
+        session,
+        bundle_storage,
+        tmp_path,
+        contributor_id=AUTHOR,
+        visibility=TaskVisibility.PRIVATE,
+        provenance=TaskProvenance.CONTRIBUTED,
+        name="private-preview",
+    )
+    response = await client.get(
+        f"/tasks/{private.task_id}/file",
+        params={"path": "instruction.md"},
+        headers=as_user(STRANGER),
+    )
+    assert response.status_code == 404, response.text
+
+
 async def test_tree_is_sorted_and_paginates(client, published) -> None:
     """Paging over an unsorted sequence drops and repeats, so it is sorted."""
     full = (

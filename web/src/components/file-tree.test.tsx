@@ -1,6 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { FileTree } from "./file-tree";
 import type { ManifestEntry } from "@/data/dataset-client";
@@ -45,6 +45,30 @@ describe("FileTree", () => {
     expect(expanded).toEqual(["·task.toml", "▾tests/", "·run.py"]);
     // The full path stays reachable, so a nested basename is never ambiguous.
     expect(screen.getByTitle("tests/run.py")).toBeInTheDocument();
+  });
+
+  it("selects a file while directories retain their expand behavior", async () => {
+    const user = userEvent.setup();
+    const onSelectFile = vi.fn();
+    const { rerender } = render(
+      <FileTree entries={ENTRIES} onSelectFile={onSelectFile} compact />,
+    );
+
+    await user.click(screen.getByRole("button", { name: /task\.toml/ }));
+    expect(onSelectFile).toHaveBeenCalledWith(ENTRIES[2]);
+
+    rerender(
+      <FileTree
+        entries={ENTRIES}
+        onSelectFile={onSelectFile}
+        selectedPath="task.toml"
+        compact
+      />,
+    );
+    expect(screen.getByRole("button", { name: /task\.toml/ })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
   });
 
   it("summarises the tree from the manifest alone", () => {

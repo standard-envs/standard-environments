@@ -500,6 +500,28 @@ describe("TaskInspector", () => {
     expect(screen.getByText("1 files · 0 directories · 512 B")).toBeInTheDocument();
   });
 
+  it("fetches and renders a selected bundle file on demand", async () => {
+    vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
+    vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(MANIFEST);
+    const file = vi.spyOn(datasetApi, "fetchTaskFile").mockResolvedValue({
+      path: "task.toml",
+      content: TASK_TOML,
+      digest: DIGEST,
+      sizeBytes: 512,
+      mode: "0644",
+    });
+
+    renderHeroInspector();
+    await userEvent.click(await screen.findByRole("tab", { name: /Files/ }));
+    expect(screen.getByText("Select a file to preview")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: /task\.toml/ }));
+    expect(await screen.findByLabelText("Preview task.toml")).toHaveTextContent(
+      'docker_image = "ge-composed:abc123"',
+    );
+    expect(file).toHaveBeenCalledWith(TASK_ID, "task.toml", expect.anything());
+  });
+
   it("names the tree gap rather than showing an empty file list", async () => {
     vi.spyOn(datasetApi, "fetchTaskInspection").mockResolvedValue(inspection());
     vi.spyOn(datasetApi, "fetchTaskManifest").mockResolvedValue(undefined);

@@ -33,6 +33,7 @@ import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import type { GateCheck, QualityCheckCriterion } from "@/contracts";
 import type { ManifestEntry, TaskInspection, TaskRun, TaskRuns } from "@/data/dataset-client";
+import { useTaskFile } from "@/data/hooks";
 import { readTaskToml } from "@/lib/task-toml";
 import { formatBytes, formatDuration, formatUsd } from "@/lib/utils";
 
@@ -121,7 +122,7 @@ export function HeroTaskInspectorView({
           </Tabs.List>
         </Tabs.ListContainer>
         <Tabs.Panel id="overview" className={styles.panel}><Overview task={task} environment={taskToml.environment} mcpServers={taskToml.mcpServers} /></Tabs.Panel>
-        <Tabs.Panel id="files" className={styles.panel}><FilesWorkspace task={task} manifest={manifest} /></Tabs.Panel>
+        <Tabs.Panel id="files" className={styles.panel}><FilesWorkspace task={task} manifest={manifest} devUserId={devUserId} /></Tabs.Panel>
         <Tabs.Panel id="evaluation" className={styles.panel}><EvaluationWorkspace task={task} /></Tabs.Panel>
         <Tabs.Panel id="runs" className={styles.panel}><RunsWorkspace runs={runs} devUserId={devUserId} /></Tabs.Panel>
       </Tabs>
@@ -187,26 +188,45 @@ function SectionIntro({ number, eyebrow, title, description }: { number: string;
   return <div className={styles.sectionIntro}><span className={styles.sectionNumber}>{number}</span><div><small>{eyebrow}</small><h2>{title}</h2><p>{description}</p></div></div>;
 }
 
-function FilesWorkspace({ task, manifest }: Pick<TaskInspectorViewProps, "task" | "manifest">) {
+function FilesWorkspace({ task, manifest, devUserId }: Pick<TaskInspectorViewProps, "task" | "manifest" | "devUserId">) {
   const [query, setQuery] = useState("");
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const normalized = query.trim().toLowerCase();
   const matches = normalized && manifest.data ? manifest.data.filter((entry) => entry.path.toLowerCase().includes(normalized)) : [];
   const files = manifest.data?.filter((entry) => !entry.directory) ?? [];
   const bytes = files.reduce((sum, entry) => sum + (entry.sizeBytes ?? 0), 0);
+  const selectedEntry = files.find((entry) => entry.path === selectedPath) ?? null;
+  const preview = useTaskFile(task.id, selectedPath, devUserId);
+  const selectFile = (entry: ManifestEntry) => setSelectedPath(entry.path);
   return (
     <div className={styles.workspace}>
       <div className={styles.workspaceHead}><SectionIntro number="02" eyebrow="Bundle anatomy" title="Explore every artifact" description="Manifest-backed browsing without downloading the archive." /><div className={styles.fileStats}><Metric label="Files" value={String(files.length)} /><Metric label="Total size" value={formatBytes(bytes)} /><Metric label="Directories" value={String((manifest.data?.length ?? 0) - files.length)} /></div></div>
       <Card className={styles.explorer} variant="secondary">
         <Card.Header className={styles.explorerToolbar}><div className={styles.searchBox}><Search size={16} /><input aria-label="Search bundle files" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search paths, extensions, or directories…" /></div><Chip color="accent" variant="soft" size="sm"><Chip.Label>manifest verified</Chip.Label></Chip></Card.Header>
-        <Card.Content className={styles.explorerBody}>{manifest.isPending ? <ExplorerLoading /> : manifest.data ? (normalized ? <SearchResults entries={matches} query={query} /> : <FileTree entries={manifest.data} />) : <UnavailablePanel endpoint={`GET /tasks/${task.id}/tree`}>The bundle manifest endpoint is unavailable. File paths, sizes, modes, and digests would appear here without downloading the archive.</UnavailablePanel>}</Card.Content>
+        <Card.Content className={styles.explorerBody}>{manifest.isPending ? <ExplorerLoading /> : manifest.data ? <div className={styles.fileBrowser}><div className={styles.fileIndex}>{normalized ? <SearchResults entries={matches} query={query} selectedPath={selectedPath} onSelectFile={selectFile} /> : <FileTree entries={manifest.data} selectedPath={selectedPath} onSelectFile={selectFile} compact />}</div><FilePreview entry={selectedEntry} preview={preview} bundleUrl={task.bundleUrl} /></div> : <UnavailablePanel endpoint={`GET /tasks/${task.id}/tree`}>The bundle manifest endpoint is unavailable. File paths, sizes, modes, and digests would appear here without downloading the archive.</UnavailablePanel>}</Card.Content>
       </Card>
     </div>
   );
 }
 
-function SearchResults({ entries, query }: { entries: readonly ManifestEntry[]; query: string }) {
+function SearchResults({ entries, query, selectedPath, onSelectFile }: { entries: readonly ManifestEntry[]; query: string; selectedPath: string | null; onSelectFile: (entry: ManifestEntry) => void }) {
   if (!entries.length) return <EmptyCopy icon={<Search />} title={`No files match “${query}”`} body="Try a shorter filename, extension, or directory name." />;
-  return <table className={styles.nativeTable}><thead><tr><th>Path</th><th>Mode</th><th>Size</th><th>Digest</th></tr></thead><tbody>{entries.map((entry) => <tr key={entry.path}><td><span className={entry.directory ? styles.folderGlyph : styles.fileGlyph}>{entry.directory ? "◆" : "◇"}</span><code>{entry.path}{entry.directory ? "/" : ""}</code></td><td>{entry.mode ?? "—"}</td><td>{entry.sizeBytes === null ? "—" : formatBytes(entry.sizeBytes)}</td><td title={entry.digest ?? undefined}>{entry.digest ? `${entry.digest.slice(0, 16)}…` : "—"}</td></tr>)}</tbody></table>;
+  return <table className={styles.nativeTable}><thead><tr><th>File</th><th>Size</th></tr></thead><tbody>{entries.map((entry) => <tr key={entry.path}><td>{entry.directory ? <><span className={styles.folderGlyph}>◆</span><code>{entry.path}/</code></> : <button type="button" aria-current={selectedPath === entry.path ? "true" : undefined} onClick={() => onSelectFile(entry)} className={styles.searchFileButton}><span className={styles.fileGlyph}>◇</span><code>{entry.path}</code></button>}</td><td>{entry.sizeBytes === null ? "—" : formatBytes(entry.sizeBytes)}</td></tr>)}</tbody></table>;
+}
+
+function FilePreview({ entry, preview, bundleUrl }: { entry: ManifestEntry | null; preview: ReturnType<typeof useTaskFile>; bundleUrl: string | null }) {
+  if (!entry) return <div className={styles.previewEmpty}><FileCode2 size={28} /><strong>Select a file to preview</strong><span>Text content is fetched from its verified GCS object only when you open it.</span></div>;
+  return <section className={styles.previewPane} aria-label={`Preview ${entry.path}`}>
+    <header className={styles.previewHeader}><div><FileCode2 size={15} /><span><strong>{entry.path}</strong><small>{fileKind(entry.path)} · {entry.mode ?? "—"} · {entry.sizeBytes === null ? "—" : formatBytes(entry.sizeBytes)}</small></span></div>{bundleUrl ? <a href={bundleUrl}><Download size={14} /> Bundle</a> : null}</header>
+    <div className={styles.previewDigest} title={entry.digest ?? undefined}>{entry.digest ?? "No content digest"}</div>
+    {preview.isPending ? <ExplorerLoading /> : preview.error ? <div className={styles.previewError} role="alert"><XCircle size={18} /><div><strong>Preview unavailable</strong><span>{preview.error.message}</span></div></div> : preview.data ? <pre className={styles.fileContent}><code>{preview.data.content}</code></pre> : null}
+  </section>;
+}
+
+function fileKind(path: string): string {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const extension = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1) : "text";
+  return extension.toUpperCase();
 }
 
 function ExplorerLoading() { return <div className={styles.loadingRows}>{[0, 1, 2, 3, 4].map((row) => <span key={row} style={{ width: `${88 - row * 7}%` }} />)}</div>; }

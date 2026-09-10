@@ -3,10 +3,9 @@
 **Nothing is materialised.** A task's contents are fully described by the layer
 manifest `tasks.archive_digest` addresses -- paths, sizes, modes, and per-file
 digests -- so browsing a 480-task corpus costs one small object read per task
-rather than one bundle extraction. That is the whole reason this exists beside
-`task_workspace.read_task_workspace`, which *does* materialise: the workspace
-needs file *contents* (`instruction.md`, `task.toml`, the criteria sources) and
-the tree needs only what the manifest already says.
+rather than one bundle extraction. A selected text file is then read directly
+from its per-file digest. This stays beside `task_workspace.read_task_workspace`,
+which materialises a full working directory for execution.
 
 **`archive_digest` is an address, not a format.** `services.gate` documents the
 store as holding either a gzip tarball (`put_dir`) or a layer manifest
@@ -21,13 +20,18 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task
-from ge_api.services.authoring import MAX_MANIFEST_BYTES, MAX_TREE_ENTRIES
+from ge_api.services.authoring import (
+    MAX_FILE_BYTES,
+    MAX_MANIFEST_BYTES,
+    MAX_TREE_ENTRIES,
+)
 from ge_api.services.visibility import visible_to
 from ge_core.layer_manifest import (
     LayerEntry,
@@ -61,6 +65,18 @@ class TaskTreeUnavailable(TaskTreeError):
     """
 
 
+class TaskFileNotFound(TaskTreeError, LookupError):
+    """The visible task's immutable manifest has no file at this path."""
+
+
+class TaskFileUnsupported(TaskTreeError):
+    """The selected manifest entry cannot be rendered as bounded UTF-8 text."""
+
+
+class TaskFileTooLarge(TaskTreeError):
+    """The selected file exceeds the bounded preview response."""
+
+
 @dataclass(frozen=True, slots=True)
 class TaskTreeEntry:
     """One manifest entry, projected for the wire.
@@ -76,6 +92,17 @@ class TaskTreeEntry:
     digest: str | None
     size_bytes: int | None
     mode: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class TaskFile:
+    """One verified UTF-8 file read through its task's immutable manifest."""
+
+    path: str
+    content: str
+    digest: str
+    size_bytes: int
+    mode: str
 
 
 def _project(entries: tuple[LayerEntry, ...]) -> tuple[TaskTreeEntry, ...]:
@@ -94,13 +121,8 @@ def _project(entries: tuple[LayerEntry, ...]) -> tuple[TaskTreeEntry, ...]:
     )
 
 
-def _decode(raw: bytes, archive_digest: str) -> tuple[TaskTreeEntry, ...]:
-    """Validate and project, off the event loop.
-
-    The address check is not ceremony: `archive_digest` *is* the hash of these
-    bytes, so a mismatch means the store returned something other than what the
-    index names -- which is a corrupt read, not a manifest to be parsed.
-    """
+def _decode_entries(raw: bytes, archive_digest: str) -> tuple[LayerEntry, ...]:
+    """Validate one content-addressed layer manifest off the event loop."""
     if len(raw) > MAX_MANIFEST_BYTES:
         raise TaskTreeUnavailable("task manifest exceeds 16 MiB")
     if digest_bytes(raw) != archive_digest:
@@ -116,21 +138,15 @@ def _decode(raw: bytes, archive_digest: str) -> tuple[TaskTreeEntry, ...]:
         ) from exc
     if len(entries) > MAX_TREE_ENTRIES:
         raise TaskTreeUnavailable("task tree has too many entries")
-    return _project(entries)
+    return entries
 
 
-async def read_task_tree(
+async def _read_visible_manifest(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
     task_id: UUID,
-) -> tuple[TaskTreeEntry, ...]:
-    """Every manifest entry for one visible task, sorted by path.
-
-    Sorted here rather than at the route, so paging is over a stable order: an
-    offset into an unordered sequence drops and repeats rows exactly the way an
-    unordered SQL page does.
-    """
+) -> tuple[LayerEntry, ...]:
     task = await session.scalar(
         sa.select(Task).where(Task.task_id == task_id, visible_to(principal))
     )
@@ -147,4 +163,73 @@ async def read_task_tree(
         raw = await get_bytes(task.archive_digest)
     except (FileNotFoundError, OSError) as exc:
         raise TaskTreeUnavailable("task bundle is unavailable") from exc
-    return await asyncio.to_thread(_decode, raw, task.archive_digest)
+    return await asyncio.to_thread(
+        _decode_entries,
+        raw,
+        task.archive_digest,
+    )
+
+
+async def read_task_tree(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    task_id: UUID,
+) -> tuple[TaskTreeEntry, ...]:
+    """Every manifest entry for one visible task, sorted by path."""
+    return _project(await _read_visible_manifest(session, storage, principal, task_id))
+
+
+def _requested_path(raw: str) -> str:
+    path = PurePosixPath(raw)
+    if (
+        not raw
+        or "\\" in raw
+        or "\x00" in raw
+        or path.is_absolute()
+        or raw != path.as_posix()
+        or any(part in {"", ".", ".."} for part in path.parts)
+    ):
+        raise TaskFileNotFound("task has no file at that path")
+    return raw
+
+
+async def read_task_file(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    task_id: UUID,
+    raw_path: str,
+) -> TaskFile:
+    """Read one bounded text blob after authorizing through its task manifest."""
+    path = _requested_path(raw_path)
+    entries = await _read_visible_manifest(session, storage, principal, task_id)
+    entry = next((item for item in entries if item.path == path), None)
+    if entry is None:
+        raise TaskFileNotFound(f"task has no file {path}")
+    if entry.directory:
+        raise TaskFileUnsupported(f"{path} is a directory, not a text file")
+    assert (
+        entry.digest is not None and entry.size is not None and entry.mode is not None
+    )
+    if entry.size > MAX_FILE_BYTES:
+        raise TaskFileTooLarge(f"task file {path} exceeds 2 MiB")
+    try:
+        raw = await storage.get_prefix(entry.digest, entry.size + 1)
+    except (FileNotFoundError, OSError, ValueError) as exc:
+        raise TaskTreeUnavailable(f"task file {path} is unavailable") from exc
+    if len(raw) != entry.size or digest_bytes(raw) != entry.digest:
+        raise TaskTreeUnavailable(
+            f"task file {path} does not match its content address"
+        )
+    try:
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise TaskFileUnsupported(f"task file {path} is not UTF-8 text") from exc
+    return TaskFile(
+        path=path,
+        content=content,
+        digest=entry.digest,
+        size_bytes=entry.size,
+        mode=f"{entry.mode:04o}",
+    )

@@ -10,6 +10,7 @@ import {
   fetchTaxonomyFacets,
   fetchTaskInspection,
   fetchTaskManifest,
+  fetchTaskFile,
   fetchTaskRuns,
 } from "./dataset-client";
 import { apiUrl } from "./test-support";
@@ -538,6 +539,8 @@ describe("fetchTaskManifest", () => {
             },
           ],
           total: 2,
+          limit: 500,
+          offset: 0,
         }),
       ),
     );
@@ -554,11 +557,62 @@ describe("fetchTaskManifest", () => {
     ]);
   });
 
+  it("collects every manifest page before returning the file index", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(json({
+        entries: [{ path: "instruction.md", directory: false, size_bytes: 12, digest: DIGEST, mode: "0644" }],
+        total: 2,
+        limit: 500,
+        offset: 0,
+      }))
+      .mockResolvedValueOnce(json({
+        entries: [{ path: "tests/run.py", directory: false, size_bytes: 20, digest: DIGEST, mode: "0755" }],
+        total: 2,
+        limit: 500,
+        offset: 1,
+      }));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchTaskManifest(TASK_ID)).resolves.toHaveLength(2);
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("limit=500&offset=1"),
+      { method: "GET", signal: undefined },
+    );
+  });
+
   it("resolves undefined while the tree route is absent", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({}, 404)));
 
     await expect(fetchTaskManifest(TASK_ID)).resolves.toBe(
       undefined,
+    );
+  });
+});
+
+describe("fetchTaskFile", () => {
+  it("maps one manifest-authorized text file and encodes its path", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      json({
+        path: "tests/check me.py",
+        content: "assert True\n",
+        digest: DIGEST,
+        size_bytes: 12,
+        mode: "0644",
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchTaskFile(TASK_ID, "tests/check me.py")).resolves.toEqual({
+      path: "tests/check me.py",
+      content: "assert True\n",
+      digest: DIGEST,
+      sizeBytes: 12,
+      mode: "0644",
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining("path=tests%2Fcheck+me.py"),
+      { method: "GET", signal: undefined },
     );
   });
 });

@@ -1,8 +1,8 @@
 ---
 type: architecture
 title: "UI Lab and Workbench Console Architecture"
-description: "Frontend architecture for the Task Authoring Workbench, App Selector, Dataset Catalog Admin Console, and Live Trajectory Streaming."
-resource: "web/src/app/(app)/tasks/page.tsx"
+description: "Frontend architecture for task authoring, bundle inspection, catalog administration, and live trajectory streaming."
+resource: "web/src/app/(app)/tasks/[id]/inspect/hero-task-inspector-view.tsx"
 tags:
   - architecture
   - frontend
@@ -10,7 +10,7 @@ tags:
   - nextjs
   - workbench
   - sse-streaming
-timestamp: "2026-09-08T22:20:47Z"
+timestamp: "2026-09-10T18:00:13Z"
 status: stable
 sources:
   - ".notes/planning/131-authoring-ui-spec.md"
@@ -18,9 +18,9 @@ sources:
   - ".notes/tickets/functional/137-streaming-everywhere.md"
   - ".notes/acceptance/p1-118-ticket113/README.md"
 verified:
-  by: "tool:ge-okf-validator"
-  at: "2026-09-08T22:20:47Z"
-  method: "automated-schema-check. ticket 403: web/src/app/(app)/tasks/page.tsx stopped passing a devUserId argument into createNewDraft/createOrResumeForkDraft/fetchTaskList -- identity now travels via the /api/ge bridge cookie; page behavior and layout are unchanged."
+  by: "controller"
+  at: "2026-09-10T18:00:13Z"
+  method: "Published task file preview verified with focused API visibility/content tests, the complete 1,381-test Vitest suite, TypeScript, and ESLint. The index collects every manifest page; each click reads one bounded, digest-verified UTF-8 layer blob. No cloud deployment claimed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -34,6 +34,12 @@ implements:
   - "okf/schemas/task-toml.md"
 supersedes:
   - ".notes/planning/131-authoring-ui-spec.md"
+covers:
+  - "services/api/src/ge_api/services/task_tree.py"
+  - "services/api/src/ge_api/routers/tasks.py"
+  - "web/src/app/(app)/tasks/[[]id]/inspect/hero-task-inspector-view.tsx"
+  - "web/src/app/(app)/tasks/[[]id]/inspect/hero-task-inspector-view.module.css"
+  - "web/src/components/file-tree.tsx"
 ---
 
 # UI Lab and Workbench Console Architecture
@@ -84,3 +90,12 @@ Enables administrators to inspect, manage, and promote benchmark datasets:
 Provides real-time terminal and tool telemetry for active evaluation trials:
 - **SSE Multiplexing**: Connects to the backend SSE endpoint (`/runs/{run_id}/stream`), receiving structured events for terminal keystrokes, tool inputs/outputs, LLM thought streams, and RewardKit judge verdicts.
 - **Zero-Refresh Updates**: Renders live cost estimations, step counters, and token counters dynamically.
+
+### 5. Published Task Bundle Inspector
+
+The task inspector presents a collapsible manifest tree beside an on-demand text
+preview. Selecting a file authorizes through the visible task, resolves the path
+against its immutable layer manifest, and reads only that file's content-addressed
+GCS object. The API caps previews at 2 MiB, verifies size and SHA-256, and accepts
+UTF-8 text only; directories, binary files, missing blobs, and corrupt content
+return explicit failures. No bucket listing or bundle materialization participates.
