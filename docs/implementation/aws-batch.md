@@ -77,6 +77,12 @@ models, and valid nested overrides. Twelve isolation cases failed before the fix
 Ruff and targeted source mypy passed. This evidence establishes application
 behavior only; deployment and live cutover evidence are recorded separately.
 
+The subsequent push gate exposed three existing readiness/ceiling tests inheriting
+operator dotenv AWS settings. All three reproduced in isolation; explicit AWS
+model fixtures repaired them without assertion changes. Eight focused AWS/readiness
+tests pass. The separately failing worker cancellation test passes unchanged in
+isolation; that result alone does not establish a cause for its gate failure.
+
 ## Estate
 
 Provisioned with `scripts/aws_batch_estate.py`; the account is read from STS and
