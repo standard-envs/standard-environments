@@ -70,6 +70,7 @@ class HarborTaskTools:
         self._created = False
         self._entered = False
         self._closed = False
+        self._cleaned = False
         self._tools: list[dict[str, Any]] | None = None
         self._mapping: dict[str, tuple[str, str]] = {}
 
@@ -172,6 +173,8 @@ class HarborTaskTools:
         self._require_active()
         if not isinstance(arguments, dict):
             raise TaskToolError("Tool arguments must be a dictionary")
+        if self._tools is None:
+            await self.list_tools()
         target = self._mapping.get(name)
         if target is None:
             raise TaskToolError("Unknown tool name")
@@ -208,6 +211,7 @@ class HarborTaskTools:
     ) -> tuple[list[dict[str, Any]], dict[str, tuple[str, str]]]:
         normalized: list[tuple[str, str, dict[str, Any]]] = []
         counts: dict[str, int] = {}
+        identities: set[tuple[str, str]] = set()
         for entry in catalog:
             if not isinstance(entry, dict) or not isinstance(entry.get("server"), str):
                 raise TaskToolError("Malformed task tool catalog entry")
@@ -217,6 +221,10 @@ class HarborTaskTools:
             if not isinstance(tool.get("inputSchema"), dict):
                 raise TaskToolError("Malformed task tool input schema")
             name = tool["name"]
+            identity = (entry["server"], name)
+            if identity in identities:
+                raise TaskToolError("Duplicate task tool identity")
+            identities.add(identity)
             normalized.append((entry["server"], name, tool))
             counts[name] = counts.get(name, 0) + 1
         reserved = {
@@ -225,16 +233,23 @@ class HarborTaskTools:
             if counts[name] == 1 and VALID_TOOL_NAME.fullmatch(name)
         }
         used = set(reserved)
+        aliases: dict[tuple[str, str], str] = {}
+        for server, original in sorted(identities):
+            if original in reserved:
+                continue
+            base = self._alias(server, original)
+            public = base
+            suffix_number = 1
+            while public in used:
+                suffix = f"__{suffix_number}"
+                public = base[: 64 - len(suffix)] + suffix
+                suffix_number += 1
+            used.add(public)
+            aliases[(server, original)] = public
         public_tools: list[dict[str, Any]] = []
         mapping: dict[str, tuple[str, str]] = {}
         for server, original, tool in normalized:
-            if original in reserved:
-                public = original
-            else:
-                public = self._alias(server, original)
-                if public in used:
-                    raise TaskToolError("Task tool alias collision")
-                used.add(public)
+            public = original if original in reserved else aliases[(server, original)]
             function: dict[str, Any] = {
                 "name": public,
                 "parameters": copy.deepcopy(tool["inputSchema"]),
@@ -286,7 +301,7 @@ class HarborTaskTools:
             ) from None
 
     async def _cleanup_bounded(self) -> None:
-        if self._closed:
+        if self._cleaned:
             return
         self._closed = True
 
@@ -305,17 +320,20 @@ class HarborTaskTools:
                 try:
                     result = await self._environment.exec(command=close, timeout_sec=3)
                     needs_stop = bool(result.return_code)
-                except BaseException:
+                except Exception:
                     pass
                 if needs_stop:
                     stop = shlex.join(
                         ["python3", self._helper_path, "stop", self._status_path]
                     )
-                    with contextlib.suppress(BaseException):
-                        await self._environment.exec(command=stop, timeout_sec=3)
+                    result = await self._environment.exec(command=stop, timeout_sec=3)
+                    if result.return_code:
+                        return
                 remove = shlex.join(["rm", "-rf", "--", self._remote_dir])
-                with contextlib.suppress(BaseException):
-                    await self._environment.exec(command=remove, timeout_sec=3)
+                result = await self._environment.exec(command=remove, timeout_sec=3)
+                if result.return_code:
+                    return
+            self._cleaned = True
 
         task = asyncio.create_task(cleanup())
         try:
@@ -329,6 +347,8 @@ class HarborTaskTools:
             task.cancel()
             with contextlib.suppress(BaseException):
                 await asyncio.wait_for(task, timeout=1)
+        except Exception:
+            pass
 
     def _require_active(self) -> None:
         if not self._entered or self._closed:

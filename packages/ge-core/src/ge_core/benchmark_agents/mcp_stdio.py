@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import ctypes
 import json
 import os
 import signal
@@ -66,6 +67,7 @@ class ServerSession:
         self.arguments = config["arguments"]
         self.timeout = timeout
         self.process: asyncio.subprocess.Process | None = None
+        self.process_identity: dict[str, str] | None = None
         self._next_id = 1
         self._lock = asyncio.Lock()
         self._broken = False
@@ -82,6 +84,7 @@ class ServerSession:
                 start_new_session=True,
                 limit=MAX_RESPONSE,
             )
+            self.process_identity = _process_identity(self.process.pid)
             if self.process.stdin is not None:
                 self.process.stdin.transport.set_write_buffer_limits(
                     high=4096, low=1024
@@ -146,21 +149,25 @@ class ServerSession:
                 await self.stop()
                 raise
 
-    async def list_tools(self) -> list[dict[str, Any]]:
+    async def list_tools(
+        self, *, deadline: float | None = None
+    ) -> list[dict[str, Any]]:
+        if deadline is None:
+            deadline = time.monotonic() + self.timeout
         try:
-            return await self._list_tools()
+            return await self._list_tools(deadline)
         except BaseException:
             self._broken = True
             await self.stop()
             raise
 
-    async def _list_tools(self) -> list[dict[str, Any]]:
+    async def _list_tools(self, deadline: float) -> list[dict[str, Any]]:
         tools: list[dict[str, Any]] = []
         cursor: str | None = None
         seen: set[str] = set()
         while True:
             params = {} if cursor is None else {"cursor": cursor}
-            result = await self.request("tools/list", params)
+            result = await self.request("tools/list", params, deadline=deadline)
             page = result.get("tools")
             if not isinstance(page, list) or not all(
                 isinstance(item, dict) for item in page
@@ -189,10 +196,10 @@ class ServerSession:
             raise TransportFailure("mcp_eof")
         encoded = json.dumps(message, separators=(",", ":")).encode() + b"\n"
         try:
-            process.stdin.write(encoded)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise AsyncioTimeoutError
+            process.stdin.write(encoded)
             await asyncio.wait_for(process.stdin.drain(), remaining)
         except AsyncioTimeoutError as error:
             raise TransportFailure("mcp_timeout") from error
@@ -315,8 +322,11 @@ class Helper:
         operation = request.get("op")
         if operation == "list":
             catalog: list[dict[str, Any]] = []
+            deadline = time.monotonic() + min(
+                (session.timeout for session in self.sessions), default=0
+            )
             for session in self.sessions:
-                for tool in await session.list_tools():
+                for tool in await session.list_tools(deadline=deadline):
                     catalog.append({"server": session.name, "tool": tool})
                     if len(catalog) > MAX_TOOLS:
                         raise TransportFailure("tool_catalog_too_large")
@@ -347,7 +357,10 @@ class Helper:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         try:
-            line = await reader.readline()
+            try:
+                line = await reader.readline()
+            except ValueError as error:
+                raise TransportFailure("helper_request_too_large") from error
             if not line or len(line) > MAX_REQUEST + 1:
                 raise TransportFailure("helper_request_too_large")
             try:
@@ -410,6 +423,14 @@ async def _serve(config_path: Path, socket_path: Path, status_path: Path) -> int
             {
                 "ready": True,
                 "pid": os.getpid(),
+                "process_identities": {
+                    str(os.getpid()): _process_identity(os.getpid()),
+                    **{
+                        str(session.process.pid): session.process_identity
+                        for session in sessions
+                        if session.process
+                    },
+                },
                 "children": [
                     session.process.pid for session in sessions if session.process
                 ],
@@ -498,31 +519,124 @@ async def _socket_request(socket_path: Path, payload: str) -> dict[str, Any]:
     return response
 
 
-def _is_running(pid: int) -> bool:
+def _process_identity(pid: int) -> dict[str, str] | None:
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return {
+            "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+            "start_time": fields[19],
+            "session": fields[3],
+        }
+    except (OSError, IndexError):
+        return None
+
+
+def _owned_pidfd(pid: int, identity: Any) -> int | None:
+    if not isinstance(identity, dict) or _process_identity(pid) != identity:
+        return None
+    descriptor = _pidfd_call("pidfd_open", pid, 0)
+    if _process_identity(pid) != identity:
+        os.close(descriptor)
+        return None
+    return descriptor
+
+
+def _pidfd_call(name: str, descriptor: int, value: int) -> int:
+    native = getattr(os if name == "pidfd_open" else signal, name, None)
+    if native is not None:
+        result = native(descriptor, value)
+        return 0 if result is None else int(result)
+    try:
+        function = getattr(ctypes.CDLL(None, use_errno=True), name)
+    except AttributeError as error:
+        raise TransportFailure("helper_lifecycle_failure") from error
+    function.restype = ctypes.c_int
+    if name == "pidfd_open":
+        function.argtypes = [ctypes.c_int, ctypes.c_uint]
+        result = function(descriptor, value)
+    else:
+        function.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint]
+        result = function(descriptor, value, None, 0)
+    if result < 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+    return int(result)
+
+
+def _owned_session_pidfds(pid: int, identity: Any) -> list[int]:
+    if not isinstance(identity, dict) or _process_identity(pid) != identity:
+        return []
+    descriptors: list[int] = []
+    try:
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            member_pid = int(entry.name)
+            member = _process_identity(member_pid)
+            if member is None or member["session"] != str(pid):
+                continue
+            with contextlib.suppress(ProcessLookupError):
+                descriptor = _owned_pidfd(member_pid, member)
+                if descriptor is not None:
+                    descriptors.append(descriptor)
+        if _process_identity(pid) == identity:
+            return descriptors
+    except BaseException:
+        for descriptor in descriptors:
+            os.close(descriptor)
+        raise
+    for descriptor in descriptors:
+        os.close(descriptor)
+    return []
 
 
 def _terminate_status(status_path: Path) -> None:
     try:
         status = json.loads(status_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except FileNotFoundError:
         return
-    pids = [pid for pid in status.get("children", []) if isinstance(pid, int)]
+    except (OSError, json.JSONDecodeError) as error:
+        raise TransportFailure("helper_lifecycle_failure") from error
+    if not isinstance(status, dict) or not isinstance(status.get("children", []), list):
+        raise TransportFailure("helper_lifecycle_failure")
+    pids = status.get("children", []).copy()
+    if any(type(pid) is not int or pid <= 0 for pid in pids):
+        raise TransportFailure("helper_lifecycle_failure")
     pid = status.get("pid")
-    if isinstance(pid, int):
+    if type(pid) is int and pid > 0:
         pids.append(pid)
+    elif status.get("ready") is not False:
+        raise TransportFailure("helper_lifecycle_failure")
+    identities = status.get("process_identities", {})
+    if not isinstance(identities, dict):
+        raise TransportFailure("helper_lifecycle_failure")
     for owned_pid in pids:
-        _signal_group(owned_pid, signal.SIGTERM)
-    deadline = time.monotonic() + 0.5
-    while time.monotonic() < deadline and any(_is_running(item) for item in pids):
-        time.sleep(0.01)
-    for owned_pid in pids:
-        if _is_running(owned_pid):
-            _signal_group(owned_pid, signal.SIGKILL)
+        identity = identities.get(str(owned_pid))
+        if (
+            not isinstance(identity, dict)
+            or set(identity) != {"boot_id", "start_time", "session"}
+            or any(
+                not isinstance(value, str) or not value for value in identity.values()
+            )
+        ) and _process_identity(owned_pid) is not None:
+            raise TransportFailure("helper_lifecycle_failure")
+    descriptors: list[int] = []
+    try:
+        for owned_pid in pids:
+            descriptors.extend(
+                _owned_session_pidfds(owned_pid, identities.get(str(owned_pid)))
+            )
+        for descriptor in descriptors:
+            with contextlib.suppress(ProcessLookupError):
+                _pidfd_call("pidfd_send_signal", descriptor, signal.SIGTERM)
+        if descriptors:
+            time.sleep(0.5)
+        for descriptor in descriptors:
+            with contextlib.suppress(ProcessLookupError):
+                _pidfd_call("pidfd_send_signal", descriptor, signal.SIGKILL)
+    finally:
+        for descriptor in descriptors:
+            os.close(descriptor)
 
 
 def main() -> int:

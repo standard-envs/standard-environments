@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 
@@ -17,45 +18,66 @@ def mcp_result_messages(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Format one raw MCP result without normalizing image payloads."""
     blocks = result.get("content")
-    if not isinstance(blocks, list) or not blocks:
+    structured = result.get("structuredContent")
+    if not isinstance(blocks, list):
         invalid = [{"type": "text", "text": "Invalid tool call result content"}]
         return [_tool_message(call_id, name, invalid)], []
 
     text_parts: list[dict[str, str]] = []
-    image_parts: list[dict[str, Any]] = []
+    ordered_parts: list[dict[str, Any]] = []
+    has_images = False
     for block in blocks:
+        part: dict[str, Any]
         if (
             isinstance(block, dict)
             and block.get("type") == "text"
             and isinstance(block.get("text"), str)
         ):
-            text_parts.append({"type": "text", "text": block["text"] or " "})
+            part = {"type": "text", "text": block["text"] or " "}
         elif (
             isinstance(block, dict)
             and block.get("type") == "image"
             and isinstance(block.get("mimeType"), str)
             and isinstance(block.get("data"), str)
         ):
-            image_parts.append(
-                {
-                    "type": "image_url",
-                    "image_url": {
-                        "url": f"data:{block['mimeType']};base64,{block['data']}"
-                    },
-                }
-            )
+            has_images = True
+            part = {
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:{block['mimeType']};base64,{block['data']}"
+                },
+            }
+        elif isinstance(block, dict) and block.get("type") in {
+            "resource",
+            "resource_link",
+            "audio",
+        }:
+            part = {"type": "text", "text": json.dumps(block, ensure_ascii=False)}
         else:
-            text_parts.append(
-                {"type": "text", "text": "Unable to parse tool call response"}
-            )
+            part = {"type": "text", "text": "Unable to parse tool call response"}
+        ordered_parts.append(part)
+        if part["type"] == "text":
+            text_parts.append(part)
+
+    if isinstance(structured, dict):
+        part = {
+            "type": "text",
+            "text": json.dumps({"structuredContent": structured}, ensure_ascii=False),
+        }
+        ordered_parts.append(part)
+        text_parts.append(part)
+
+    if not ordered_parts:
+        blank = {"type": "text", "text": " "}
+        ordered_parts.append(blank)
+        text_parts.append(blank)
 
     if model.startswith("anthropic/"):
-        content: list[dict[str, Any]] = [*text_parts, *image_parts]
-        if image_parts and not text_parts:
-            content.insert(0, {"type": "text", "text": " "})
-        return [_tool_message(call_id, name, content)], []
+        if has_images and not text_parts:
+            ordered_parts.insert(0, {"type": "text", "text": " "})
+        return [_tool_message(call_id, name, ordered_parts)], []
 
-    if image_parts and not text_parts:
+    if has_images and not text_parts:
         text_parts.append({"type": "text", "text": f"Image(s) returned by {name} tool"})
-    deferred = [{"role": "user", "content": [part]} for part in image_parts]
+    deferred = [{"role": "user", "content": ordered_parts}] if has_images else []
     return [_tool_message(call_id, name, list(text_parts))], deferred
