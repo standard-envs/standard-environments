@@ -361,6 +361,22 @@ async def test_tool_calls_are_bounded_independently_of_model_iterations(agent_ru
     assert result.calls == []
 
 
+@pytest.mark.parametrize(
+    "calls",
+    [
+        [_call("one"), {"id": "two", "type": "function"}],
+        [_call("same"), _call("same")],
+    ],
+)
+async def test_tool_call_batch_is_validated_before_any_execution(agent_run, calls):
+    result = await agent_run(
+        [_response({"role": "assistant", "content": None, "tool_calls": calls}, USAGE)]
+    )
+
+    assert isinstance(result.error, RuntimeError)
+    assert result.calls == []
+
+
 async def test_oversized_tool_result_becomes_bounded_observation(
     agent_run, monkeypatch, tmp_path
 ):
@@ -487,6 +503,31 @@ def test_schema_keeps_schema_valued_additional_properties_scoped():
     )
 
     assert cleaned["allOf"][0]["additionalProperties"] == {"type": "string"}
+    assert set(cleaned["allOf"][0]["properties"]) == {"a"}
+    assert set(cleaned["allOf"][1]["properties"]) == {"b"}
+
+
+def test_schema_keeps_unevaluated_properties_all_of_member_scoped():
+    from ge_core.benchmark_agents.enterpriseops_tools import clean_schema
+
+    cleaned = clean_schema(
+        {
+            "allOf": [
+                {
+                    "type": "object",
+                    "unevaluatedProperties": False,
+                    "properties": {"a": {"type": "string"}},
+                },
+                {
+                    "type": "object",
+                    "properties": {"b": {"type": "string"}},
+                    "required": ["b"],
+                },
+            ]
+        }
+    )
+
+    assert cleaned["allOf"][0]["unevaluatedProperties"] is False
     assert set(cleaned["allOf"][0]["properties"]) == {"a"}
     assert set(cleaned["allOf"][1]["properties"]) == {"b"}
 
@@ -782,6 +823,32 @@ def test_schema_object_union_preserves_sibling_constraints(union):
     assert selected == {
         "type": "object",
         "properties": {"tenant": {"type": "string"}},
+    }
+
+
+@pytest.mark.parametrize("union", ["anyOf", "oneOf"])
+def test_schema_object_union_keeps_outer_unevaluated_properties_with_fields(union):
+    from ge_core.benchmark_agents.enterpriseops_tools import clean_schema
+
+    cleaned = clean_schema(
+        {
+            "unevaluatedProperties": False,
+            union: [
+                {
+                    "type": "object",
+                    "properties": {"tenant": {"type": "string"}},
+                    "required": ["tenant"],
+                },
+                {"type": "null"},
+            ],
+        }
+    )
+
+    assert cleaned == {
+        "type": "object",
+        "properties": {"tenant": {"type": "string"}},
+        "required": ["tenant"],
+        "unevaluatedProperties": False,
     }
 
 
