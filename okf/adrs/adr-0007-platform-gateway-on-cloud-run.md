@@ -22,9 +22,9 @@ sources:
   - "services/api/src/ge_api/services/sandbox.py"
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
-  by: "codex/ge-265"
+  by: "codex/ge-265b"
   at: "2026-09-09T19:20:49Z"
-  method: "GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  method: "GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Previous evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -150,3 +150,11 @@ Source-build admission changes `sandbox.py` image requirements for explicitly
 opted-in task bundles. The Cloud Run gateway deployment, key store, and per-lane
 reachability requirements in this decision remain in force. Build commands receive
 the Docker client environment before execution credentials are passed to Harbor.
+
+## Immutable source dependencies (GE-265B)
+
+Cloud source images now require task-bound immutable dependency approvals.
+This does not change gateway identity or credential custody; build-time network
+isolation remains the separate GE-265A acceptance gate.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.

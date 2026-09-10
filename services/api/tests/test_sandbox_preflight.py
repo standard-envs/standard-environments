@@ -397,6 +397,7 @@ async def test_direct_credential_gcpbatch_runs_ignore_the_gateway_address(
 
 async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
     monkeypatch,
+    tmp_path,
 ) -> None:
     """A task with no runtime facts is no longer admitted blind: submit reads its
     bundle, retains the facts, and maps its images like any indexed task (166)."""
@@ -426,6 +427,12 @@ async def test_an_unindexed_task_is_indexed_from_its_bundle_at_submit(
             [],
         )
 
+    (tmp_path / "task.toml").write_text(
+        '[environment]\ndocker_image="apex-accounting-env:0.1.0"\n'
+    )
+    monkeypatch.setattr(
+        "ge_api.services.sandbox.materialise_bundle", AsyncMock(return_value=tmp_path)
+    )
     monkeypatch.setattr("ge_api.services.sandbox.runtime_from_storage", fake_runtime)
     monkeypatch.setattr("ge_api.services.sandbox.registry_image_map", mapped)
     task = SimpleNamespace(

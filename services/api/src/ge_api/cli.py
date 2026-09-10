@@ -101,11 +101,8 @@ from ge_api.services.dataset_images import (
     Shell,
     SshShell,
     batch_registry,
-    current_mapping,
     dataset_dir_for,
-    dataset_image_references,
     dataset_images_ready,
-    dataset_source_builds,
 )
 from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
@@ -1509,29 +1506,6 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
         for dataset in datasets:
             try:
                 dataset_dir = await dataset_dir_for(session, dataset)
-                if args.action == "plan":
-                    references = await dataset_image_references(
-                        session,
-                        storage,
-                        dataset=dataset,
-                        dataset_dir=dataset_dir,
-                        catalog_root=catalog_root,
-                        build_shell=shell,
-                        bundle_root=core.bundle_root,
-                    )
-                    mapping = await current_mapping(session, references)
-                    for reference in references:
-                        plan = await publisher.plan(
-                            reference, dataset_dir, mapped=mapping, force=args.force
-                        )
-                        print(
-                            f"{dataset}\t{reference}\t{plan.action}\t{plan.registry_ref}"
-                        )
-                    for build in await dataset_source_builds(
-                        session, storage, dataset=dataset, bundle_root=core.bundle_root
-                    ):
-                        print(f"{dataset}\t{build}\tbuild_on_run\tbundle")
-                    continue
                 readiness = await dataset_images_ready(
                     session,
                     storage,
@@ -1541,7 +1515,16 @@ async def _run_dataset_images(args: argparse.Namespace) -> int:
                     catalog_root=catalog_root,
                     build_shell=shell,
                     bundle_root=core.bundle_root,
+                    force=args.force if args.action == "plan" else False,
+                    planning=args.action == "plan",
                 )
+                if args.action == "plan":
+                    for image in readiness.images:
+                        print(
+                            f"{dataset}\t{image.reference}\t"
+                            f"{image.action or 'unavailable'}\t{image.registry_ref}"
+                        )
+                    continue
                 for image in readiness.images:
                     state = (
                         "build_on_run"

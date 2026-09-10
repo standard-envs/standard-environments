@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-10T00:56:54Z"
+timestamp: "2026-09-10T01:00:29Z"
 status: stable
 verified:
   by: "codex/ticket-232-source-review-followup"
-  at: "2026-09-10T00:56:54Z"
-  method: "Source review follow-up 89adadfb: inspected setup versus recipe failures, cleanup journal recovery, accepted draft policy, and registry-backed retry eligibility. Focused suites passed 355 tests with 9 Docker/Harbor tests deselected; the controller pre-push gate passed 6009 Python tests with 3 skipped. Ruff and mypy passed. No new live Docker, cloud deployment, or production backfill is claimed."
+  at: "2026-09-10T01:00:29Z"
+  method: "Merged main 82257d9e into source review follow-up: immutable source approvals and BuildKit source policy are retained with cleanup checkpoints, setup retry classification, and accepted draft policy. Validation passed 393 core/API tests, 216 AWS/GCP runner tests, and 2 bounded group-retry regressions; Ruff and mypy passed. The earlier controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/review.py"
@@ -187,6 +187,14 @@ bytes. The worker preserves these references through agent and grader phases.
 Individual and grouped GCP/AWS submissions inspect explicitly opted-in source
 bundles and exclude source output aliases from registry requirements. For these
 tasks, the immutable bundle takes precedence over stale flattened image indexes.
-Image-only Compose services still use normal registry mappings. Existing shared-image
-inventories retain their indexed fast path. Provider enablement, resource admission,
+Image-only Compose services use the same immutable task approvals. Shared-image
+inventories retain their catalog mapping behavior. Provider enablement, resource admission,
 and credential requirements continue to gate launch.
+
+## Immutable source dependencies (GE-265B)
+
+Both providers require an accepted source task and its exact stored approvals.
+Missing, foreign, mutable, or unavailable digests produce named admission
+refusals; source dependency failures never trigger per-task image publishing.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.

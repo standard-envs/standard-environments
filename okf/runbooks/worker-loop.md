@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - postgres-lease
-timestamp: "2026-09-10T00:56:54Z"
+timestamp: "2026-09-10T01:00:29Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
@@ -17,8 +17,8 @@ sources:
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
 verified:
   by: "codex/ticket-232-source-review-followup"
-  at: "2026-09-10T00:56:54Z"
-  method: "Source review follow-up 89adadfb: inspected setup versus recipe failures, cleanup journal recovery, accepted draft policy, and registry-backed retry eligibility. Focused suites passed 355 tests with 9 Docker/Harbor tests deselected; the controller pre-push gate passed 6009 Python tests with 3 skipped. Ruff and mypy passed. No new live Docker, cloud deployment, or production backfill is claimed."
+  at: "2026-09-10T01:00:29Z"
+  method: "Merged main 82257d9e into source review follow-up: immutable source approvals and BuildKit source policy are retained with cleanup checkpoints, setup retry classification, and accepted draft policy. Validation passed 393 core/API tests, 216 AWS/GCP runner tests, and 2 bounded group-retry regressions; Ruff and mypy passed. The earlier controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -224,3 +224,13 @@ stale source-alias registry requirements from each stored bundle.
 
 This is deployment ordering, not an automatic gate in code. No production
 backfill or live cloud source-build launch is implied by local validation.
+
+## Immutable source dependencies (GE-265B)
+
+Before staging images, each phase checks manifest mappings against the immutable
+task bundle. Uploaded output includes `source-image-approvals.json` with the task
+archive digest and approved dependencies; build receipts retain local image IDs.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.
+
+A new runner refuses protocol 1 after materializing an on-demand source task, before image staging or Harbor. Shared-image protocol-1 jobs can finish. Drain legacy source jobs before deploying this upgrade because their frozen older runner images cannot gain the new controls through a worker update.

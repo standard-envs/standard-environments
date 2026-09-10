@@ -13,8 +13,13 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-from ge_core.harbor.image_sources import ImageRecipe, ImageSources
+from ge_core.harbor.image_sources import ImageRecipe, ImageSourceError, ImageSources
 from ge_core.harbor.provider_liveness import docker_client_environment
+from ge_core.harbor.source_approval import (
+    approved_mirrors,
+    approved_source_images,
+    build_source_policy,
+)
 from ge_core.scrubber import scrub
 
 BUILDKIT_IMAGE = (
@@ -43,7 +48,15 @@ class TaskImageBuilder:
         memory_mb: int | None = None,
     ) -> None:
         self.sources, self.role = sources, role
-        self.registry_images = registry_images or {}
+        if sources.task_root is None:
+            raise TaskImageBuildError(f"{role}: source approval has no task bundle")
+        try:
+            approved = approved_source_images(sources.task_root, sources)
+            self.registry_images = approved_mirrors(
+                approved, approved if registry_images is None else registry_images
+            )
+        except ImageSourceError as exc:
+            raise TaskImageBuildError(f"{role}: source image approval: {exc}") from exc
         self.cpus, self.memory_mb = cpus, memory_mb
         self.name = "ge-task-build-" + uuid4().hex
         self.root = (
@@ -81,13 +94,18 @@ class TaskImageBuilder:
             stream.write(scrub(json.dumps({"role": self.role, **event})) + "\n")
 
     async def command(self, *args: str, timeout: float = 120) -> str:
+        environment = docker_client_environment()
+        if args[:2] == ("buildx", "build"):
+            environment["EXPERIMENTAL_BUILDKIT_SOURCE_POLICY"] = str(
+                self.root / "source-policy.json"
+            )
         process = await asyncio.create_subprocess_exec(
             "docker",
             *args,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             stdin=asyncio.subprocess.DEVNULL,
-            env=docker_client_environment(),
+            env=environment,
             start_new_session=True,
         )
         output = bytearray()
@@ -153,6 +171,14 @@ class TaskImageBuilder:
                 setup_complete = True
                 for recipe in self.sources.ordered(self.role):
                     await self.build_recipe(recipe, timeout)
+                for key, alias in self.sources.image_services.items():
+                    if (
+                        key.startswith(self.role + "/")
+                        and alias not in self.sources.aliases
+                    ):
+                        await self.command(
+                            "pull", self.registry_images[alias], timeout=timeout
+                        )
         except TimeoutError as exc:
             error = TaskImageBuildError if setup_complete else TaskImageBuildSetupError
             raise error(
@@ -166,10 +192,14 @@ class TaskImageBuilder:
         }
 
         for key, alias in self.sources.image_services.items():
-            if key.startswith(self.role + "/") and alias in self.sources.aliases:
+            if not key.startswith(self.role + "/"):
+                continue
+            if alias in self.sources.aliases:
                 images[key.split("/", 1)[1]] = self.images[
                     self.sources.aliases[alias].key
                 ]
+            else:
+                images[key.split("/", 1)[1]] = self.registry_images[alias]
         return images
 
     async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
@@ -198,12 +228,14 @@ class TaskImageBuilder:
             "--label",
             f"ge.task-build={self.name}",
         ]
+        layout_sources = []
         for dep in recipe.dependencies:
             dependency = self.sources.aliases.get(dep)
             if dependency:
                 source = self.layouts[dependency.key]
                 index = json.loads((source / "index.json").read_text())
                 digest = index["manifests"][0]["digest"]
+                layout_sources.append(f"oci-layout://*@{digest}")
                 args.extend(
                     ["--build-context", f"{dep}=oci-layout://{source}@{digest}"]
                 )
@@ -214,6 +246,11 @@ class TaskImageBuilder:
                         f"{dep}=docker-image://{self.registry_images[dep]}",
                     ]
                 )
+        (self.root / "source-policy.json").write_text(
+            json.dumps(build_source_policy(self.registry_images, layout_sources)),
+            encoding="utf-8",
+        )
+        self.record(recipe=recipe.key, status="approved", images=self.registry_images)
         for key, value in sorted(recipe.args.items()):
             args.extend(["--build-arg", f"{key}={value}"])
         if recipe.target:
