@@ -223,3 +223,49 @@ file execution; the three cap cases took 0.969, 2.298, and 1.016 seconds. A fina
 isolated run after formatting passed in 1.169 seconds. The changed file's ESLint
 check and `git diff --check` passed. Timing artifacts were captured under
 `/tmp/ge-cap-{before,scoped,file-after,final}.json` for this local investigation.
+
+## Broader control-query audit after hosted clear-selection timeout
+
+The next hosted run, `34493737602` at `22f1a9c7` (web job
+`102926764858`), passed all three cap cases above but timed out a different
+unchanged test: `clears every explicit selection across pages with the Clear
+selection action` reported 5.121 seconds against its existing 5-second limit.
+The first fix addressed only three cases; this follow-up audited the same query
+pattern across the complete benchmark-detail file.
+
+All 15 corpus pagination lookups now use one helper scoped to the accessible
+`Corpus pages` navigation. Four selection-control lookups use exact native-button
+text followed by explicit role, accessible-name, and visibility assertions;
+these controls have no named container to scope to. The taxonomy click in the
+50-row filtered-selection test is scoped to the existing `Domains` group. No
+document-wide button-role query remains in the 12 tests using `manyTasksPage`.
+The remaining graded-run queries use a one-task fixture. The global negative
+`Launch run group` assertion belongs to empty Runs history and remains global
+so an unexpected launch control anywhere on that screen is still detected.
+
+The clear-selection case now waits for Task 51 before selecting page two. The
+pending-response regression still clicks the current header before resolving
+the second-page request: the pagination helper only locates a control and never
+waits for destination content. All scenarios, original assertions, row counts,
+and timeouts remain unchanged; the only extra assertions verify the selected
+buttons' semantics and visibility. No production code changed.
+
+The newly failing case passed in isolation before editing at 0.958 seconds and
+after editing at 0.494 seconds. A matched seven-case local run measured:
+
+| Existing 50-row scenario | Before (ms) | After (ms) |
+| --- | ---: | ---: |
+| Partial-page indeterminate header | 482 | 290 |
+| Accumulate/uncheck across pages | 623 | 408 |
+| Select only the filtered page | 345 | 189 |
+| Clear every explicit selection | 791 | 238 |
+| Pending response cannot leak selection | 411 | 209 |
+| Separate whole-benchmark selection | 334 | 188 |
+| Clear whole-benchmark selection | 455 | 163 |
+
+The complete focused file passed **55/55 tests in 7.478 seconds** of file
+execution. Its clear-selection case took 0.237 seconds and the three cap cases
+0.957, 2.059, and 0.988 seconds. Changed-file ESLint and `git diff --check` passed.
+These are local measurements; they do not substitute for the next hosted CI
+result. Local timing artifacts are `/tmp/ge-clear-{before,after}.json` and
+`/tmp/ge-controls-{before,after,file-after}.json`.

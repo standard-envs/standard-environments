@@ -100,6 +100,22 @@ function renderDetail(
   );
 }
 
+function corpusPageButton(name: "Next page" | "Previous page") {
+  return within(
+    screen.getByRole("navigation", { name: "Corpus pages" }),
+  ).getByRole("button", { name });
+}
+
+// Selection controls have no named container; narrow by native button text
+// before checking semantics, avoiding accessible names for every row action.
+function selectionButton(name: string) {
+  const button = screen.getByText(name, { selector: "button" });
+  expect(button).toHaveRole("button");
+  expect(button).toHaveAccessibleName(name);
+  expect(button).toBeVisible();
+  return button;
+}
+
 /** Scope runs by dataset identity; task org can differ from publication org. */
 function task(index: number, org = "apex-agents"): CorpusTask {
   return {
@@ -283,7 +299,7 @@ describe("BenchmarkDetail", () => {
     await user.click(
       await screen.findByRole("checkbox", { name: "Select Task 1" }),
     );
-    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(corpusPageButton("Next page"));
     await user.click(
       await screen.findByRole("checkbox", { name: "Select Task 51" }),
     );
@@ -402,7 +418,7 @@ describe("BenchmarkDetail", () => {
     expect(firstPageHeader).not.toBeChecked();
     expect((firstPageHeader as HTMLInputElement).indeterminate).toBe(true);
 
-    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(corpusPageButton("Next page"));
 
     const secondPageHeader = await screen.findByRole("checkbox", {
       name: "Select all tasks on this page",
@@ -424,7 +440,7 @@ describe("BenchmarkDetail", () => {
     );
     expect(screen.getByText("50 of 480 tasks selected")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(corpusPageButton("Next page"));
     expect(
       await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     ).not.toBeChecked();
@@ -440,7 +456,7 @@ describe("BenchmarkDetail", () => {
     );
     expect(screen.getByText("50 of 480 tasks selected")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    await user.click(corpusPageButton("Previous page"));
     expect(await screen.findByRole("checkbox", { name: "Select Task 1" })).toBeChecked();
     expect(
       screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
@@ -497,7 +513,10 @@ describe("BenchmarkDetail", () => {
     renderDetail(APEX_AGENTS_ID);
     await screen.findByRole("checkbox", { name: "Select Task 1" });
     await user.click(
-      screen.getByRole("button", { name: "Investment Banking · 37" }),
+      within(screen.getByRole("group", { name: "Domains" })).getByRole(
+        "button",
+        { name: "Investment Banking · 37" },
+      ),
     );
     await screen.findByRole("checkbox", { name: "Select Task 501" });
 
@@ -540,20 +559,21 @@ describe("BenchmarkDetail", () => {
     await user.click(
       await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     );
-    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(corpusPageButton("Next page"));
+    await screen.findByRole("checkbox", { name: "Select Task 51" });
     await user.click(
       await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     );
     expect(screen.getByText("100 of 480 tasks selected")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    await user.click(selectionButton("Clear selection"));
 
     expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
     expect(
       screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
     ).not.toBeChecked();
 
-    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    await user.click(corpusPageButton("Previous page"));
     expect(
       await screen.findByRole("checkbox", { name: "Select Task 1" }),
     ).not.toBeChecked();
@@ -576,7 +596,7 @@ describe("BenchmarkDetail", () => {
     renderDetail(APEX_AGENTS_ID);
     await screen.findByRole("checkbox", { name: "Select Task 1" });
 
-    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(corpusPageButton("Next page"));
     // The offset-50 request is still in flight; `useCorpusTasks` renders
     // page one's rows via placeholder data (web/src/data/hooks.ts) until it
     // resolves, so this click can only reach what is actually on screen.
@@ -614,9 +634,9 @@ describe("BenchmarkDetail", () => {
     const user = userEvent.setup();
 
     renderDetail(APEX_AGENTS_ID);
-    const wholeBenchmarkButton = await screen.findByRole("button", {
-      name: "Select entire benchmark (600 tasks)",
-    });
+    const wholeBenchmarkButton = await waitFor(() =>
+      selectionButton("Select entire benchmark (600 tasks)"),
+    );
 
     // The header reaches only the page — a >500-task benchmark cannot be
     // fully selected through it, and it never emits mode "all".
@@ -661,13 +681,11 @@ describe("BenchmarkDetail", () => {
 
     renderDetail(APEX_AGENTS_ID);
     await user.click(
-      await screen.findByRole("button", {
-        name: "Select entire benchmark (600 tasks)",
-      }),
+      await waitFor(() => selectionButton("Select entire benchmark (600 tasks)")),
     );
     expect(screen.getByText("All 600 tasks selected.")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Clear selection" }));
+    await user.click(selectionButton("Clear selection"));
 
     expect(screen.queryByRole("region", { name: "Launch benchmark" })).toBeNull();
     expect(
@@ -704,12 +722,7 @@ describe("BenchmarkDetail", () => {
     );
     expect(screen.getByText("460 of 600 tasks selected")).toBeVisible();
 
-    await user.click(
-      within(screen.getByRole("navigation", { name: "Corpus pages" })).getByRole(
-        "button",
-        { name: "Next page" },
-      ),
-    );
+    await user.click(corpusPageButton("Next page"));
     const header = await screen.findByRole("checkbox", {
       name: "Select all tasks on this page",
     });
@@ -751,12 +764,7 @@ describe("BenchmarkDetail", () => {
 
     // One free slot remains: select exactly one row on page two, leaving it
     // partially selected (1 of 100) and the benchmark sitting at the cap.
-    await user.click(
-      within(screen.getByRole("navigation", { name: "Corpus pages" })).getByRole(
-        "button",
-        { name: "Next page" },
-      ),
-    );
+    await user.click(corpusPageButton("Next page"));
     await user.click(
       await screen.findByRole("checkbox", { name: "Select Task 500" }),
     );
@@ -782,12 +790,7 @@ describe("BenchmarkDetail", () => {
       screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
     ).toBeDisabled();
 
-    await user.click(
-      within(screen.getByRole("navigation", { name: "Corpus pages" })).getByRole(
-        "button",
-        { name: "Previous page" },
-      ),
-    );
+    await user.click(corpusPageButton("Previous page"));
     const header = await screen.findByRole("checkbox", {
       name: "Select all tasks on this page",
     });
@@ -825,24 +828,14 @@ describe("BenchmarkDetail", () => {
 
     // Select 455 rows elsewhere: 456 total leaves 44 slots for 49 unselected
     // rows. This remains below the cap, unlike the exact-500 case above.
-    await user.click(
-      within(screen.getByRole("navigation", { name: "Corpus pages" })).getByRole(
-        "button",
-        { name: "Next page" },
-      ),
-    );
+    await user.click(corpusPageButton("Next page"));
     await screen.findByRole("checkbox", { name: "Select Task 51" });
     await user.click(
       await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     );
     expect(screen.getByText("456 of 600 tasks selected")).toBeVisible();
 
-    await user.click(
-      within(screen.getByRole("navigation", { name: "Corpus pages" })).getByRole(
-        "button",
-        { name: "Previous page" },
-      ),
-    );
+    await user.click(corpusPageButton("Previous page"));
     await screen.findByRole("checkbox", { name: "Select Task 1" });
     const header = await screen.findByRole("checkbox", {
       name: "Select all tasks on this page",
@@ -1026,9 +1019,9 @@ describe("BenchmarkDetail", () => {
     renderDetail();
 
     expect(await screen.findByText("Task 1")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+    expect(corpusPageButton("Previous page")).toBeDisabled();
 
-    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(corpusPageButton("Next page"));
 
     expect(await screen.findByText("Task 2")).toBeInTheDocument();
     expect(screen.getByText("51–51 of 480")).toBeInTheDocument();
@@ -1065,7 +1058,7 @@ describe("BenchmarkDetail", () => {
 
     renderDetail();
     expect(await screen.findByText("Task 1")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(corpusPageButton("Next page"));
     await screen.findByText("51–51 of 480");
 
     await user.type(screen.getByLabelText("Search"), "led");
