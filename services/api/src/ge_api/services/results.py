@@ -1489,6 +1489,50 @@ async def _intern_agent(
     return await session.scalar(statement)
 
 
+async def prelock_trial_identities(
+    session: AsyncSession,
+    trial_results: list[dict[str, Any]],
+    *,
+    scrub: Callable[[str], str] = shape_scrub,
+) -> None:
+    """Intern a batch's shared identities in one deterministic lock order.
+
+    A CLI backfill imports each dataset in one transaction. Two datasets may
+    name the same agents in opposite trial order, so interning lazily while
+    projecting trials can make their unique-key upserts deadlock. Acquiring
+    every agent lock, then every model lock, in sorted identity order removes
+    that cycle while leaving the existing per-trial upserts and transaction
+    boundary unchanged.
+    """
+    agents: dict[tuple[str, str], dict[str, Any]] = {}
+    models: dict[tuple[str, str], dict[str, Any]] = {}
+    for trial_result in trial_results:
+        scrubbed_trial = _scrubbed(trial_result, scrub)
+        if not isinstance(scrubbed_trial, dict):
+            continue
+        agent_info = scrubbed_trial.get("agent_info")
+        if not isinstance(agent_info, dict):
+            continue
+        name = agent_info.get("name")
+        if isinstance(name, str) and name:
+            version = agent_info.get("version") or "unknown"
+            if isinstance(version, str):
+                agents.setdefault((name, version), agent_info)
+        model_info = agent_info.get("model_info")
+        if not isinstance(model_info, dict):
+            continue
+        model_name = model_info.get("name")
+        if isinstance(model_name, str) and model_name:
+            provider = model_info.get("provider") or UNKNOWN_PROVIDER
+            if isinstance(provider, str):
+                models.setdefault((model_name, provider), model_info)
+
+    for identity in sorted(agents):
+        await _intern_agent(session, agents[identity])
+    for identity in sorted(models):
+        await _intern_model(session, models[identity])
+
+
 async def _intern_model(
     session: AsyncSession, model_info: dict[str, Any]
 ) -> UUID | None:

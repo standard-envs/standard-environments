@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from dataclasses import replace
@@ -10,22 +11,26 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
     CLI_TASK_RUN,
     CLI_TRIAL_ANALYSIS,
+    Agent,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CliJobImport,
     Dataset,
     Job,
     JobSubmission,
+    Model,
     Task,
     Trial,
     TrialAnalysis,
     TrialReward,
+    User,
 )
-from ge_api.services import cli_run_import
+from ge_api.services import cli_run_import, results
 from ge_api.services.cli_run_artifacts import (
     CliAnalysisArtifact,
     CliTrialArtifact,
@@ -48,6 +53,69 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 ADMIN = Principal(user_id="dev-admin", role=Role.ADMIN)
+
+
+async def test_prelock_trial_identities_has_one_order_for_reversed_datasets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, str, str]] = []
+
+    async def intern_agent(session, agent_info):
+        del session
+        calls.append(
+            (
+                "agent",
+                str(agent_info.get("name")),
+                str(agent_info.get("version") or "unknown"),
+            )
+        )
+
+    async def intern_model(session, model_info):
+        del session
+        calls.append(
+            (
+                "model",
+                str(model_info.get("name")),
+                str(model_info.get("provider") or "unknown"),
+            )
+        )
+
+    monkeypatch.setattr(results, "_intern_agent", intern_agent)
+    monkeypatch.setattr(results, "_intern_model", intern_model)
+    alpha = {
+        "agent_info": {
+            "name": "agy",
+            "version": "2",
+            "model_info": {"name": "gpt-5.5", "provider": "openai"},
+        }
+    }
+    beta = {
+        "agent_info": {
+            "name": "claude-code",
+            "version": "1",
+            "model_info": {"name": "claude-sonnet", "provider": "anthropic"},
+        }
+    }
+
+    await results.prelock_trial_identities(  # type: ignore[arg-type]
+        object(), [beta, alpha, beta]
+    )
+    forward = tuple(calls)
+    calls.clear()
+    await results.prelock_trial_identities(  # type: ignore[arg-type]
+        object(), [alpha, beta, alpha]
+    )
+
+    assert (
+        tuple(calls)
+        == forward
+        == (
+            ("agent", "agy", "2"),
+            ("agent", "claude-code", "1"),
+            ("model", "claude-sonnet", "anthropic"),
+            ("model", "gpt-5.5", "openai"),
+        )
+    )
 
 
 async def test_preserve_artifacts_translates_expected_io_failure(
@@ -378,6 +446,130 @@ async def _apply(session, inventory: DatasetRunInventory, root: Path):
         storage=LocalFileStorage(root / "objects"),
         artifact_cache_root=root / "artifact-cache",
     )
+
+
+def _with_runtime_identities(
+    inventory: DatasetRunInventory, names: tuple[str, ...]
+) -> DatasetRunInventory:
+    def candidate_with_identity(
+        candidate: _TrialCandidate, name: str
+    ) -> _TrialCandidate:
+        payload = dict(candidate.result)
+        agent_info = dict(payload.get("agent_info") or {})
+        model_info = dict(agent_info.get("model_info") or {})
+        agent_info.update(
+            name=name,
+            version="1",
+            model_info={
+                **model_info,
+                "name": f"model-{name}",
+                "provider": "test-provider",
+            },
+        )
+        payload["agent_info"] = agent_info
+        return replace(candidate, result=payload)
+
+    return replace(
+        inventory,
+        trials=tuple(
+            replace(
+                artifact,
+                trial_candidate=candidate_with_identity(artifact.trial_candidate, name),
+                analysis=replace(
+                    artifact.analysis,
+                    agent=name,
+                    model=f"test-provider/model-{name}",
+                    trial_candidate=candidate_with_identity(
+                        artifact.analysis.trial_candidate, name
+                    ),
+                ),
+            )
+            for artifact, name in zip(inventory.trials, names, strict=True)
+        ),
+    )
+
+
+async def test_reversed_dataset_identity_orders_do_not_deadlock(
+    isolated_engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as setup:
+        setup.add(
+            User(
+                user_id=ADMIN.user_id,
+                role=ADMIN.role,
+                display_name="CLI import race admin",
+            )
+        )
+        await setup.flush()
+        first_dataset_id, tasks = await _publication(setup)
+        second_dataset_id = await _publication_sharing_tasks(setup, tasks)
+        await setup.commit()
+
+    suffix = uuid4().hex[:12]
+    alpha = f"agy-{suffix}"
+    beta = f"claude-code-{suffix}"
+    first = replace(
+        _with_runtime_identities(_inventory(tmp_path / "first"), (alpha, beta, alpha)),
+        publication_dataset_id=first_dataset_id,
+    )
+    second = replace(
+        _with_runtime_identities(_inventory(tmp_path / "second"), (beta, alpha, beta)),
+        publication_dataset_id=second_dataset_id,
+    )
+
+    first_upserts = asyncio.Barrier(2)
+    calls_by_task: dict[object, int] = {}
+    original_intern_agent = results._intern_agent
+
+    async def synchronize_first_agent_upsert(session, agent_info):
+        task = asyncio.current_task()
+        assert task is not None
+        call_count = calls_by_task.get(task, 0)
+        calls_by_task[task] = call_count + 1
+        if call_count == 0:
+            await asyncio.wait_for(first_upserts.wait(), timeout=5)
+        return await original_intern_agent(session, agent_info)
+
+    monkeypatch.setattr(results, "_intern_agent", synchronize_first_agent_upsert)
+
+    async def apply_and_commit(inventory: DatasetRunInventory, root: Path):
+        async with factory() as session:
+            report = await _apply(session, inventory, root)
+            await session.commit()
+            return report
+
+    reports = await asyncio.wait_for(
+        asyncio.gather(
+            apply_and_commit(first, tmp_path / "first-store"),
+            apply_and_commit(second, tmp_path / "second-store"),
+        ),
+        timeout=20,
+    )
+
+    assert [(report.created_runs, report.created_analyses) for report in reports] == [
+        (3, 3),
+        (3, 3),
+    ]
+    async with factory() as reader:
+        assert (
+            await reader.scalar(
+                sa.select(sa.func.count())
+                .select_from(Agent)
+                .where(Agent.name.in_((alpha, beta)))
+            )
+            == 2
+        )
+        assert (
+            await reader.scalar(
+                sa.select(sa.func.count())
+                .select_from(Model)
+                .where(Model.name.in_((f"model-{alpha}", f"model-{beta}")))
+            )
+            == 2
+        )
 
 
 async def test_apply_projects_three_normal_runs_and_three_attached_analyses(

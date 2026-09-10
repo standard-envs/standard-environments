@@ -36,7 +36,7 @@ from ge_api.services.cli_run_artifacts import (
     CliTrialArtifact,
     DatasetRunInventory,
 )
-from ge_api.services.results import ingest_job_result
+from ge_api.services.results import ingest_job_result, prelock_trial_identities
 from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
 from ge_core.bundle import digest_from_bundle_path
@@ -754,6 +754,16 @@ async def apply_cli_run_import(
     created_analyses = 0
     artifact_snapshots_attached = 0
     async with session.begin_nested():
+        pending_payloads = [
+            payload
+            for item in planned
+            for payload, exists in (
+                (_candidate_payload(item.artifact), item.run_exists),
+                (_candidate_payload(item.artifact.analysis), item.analysis_exists),
+            )
+            if not exists
+        ]
+        await prelock_trial_identities(session, pending_payloads)
         for item in planned:
             if not item.run_exists:
                 await _create_run(session, item, principal)
