@@ -136,7 +136,11 @@ async def test_individual_and_group_admission_ignore_stale_source_alias_index(
 
     from ge_core.models.review import ReviewState
 
-    task = await ingest_source_task(session, bundle_storage, tmp_path / "task")
+    aws_settings = configured()
+    aws_image = aws_settings.awsbatch.regions[0].egress_sidecar_image
+    task = await ingest_source_task(
+        session, bundle_storage, tmp_path / "task", approved=aws_image
+    )
     task.state = ReviewState.ACCEPTED
     task.runtime_image_references = ["stale-local-alias:1"]
     monkeypatch.setattr(
@@ -159,11 +163,8 @@ async def test_individual_and_group_admission_ignore_stale_source_alias_index(
         storage=bundle_storage,
         bundle_root=tmp_path / "materialized",
     )
-    assert individual["images"] == {"alpine:3.22": APPROVED}
-    assert grouped[0][1]["images"] == {"alpine:3.22": APPROVED}
-    aws_settings = configured()
-    aws_image = aws_settings.awsbatch.regions[0].egress_sidecar_image
-    aws_settings.awsbatch.regions[0].images["alpine:3.22"] = aws_image
+    assert individual["images"] == {"alpine:3.22": aws_image}
+    assert grouped[0][1]["images"] == {"alpine:3.22": aws_image}
     provider, aws = await resolve_sandbox(
         SandboxSelection(provider="awsbatch"),
         settings=aws_settings,
@@ -367,7 +368,7 @@ async def test_group_keeps_colliding_alias_approvals_per_task(
 
 
 @pytest.mark.parametrize("group", [False, True])
-async def test_aws_foreign_mirror_cannot_replace_task_approval(
+async def test_aws_noncentral_source_approval_is_refused(
     session, users, bundle_storage, tmp_path, group
 ):
     from test_aws_sandbox_preflight import configured
@@ -378,9 +379,6 @@ async def test_aws_foreign_mirror_cannot_replace_task_approval(
     task = await ingest_source_task(session, bundle_storage, tmp_path / "task")
     task.state = ReviewState.ACCEPTED
     settings = configured()
-    settings.awsbatch.regions[0].images["alpine:3.22"] = settings.awsbatch.regions[
-        0
-    ].egress_sidecar_image.replace("a" * 64, "b" * 64)
     selection = SandboxSelection(provider="awsbatch")
     kwargs = dict(
         settings=settings,
@@ -388,11 +386,27 @@ async def test_aws_foreign_mirror_cannot_replace_task_approval(
         session=session,
         bundle_root=tmp_path / "materialized",
     )
-    with pytest.raises(JobSubmissionRefused, match="task approval"):
+    with pytest.raises(JobSubmissionRefused, match="pinned central registry image"):
         if group:
             await resolve_run_group_sandboxes(selection, tasks=[task], **kwargs)
         else:
             await resolve_sandbox(selection, task=task, **kwargs)
+
+
+@pytest.mark.parametrize("digest", ["a", "b"])
+def test_aws_legacy_mirror_map_is_rejected_before_admission(digest):
+    from pydantic import ValidationError
+    from test_aws_sandbox_preflight import configured
+
+    from ge_core.aws_batch.models import RegionConfig
+
+    region = configured().awsbatch.regions[0]
+    legacy = region.model_dump()
+    legacy["images"] = {
+        "alpine:3.22": region.egress_sidecar_image.replace("a" * 64, digest * 64)
+    }
+    with pytest.raises(ValidationError, match="legacy image map"):
+        RegionConfig.model_validate(legacy)
 
 
 @pytest.mark.parametrize("accepted", [False, True])

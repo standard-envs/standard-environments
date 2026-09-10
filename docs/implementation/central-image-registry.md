@@ -47,7 +47,10 @@ Artifact Registry workload images. Record pull bytes per host, immutable image
 references, task-network credential isolation, phase result evidence and host
 termination. Record actual daily GCP egress billing and the replaced ECR storage
 line separately from compressed layer sizes and network traffic measurements.
-A delayed billing export is pending evidence, not a zero-dollar assertion.
+Use the Cloud Console Billing report filtered to this project and Artifact
+Registry, grouped by date and SKU. No billing export is required. A delayed
+billing charge is pending evidence, not a zero-dollar assertion. Task datasets
+remain on GCS; registry consolidation does not move them.
 
 ## Review
 
@@ -79,6 +82,25 @@ Docker bridges while allowing the trusted ECS runner's ordinary bridge path.
 The live isolation probe remains required; no proxy or new sandbox egress grant
 is introduced.
 
+## Estate cutover
+
+Apply the credential and runtime layers first, retaining the old ECR repository
+while existing jobs drain. Supply both central platform-image references
+explicitly on the first estate plan. An implicit plan against old ECR outputs
+refuses to proceed, preventing an accidental removal of the job definitions.
+A plan with either platform image requires both: a missing or null sidecar cannot
+silently turn a runner cutover into a disabled estate. An empty new estate may
+still provision infrastructure with no job definitions before images are supplied.
+
+After fresh-host acceptance, apply the final estate layer: it removes the ECR
+repository, all host/phase/worker ECR permissions, the mirror script and CLI
+inputs. The host retains only the ECS registration/telemetry and logging
+permissions from the former managed policy. Export configuration again; legacy
+regional `images` fields are rejected. Frozen image references on historical
+jobs remain evidence and are not rewritten. A nonempty ECR repository is not
+force-deleted by Terraform: inventory it and drain all consumers before its
+separate destructive cleanup.
+
 The live isolation probe found that ECS redirects `169.254.170.2` to its host
 credential listener before the filter-table Docker chain. Bootstrap therefore
 drops link-local traffic from Harbor bridges in raw `PREROUTING`, before DNAT.
@@ -89,6 +111,61 @@ the task bridge while preserving the trusted runner's `docker0` access.
 Job-definition updates retain earlier revisions (`deregister_on_new_revision =
 false`) because other workers can still hold their exact ARNs. Retirement must
 wait for those consumers to move; an idle estate alone does not prove cutover.
+
+## Live acceptance — 2026-09-09
+
+The additive GCP identity and AWS credential/runtime infrastructure was applied
+in account `076463784618`, region `us-east-2`. The AWS runner is pinned to
+`aws-batch-runner@sha256:6ec2967ded1cdcb63bf6efad0c28dff4375b84cd774b3e6414f9bd06e2546d3f`
+in the central repository; the GCP runner release was unchanged.
+
+An isolated database (`ge_dev_232_registry`) ingested a GCS-sourced AgencyBench
+fixture with metadata/credential probes in both solution and verifier. The
+provider-neutral image publisher recorded existing Artifact Registry digests;
+no AWS image map was supplied. Fixture acceptance was set only in this isolated
+database, so this proves image admission and execution, not the authoring review
+workflow. The API readiness check agreed with submission.
+
+The first run (`70e4372c-7c6b-4736-9e11-8a36aa39214d`) exposed the pre-DNAT
+isolation bug described above and correctly failed without a score. After the
+fix, `0dc4528c-3a04-4092-b9cf-a5e47c75bbb1` and
+`d37f6678-cb15-4588-addc-a9c7892656a6` succeeded through agent and grader phases
+on fresh hosts. Both phases blocked EC2 and ECS metadata access and found no
+pull credentials in the task environment or Docker configuration. The first
+successful trial recorded reward `0.8`, no exception; this is functional registry
+acceptance, not a benchmark performance claim. Hosts terminated and reconcile
+retired the per-job secrets.
+
+The four pinned AMD64 images contain 1,933,248,093 unique compressed layer bytes.
+This is logical payload, not measured network transfer or billed egress. Sampled
+CloudWatch network totals omitted part of the short hosts' startup intervals;
+final EC2 console counters were unavailable after host termination. Neither
+partial capture is reported as complete pull bytes. A subsequent successful job, `81c2284f-b25c-4500-af01-c7a9bf7b078e`, captured
+host mangle-table counters during execution: agent `i-03825a47881cacf11`
+received 1,946,070,664 bytes and grader `i-011aa92b79d48dc80` received
+1,944,743,593 bytes from bootstrap-resolved Artifact Registry/storage IPv4
+addresses over HTTPS. Both started at zero and stabilized after pulls; the totals
+include TLS/IP overhead and exceed the logical payload. They are scoped network
+measurements, not billed egress. Both hosts terminated and reconcile retired
+per-job secrets. Temporary instrumentation was removed from future launches.
+The private ticket retains raw console samples and the delayed billing item.
+
+Cloud Console Billing baseline, filtered to project and Artifact Registry:
+September 8 internet egress North America to North America (SKU
+`108E-9EAE-92D9`) was 1.54 GiB / $0.16. September 9 had no egress line at the
+last observation; this is pending, not zero. AWS Cost Explorer's ECR storage
+line (`USE2-TimedStorage-ByteHrs`) was $0.0004165085 on September 8 and
+$0.001000264 so far on September 9, both provider-estimated. These are project
+baselines, not charges attributable to the acceptance job. No billing export
+was created or used.
+
+**Cutover remains pending.** Main still consumes ECR images. The initial runtime
+apply retired its old job-definition revisions; equivalent legacy revisions
+were registered, the ignored main configuration updated to their ARNs, and the
+idle main worker restarted. New definitions now retain previous revisions. ECR
+and its permissions remain live until canonical consumers deploy this stack;
+the final removal plan must not be applied beforehand. Future GCP plans must
+include the new registry module/configuration to preserve its live identities.
 
 ### Admission and task-version identity
 
@@ -110,12 +187,20 @@ the registry liveness probe before freezing the manifest. Deleted images refuse
 admission before capacity acquisition. On-demand Dockerfile builds retain the
 GE-265 execution path; optional catalog base-image mappings are task-scoped too.
 
+The live runs above preceded the stricter task-binding admission check. They
+prove the registry pull and isolation path; a fresh accepted version with pinned
+digests is required to repeat end-to-end acceptance on this final policy.
+
 Pinned central Dockerfile bases are staged directly from their manifest reference
 even without a catalog row. Workload aliases cannot use the platform sidecar's
 reserved name, including equivalent Docker Hub spellings; both admission and
 direct runner submission enforce this before cloud work. During the transitional
 CLI period, an explicit legacy digest overrides the previously configured central
 image. A mixed central/legacy image pair never advertises an enabled estate.
+
+The final estate layer removes the legacy digest flags entirely; it requires
+explicit central image references for cutover and never silently ignores a legacy
+flag. Its output enables an estate only when both central images are present.
 
 Source inspection enforces the same reserved-name rule before building, including
 standalone Dockerfile outputs and normalized Docker Hub aliases. This also guards

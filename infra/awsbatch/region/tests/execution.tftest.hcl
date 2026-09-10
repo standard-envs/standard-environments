@@ -29,94 +29,60 @@ variables {
   cidr       = "10.10.0.0/16"
 }
 
-run "execution_integrations" {
+run "empty_retired_estate" {
   command = apply
-  variables {
-    runner_digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  }
   plan_options {
     target = [aws_iam_role_policy.registry_execution, aws_iam_role_policy.central_execution, aws_cloudwatch_log_group.jobs, aws_batch_job_definition.phase]
   }
-
   assert {
-    condition = anytrue([for statement in jsondecode(aws_iam_role_policy.registry_execution.policy).Statement :
-      contains(statement.Action, "logs:CreateLogStream") && contains(statement.Action, "logs:PutLogEvents") &&
-      statement.Resource == ["${aws_cloudwatch_log_group.jobs.arn}:*"]
-    ])
-    error_message = "The execution role must create and write streams in the Batch log group."
+    condition = length(aws_batch_job_definition.phase) == 0
+    error_message = "Empty bootstrap must not create runnable job definitions."
   }
   assert {
-    condition = anytrue([for statement in jsondecode(aws_iam_role_policy.registry_execution.policy).Statement :
-      contains(statement.Action, "ecr:GetAuthorizationToken") && statement.Resource == ["*"]
+    condition = alltrue([for policy in [aws_iam_role_policy.registry_execution.policy, aws_iam_role_policy.central_execution.policy] :
+      toset(flatten([for statement in jsondecode(policy).Statement : statement.Action])) == toset([
+        "logs:CreateLogStream", "logs:PutLogEvents", "secretsmanager:GetSecretValue"
+      ])
     ])
-    error_message = "The execution role must authenticate the retained ECR fallback."
+    error_message = "Both retained and central roles must have only log and registry-secret permissions after retirement."
   }
   assert {
-    condition = anytrue([for statement in jsondecode(aws_iam_role_policy.registry_execution.policy).Statement :
-      alltrue([for action in ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"] : contains(statement.Action, action)]) &&
-      statement.Resource == ["arn:aws:ecr:us-east-2:123456789012:repository/ge-awsbatch"]
+    condition = alltrue([for policy in [aws_iam_role_policy.registry_execution.policy, aws_iam_role_policy.central_execution.policy] :
+      anytrue([for statement in jsondecode(policy).Statement :
+        contains(statement.Action, "logs:CreateLogStream") && contains(statement.Action, "logs:PutLogEvents") &&
+        statement.Resource == ["${aws_cloudwatch_log_group.jobs.arn}:*"]
+      ]) && anytrue([for statement in jsondecode(policy).Statement :
+        contains(statement.Action, "secretsmanager:GetSecretValue") && statement.Resource == [aws_secretsmanager_secret.registry.arn]
+      ])
     ])
-    error_message = "ECR layer reads must be scoped to the legacy runner repository."
+    error_message = "Both role policies must scope logs and token access to the regional resources."
   }
-  assert {
-    condition = anytrue([for statement in jsondecode(aws_iam_role_policy.registry_execution.policy).Statement :
-      contains(statement.Action, "secretsmanager:GetSecretValue") && statement.Resource == [aws_secretsmanager_secret.registry.arn]
-    ])
-    error_message = "Only the registry token secret belongs in the execution role."
-  }
-  assert {
-    condition = alltrue([for definition in aws_batch_job_definition.phase :
-      jsondecode(definition.container_properties).executionRoleArn == aws_iam_role.execution.arn
-    ])
-    error_message = "Legacy definitions must keep the original execution role ARN."
-  }
-
 }
 
-
-run "central_execution_has_no_ecr_access" {
+run "central_retired_estate" {
   command = apply
   plan_options {
     target = [aws_iam_role_policy.registry_execution, aws_iam_role_policy.central_execution, aws_cloudwatch_log_group.jobs, aws_batch_job_definition.phase]
   }
   variables {
     runner_image = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/runner@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    egress_sidecar_image = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/sidecar@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
   }
   assert {
-    condition = alltrue(flatten([for statement in jsondecode(aws_iam_role_policy.central_execution.policy).Statement :
-      [for action in statement.Action : !startswith(action, "ecr:")]
-    ]))
-    error_message = "Artifact Registry execution roles must not retain transition ECR permissions."
-  }
-  assert {
-    condition = toset(flatten([for statement in jsondecode(aws_iam_role_policy.central_execution.policy).Statement : statement.Action])) == toset([
-      "logs:CreateLogStream", "logs:PutLogEvents", "secretsmanager:GetSecretValue"
-    ])
-    error_message = "Central runner initialization needs only scoped logs and registry-token reads."
-  }
-  assert {
-    condition = anytrue([for statement in jsondecode(aws_iam_role_policy.registry_execution.policy).Statement :
-      contains(statement.Action, "ecr:GetAuthorizationToken")
-    ])
-    error_message = "Central rollout must preserve ECR access for retained revisions using the original execution role."
-  }
-  assert {
-    condition = alltrue([for definition in aws_batch_job_definition.phase :
-      jsondecode(definition.container_properties).executionRoleArn == aws_iam_role.central_execution.arn && !definition.deregister_on_new_revision
+    condition = length(aws_batch_job_definition.phase) == 2 && alltrue([for definition in aws_batch_job_definition.phase :
+      jsondecode(definition.container_properties).executionRoleArn == aws_iam_role.central_execution.arn &&
+      jsondecode(definition.container_properties).image == var.runner_image &&
+      jsondecode(definition.container_properties).repositoryCredentials.credentialsParameter == aws_secretsmanager_secret.registry.arn &&
+      !definition.deregister_on_new_revision
     ]) && aws_iam_role.central_execution.arn != aws_iam_role.execution.arn
-    error_message = "New central definitions need a distinct least-privilege role while retaining earlier revisions."
-  }
-}
-
-run "empty_config_preserves_retained_consumers" {
-  command = apply
-  plan_options {
-    target = [aws_iam_role_policy.registry_execution, aws_iam_role_policy.central_execution, aws_cloudwatch_log_group.jobs, aws_batch_job_definition.phase]
+    error_message = "Both central phase definitions must use the distinct registry role and token while retaining earlier revisions."
   }
   assert {
-    condition = anytrue([for statement in jsondecode(aws_iam_role_policy.registry_execution.policy).Statement :
-      contains(statement.Action, "ecr:GetAuthorizationToken")
-    ])
-    error_message = "Empty desired configuration does not prove retained legacy revisions have drained."
+    condition = alltrue([for policy in [aws_iam_role_policy.registry_execution.policy, aws_iam_role_policy.central_execution.policy] :
+      toset(flatten([for statement in jsondecode(policy).Statement : statement.Action])) == toset([
+        "logs:CreateLogStream", "logs:PutLogEvents", "secretsmanager:GetSecretValue"
+      ])
+    ]) && aws_iam_role.execution.name == "ge-awsbatch-us-east-2-execution"
+    error_message = "Retirement must remove ECR grants from both roles while preserving the original role identity."
   }
 }

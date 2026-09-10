@@ -10,11 +10,8 @@ resource "aws_iam_role" "execution" {
   }] })
 }
 resource "aws_iam_role_policy" "registry_execution" {
-  role = aws_iam_role.execution.id
-  policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.registry_execution_integrations, [
-    { Effect = "Allow", Action = ["ecr:GetAuthorizationToken"], Resource = ["*"] },
-    { Effect = "Allow", Action = ["ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage"], Resource = ["arn:aws:ecr:${var.region}:${var.account_id}:repository/ge-awsbatch"] }
-  ]) })
+  role   = aws_iam_role.execution.id
+  policy = jsonencode({ Version = "2012-10-17", Statement = local.registry_execution_integrations })
 }
 resource "aws_iam_role" "central_execution" {
   name               = "${local.prefix}-${var.region}-registry-execution"

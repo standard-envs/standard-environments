@@ -4,16 +4,16 @@ title: "AWS Batch Resilience Lane"
 description: "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery."
 resource: "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
 tags: [aws, batch, resiliency, execution, capacity]
-timestamp: "2026-09-10T01:33:20Z"
+timestamp: "2026-09-10T02:01:12+00:00"
 status: stable
 sources:
   - resource: "docs/implementation/aws-batch.md"
   - resource: "services/worker/src/ge_worker/aws_batch_journal.py"
   - resource: "infra/awsbatch/region/main.tf"
 verified:
-  by: "codex/ge-265-gcp-auth-host"
-  at: "2026-09-10T01:45:00Z"
-  method: "Late PR298 GCP credential-origin fix: the public-bootstrap/private-registry regression failed in both phases before repair; 64 focused runner, source-client and token-phase tests now pass. Existing AWS/local scope and private builder intersection remain unchanged. No cloud acceptance claimed. Prior evidence: PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: 232b: main merged (PRs 291, 292, 296) into the raised-marker rollback branch; S3AllocationJournal.create rolls back sibling markers when a mark() raises (PR 288); then as before: 233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b: merged main after PR 287 (232a keyless Artifact Registry credentials); ensure_ready keeps the registry-credential step and checks every enabled region's runner image schema once per digest; then as before: 232 conflict resolution preserves GE-265 source builds and registry refresh behavior; pinned google-auth 2.57.0 constructs phase credentials with its default Google STS URL. Prior evidence: ge-265 on-demand source images: resolve_aws_sandbox unions pinned image refs with an accepted task's on_demand Dockerfile base_images (deduplicated across environment and tests roles) before pricing the AWS host, so a shared source base contributes to the disk reservation once, not once per role; a host disk class too small for the resulting resources.disk_gib is refused with 'no AWS estate has the requested CPU and disk host class', a sufficient one accepts and reports the summed disk_gib (test_source_bases_contribute_once_to_aws_disk_reservation, services/api/tests/test_aws_sandbox_preflight.py, parametrized over a 100 GiB refused host and a 200 GiB accepted host reserving 120 GiB); then as before: PR 283 merged main after PR 284 (229d admission and web follow-on); journal schema, migration a5b4c3d2e106 and S3 rollback unchanged; then as before: PR 284 merged main after PR 281 (229c estate follow-on); admission cap, ceiling ordering, disk sizing and accepts_drafts unchanged; then as before: PR 281 merged main after PR 282 (229a runner follow-on); estate CLI recovery and streaming apply unchanged; then as before: 229a follow-on: stop persists retirement (test_stop_persists_retirement_so_aged_out_records_prove_inactive), unknown grader acquisitions stay nonterminal, settled jobs skip reconcile, granted_at and staged_at anchor the deadlines, regional_capacity shares api_concurrency, ensure_ready checks the runner image manifest-schema label via ECR (test_aws_batch_manifest_schema.py) under worker policy v8 (ecr:BatchGetImage, ecr:GetDownloadUrlForLayer simulated allowed); then as before: PR 248 review round three: released intents prove inactivity in runtime_state (test_released_allocations_without_a_handle_prove_inactivity); CAS conditional writes retry ConditionalRequestConflict (test_aws_s3_storage.py); the lane slot ceiling refuses oversized AWS groups (test_aws_physical_slots_are_capped_by_the_lane_ceiling); plan-only never applies the bootstrap plan; policy v5 grants GetSecretValue on ge/awsbatch/*/grader-* fenced by region (simulate-principal-policy: grader allowed, agent and us-west-2 denied); then as before: PR 248 live rerun under the fenced worker policy: the first rerun (job ee83a4c0) was refused because v3 granted ec2:CreateFleet on fleet/* only while an instant fleet is also authorized against instance/*; policy v4 adds instance/* to AcquireManagedFleets and fences TerminateInstances by region (plan {update:1,no-op:8}, DryRun CreateFleet as ge-awsbatch-worker returns DryRunOperation, simulate-principal-policy allows home region and denies us-west-2 and an unmanaged tag); reconcile settles retired intents as released, describes before terminating and continues past one failing allocation (test_aws_batch_reconcile.py, test_aws_fleet_client.py); a rejected CreateFleet is logged at ERROR and fails the job with the AWS error code (test_a_rejected_fleet_request_is_logged_and_carries_its_aws_code, test_a_denied_fleet_request_fails_the_job_with_the_aws_code); second rerun job d648853a succeeded (agent i-0793d51490cbd7125, grader i-0b1143ec0d888e287, trial batch_attested, hosts terminated); then as before: PR 248 review round one: worker policy denies the state bucket and fences CreateFleet/RunInstances by estate region, launch template and ge:managed request tag (iam simulate-principal-policy: allowed in home region, implicitDeny for foreign region, unmanaged tag, foreign template); runtime_state trusts durable termination once AWS records age out; S3 create retries 409; expired group deadlines are not inherited; worker-profile checks the existing profile's account; phase roles may abort multipart uploads and the bucket expires incomplete parts after one day; then as before: live single-job acceptance in account 076463784618 / us-east-2 (job 3d6369e4, nop on agencybench/code-scenario1, both phases SUCCEEDED, trial batch_attested, hosts terminated) plus focused suites: packages/ge-core/tests/test_aws_*.py, services/api/tests/test_aws_sandbox_preflight.py, test_run_groups_api.py, services/worker/tests/test_aws_*.py; Terraform validate on both modules; quotas read only Incoming main evidence: 232 follow-up Compose-tag correction: 93 focused network/resource/AWS admission tests passed; six unrelated reset/override cases failed before repair. SafeLoader permits only Compose reset/override tags, checks original network payloads, then applies resets for sizing. Cyclic aliases refuse and shared aliases retain bounded traversal. Focused Ruff/mypy and OKF checks; no Docker or cloud execution in this correction. Retained-role and immutable-size evidence remains in the preceding review record."
+  by: "codex/ticket-232-registry-estate"
+  at: "2026-09-10T02:01:12+00:00"
+  method: "Final retirement integration with merged PR303/main fac45202: 196 focused source bootstrap/client/token, estate, Compose and AWS admission tests passed; one Docker test deselected. Preserved configured GCP credential origin and both execution-role identities; removed ECR grants and regional maps while retaining approved central source digests. Prior exact retirement head 9ca0d063 passed 6311 Python tests and 1381 web tests, two mocked Terraform cases, both module validations and targeted mypy. Regenerated OKF from repository sources. No live cloud run, IAM deployment or ECR deletion."
   status: pass
 stale_after: "2027-03-08"
 related:
@@ -136,10 +136,9 @@ versioned, encrypted state bucket with local state and migrates it, then applies
 the EC2 Fleet service-linked role and the worker identity; `plan`/`apply` manage
 one region at a time behind a saved plan whose summary is printed and refused if
 it names a quota, support or foreign-region resource; `outputs` exports the
-application configuration (disabled) with the mirrored task-image map;
+application configuration (disabled) with central registry identity;
 `worker-profile` issues the worker's single access key into `~/.aws`. Runtime and
-egress images are built on beast and mirrored from Artifact Registry with
-`scripts/aws_batch_images.py`. Deployed identifiers, digests, timings and spend are
+egress images are built on beast and published to the central Artifact Registry. Deployed identifiers, digests, timings and spend are
 in the implementation ledger.
 
 Open work: credentialed-agent, cancellation and restart acceptance on this
@@ -154,7 +153,9 @@ secret. The worker refreshes under a shared PostgreSQL advisory lock before
 submission and during reconcile. See `docs/implementation/central-image-registry.md`.
 The runtime now stages central task and sidecar references with phase-role WIF,
 checks the runner schema through OCI, and gives ECS its separate execution-role
-registry secret. ECR cleanup remains the next layer; live acceptance is pending.
+registry secret. The final estate layer removes ECR resources/permissions and legacy image-map
+configuration/tooling. Deployment removes the old repository only after consumers
+drain and fresh-host acceptance succeeds. Live acceptance is pending.
 
 AWS central-registry admission restricts enabled estates to federation-authorized
 regions, freezes aliases through the accepted task version's image bindings, and
@@ -164,18 +165,17 @@ digest instead of changing a previously accepted task's image identity.
 
 ## Late registry runtime review corrections (232 follow-up)
 
-The original ECS execution role keeps its ARN and permissions for retained job
-revisions: Batch log-stream creation/writes, the dedicated registry-token secret,
-and ECR authentication plus reads scoped to this account and region's
-`ge-awsbatch` repository. Choosing a central runner or clearing desired runner
-inputs does not prove these older revisions have drained. Retirement belongs to
-the estate cleanup layer after retained consumers are accounted for.
+The runtime rollout in #301 preserved the original execution role ARN and ECR
+permissions for retained legacy revisions, while new central definitions selected
+a distinct registry role. Selecting a central runner or clearing desired inputs
+alone did not prove that legacy consumers had drained.
 
-New central job definitions select a distinct registry execution role with only
-scoped log-stream writes and the registry-token secret. Legacy definitions retain
-the original role. Three mocked Terraform transitions check legacy, central and
-empty desired configurations, including retained ECR permissions and distinct
-role selection. No live IAM update was performed.
+This estate retirement layer removes ECR grants from both roles after those
+consumers are accounted for. Both role identities remain, with scoped log-stream
+writes and registry-token reads; new phase definitions use the central role and
+retain earlier revisions. Mocked Terraform transitions check empty bootstrap and
+both central phase definitions, including exact permission sets and role identity.
+No live IAM update or repository deletion was performed.
 
 AWS disk admission selects recorded image sizes through the accepted task's
 `TaskEnvironmentImage` bindings, matching its frozen image selection. A newer,

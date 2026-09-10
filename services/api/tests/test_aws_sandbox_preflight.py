@@ -303,7 +303,7 @@ async def test_source_bases_contribute_once_to_aws_disk_reservation(
             '\n[metadata.ge]\nimage_policy="on_demand"\n[metadata.ge.build_network]\nmode="none"\n'
         )
         stream.write(
-            '\n[metadata.ge.source_images]\n"large-base:1"="registry.example/base@sha256:'
+            '\n[metadata.ge.source_images]\n"large-base:1"="us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/base@sha256:'
             + "a" * 64
             + '"\n'
         )
@@ -313,9 +313,6 @@ async def test_source_bases_contribute_once_to_aws_disk_reservation(
     task.archive_digest = (await storage.put_dir_layered(root)).digest
     settings = configured()
     settings.awsbatch.regions[0].disk_gib = host_disk
-    settings.awsbatch.regions[0].images["large-base:1"] = settings.awsbatch.regions[
-        0
-    ].egress_sidecar_image
     session.add(
         EnvironmentImage(
             reference="large-base:1",
@@ -350,7 +347,8 @@ async def test_source_bases_contribute_once_to_aws_disk_reservation(
         assert environment == "awsbatch"
         assert values["resources"]["disk_gib"] == 120
         assert values["images"]["large-base:1"] == (
-            settings.awsbatch.regions[0].egress_sidecar_image
+            "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/base@sha256:"
+            + "a" * 64
         )
 
 
