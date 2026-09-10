@@ -4,14 +4,15 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-09T21:38:50Z"
+timestamp: "2026-09-10T00:56:54Z"
 status: stable
 verified:
-  by: "claude/lane-233b-gateway"
-  at: "2026-09-09T21:38:50Z"
-  method: "233b round one: PhaseManifest.gateway_channel is a typed field feeding manifest_schema_hash (0aaf70d6b85b8355 -> 75363181e3f864ba) so pre-233b runner images are refused by the existing schema label check; legacy active jobs dedupe with the derived channel excluded from intent comparison; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/ticket-232-source-review-followup"
+  at: "2026-09-10T00:56:54Z"
+  method: "Source review follow-up 89adadfb: inspected setup versus recipe failures, cleanup journal recovery, accepted draft policy, and registry-backed retry eligibility. Focused suites passed 355 tests with 9 Docker/Harbor tests deselected; the controller pre-push gate passed 6009 Python tests with 3 skipped. Ruff and mypy passed. No new live Docker, cloud deployment, or production backfill is claimed."
   status: pass
 covers:
+  - "services/api/src/ge_api/services/review.py"
   - "services/api/openapi.json"
   - "services/api/src/ge_api/db/tables/model_routes.py"
   - "services/api/src/ge_api/db/tables/gateway_routes.py"
@@ -49,7 +50,10 @@ target configuration, and logical attempt slots. It is not a mutable query that
 silently picks different tasks when resumed.
 
 API services check access, credentials, harness/model eligibility, sandbox
-configuration, and lane readiness before accepting work. Persisted submissions
+configuration, and lane readiness before accepting work. Draft approval copies
+the bundle's parsed `runtime_image_policy` into the accepted immutable Task,
+alongside its other runtime requirements. An on-demand source task can have an
+empty image-reference list while retaining its `on_demand` policy. Persisted submissions
 are claimed by the PostgreSQL worker under leases. A queued or provider-scheduled
 job is not evidence that an agent has started or a model has answered.
 
@@ -105,6 +109,10 @@ retry is automatic; both `run_group_retries.py` and the worker's
 terminalization derive their behavior from this one row set (principal
 intuition 9 -- no parallel copy). `capacity_unavailable` is registered for
 the agent and grader stages; the earlier five reasons remain agent-only.
+`task_image_build_setup_failed` is also registered for agent and grader stages,
+using the existing `SANDBOX_STARTUP_LOSS` classification. Builder creation and
+bootstrap failures enter the same bounded retry path; contributor recipe failures
+do not become retryable. This adds no credential substitution or budget authority.
 
 - **Terminalization narrows, never widens.** A runner reports
   `failure_retryable`; the worker's `_record_terminal_failure` ANDs that
