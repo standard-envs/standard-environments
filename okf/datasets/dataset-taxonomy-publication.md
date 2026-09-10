@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-09T17:24:14Z"
+timestamp: "2026-09-10T03:42:13Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -19,9 +19,9 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-design.md"
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
-  by: "claude/lane-229d-admission"
-  at: "2026-09-09T17:24:14Z"
-  method: "229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: ticket 403: services/api/openapi.json regenerated to drop the dev header from the contract; dataset taxonomy, publication lifecycle, and schema unchanged; then as before: merge of main (Benchmarks filters, 193/194) into PR 239; body unchanged by the merge; then as before: source inspection and read-only database discovery; publication lifecycle prose remains historical PR 248 (aws-batch, merged origin/main after PRs 277 and 278): AWS execution lane added beside docker and gcpbatch through the EXECUTION_LANES registry; this document's own evidence otherwise unchanged, re-attested on the merge."
+  by: "controller"
+  at: "2026-09-10T03:42:13Z"
+  method: "Re-attested after 233c-2b launch-path hook and admission gate; then as before: 229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: ticket 403: services/api/openapi.json regenerated to drop the dev header from the contract; dataset taxonomy, publication lifecycle, and schema unchanged; then as before: merge of main (Benchmarks filters, 193/194) into PR 239; body unchanged by the merge; then as before: source inspection and read-only database discovery; publication lifecycle prose remains historical PR 248 (aws-batch, merged origin/main after PRs 277 and 278): AWS execution lane added beside docker and gcpbatch through the EXECUTION_LANES registry; this document's own evidence otherwise unchanged, re-attested on the merge."
   status: pass
 stale_after: "2027-08-29"
 related:

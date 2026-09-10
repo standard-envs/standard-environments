@@ -1372,6 +1372,7 @@ async def test_completed_oracle_is_reused_when_nop_cleanup_retries(
     await service.tick()
     await session.refresh(completed)
 
+    await session.refresh(gated_task)
     oracle_count = await session.scalar(
         sa.select(sa.func.count())
         .select_from(ValidityGateRun)
@@ -1422,6 +1423,8 @@ async def test_durably_terminal_oracle_is_preserved_during_nop_cleanup_retry(
 
     await service.tick()
     await service.tick()
+    await session.refresh(nop)
+    await session.refresh(gated_task)
     oracle = await session.scalar(
         sa.select(JobSubmission)
         .join(ValidityGateRun, ValidityGateRun.job_id == JobSubmission.job_id)

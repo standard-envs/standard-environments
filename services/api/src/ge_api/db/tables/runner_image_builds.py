@@ -41,6 +41,12 @@ class RunnerImageBuild(Base):
             "heartbeat_at",
             postgresql_where=sa.text("status = 'running'::run_status"),
         ),
+        # 233c-2b: the worker's `claim()` admission gate EXISTS-checks this.
+        sa.Index(
+            "ix_runner_image_builds_digest_succeeded",
+            "contract_digest",
+            postgresql_where=sa.text("status = 'succeeded'::run_status"),
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(

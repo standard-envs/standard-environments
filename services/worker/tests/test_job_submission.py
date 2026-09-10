@@ -903,6 +903,7 @@ async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
 
     await service.tick()
 
+    await session.refresh(job)
     await session.refresh(job.gateway_route)
     assert lifecycle.released[0].token_id == "orphaned-token-id"
     assert job.gateway_route.released_at is not None
@@ -941,6 +942,7 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
     await session.commit()
 
     await service.tick()
+    await session.refresh(job)
     await session.refresh(job.gateway_route)
 
     assert job.gateway_route.released_at is None
@@ -948,6 +950,7 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
     assert job.gateway_route.release_error == "OSError: proxy unavailable"
 
     await service.tick()
+    await session.refresh(job)
     await session.refresh(job.gateway_route)
 
     assert job.gateway_route.released_at is not None
@@ -986,6 +989,7 @@ async def test_unconfigured_worker_does_not_consume_gateway_release_attempts(
 
     await service.tick()
     await service.tick()
+    await session.refresh(job)
     await session.refresh(job.gateway_route)
     route = job.gateway_route
 
@@ -1037,6 +1041,7 @@ async def test_gateway_release_escalation_does_not_abandon_cleanup(
         await service.tick()
         await service.tick()
 
+    await session.refresh(job)
     await session.refresh(job.gateway_route)
     assert job.gateway_route.release_attempts == 2
     assert job.gateway_route.released_at is not None
@@ -1085,6 +1090,7 @@ async def test_permanently_failed_gateway_release_stays_escalated(
         await service.tick()
         await service.tick()
 
+    await session.refresh(job)
     await session.refresh(job.gateway_route)
     assert job.gateway_route.release_attempts == 3
     assert job.gateway_route.released_at is None
@@ -1288,6 +1294,7 @@ async def test_an_exact_authored_revision_runs_and_retains_model_backed_evidence
     await service.tick()
 
     await session.refresh(job)
+    await session.refresh(revision)
     retained = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
     assert job.status is RunStatus.SUCCEEDED
     assert retained is not None
@@ -1703,6 +1710,7 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
     assert attribution is not None
     assert attribution.cost_usd == float(Decimal("0.000140000000000000123"))
 
+    await session.refresh(job)
     replayed = await service._reconcile_model_usage(
         session,
         job,
@@ -1852,6 +1860,7 @@ async def test_reconciliation_matches_harbors_unprefixed_model_name(
     await service.tick()
     await service.tick()
 
+    await session.refresh(job)
     submission = await session.get(JobSubmission, job.job_id)
     assert submission is not None
     assert submission.status is RunStatus.SUCCEEDED
@@ -1964,10 +1973,12 @@ async def test_gateway_activation_asks_the_key_for_the_judge_alias_too(
     assert lifecycle.prepared[0].model == "openrouter/openai/gpt-4.1"
     assert lifecycle.prepared[0].extra_models == ("sh-1a2b3c4d-gemma",)
 
+    await session.refresh(ingested_task)
     plain = await submit("dev-reviewer")
     await session.commit()
     await service.tick()
 
+    await session.refresh(judged)
     assert [request.job_id for request in lifecycle.prepared] == [
         judged.job_id,
         plain.job_id,

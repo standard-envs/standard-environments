@@ -8707,6 +8707,17 @@
             "title": "N Attempts",
             "type": "integer"
           },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
           "parallelism": {
             "anyOf": [
               {

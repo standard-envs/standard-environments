@@ -3,6 +3,7 @@ the launch-path hook that triggers it is 233c-2b."""
 
 from __future__ import annotations
 
+import logging
 import shlex
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -14,8 +15,10 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import RunnerImageBuild
+from ge_api.db.tables import JobSubmission, RunnerImageBuild
 from ge_core.ports.runner import RunStatus
+
+logger = logging.getLogger(__name__)
 
 _ACTIVE_STATUSES = (RunStatus.PENDING, RunStatus.RUNNING)
 _TERMINAL_STATUSES = (RunStatus.SUCCEEDED, RunStatus.FAILED)
@@ -187,9 +190,11 @@ async def sweep_stale_running_builds(
         .values(
             status=RunStatus.FAILED, finished_at=datetime.now(UTC), error="worker lost"
         )
-        .returning(RunnerImageBuild.id)
+        .returning(RunnerImageBuild.id, RunnerImageBuild.contract_digest)
     )
-    swept = [row[0] for row in result.all()]
+    swept = result.all()
+    for _build_id, digest in swept:  # 233c-2b: waiting jobs learn the build died
+        await fail_jobs_awaiting_build(session, contract_digest=digest)
     await session.flush()
     return len(swept)
 
@@ -227,6 +232,35 @@ async def record_build_succeeded(
     )
 
 
+async def fail_jobs_awaiting_build(
+    session: AsyncSession, *, contract_digest: str
+) -> int:
+    """233c-2b: a build that will never succeed must not leave its admission-
+    gated jobs queued forever -- fails every PENDING one, non-retryable."""
+    now = datetime.now(UTC)
+    jobs = (
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(
+                JobSubmission.runner_contract_digest == contract_digest,
+                JobSubmission.status == RunStatus.PENDING,
+                JobSubmission.terminal_status.is_(None),
+                JobSubmission.cancel_requested_at.is_(None),
+            )
+            .with_for_update()
+        )
+    ).all()
+    for job in jobs:
+        job.status = RunStatus.FAILED
+        job.finished_at = now
+        job.last_error = "runner image build failed; see runner-image build logs"
+        job.failure_stage = "agent"
+        job.failure_reason = "runner_image_build_failed"
+        job.failure_retryable = False
+    await session.flush()
+    return len(jobs)
+
+
 async def record_build_failed(
     session: AsyncSession,
     build: RunnerImageBuild,
@@ -244,7 +278,20 @@ async def record_build_failed(
         values["build_command"] = shlex.join(argv)
     if env_keys is not None:
         values["build_env_keys"] = env_keys
-    return await _finish_running_build(session, build, values)
+    finished = await _finish_running_build(session, build, values)
+    if finished:
+        # A later successful build for this digest must not resurrect these --
+        # only a fresh launch (a new PENDING row) opens a new admission wait.
+        failed = await fail_jobs_awaiting_build(
+            session, contract_digest=build.contract_digest
+        )
+        if failed:
+            logger.info(
+                "runner image build %s failed: %s waiting job(s) failed",
+                build.id,
+                failed,
+            )
+    return finished
 
 
 __all__ = [
@@ -252,6 +299,7 @@ __all__ = [
     "latest_succeeded_finished_at",
     "claim_next_pending_build",
     "ensure_runner_image_build",
+    "fail_jobs_awaiting_build",
     "rebuilding_message",
     "record_build_failed",
     "record_build_succeeded",

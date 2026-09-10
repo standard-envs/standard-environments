@@ -5,16 +5,18 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import RunnerImageBuild
+from ge_api.db.tables import JobSubmission, RunnerImageBuild
 from ge_api.services.runner_image_builds import (
     build_status_note,
     claim_next_pending_build,
     ensure_runner_image_build,
+    fail_jobs_awaiting_build,
     latest_succeeded_finished_at,
     rebuilding_message,
     record_build_failed,
@@ -22,6 +24,7 @@ from ge_api.services.runner_image_builds import (
     refresh_heartbeat,
     sweep_stale_running_builds,
 )
+from ge_api.testing import as_user
 from ge_core.ports.runner import RunStatus
 
 DIGEST = "deadbeefcafef00d"
@@ -366,3 +369,114 @@ async def test_latest_succeeded_finished_at_ignores_failures(
         session, second, pushed_digest="sha256:" + "b" * 64, argv=["x"], env_keys=[]
     )
     assert await latest_succeeded_finished_at(session, DIGEST) == second.finished_at
+
+
+def _pending_job(*, digest: str | None, now: datetime) -> JobSubmission:
+    return JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.PENDING,
+        environment="gcpbatch",
+        harbor_job_config={},
+        attempts=0,
+        max_attempts=3,
+        available_at=now,
+        runner_contract_digest=digest,
+    )
+
+
+async def test_fail_jobs_awaiting_build_fails_only_matching_pending_jobs(
+    session: AsyncSession, users: dict[str, str]
+) -> None:
+    """233c-2b: red before -- the function does not exist, so nothing fails
+    the jobs a dead-end build left admission-gated forever."""
+    now = datetime.now(UTC)
+    waiting = _pending_job(digest=DIGEST, now=now)
+    other_digest = _pending_job(digest="other-digest", now=now)
+    unstamped = _pending_job(digest=None, now=now)
+    session.add_all([waiting, other_digest, unstamped])
+    await session.flush()
+
+    failed = await fail_jobs_awaiting_build(session, contract_digest=DIGEST)
+
+    assert failed == 1
+    await session.refresh(waiting)
+    assert waiting.status is RunStatus.FAILED
+    assert waiting.failure_reason == "runner_image_build_failed"
+    assert waiting.failure_retryable is False
+    assert (
+        waiting.last_error == "runner image build failed; see runner-image build logs"
+    )
+    await session.refresh(other_digest)
+    await session.refresh(unstamped)
+    assert other_digest.status is RunStatus.PENDING
+    assert unstamped.status is RunStatus.PENDING
+
+
+async def test_record_build_failed_propagates_to_waiting_jobs(
+    session: AsyncSession, users: dict[str, str], client: httpx.AsyncClient
+) -> None:
+    """233c-2b: the executor-failure path (not just the sweep) must fail the
+    jobs it was gating -- a fixed digest never resurrects them later."""
+    build = await ensure_runner_image_build(
+        session, contract_digest=DIGEST, executor="beast_ssh"
+    )
+    build.status = RunStatus.RUNNING
+    waiting = _pending_job(digest=DIGEST, now=datetime.now(UTC))
+    session.add(waiting)
+    await session.flush()
+
+    diagnostic = "checkout failed on builder.internal at /srv/private/runner-checkout"
+    await record_build_failed(session, build, error=diagnostic)
+
+    await session.refresh(waiting)
+    await session.refresh(build)
+    assert waiting.status is RunStatus.FAILED
+    assert waiting.failure_reason == "runner_image_build_failed"
+    assert waiting.failure_stage == "agent"
+    assert waiting.failure_retryable is False
+    assert (
+        waiting.last_error == "runner image build failed; see runner-image build logs"
+    )
+    assert build.error == diagnostic
+    response = await client.get(
+        f"/jobs/{waiting.job_id}", headers=as_user(users["contributor"])
+    )
+    assert response.status_code == 200
+    assert response.json()["last_error"] == waiting.last_error
+    assert "builder.internal" not in response.text
+    assert "/srv/private/runner-checkout" not in response.text
+
+    # A later successful build for the same digest must not reopen it.
+    second = await ensure_runner_image_build(
+        session, contract_digest=DIGEST, executor="beast_ssh"
+    )
+    second.status = RunStatus.RUNNING
+    await record_build_succeeded(
+        session,
+        second,
+        pushed_digest="ge/batch-runner@sha256:" + "b" * 64,
+        argv=["true"],
+        env_keys=[],
+    )
+    await session.refresh(waiting)
+    assert waiting.status is RunStatus.FAILED
+
+
+async def test_sweep_stale_running_builds_fails_its_waiting_jobs_too(
+    session: AsyncSession, users: dict[str, str]
+) -> None:
+    """233c-2b: the `worker lost` sweep is a build failure too."""
+    build = await ensure_runner_image_build(
+        session, contract_digest=DIGEST, executor="beast_ssh"
+    )
+    build.status = RunStatus.RUNNING
+    build.heartbeat_at = datetime.now(UTC) - timedelta(seconds=200)
+    waiting = _pending_job(digest=DIGEST, now=datetime.now(UTC))
+    session.add(waiting)
+    await session.flush()
+
+    await sweep_stale_running_builds(session, lease_seconds=120)
+
+    await session.refresh(waiting)
+    assert waiting.status is RunStatus.FAILED
+    assert waiting.failure_reason == "runner_image_build_failed"

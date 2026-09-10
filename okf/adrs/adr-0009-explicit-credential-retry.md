@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-09-10T01:10:00Z"
+timestamp: "2026-09-10T03:42:13Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -16,9 +16,9 @@ sources:
   - "services/api/tests/test_credentials.py"
   - "services/api/tests/test_run_groups_api.py"
 verified:
-  by: "codex/ticket-232-source-review-followup"
-  at: "2026-09-10T01:10:00Z"
-  method: "Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
+  by: "controller"
+  at: "2026-09-10T03:42:13Z"
+  method: "Re-attested after 233c-2b launch-path hook and admission gate; then as before: Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"

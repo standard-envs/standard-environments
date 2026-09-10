@@ -83,14 +83,17 @@ async def require_docker_lane(services: Services) -> None:
     await require_local_docker()
 
 
-_CONTRACT_REASON_PREFIX = "runner_image_behind_contract"
+#: 233c-2b: public so the launch-path hook (`run_groups.create_run_group`) can
+#: tell a behind-contract reason apart from every other refusal, without a
+#: second copy of the literal string.
+CONTRACT_REASON_PREFIX = "runner_image_behind_contract"
 
 
 async def _annotate_contract_reason(session: AsyncSession, reason: str) -> str:
     """233c-2 review adjustment 1: append rebuild-in-progress/last-failed
     news from `runner_image_builds` to the readiness reason -- read-only,
     fails open like the rest of readiness by leaving the reason unchanged."""
-    if not reason.startswith(_CONTRACT_REASON_PREFIX):
+    if not reason.startswith(CONTRACT_REASON_PREFIX):
         return reason
     digest = await asyncio.to_thread(worker_runner_contract_digest)
     if digest is None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import struct
@@ -43,6 +44,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.run_group_lanes import (
+    CONTRACT_REASON_PREFIX,
     lane_for,
     lane_readiness,
     require_docker_lane,
@@ -63,11 +65,16 @@ from ge_api.services.run_groups import (
     read_run_group,
     read_run_group_cohort,
 )
+from ge_api.services.runner_image_builds import (
+    ensure_runner_image_build,
+    rebuilding_message,
+)
 from ge_api.services.sandbox import resolve_run_group_sandboxes
 from ge_core.config import RunnerEnvironment
 from ge_core.ports.meter import SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.retry_policy import SystemErrorKind
+from ge_core.runner_contract import worker_runner_contract_digest
 
 router = APIRouter(prefix="/run-groups", tags=["run-groups"])
 _LINEAGE_CURSOR = struct.Struct("!IIII")
@@ -184,6 +191,31 @@ async def create_run_group(
             raise JobSubmissionRefused("LiteLLM gateway is not configured")
         if body.run.sandbox.provider == RunnerEnvironment.DOCKER.value:
             await require_docker_lane(services)
+        wanted_runner_contract_digest: str | None = None
+        notice: str | None = None
+        if body.run.sandbox.provider in (
+            RunnerEnvironment.GCPBATCH.value,
+            RunnerEnvironment.AWSBATCH.value,
+        ):
+            reasons = await lane.readiness(services, session)
+            if reasons:
+                # 233c-2b: a launch never refuses solely for a behind-contract
+                # image; every other reason refuses exactly as readiness reports.
+                digest = (
+                    await asyncio.to_thread(worker_runner_contract_digest)
+                    if all(r.startswith(CONTRACT_REASON_PREFIX) for r in reasons)
+                    else None
+                )
+                if digest is None:
+                    raise RunGroupRefused("; ".join(reasons))
+                build = await ensure_runner_image_build(
+                    session,
+                    contract_digest=digest,
+                    executor=services.settings.runner_image_build_executor,
+                    requested_by=principal.user_id,
+                )
+                wanted_runner_contract_digest = digest
+                notice = rebuilding_message(build)
         credential_preflight = CredentialPreflight(
             session,
             services.secrets,
@@ -289,6 +321,7 @@ async def create_run_group(
                         environment=child_environment,
                         environment_kwargs=child_kwargs,
                         run_group_id=prepared.group_id,
+                        runner_contract_digest=wanted_runner_contract_digest,
                     )
                     jobs.append(job)
                     job_slots.append((target_ordinal, sample_ordinal))
@@ -305,7 +338,9 @@ async def create_run_group(
             user_id=principal.user_id,
             estimated_usd=sum(job.estimated_usd or 0.0 for job in jobs),
         )
-        return await read_run_group(session, group.group_id, principal)
+        group_read = await read_run_group(session, group.group_id, principal)
+        group_read.notice = notice
+        return group_read
     except RunGroupNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
