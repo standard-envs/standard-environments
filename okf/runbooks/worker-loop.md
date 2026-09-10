@@ -9,16 +9,16 @@ tags:
   - job-submission
   - trial-execution
   - postgres-lease
-timestamp: "2026-09-09T22:03:57Z"
+timestamp: "2026-09-10T01:10:00Z"
 status: stable
 sources:
   - ".notes/runbooks/worker-loop.md"
   - ".notes/running/note.md"
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
 verified:
-  by: "claude/lane-233b-gateway"
-  at: "2026-09-09T22:03:57Z"
-  method: "233b: merged main after PR 287 (232a keyless Artifact Registry credentials); ensure_ready keeps the registry-credential step and checks every enabled region's runner image schema once per digest; then as before: 232 conflict resolution preserves GE-265 source builds and registry refresh behavior; pinned google-auth 2.57.0 constructs phase credentials with its default Google STS URL. Prior evidence: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming AWS journal migration a5b4c3d2e106 retained; GE-265 now follows it. Prior incoming evidence: PR 283 merged main after PR 284 (229d admission and web follow-on); journal schema, migration a5b4c3d2e106 and S3 rollback unchanged; then as before: 229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: PR 248 live rerun: the reconcile log line reports released hosts and failed allocations, and a sweep survives one failing allocation (packages/ge-core/tests/test_aws_batch_reconcile.py::test_one_failing_allocation_does_not_stop_the_sweep); services/worker/tests/test_aws_*.py 210 passed with test_durability and test_job_submission; then as before: PR 248 review round one: _launch_aws_jobs drops a group acquisition deadline that has already passed so later-claimed initial-group jobs get their own window (test_late_initial_group_jobs_get_a_fresh_acquisition_window); then as before: PR 239 follow-up (CodeRabbit outside-diff): claim_and_launch rechecks owner suspension right before runner.submit and refuses the unstarted job without charging an attempt (test_job_submission.py); then as before: PR 239: a suspended submitter is refused at claim without charging an attempt and fails its pending image-build spec; a suspension during compose cancels the build (test_image_build_jobs.py, test_job_submission.py); then as before: source-inspection; runtime not re-executed; re-attested for ticket 187 (PR 252), which added a submit-time runner-image schema preflight in gcp_batch_runner.py and registry.py and names the failing predicate in local_runner.read_handle; this page's subject matter is unchanged"
+  by: "codex/ticket-232-source-review-followup"
+  at: "2026-09-10T01:10:00Z"
+  method: "Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -31,6 +31,7 @@ implements:
 supersedes:
   - ".notes/runbooks/worker-loop.md"
 covers:
+  - "packages/ge-core/src/ge_core/harbor/image_build.py"
   - "packages/ge-core/src/ge_core/adapters/local_runner.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
   - "services/worker/src/ge_worker/*.py"
@@ -185,10 +186,23 @@ Opted-in bundles (`[metadata.ge] image_policy = "on_demand"`) use
 environment builds on its execution VM before starting services. A recipe failure
 belongs to that trial and leaves sibling trials runnable. Inspect the trial's
 `image-build-environment.jsonl` or `image-build-tests.jsonl` for scrubbed build output.
-The phase runner retries cleanup from private journals after Harbor exits; cleanup
-failure is reported alongside the original error while retaining uploaded evidence
-and any existing failure/cancellation status. Build timeouts remain non-retryable
-`task_image_build_failed` outcomes.
+The phase runner retries cleanup from private journals after Harbor exits.
+Successful builder, network, and image removals are journaled before proceeding to later
+resources. Recovery accepts an already-removed builder only after a successful
+builder inventory confirms its absence; failed inventory retains pending cleanup.
+Cleanup failure is reported alongside the original error while retaining uploaded
+evidence and any existing failure/cancellation status.
+
+Network initialization, builder creation, and explicit bootstrap failures or
+timeouts produce retryable `task_image_build_setup_failed` outcomes. Scoped client
+and registry-token setup before any later recipe has the same classification,
+including a deadline expiring during that setup. Recipe failures and recipe execution
+timeouts remain non-retryable `task_image_build_failed` outcomes. Both preserve
+the execution phase; the shared retry registry bounds eligible replacements.
+
+New draft approvals copy the parsed runtime image policy into the accepted Task,
+including source tasks whose image-reference list is empty. Existing indexed rows
+still need the historical upgrade backfill below.
 
 ### Required upgrade backfill
 
@@ -212,3 +226,34 @@ stale source-alias registry requirements from each stored bundle.
 
 This is deployment ordering, not an automatic gate in code. No production
 backfill or live cloud source-build launch is implied by local validation.
+
+## Immutable source dependencies (GE-265B)
+
+Before staging images, each phase checks manifest mappings against the immutable
+task bundle. Uploaded output includes `source-image-approvals.json` with the task
+archive digest and approved dependencies; build receipts retain local image IDs.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.
+
+A new runner refuses protocols 1 and 2 after materializing an on-demand source task, before image staging or Harbor. Shared-image protocol-1 and protocol-2 jobs can finish. Drain legacy source jobs before deploying this upgrade because their frozen older runner images cannot gain the new controls through a worker update.
+
+
+## Isolated source-build networking (GE-265A)
+
+A source builder records network_created before any helper/network allocation. Cleanup removes BuildKit first, then its owned namespace/proxy/network, and retries partial startup through the private journal. Network setup failure stays a named, retryable infrastructure error; cleanup failure preserves evidence and the original phase failure/cancellation. No global Docker prune is involved.
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.
+
+For long GCP phases, every source recipe/import refreshes the private client token
+for the exact registry authorized by the GCP runner, intersected with approved
+platform dependency hosts. The fixed metadata request bypasses environment proxies
+and rejects redirects; task kwargs cannot grant this capability, and cleanup does
+not depend on metadata. AWS source phases refresh repository pull tokens through a private expiring file
+owned by the trusted phase process; ECS/WIF credentials do not enter Harbor.
+Only approved dependencies at the bootstrap registry origin enable this channel.
+Every recipe/import validates its host and expiry before copying the token into
+the private Docker config. Renewal failure cancels Harbor and fails the phase;
+all exit paths remove the file outside uploaded artifacts. Shared, scratch and
+public-only tasks create no channel. Local authentication remains unchanged.

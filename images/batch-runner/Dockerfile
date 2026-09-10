@@ -27,6 +27,7 @@ ARG GE_CORE_VERSION
 ARG GE_SOURCE_COMMIT
 ARG GE_SOURCE_BRANCH
 ARG GE_BUILT_AT
+ARG GE_RUNNER_CONTRACT
 
 RUN apt-get update \
     && apt-get install --no-install-recommends -y ca-certificates curl git unzip \
@@ -73,7 +74,8 @@ LABEL org.opencontainers.image.title="ge-batch-runner" \
       ge.ge_core_version="${GE_CORE_VERSION}" \
       ge.source_commit="${GE_SOURCE_COMMIT}" \
       ge.source_branch="${GE_SOURCE_BRANCH}" \
-      ge.built_at="${GE_BUILT_AT}"
+      ge.built_at="${GE_BUILT_AT}" \
+      ge.runner_contract="${GE_RUNNER_CONTRACT}"
 
 RUN mkdir -p /work
 WORKDIR /work

@@ -25,11 +25,17 @@ class SourceDockerEnvironment(DockerEnvironment):
         *args,
         source_build_state: str | None = None,
         source_build_images: dict[str, str] | None = None,
+        source_build_registry_hosts: list[str] | None = None,
+        source_build_gcp_registry_host: str | None = None,
+        source_build_registry_token_path: str | None = None,
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
         self._source_state = Path(source_build_state) if source_build_state else None
-        self._source_images = source_build_images or {}
+        self._source_registry_hosts = tuple(source_build_registry_hosts or ())
+        self._source_gcp_registry_host = source_build_gcp_registry_host
+        self._source_registry_token_path = source_build_registry_token_path
+        self._source_images = source_build_images
 
     @property
     def _docker_compose_paths(self) -> list[Path]:
@@ -49,7 +55,10 @@ class SourceDockerEnvironment(DockerEnvironment):
             return
         sources = inspect_image_sources(root)
         role = self.environment_dir.name
-        if sources is None or not sources.ordered(role):
+        if sources is None or (
+            not sources.ordered(role)
+            and not any(key.startswith(role + "/") for key in sources.image_services)
+        ):
             await super().start(force_build)
             return
         self._source_builder = builder = TaskImageBuilder(
@@ -60,6 +69,9 @@ class SourceDockerEnvironment(DockerEnvironment):
             registry_images=self._source_images,
             cpus=self._effective_cpus,
             memory_mb=self._effective_memory_mb,
+            registry_hosts=self._source_registry_hosts,
+            gcp_registry_host=self._source_gcp_registry_host,
+            registry_token_path=self._source_registry_token_path,
         )
         try:
             images = await builder.build(self.task_env_config.build_timeout_sec)

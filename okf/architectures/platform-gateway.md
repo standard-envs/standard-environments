@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-09T22:54:37Z"
+timestamp: "2026-09-10T01:18:39Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -22,9 +22,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
-  by: "claude/lane-233a-provenance"
-  at: "2026-09-09T22:54:37Z"
-  method: "233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b: governed dependency re-attested after the frozen-channel concepts were refreshed; no content change to this concept; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/ticket-232-runtime-followup"
+  at: "2026-09-10T01:18:39Z"
+  method: "232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -170,8 +170,41 @@ and private Ticket 177.
 
 ## Per-task source builds (GE-265)
 
-`PhaseManifest.source_build_protocol = 1` participates in the runner compatibility
+`PhaseManifest.source_build_protocol = 3` participates in the runner compatibility
 hash; deploy rebuilt agent and grader runner images with source-build admission.
 Task Dockerfiles build before agent/judge execution. Build subprocesses receive only
 the frozen Docker client environment, not model or judge environment credentials.
 Gateway routing and virtual-key allocation continue through the existing phase flow.
+
+## Registry runtime follow-up boundary (232)
+
+AWS task-bound image sizing and managed-bridge validation do not alter gateway
+host validation, frozen runtime origins, or virtual-key allocation and revocation.
+Task-authored Compose network overrides now refuse before direct Harbor startup,
+including for source-build tasks. This validates Compose configuration; it does
+not establish BuildKit metadata isolation or a new gateway deployment.
+
+## Immutable source dependencies (GE-265B)
+
+Source protocol version 3 participates in the compatibility hash. Task-image
+approvals are non-secret manifest data, validated before image staging; gateway
+credentials remain outside dependency evidence.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.
+
+Protocol 3 is the default for new phase manifests; readers also accept protocols 1 and 2 for shared-image jobs already in flight. This preserves the frozen protocol when workers attach agent output instead of breaking durable grader transitions.
+
+
+## Isolated source-build networking (GE-265A)
+
+Source-build protocol 3 adds mandatory build-network enforcement to the immutable dependency contract. The compatibility hash refuses older runners. Runtime gateway authorization remains separate: build permissions admit exact public HTTP/HTTPS destinations through the owned proxy, never model or judge credentials.
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.
+
+For long GCP phases, every source recipe/import refreshes the private client token
+for the exact registry authorized by the GCP runner, intersected with approved
+platform dependency hosts. The fixed metadata request bypasses environment proxies
+and rejects redirects; task kwargs cannot grant this capability, and cleanup does
+not depend on metadata. AWS and local authentication behavior remains unchanged.

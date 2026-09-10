@@ -123,6 +123,16 @@ DOCKER_HOST=ssh://beast uv run python scripts/build_batch_runner_image.py \
   --repository aws-batch-runner --image-version awsbatch-<sha>
 ```
 
+233c: the image's `ge.runner_contract` label is compared to the worker's own
+`runner_contract_digest()` at readiness (`GcpBatchRunner.contract_reason()`,
+`AwsBatchRunner.contract_reasons()`), never at launch. TODO (233c-2): a
+checkout-less worker's own digest via `GE_RUNNER_CONTRACT` is unwired -- no
+deploy sets it yet, so that worker skips the comparison entirely. TODO
+(233c-2): AWS's `ensure_ready()` gates the ECR read behind `_schema_checked`,
+a one-shot-per-process flag from 229a/233a; a rebuilt image will not flip
+readiness until the process restarts, so 233c-2's rebuild-triggering must
+bust this cache.
+
 ## Live acceptance (2026-09-08)
 
 Local API on `:8011` and worker against database `ge_dev_aws248`, storage backend

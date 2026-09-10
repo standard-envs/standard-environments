@@ -1,0 +1,494 @@
+import asyncio
+import json
+import os
+from uuid import uuid4
+
+import pytest
+
+from ge_core.harbor.image_build import (
+    BUILDKIT_IMAGE,
+    TaskImageBuildError,
+)
+from ge_core.harbor.image_sources import ImageSourceError
+from ge_core.harbor.provider_liveness import docker_client_environment
+from ge_core.harbor.source_network import (
+    BuildNetwork,
+    BuildNetworkPolicy,
+    build_network_policy,
+    read_build_network_policy,
+)
+
+
+class DockerFixture:
+    def __init__(self, root):
+        self.root = root / "build"
+        self.root.mkdir()
+        self.name = "ge-network-test-" + uuid4().hex
+        self.created = False
+
+    async def command(self, *args, timeout=120):
+        process = await asyncio.create_subprocess_exec(
+            "docker",
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            env=docker_client_environment(),
+        )
+        try:
+            output, _ = await asyncio.wait_for(process.communicate(), timeout)
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
+        if process.returncode:
+            raise TaskImageBuildError(output.decode(errors="replace"))
+        return output.decode(errors="replace")
+
+    async def close(self):
+        if self.created:
+            await self.command("buildx", "rm", "--force", self.name)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        None,
+        {},
+        False,
+        {"mode": "public"},
+        {"mode": "none", "allowed_hosts": ["example.com"]},
+        {"mode": "allowlist"},
+        {"mode": "none", "extra": True},
+        {"mode": "allowlist", "allowed_hosts": "example.com"},
+    ],
+)
+def test_policy_requires_explicit_supported_build_permissions(raw):
+    with pytest.raises(ImageSourceError, match="build_network"):
+        build_network_policy(raw)
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "*.example.com",
+        "EXAMPLE.COM",
+        "127.0.0.1",
+        "::1",
+        "example.com:443",
+        "example.com/path",
+        "example.com\n",
+        "localhost",
+        "-bad.example",
+        "bad-.example",
+    ],
+)
+def test_policy_rejects_ambiguous_hosts(host):
+    with pytest.raises(ImageSourceError):
+        build_network_policy({"mode": "allowlist", "allowed_hosts": [host]})
+
+
+def test_build_permissions_do_not_derive_from_runtime_policy():
+    assert build_network_policy({"mode": "none"}) == BuildNetworkPolicy("none")
+    assert build_network_policy(
+        {"mode": "allowlist", "allowed_hosts": ["example.com"]}
+    ).allowed_hosts == ("example.com",)
+
+
+@pytest.mark.asyncio
+async def test_firewall_precedes_network_and_builder_options(tmp_path):
+    calls = []
+
+    async def command(*args, **kwargs):
+        calls.append(args)
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    network = BuildNetwork(
+        "fixture", tmp_path, BuildNetworkPolicy("allowlist", ("example.com",))
+    )
+    await network.start(command)
+    for name, filename in (
+        (network.proxy, "build-proxy.nft"),
+        (network.owner, "build-client.nft"),
+    ):
+        enforced = calls.index(("exec", name, "nft", "-f", f"/policy/{filename}"))
+        connects = [
+            i
+            for i, c in enumerate(calls)
+            if c[:2] == ("network", "connect") and c[-1] == name
+        ]
+        assert connects and all(i > enforced for i in connects)
+    assert f"network=container:{network.owner}" in network.driver_options()
+    assert "NO_PROXY=" in network.build_args()
+    assert not any("--privileged" in call or "host" in call for call in calls)
+
+
+async def _local_sidecar(builder, monkeypatch):
+    from ge_core.gcp_batch.egress import sidecar_local_name
+
+    arch = (await builder.command("info", "--format", "{{.Architecture}}")).strip()
+    platform = "linux/arm64" if arch in ("aarch64", "arm64") else "linux/amd64"
+    monkeypatch.setattr(
+        "ge_core.harbor.source_network.sidecar_local_name",
+        lambda: os.environ.get(
+            "GE_TEST_SOURCE_EGRESS_IMAGE", sidecar_local_name(platform)
+        ),
+    )
+
+
+@pytest.mark.docker
+@pytest.mark.asyncio
+async def test_real_daemon_and_run_egress_boundary(tmp_path, monkeypatch):
+    hosts = (
+        "registry-1.docker.io",
+        "auth.docker.io",
+        "production.cloudflare.docker.com",
+        "production.cloudfront.docker.com",
+        "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com",
+        "dl-cdn.alpinelinux.org",
+        "example.com",
+    )
+    builder = DockerFixture(tmp_path)
+    network = BuildNetwork(
+        builder.name, builder.root, BuildNetworkPolicy("allowlist", hosts)
+    )
+    await _local_sidecar(builder, monkeypatch)
+    try:
+        await network.start(builder.command)
+        builder.created = True
+        await builder.command(
+            "buildx",
+            "create",
+            "--name",
+            builder.name,
+            "--driver",
+            "docker-container",
+            "--driver-opt",
+            f"image={BUILDKIT_IMAGE}",
+            *network.driver_options(),
+        )
+        context = tmp_path / "context"
+        context.mkdir()
+        dockerfile = context / "Dockerfile"
+        # Resolve the installed fixture's digest rather than follow a mutable test tag.
+        digest = json.loads(
+            await builder.command(
+                "image", "inspect", "--format", "{{json .RepoDigests}}", "alpine:3"
+            )
+        )[0]
+        prefix = f"FROM {digest}\nRUN apk add --no-cache curl\n"
+        probes = [
+            "https://example.org",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://[fd00:ec2::254]/",
+            "http://127.0.0.1/",
+            "http://2130706433/",
+        ]
+        script = " && ".join(f"! curl -fsS --max-time 2 '{url}'" for url in probes)
+        dockerfile.write_text(
+            prefix
+            + "RUN curl -fsS --max-time 15 https://example.com >/dev/null && "
+            + script
+            + " && ! curl --noproxy '*' -fsS --max-time 2 https://example.com\n"
+        )
+        args = (
+            "buildx",
+            "build",
+            "--builder",
+            builder.name,
+            *network.build_args(),
+            str(context),
+        )
+        await builder.command(*args, timeout=180)
+        for unsafe in (
+            "RUN --network=host true",
+            "RUN --security=insecure true",
+            "ADD https://example.org/ /unapproved",
+        ):
+            dockerfile.write_text(prefix + unsafe + "\n")
+            with pytest.raises(TaskImageBuildError):
+                await builder.command(*args, timeout=60)
+    finally:
+        if builder.created:
+            await builder.command("buildx", "rm", "--force", builder.name)
+            builder.created = False
+        await network.close(builder.command)
+        await builder.close()
+    assert not (
+        await builder.command(
+            "ps", "--all", "--quiet", "--filter", f"name={builder.name}"
+        )
+    ).strip()
+
+
+@pytest.mark.docker
+@pytest.mark.asyncio
+async def test_real_proxy_dns_and_redirect_cannot_reach_private_services(
+    tmp_path, monkeypatch
+):
+    builder = DockerFixture(tmp_path)
+    network = BuildNetwork(
+        builder.name,
+        builder.root,
+        BuildNetworkPolicy(
+            "allowlist", ("approved.test", "private.test", "private6.test")
+        ),
+    )
+    fixture_network, server = builder.name + "-fixture", builder.name + "-server"
+    await _local_sidecar(builder, monkeypatch)
+    script = tmp_path / "server.py"
+    script.write_text("""from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
+class Handler(BaseHTTPRequestHandler):
+ def do_GET(self):
+  if self.path == '/redirect':
+   self.send_response(302)
+   self.send_header('Location', 'http://private.test/secret')
+  elif self.path == '/unapproved':
+   self.send_response(302)
+   self.send_header('Location', 'http://unapproved.test/secret')
+  else:
+   self.send_response(200)
+  self.end_headers()
+  self.wfile.write(b'controlled endpoint')
+for port in (53, 8080):
+ server = HTTPServer(('0.0.0.0', port), Handler)
+ Thread(target=server.serve_forever, daemon=True).start()
+HTTPServer(('0.0.0.0', 80), Handler).serve_forever()
+""")
+    hosts_file = tmp_path / "hosts"
+    hosts_file.write_text(
+        "11.23.45.3 approved.test unapproved.test sub.approved.test\n"
+        "11.23.45.3 approved.test.evil.test unapproved.test.\n"
+        "172.31.250.3 private.test\nfd00:265a::3 private6.test\n"
+    )
+
+    async def command(*args, **kwargs):
+        if args[:2] == ("run", "--detach") and network.proxy in args:
+            position = args.index("--entrypoint")
+            args = (
+                *args[:position],
+                "--mount",
+                f"type=bind,src={hosts_file},dst=/etc/hosts,readonly",
+                *args[position:],
+            )
+        return await builder.command(*args, **kwargs)
+
+    try:
+        await network.start(command)
+        # This isolated synthetic public subnet never routes to an external service.
+        await builder.command(
+            "network",
+            "create",
+            "--internal",
+            "--subnet",
+            "11.23.45.0/24",
+            "--ipv6",
+            "--subnet",
+            "fd00:265a::/64",
+            fixture_network,
+        )
+        await builder.command("network", "connect", fixture_network, network.proxy)
+        await builder.command(
+            "run",
+            "--detach",
+            "--name",
+            server,
+            "--network",
+            fixture_network,
+            "--ip",
+            "11.23.45.3",
+            "--ip6",
+            "fd00:265a::3",
+            "--mount",
+            f"type=bind,src={script},dst=/server.py,readonly",
+            "python:3.13-slim",
+            "python",
+            "/server.py",
+        )
+        await builder.command("network", "connect", network.network, server)
+        private_ip = json.loads(
+            await builder.command(
+                "inspect", "--format", "{{json .NetworkSettings.Networks}}", server
+            )
+        )[network.network]["IPAddress"]
+        hosts_file.write_text(
+            "11.23.45.3 approved.test unapproved.test sub.approved.test\n"
+            "11.23.45.3 approved.test.evil.test unapproved.test.\n"
+            f"{private_ip} private.test\nfd00:265a::3 private6.test\n"
+        )
+
+        async def request(url, *extra):
+            return await builder.command(
+                "run",
+                "--rm",
+                "--network",
+                f"container:{network.owner}",
+                "curlimages/curl:8.16.0",
+                "--proxy",
+                network.proxy_url,
+                "-fLsS",
+                "--max-time",
+                "3",
+                *extra,
+                url,
+            )
+
+        for attempt in range(10):
+            try:
+                assert "controlled endpoint" in await request("http://approved.test/")
+                break
+            except TaskImageBuildError:
+                if attempt == 9:
+                    raise
+                await asyncio.sleep(0.1)
+        for extra in (("--header", "Host: approved.test"), ("--proxytunnel",)):
+            with pytest.raises(TaskImageBuildError):
+                await request("http://unapproved.test/secret", *extra)
+        for url in (
+            "http://approved.test:53/secret",
+            "http://approved.test:8080/secret",
+            "http://sub.approved.test/secret",
+            "http://approved.test.evil.test/secret",
+            "http://unapproved.test./secret",
+        ):
+            with pytest.raises(TaskImageBuildError):
+                await request(url, "--proxytunnel")
+        for url in (
+            "http://private.test/secret",
+            "http://private6.test/secret",
+            "http://approved.test/redirect",
+            "http://approved.test/unapproved",
+        ):
+            with pytest.raises(TaskImageBuildError):
+                await request(url)
+        counters = json.loads(
+            await builder.command(
+                "exec",
+                network.proxy,
+                "nft",
+                "--json",
+                "list",
+                "table",
+                "inet",
+                "ge_build_proxy",
+            )
+        )
+        rejected = [
+            expr["counter"]["packets"]
+            for item in counters["nftables"]
+            if "rule" in item
+            for expr in item["rule"]["expr"]
+            if "counter" in expr
+        ]
+        assert sum(rejected) >= 3
+        assert "/secret" not in await builder.command("logs", server)
+        # Rebinding an approved name changes no packet permission.
+        hosts_file.write_text(f"{private_ip} approved.test\n")
+        await builder.command(
+            "exec",
+            network.proxy,
+            "sh",
+            "-c",
+            'for f in /proc/[0-9]*/comm; do if [ "$(cat "$f")" = gost ]; then '
+            'p=${f#/proc/}; kill "${p%/comm}"; fi; done',
+        )
+        await builder.command(
+            "exec",
+            "--detach",
+            network.proxy,
+            "/bin/gost",
+            "-C",
+            "/policy/build-proxy.json",
+        )
+        with pytest.raises(TaskImageBuildError):
+            await request("http://approved.test/secret")
+        assert "/secret" not in await builder.command("logs", server)
+    finally:
+        if (
+            await builder.command(
+                "ps", "--all", "--quiet", "--filter", f"name=^/{server}$"
+            )
+        ).strip():
+            await builder.command("rm", "--force", server)
+        await network.close(builder.command)
+        if (
+            await builder.command(
+                "network", "ls", "--quiet", "--filter", f"name=^{fixture_network}$"
+            )
+        ).strip():
+            await builder.command("network", "rm", fixture_network)
+        await builder.close()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_attempts_every_owned_resource_after_failure(tmp_path):
+    network = BuildNetwork("fixture", tmp_path, BuildNetworkPolicy("none"))
+    calls = []
+
+    async def command(*args, **kwargs):
+        calls.append(args)
+        if args == ("rm", "--force", network.owner):
+            raise RuntimeError("busy namespace")
+        return "present"
+
+    with pytest.raises(RuntimeError, match="busy namespace"):
+        await network.close(command)
+    assert ("rm", "--force", network.proxy) in calls
+    assert ("network", "rm", network.network) in calls
+
+
+@pytest.mark.docker
+@pytest.mark.asyncio
+async def test_cancelled_start_recovers_only_its_network_resources(
+    tmp_path, monkeypatch
+):
+    builder = DockerFixture(tmp_path)
+    network = BuildNetwork(
+        builder.name, builder.root, BuildNetworkPolicy("allowlist", ("example.com",))
+    )
+    await _local_sidecar(builder, monkeypatch)
+    created = asyncio.Event()
+
+    async def command(*args, **kwargs):
+        result = await builder.command(*args, **kwargs)
+        if args[:2] == ("run", "--detach") and network.proxy in args:
+            created.set()
+            await asyncio.Event().wait()
+        return result
+
+    start = asyncio.create_task(network.start(command))
+    try:
+        await asyncio.wait_for(created.wait(), 10)
+        start.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await start
+    finally:
+        start.cancel()
+        await asyncio.gather(start, return_exceptions=True)
+        await BuildNetwork(
+            builder.name, builder.root, BuildNetworkPolicy("none")
+        ).close(builder.command)
+    assert not (
+        await builder.command(
+            "ps", "--all", "--quiet", "--filter", f"name={builder.name}"
+        )
+    ).strip()
+    assert not (
+        await builder.command(
+            "network", "ls", "--quiet", "--filter", f"name={builder.name}"
+        )
+    ).strip()
+
+
+@pytest.mark.parametrize(
+    "content", [None, "invalid = [", "[metadata.ge]", "metadata = false"]
+)
+def test_unreadable_or_missing_network_policy_is_named_error(tmp_path, content):
+    if content is not None:
+        (tmp_path / "task.toml").write_text(content)
+    with pytest.raises(ImageSourceError, match="metadata.ge.build_network"):
+        read_build_network_policy(tmp_path)

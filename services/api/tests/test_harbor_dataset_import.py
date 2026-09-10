@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import builtins
 import dataclasses
+import errno
 import importlib
 import json
 import os
@@ -465,6 +466,31 @@ async def test_expected_digest_is_checked_before_json_parse_or_member_io(
 
     _assert_terminal(report, "refused", "manifest_digest_mismatch")
     assert _diagnostic_codes(report) == ["manifest_digest_mismatch"]
+
+
+async def test_snapshot_storage_exhaustion_is_reported_as_resource_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ENOSPC/EDQUOT while materialising the snapshot copy is a storage limit,
+    not a manifest defect. apex-agents-v1.1 (60 GB logical over 7.9 GB unique,
+    2026-09-10) was refused as a bare `manifest_schema_invalid` when the
+    default /tmp snapshot parent (a quota'd tmpfs) filled up."""
+    root = _copy_dataset(tmp_path)
+    module = harbor_dataset_module()
+
+    def _full(fd: int, data: bytes) -> None:
+        raise OSError(errno.EDQUOT, "Disk quota exceeded")
+
+    monkeypatch.setattr(module, "_write_all", _full)
+    snapshot_parent = tmp_path / "snapshots"
+    snapshot_parent.mkdir()
+    report = await _run(root, snapshot_parent=snapshot_parent)
+    assert report.status == "refused"
+    assert _diagnostic_codes(report) == ["resource_limit"]
+    diagnostic = report.diagnostics[0]
+    assert diagnostic.record_kind == "storage"
+    assert "EDQUOT" in diagnostic.detail
+    assert "/" not in diagnostic.detail.split("snapshot storage")[-1]  # no path leaks
 
 
 @pytest.mark.parametrize(

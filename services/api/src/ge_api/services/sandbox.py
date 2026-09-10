@@ -9,6 +9,7 @@ platform GCP credential is consulted -- that stays inside the worker's runner.
 from __future__ import annotations
 
 import logging
+import re
 import tempfile
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
@@ -35,6 +36,8 @@ from ge_core.harbor.image_sources import (
     ImageSources,
     inspect_image_sources,
 )
+from ge_core.harbor.source_approval import approved_mirrors, approved_source_images
+from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
 from ge_core.ports.storage import ObjectStorage
@@ -87,11 +90,54 @@ def local_image_references(root: Path) -> list[str]:
 
 def _admission_sources(root: Path, provider: str) -> ImageSources | None:
     try:
-        return inspect_image_sources(root)
+        sources = inspect_image_sources(root)
+        if sources is not None:
+            read_build_network_policy(root)
+        return sources
     except ImageSourceError as exc:
         raise JobSubmissionRefused(
             f"{provider} refused at submit: invalid task image source: {exc}"
         ) from exc
+
+
+def _approved_sources(
+    root: Path,
+    sources: ImageSources,
+    task: StoredRunSubject,
+    provider: str,
+    selected: dict[str, str] | None = None,
+) -> dict[str, str]:
+    if task.task_id is None or task.state is not ReviewState.ACCEPTED:
+        raise JobSubmissionRefused(
+            f"{provider} source builds require a published, accepted task version"
+        )
+    try:
+        approved = approved_source_images(root, sources)
+        return (
+            approved
+            if selected is None
+            else approved_mirrors(approved, {**approved, **selected})
+        )
+    except ImageSourceError as exc:
+        raise JobSubmissionRefused(f"{provider} source image approval: {exc}") from exc
+
+
+async def _live_source_images(
+    mapping: dict[str, str], liveness: ImageLiveness | None
+) -> dict[str, str]:
+    live, stale = await _demote_stale(mapping, liveness)
+    if stale:
+        raise JobSubmissionRefused(
+            f"source image approval is no longer available: {', '.join(stale)}"
+        )
+    return live
+
+
+def _require_source_build_bootstrap(settings: Settings) -> None:
+    if not settings.gcpbatch.egress_sidecar_image:
+        raise JobSubmissionRefused(
+            "gcpbatch source builds require a configured trusted egress sidecar"
+        )
 
 
 async def registry_image_map(
@@ -205,12 +251,12 @@ async def resolve_sandbox(
         else:
             reasons.extend(task_regrade_reasons(toml_path.read_text()))
         sources = _admission_sources(root, GCPBATCH) if toml_path.is_file() else None
-        if sources is not None and session is not None:
-            optional, _ = await registry_image_map(session, list(sources.base_images))
-            optional, _ = await _demote_stale(optional, image_liveness)
-            if optional:
-                kwargs["images"] = optional
-        local_refs = local_image_references(root)
+        if sources is not None:
+            kwargs["images"] = await _live_source_images(
+                _approved_sources(root, sources, task, GCPBATCH), image_liveness
+            )
+            _require_source_build_bootstrap(settings)
+        local_refs = [] if sources is not None else local_image_references(root)
         if local_refs and session is None:
             reasons.append("image mapping needs a database session")
         elif local_refs:
@@ -314,8 +360,25 @@ async def resolve_run_group_sandboxes(
         raise JobSubmissionRefused("gcpbatch refused at submit: " + "; ".join(reasons))
 
     task_refs: list[list[str]] = []
-    task_bases: dict[str, list[str]] = {}
+    task_images: dict[str, dict[str, str]] = {}
     for task in tasks:
+        # Source review and approval must precede the legacy metadata fallback.
+        root = None
+        sources = None
+        if storage is not None and task.archive_digest is not None:
+            root = await materialise_bundle(
+                storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
+            )
+            sources = _admission_sources(root, GCPBATCH)
+            if sources is not None:
+                task_images[task.archive_digest] = await _live_source_images(
+                    _approved_sources(root, sources, task, GCPBATCH), image_liveness
+                )
+                _require_source_build_bootstrap(settings)
+        elif getattr(task, "runtime_image_policy", None) == "on_demand":
+            raise JobSubmissionRefused(
+                "source image approval requires the immutable stored bundle"
+            )
         mode = getattr(task, "runtime_verifier_environment_mode", None)
         has_steps = getattr(task, "runtime_has_explicit_steps", None)
         refs = getattr(task, "runtime_image_references", None)
@@ -324,7 +387,7 @@ async def resolve_run_group_sandboxes(
                 task, storage=storage, bundle_root=bundle_root
             )
         if mode is None or has_steps is None or refs is None:
-            if settings.gcpbatch.require_task_runtime_metadata:
+            if settings.gcpbatch.require_task_runtime_metadata or sources is not None:
                 raise JobSubmissionRefused(
                     "gcpbatch refused at submit: task runtime metadata is not indexed"
                 )
@@ -351,30 +414,13 @@ async def resolve_run_group_sandboxes(
             raise JobSubmissionRefused(
                 "gcpbatch refused at submit: " + "; ".join(task_reasons)
             )
-        if (
-            getattr(task, "runtime_image_policy", None) == "on_demand"
-            and storage is not None
-            and task.archive_digest is not None
-        ):
-            root = await materialise_bundle(
-                storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
-            )
-            sources = _admission_sources(root, GCPBATCH)
-            refs = local_image_references(root)
-            if sources is not None:
-                task_bases[task.archive_digest] = list(sources.base_images)
+        if root is not None:
+            refs = [] if sources is not None else local_image_references(root)
         task_refs.append(list(refs))
 
     all_refs = list(dict.fromkeys(ref for refs in task_refs for ref in refs))
     mapping, _unmapped = await registry_image_map(session, all_refs)
     mapping, _stale = await _demote_stale(mapping, image_liveness)
-    optional: dict[str, str] = {}
-    if task_bases:
-        optional, _ = await registry_image_map(
-            session,
-            list(dict.fromkeys(ref for bases in task_bases.values() for ref in bases)),
-        )
-    optional, _ = await _demote_stale(optional, image_liveness)
     resolved: list[tuple[str, dict[str, Any]]] = []
     for task, refs in zip(tasks, task_refs, strict=True):
         unmapped = [ref for ref in refs if ref not in mapping]
@@ -384,11 +430,7 @@ async def resolve_run_group_sandboxes(
                 "gcpbatch refused at submit: " + "; ".join(refusal)
             )
         child_kwargs = dict(kwargs)
-        child_images = {
-            ref: optional[ref]
-            for ref in task_bases.get(task.archive_digest or "", [])
-            if ref in optional
-        }
+        child_images = dict(task_images.get(task.archive_digest or "", {}))
         child_images.update({ref: mapping[ref] for ref in refs})
         if child_images:
             child_kwargs["images"] = child_images
@@ -432,25 +474,49 @@ async def _recorded_image_bytes(
     so the AWS disk reservation covers what the host will actually pull."""
     if session is None or not references:
         return 0
-    rows = await session.execute(
-        sa.select(EnvironmentImage.reference, EnvironmentImage.size_bytes)
-        .where(
-            EnvironmentImage.reference.in_(references),
+    pinned = {
+        reference: reference.rpartition("@")[::2]
+        for reference in references
+        if re.fullmatch(r".+@sha256:[0-9a-f]{64}", reference)
+    }
+    immutable = sa.or_(
+        sa.false(),
+        *(
+            sa.or_(
+                EnvironmentImage.reference == reference,
+                sa.and_(
+                    EnvironmentImage.resolved_digest == digest,
+                    EnvironmentImage.repository == repository,
+                ),
+            )
+            for reference, (repository, digest) in pinned.items()
+        ),
+    )
+    rows = await session.scalars(
+        sa.select(EnvironmentImage).where(
             EnvironmentImage.size_bytes.is_not(None),
-            sa.exists().where(
-                TaskEnvironmentImage.task_id == task_id,
-                TaskEnvironmentImage.image_id == EnvironmentImage.image_id,
+            sa.or_(
+                immutable,
+                sa.and_(
+                    EnvironmentImage.reference.in_(set(references) - pinned.keys()),
+                    sa.exists().where(
+                        TaskEnvironmentImage.task_id == task_id,
+                        TaskEnvironmentImage.image_id == EnvironmentImage.image_id,
+                    ),
+                ),
             ),
-        )
-        .order_by(
-            EnvironmentImage.resolved_at.desc().nulls_last(),
-            EnvironmentImage.image_id.desc(),
         )
     )
     sizes: dict[str, int] = {}
-    for reference, size in rows.tuples():
-        if size is not None:
-            sizes.setdefault(reference, size)
+    for row in rows:
+        assert row.size_bytes is not None
+        # Size came from inspecting reference; first RepoDigest may name a copy.
+        identity = (
+            pinned[row.reference][1]
+            if row.reference in pinned
+            else row.resolved_digest or row.reference
+        )
+        sizes[identity] = max(sizes.get(identity, 0), row.size_bytes)
     return sum(sizes.values())
 
 
@@ -511,32 +577,27 @@ async def resolve_aws_sandbox(
     assert task.task_id is not None
     refs = local_image_references(root)
     images: dict[str, str]
-    if refs and session is None:
-        reasons.append("central registry image resolution requires the catalog")
-        images = {}
+    if sources is not None:
+        images = _approved_sources(root, sources, task, "awsbatch")
     else:
-        images, missing = (
-            await registry_image_map(session, refs, task_id=task.task_id)
-            if session is not None
-            else ({}, [])
-        )
-        reasons.extend(
-            f"image {ref!r} has no recorded central registry digest "
-            "for this task version; "
-            "publish and review a version with a pinned registry digest"
-            for ref in missing
-        )
-    if sources and session is not None:
-        optional, _ = await registry_image_map(
-            session, list(sources.base_images), task_id=task.task_id
-        )
-        images = {**optional, **images}
-    assert settings.awsbatch.registry is not None
-    for ref in sources.base_images if sources else ():
-        if ref.startswith(settings.awsbatch.registry.repository.rstrip("/") + "/"):
+        if refs and session is None:
+            reasons.append("central registry image resolution requires the catalog")
+            images = {}
+        else:
+            images, missing = (
+                await registry_image_map(session, refs, task_id=task.task_id)
+                if session is not None
+                else ({}, [])
+            )
+            reasons.extend(
+                f"image {ref!r} has no recorded central registry digest "
+                "for this task version; "
+                "publish and review a version with a pinned registry digest"
+                for ref in missing
+            )
+        for ref in set(all_refs) - set(refs):
             images[ref] = ref
-    for ref in set(all_refs) - set(refs):
-        images[ref] = ref
+    assert settings.awsbatch.registry is not None
     for image in images.values():
         try:
             require_registry_digest(image, settings.awsbatch.registry.repository)

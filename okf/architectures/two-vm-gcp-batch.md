@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-09-09T22:54:38Z"
+timestamp: "2026-09-10T01:18:39Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
@@ -21,9 +21,9 @@ sources:
   - resource: "services/api/src/ge_api/services/sandbox.py"
   - resource: "services/api/src/ge_api/services/task_runtime_backfill.py"
 verified:
-  by: "claude/lane-233a-provenance"
-  at: "2026-09-09T22:54:38Z"
-  method: "233a: main merged after PR 291 (frozen gateway channel); ensure_ready checks every enabled region's runner image once per digest and feeds those labels to provenance without a second read; then as before: 233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/ticket-232-runtime-followup"
+  at: "2026-09-10T01:18:39Z"
+  method: "232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -179,7 +179,51 @@ AWS phase runner while preserving separate agent and grader allocations.
 
 The nullable `runtime_image_policy` index is populated during ingestion/backfill.
 Deploy migration `265a1b2c3d4e` and runner images carrying
-`PhaseManifest.source_build_protocol = 1` before launching opted-in tasks. The
+`PhaseManifest.source_build_protocol = 3` before launching opted-in tasks. The
 compatibility hash rejects older runner images. Local Docker tests establish build,
 trial isolation, cancellation, timeout, and cleanup behavior; actual Terminal Bench
 2 then 4 cloud runs remain separate acceptance work.
+
+## Shared runtime Compose validation (232 follow-up)
+
+Both Batch providers use `SourceDockerEnvironment` for Harbor startup. It now
+checks task-authored Compose and extra overlays before starting or building:
+`network_mode`, custom/external network definitions, nondefault attachment
+options, includes and extensions refuse. Default managed bridges remain allowed.
+The related `sandbox.py` disk-size change applies only to AWS task bindings;
+GCP admission, separate phase VMs, artifact handoff and credential channels are
+unchanged by that change.
+
+The direct-runtime tests exercise prebuilt and on-demand tasks without launching
+cloud VMs. They do not prove GCP or AWS BuildKit metadata isolation; the separate
+source-build correction was merged through
+[PR #298](https://github.com/davidbzyk/general-environments/pull/298).
+
+## Immutable source dependencies (GE-265B)
+
+Both phase manifests retain the same approved dependency set and task archive
+identity. The grader verifies that contract and rebuilds its local source
+closure; generated task OCI images are not transferred between VMs.
+See [source image approval](../../docs/source-image-approval.md) for the metadata
+contract, supported dependency forms, receipts, and rollout limits.
+
+
+## Isolated source-build networking (GE-265A)
+
+Protocol 3 installs source-build packet filtering before the BuildKit daemon or RUN can fetch anything. Each phase owns a proxy, namespace owner and internal Docker network; DNS answers and redirects cannot reach private/special IPv4 or IPv6 destinations. Host Docker stages only trusted bootstrap; image-only services are materialized under the same isolated builder.
+
+Registry token fetching is forced into the isolated daemon. The private build client
+retains authentication only for approved dependency hosts matching the trusted
+platform bootstrap registry origin; task kwargs cannot expand that grant.
+
+For long GCP phases, every source recipe/import refreshes the private client token
+for the exact registry authorized by the GCP runner, intersected with approved
+platform dependency hosts. The fixed metadata request bypasses environment proxies
+and rejects redirects; task kwargs cannot grant this capability, and cleanup does
+not depend on metadata. AWS source phases refresh repository pull tokens through a private expiring file
+owned by the trusted phase process; ECS/WIF credentials do not enter Harbor.
+Only approved dependencies at the bootstrap registry origin enable this channel.
+Every recipe/import validates its host and expiry before copying the token into
+the private Docker config. Renewal failure cancels Harbor and fails the phase;
+all exit paths remove the file outside uploaded artifacts. Shared, scratch and
+public-only tasks create no channel. Local authentication remains unchanged.

@@ -9,13 +9,24 @@ from ge_core.harbor.image_sources import (
 )
 
 
-def source_task(root: Path) -> Path:
+def source_task(root: Path, *, approved: bool = True) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     (root / "task.toml").write_text(
         '[metadata.ge]\nimage_policy = "on_demand"\n'
+        '[metadata.ge.build_network]\nmode="allowlist"\n'
+        'allowed_hosts=["registry-1.docker.io","auth.docker.io",'
+        '"production.cloudflare.docker.com","production.cloudfront.docker.com",'
+        '"docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com",'
+        '"dl-cdn.alpinelinux.org"]\n'
         '[environment]\ndocker_image = "task-base:1"\n'
         '[verifier]\nenvironment_mode = "separate"\n'
     )
+    if approved:
+        with (root / "task.toml").open("a") as stream:
+            stream.write(
+                '\n[metadata.ge.source_images]\n"alpine:3.22" = "docker.io/library/'
+                'alpine@sha256:14358309a308569c32bdc37e2e0e9694be33a9d99e68afb0f5ff33cc1f695dce"\n'
+            )
     for role, base in (("environment", "alpine:3.22"), ("tests", "task-base:1")):
         (root / role).mkdir()
         (root / role / "Dockerfile").write_text(
@@ -582,3 +593,13 @@ def test_source_inspection_rejects_the_platform_sidecar_alias(tmp_path, prefix):
     )
     with pytest.raises(ImageSourceError, match="reserved platform image"):
         inspect_image_sources(tmp_path)
+
+
+def test_image_only_platform_is_preserved_for_isolated_import(tmp_path):
+    root = source_task(tmp_path)
+    (root / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    build: .\n  helper:\n"
+        "    image: alpine:3.22\n    platform: linux/amd64\n"
+    )
+    sources = inspect_image_sources(root)
+    assert sources.image_service_platforms == {"environment/helper": "linux/amd64"}

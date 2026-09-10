@@ -82,6 +82,7 @@ from ge_core.ports.runner import (
     RuntimeState,
     SettledPlacement,
 )
+from ge_core.runner_contract import RUNNER_CONTRACT_LABEL
 
 PROJECT = "proj"
 REGION = "us-east1"
@@ -833,12 +834,19 @@ async def test_submit_is_idempotent_on_the_batch_job_id(tmp_path: Path) -> None:
     assert _typed(third).agent.job_name == _typed(first).agent.job_name
 
 
+@pytest.mark.parametrize("protocol", [1, 2, 3])
 async def test_state_machine_agent_then_grader_then_materialised_terminal(
     tmp_path: Path,
+    protocol,
 ) -> None:
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
+    manifest_name = manifest_object(spec.job_id, BatchPhase.GRADER)
+    staged = json.loads(await h.named.read(manifest_name))
+    assert staged["source_build_protocol"] == 3
+    staged["source_build_protocol"] = protocol
+    await h.named.write(manifest_name, json.dumps(staged).encode())
     agent_name = h.job_name(spec.job_id, BatchPhase.AGENT)
 
     h.batch.set_state(agent_name, RUNNING)
@@ -861,6 +869,7 @@ async def test_state_machine_agent_then_grader_then_materialised_terminal(
     grader_manifest = PhaseManifest.model_validate_json(
         await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
     )
+    assert grader_manifest.source_build_protocol == protocol
     assert grader_manifest.source_output_digest == agent_done.output_digest
 
     grader_name = h.job_name(spec.job_id, BatchPhase.GRADER)
@@ -4685,6 +4694,8 @@ async def test_runner_image_provenance_labels_are_surfaced(
         "source_commit": "abc1234",
         "source_branch": "main",
         "built_at": "2026-09-09T00:00:00Z",
+        # 233c: no `ge.runner_contract` label on this fixture -- tolerated.
+        "contract_mismatch": None,
     }
 
 
@@ -5162,3 +5173,222 @@ async def test_a_digest_pinned_runner_image_hint_says_to_repoint_the_setting(
         await h.runner.submit(h.spec())
 
     assert "GE_GCPBATCH__RUNNER_IMAGE" in str(excinfo.value)
+
+
+async def test_contract_reason_surfaces_a_behind_contract_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """233c: a differing `ge.runner_contract` label surfaces through
+    `contract_reason()`, never a launch refusal."""
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: "worker-contract",
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages(
+        "sha256:" + "e" * 64,
+        schema_hash=manifest_schema_hash(),
+        labels={RUNNER_CONTRACT_LABEL: "image-contract"},
+    )
+
+    reason = await h.runner.contract_reason()
+
+    assert reason is not None
+    assert "runner_image_behind_contract" in reason
+    assert "image-contract" in reason
+    assert "worker-contract" in reason
+
+
+async def test_contract_reason_is_none_on_a_matching_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: "same-contract",
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages(
+        "sha256:" + "e" * 64,
+        schema_hash=manifest_schema_hash(),
+        labels={RUNNER_CONTRACT_LABEL: "same-contract"},
+    )
+
+    assert await h.runner.contract_reason() is None
+
+
+async def test_contract_reason_is_none_when_the_schema_check_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A schema mismatch names its own reason; `contract_reason()` must not
+    also report on an image whose provenance was never read."""
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: "worker-contract",
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages("sha256:" + "e" * 64, schema_hash="stale-hash")
+
+    assert await h.runner.contract_reason() is None
+
+
+async def test_contract_reason_is_cached_within_the_ttl_and_refreshes_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """233c: a readiness poll must not add a registry round trip per call."""
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner._monotonic", lambda: clock["now"]
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: "worker-contract",
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+
+    class CountingImages(FakeImages):
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+            self.label_reads = 0
+
+        async def labels_for(self, reference: str) -> dict[str, str]:
+            self.label_reads += 1
+            return self.labels
+
+    h.images = CountingImages(
+        "sha256:" + "e" * 64,
+        schema_hash=manifest_schema_hash(),
+        labels={RUNNER_CONTRACT_LABEL: "image-contract"},
+    )
+
+    for _ in range(3):
+        await h.runner.contract_reason()
+    assert len(h.images.asked) == 1
+    assert h.images.label_reads == 1
+
+    clock["now"] += 61.0
+    await h.runner.contract_reason()
+    assert len(h.images.asked) == 2
+    assert h.images.label_reads == 2
+
+
+async def test_contract_reason_resets_on_a_new_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """233a review round 3 #1's rule applies to `contract_mismatch` too --
+    a resolved digest change must not carry a stale reason forward."""
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: "worker-contract",
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages(
+        "sha256:" + "a" * 64,
+        schema_hash=manifest_schema_hash(),
+        labels={RUNNER_CONTRACT_LABEL: "image-contract"},
+    )
+    reason = await h.runner.contract_reason()
+    assert reason is not None
+
+    h.runner._contract_reason_cache = None  # force a fresh resolve
+    h.images.digest = "sha256:" + "b" * 64
+    h.images.labels = {RUNNER_CONTRACT_LABEL: "worker-contract"}
+
+    reason = await h.runner.contract_reason()
+    assert reason is None
+    assert h.runner.runner_image_info is not None
+    assert h.runner.runner_image_info["contract_mismatch"] is None
+
+
+async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """233c: missing/unknown means no reason, but the deployed-wheel case is
+    visible in the log -- INFO only, never a WARNING."""
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: None,
+    )
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FakeImages(
+        "sha256:" + "e" * 64,
+        schema_hash=manifest_schema_hash(),
+        labels={RUNNER_CONTRACT_LABEL: "image-contract"},
+    )
+
+    with caplog.at_level("INFO"):
+        reason = await h.runner.contract_reason()
+
+    assert reason is None
+    info_lines = [
+        r
+        for r in caplog.records
+        if r.levelname == "INFO" and "contract not compared" in r.message
+    ]
+    assert len(info_lines) == 1
+    assert "worker unknown" in info_lines[0].message
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+async def test_a_registry_failure_after_a_mismatch_clears_the_stale_contract_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex review round 1 finding 4: an unresolvable tag must not re-read
+    and re-cache a mismatch recorded before the registry became unreachable."""
+    from ge_core.gcp_batch.registry import ImageResolveError
+
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.worker_runner_contract_digest",
+        lambda: "worker-contract",
+    )
+
+    class FlakyImages(FakeImages):
+        def __init__(self, digest: str) -> None:
+            super().__init__(digest)
+            self.fail_resolve = False
+
+        async def digest_for(self, reference: str) -> str:
+            self.asked.append(reference)
+            if self.fail_resolve:
+                raise ImageResolveError("registry unreachable")
+            return f"{reference.rsplit(':', 1)[0]}@{self.digest}"
+
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+    h.images = FlakyImages("sha256:" + "e" * 64)
+    h.images.schema_hash = manifest_schema_hash()
+    h.images.labels = {RUNNER_CONTRACT_LABEL: "image-contract"}
+
+    first = await h.runner.contract_reason()
+    assert first is not None  # a real mismatch was recorded
+
+    h.runner._contract_reason_cache = None  # force a fresh resolve
+    h.images.fail_resolve = True
+
+    second = await h.runner.contract_reason()
+    assert second is None
+
+
+async def test_a_probe_setup_failure_surfaces_as_a_readiness_reason_not_a_crash(
+    tmp_path: Path,
+) -> None:
+    """Codex review round 1 finding 2: a broken worker credential/secret must
+    not 500 the whole readiness endpoint -- it becomes a named reason."""
+    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
+    h = Harness(tmp_path, settings=_settings(runner_image=tag))
+
+    async def broken_clients_factory() -> GcpBatchClients:
+        raise ValueError("worker credential secret is malformed JSON")
+
+    h.runner._clients_factory = broken_clients_factory
+
+    reason = await h.runner.contract_reason()
+
+    assert reason is not None
+    assert reason.startswith("gcpbatch_probe_failed: ValueError")
+    assert "malformed JSON" in reason

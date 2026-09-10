@@ -299,7 +299,14 @@ async def test_source_bases_contribute_once_to_aws_disk_reservation(
     storage, task = await task_bundle(tmp_path)
     root = tmp_path / "task"
     with (root / "task.toml").open("a") as stream:
-        stream.write('\n[metadata.ge]\nimage_policy="on_demand"\n')
+        stream.write(
+            '\n[metadata.ge]\nimage_policy="on_demand"\n[metadata.ge.build_network]\nmode="none"\n'
+        )
+        stream.write(
+            '\n[metadata.ge.source_images]\n"large-base:1"="us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/base@sha256:'
+            + "a" * 64
+            + '"\n'
+        )
     for role in ("environment", "tests"):
         (root / role).mkdir()
         (root / role / "Dockerfile").write_text("FROM large-base:1\n")
@@ -339,13 +346,10 @@ async def test_source_bases_contribute_once_to_aws_disk_reservation(
         environment, values = await call
         assert environment == "awsbatch"
         assert values["resources"]["disk_gib"] == 120
-        if recorded:
-            assert values["images"]["large-base:1"] == (
-                "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/large-base"
-                "@sha256:" + "b" * 64
-            )
-        else:
-            assert "large-base:1" not in values["images"]
+        assert values["images"]["large-base:1"] == (
+            "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/base@sha256:"
+            + "a" * 64
+        )
 
 
 async def test_unfederated_region_refuses_before_bundle_materialisation(tmp_path):
@@ -494,6 +498,8 @@ async def test_pinned_central_source_base_is_staged_without_a_catalog_row(
     )
     with (root / "task.toml").open("a") as stream:
         stream.write('\n[metadata.ge]\nimage_policy="on_demand"\n')
+        stream.write(f'\n[metadata.ge.source_images]\n"{pinned}"="{pinned}"\n')
+        stream.write('\n[metadata.ge.build_network]\nmode="none"\n')
     for role in ("environment", "tests"):
         (root / role).mkdir()
         (root / role / "Dockerfile").write_text(f"FROM {pinned}\n")
@@ -574,3 +580,82 @@ async def test_disk_size_uses_older_task_bound_digest(tmp_path, session, host_di
         _, values = await call
         assert values["resources"]["disk_gib"] == 120
         assert values["images"]["env:test"].endswith("a" * 64)
+
+
+@pytest.mark.parametrize("kind", ["compose", "source"])
+@pytest.mark.parametrize("host_disk", [100, 200])
+async def test_unbound_pinned_ancillary_image_sizes_disk(
+    tmp_path, session, monkeypatch, kind, host_disk
+):
+    from datetime import UTC, datetime
+
+    storage, task = await task_bundle(tmp_path)
+    await seed_images(session, task=task)
+    root = tmp_path / "task"
+    repository = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/large"
+    digest = "sha256:" + "c" * 64
+    pinned = f"{repository}@{digest}"
+    (root / "environment").mkdir()
+    if kind == "compose":
+        (root / "environment/docker-compose.yaml").write_text(
+            f"services:\n  sidecar:\n    image: {pinned}\n"
+            "    cpus: 0.1\n    mem_limit: 1m\n"
+        )
+    else:
+        (root / "environment/Dockerfile").write_text(f"FROM {pinned}\n")
+        with (root / "task.toml").open("a") as stream:
+            stream.write(
+                '\n[metadata.ge]\nimage_policy="on_demand"\n'
+                '[metadata.ge.build_network]\nmode="none"\n'
+                f'\n[metadata.ge.source_images]\n"{pinned}"="{pinned}"\n'
+                '"verifier:test"="'
+                + configured().awsbatch.regions[0].egress_sidecar_image
+                + '"\n'
+            )
+    task.archive_digest = (await storage.put_dir_layered(root)).digest
+    from ge_api.services.images import resolve_image
+
+    monkeypatch.setattr("ge_api.services.images.shutil.which", lambda _: "/docker")
+
+    async def inspect(argv, timeout):
+        assert argv[3] == pinned
+        return 0, f"mirror.example/copy@sha256:{'d' * 64}|sha256:id|{50 * 1024**3}", ""
+
+    resolved = await resolve_image(pinned, runner=inspect)
+    assert resolved.resolved_digest != digest
+    for reference, row_digest, size in (
+        (resolved.reference, resolved.resolved_digest, resolved.size_bytes),
+        ("large:alias", digest, 1024),
+        ("large:stale", "sha256:" + "e" * 64, 1000 * 1024**3),
+    ):
+        session.add(
+            EnvironmentImage(
+                reference=reference,
+                repository=repository,
+                tag=None,
+                registry_host="us-east1-docker.pkg.dev",
+                resolved_digest=row_digest,
+                resolved_at=datetime.now(UTC),
+                digest_source=ImageDigestSource.REGISTRY_DIGEST,
+                image_origin=ImageOrigin.PLATFORM,
+                size_bytes=size,
+            )
+        )
+    await session.flush()
+    settings = configured()
+    settings.awsbatch.regions[0].disk_gib = host_disk
+    call = resolve_aws_sandbox(
+        settings=settings,
+        storage=storage,
+        task=task,
+        bundle_root=tmp_path / "bundles",
+        gateway=None,
+        session=session,
+    )
+    if host_disk == 100:
+        with pytest.raises(JobSubmissionRefused, match="disk host class"):
+            await call
+    else:
+        _, values = await call
+        assert values["resources"]["disk_gib"] == 120
+        assert values["images"][pinned] == pinned

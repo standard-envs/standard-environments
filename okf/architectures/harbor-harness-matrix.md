@@ -10,14 +10,14 @@ tags:
   - provider-matrix
   - model-routing
   - openrouter
-timestamp: "2026-09-08T22:20:47+00:00"
+timestamp: "2026-09-10T01:48:10+00:00"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "codex/harness-enablement"
-  at: "2026-09-08T22:20:47+00:00"
-  method: "source-bound registry tests, scoped credential tests, local gateway and MCP canaries; per-route evidence and remaining blockers in the route matrix. ticket 403: removed the OpenAPI-only x_dev_user parameter from get_current_user and the dead devUserId argument from every web data client; DevHeaderIdentity still reads request.headers directly and identity now travels via the ge-dev-user cookie through the /api/ge bridge, so harness/roster routing through this dependency is unaffected."
+  by: "codex/ticket-232-registry-estate"
+  at: "2026-09-10T01:48:10+00:00"
+  method: "Inherited main lint repair during estate integration: formatted settings.py and dataset_activities.py and sorted test importer imports, matching the reviewed repair in PR303. Diff inspection confirms no behavior change; broader prior runtime evidence remains historical. No deployment."
   status: pass
 stale_after: "2027-03-07"
 related:

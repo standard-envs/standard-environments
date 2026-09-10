@@ -109,3 +109,113 @@ async def test_extra_overlay_cannot_escape_managed_network(tmp_path, monkeypatch
     with pytest.raises(ValueError, match="network_mode"):
         await env.start(False)
     start.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        "command: !reset null",
+        "ports: !reset []",
+        "build: !reset null",
+        "command: !override [sleep, infinity]",
+        "ports: !override [8080:80]",
+        "cpus: !reset 64",
+    ],
+)
+async def test_unrelated_compose_tags_pass_admission_and_runtime(
+    tmp_path, monkeypatch, fields
+):
+    directory = bundle(tmp_path, f"services:\n  main:\n    {fields}\n", "environment")
+    assert task_resources(tmp_path).vcpus == 4
+    start = AsyncMock()
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    env = SourceDockerEnvironment(
+        environment_dir=directory,
+        environment_name="tags",
+        session_id="tags",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(),
+    )
+    await env.start(False)
+    start.assert_awaited_once_with(False)
+
+
+@pytest.mark.parametrize("tag", ["!reset", "!override"])
+@pytest.mark.parametrize(
+    "compose",
+    [
+        "services:\n  main:\n    network_mode: TAG host\n",
+        "services:\n  main: TAG {network_mode: host}\n",
+        "services:\n  main: {}\nnetworks: TAG {default: {external: true}}\n",
+        "services:\n  main: {}\nnetworks:\n  default: TAG\n"
+        "    driver_opts: {com.docker.network.bridge.name: unguarded}\n",
+    ],
+)
+async def test_compose_tags_cannot_hide_network_controls(
+    tmp_path, monkeypatch, tag, compose
+):
+    directory = bundle(tmp_path, compose.replace("TAG", tag), "environment")
+    with pytest.raises(ValueError):
+        task_resources(tmp_path)
+    start = AsyncMock()
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    env = SourceDockerEnvironment(
+        environment_dir=directory,
+        environment_name="tags",
+        session_id="tags",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(),
+    )
+    with pytest.raises(ValueError):
+        await env.start(False)
+    start.assert_not_awaited()
+
+
+@pytest.mark.parametrize("tag", ["!arbitrary", "!!python/object/apply:os.system"])
+def test_compose_loader_rejects_unknown_constructors(tmp_path, tag):
+    bundle(tmp_path, f"services:\n  main:\n    command: {tag} [true]\n", "environment")
+    with pytest.raises(ValueError, match="invalid task Compose YAML"):
+        task_resources(tmp_path)
+
+
+def test_recursive_compose_alias_refuses_without_recursion_error(tmp_path):
+    bundle(
+        tmp_path,
+        "services:\n  main:\n    command: &cycle [*cycle]\n",
+        "environment",
+    )
+    with pytest.raises(ValueError, match="acyclic"):
+        task_resources(tmp_path)
+
+
+def test_shared_compose_alias_remains_supported(tmp_path):
+    bundle(
+        tmp_path,
+        "services:\n  main:\n    command: &command !override [sleep, infinity]\n"
+        "    entrypoint: *command\n",
+        "environment",
+    )
+    assert task_resources(tmp_path).vcpus == 4
+
+
+@pytest.mark.parametrize(
+    "field", ["ports: !reset []", "command: !override [sleep, infinity]"]
+)
+async def test_unrelated_tags_in_extra_overlay_reach_start(
+    tmp_path, monkeypatch, field
+):
+    directory = bundle(tmp_path, "services:\n  main: {}\n", "environment")
+    overlay = tmp_path / "overlay.yaml"
+    overlay.write_text(f"services:\n  main:\n    {field}\n")
+    start = AsyncMock()
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    env = SourceDockerEnvironment(
+        environment_dir=directory,
+        environment_name="tags",
+        session_id="tags",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(),
+        extra_docker_compose=[overlay],
+    )
+    await env.start(False)
+    start.assert_awaited_once_with(False)

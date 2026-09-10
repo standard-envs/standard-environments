@@ -35,12 +35,12 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/inventory/COMPLETED-FEED.md"
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
-  by: "claude/lane-233a-provenance"
-  at: "2026-09-09T21:38:57Z"
+  by: "controller"
+  at: "2026-09-10T00:17:12Z"
 verified:
-  by: "codex/ge-265"
-  at: "2026-09-09T19:20:49Z"
-  method: "233a round one: one image-config fetch per digest, BotoCoreError fails open, per-digest warning gate, per-region provenance, cached off-loop git probes; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/ticket-232-registry-estate"
+  at: "2026-09-10T01:48:10+00:00"
+  method: "Inherited main lint repair during estate integration: formatted settings.py and dataset_activities.py and sorted test importer imports, matching the reviewed repair in PR303. Diff inspection confirms no behavior change; broader prior runtime evidence remains historical. No deployment."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
