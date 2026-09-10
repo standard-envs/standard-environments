@@ -1,8 +1,5 @@
-"""233c-2: build the batch-runner image on demand, one executor per environment.
-
-Selection is data -- `Settings.runner_image_build_executor` keys
-`RUNNER_IMAGE_BUILD_EXECUTORS` -- never an if-chain (rule 13).
-"""
+"""233c-2: build the batch-runner image on demand; `Settings.runner_image_build_executor`
+keys `RUNNER_IMAGE_BUILD_EXECUTORS` (data, never an if-chain)."""
 
 from __future__ import annotations
 
@@ -76,9 +73,8 @@ async def _run_subprocess(
 
 
 async def _beast_ssh_build(digest: str, settings: Settings) -> RunnerImageBuildOutcome:
-    """The documented dev flow (`docs/implementation/aws-batch.md`,
-    `okf/runbooks/isolated-worktree-dev-stack.md`): the build script staged
-    locally, `docker buildx` pointed at beast's daemon over SSH."""
+    """The documented dev flow (`docs/implementation/aws-batch.md`): the build
+    script runs locally with `docker buildx` pointed at beast's daemon over SSH."""
     del digest  # the script bakes the current checkout's own contract digest
     root = repo_root()
     if root is None:

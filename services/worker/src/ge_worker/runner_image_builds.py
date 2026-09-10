@@ -1,9 +1,5 @@
-"""233c-2: execute runner-image builds, outside the Harbor job-claim/lease path.
-
-One pending row is claimed per tick and run to completion in-process; the
-digest-keyed partial unique index (migration `83da9f2883d8`) is what keeps two
-workers from ever running the same build twice.
-"""
+"""233c-2: run one pending runner-image build per tick, outside the Harbor
+job-claim path; the digest-keyed partial unique index prevents duplicate builds."""
 
 from __future__ import annotations
 
@@ -37,9 +33,8 @@ def _bust_contract_caches(services: Services) -> None:
 
 
 async def poll_runner_image_builds(session: AsyncSession, services: Services) -> int:
-    """Claim and run at most one pending build. Returns 1 if a row was
-    touched, 0 otherwise -- matches the other simple per-tick maintenance
-    steps in `JobService.tick()`."""
+    """Claim and run at most one pending build; returns 1 if a row was touched,
+    else 0, like the other per-tick maintenance steps in `JobService.tick()`."""
     build = await claim_next_pending_build(session)
     if build is None:
         return 0

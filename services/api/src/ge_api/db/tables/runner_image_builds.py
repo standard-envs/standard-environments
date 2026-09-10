@@ -14,13 +14,8 @@ from ge_core.ports.runner import RunStatus
 
 
 class RunnerImageBuild(Base):
-    """A build of the batch-runner image for one contract digest.
-
-    `contract_digest` is the *wanted* digest -- the requesting worker's own
-    `worker_runner_contract_digest()` -- never the stale image's. The partial
-    unique index (migration `83da9f2883d8`) is what makes a second request for
-    the same digest join this row instead of starting a second build.
-    """
+    """A batch-runner image build for one *wanted* contract digest (the worker's
+    own, never the stale image's); the partial unique index makes requests join."""
 
     __tablename__ = "runner_image_builds"
     __table_args__ = (

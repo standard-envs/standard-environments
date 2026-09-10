@@ -1,8 +1,5 @@
-"""233c-2: enqueue-or-join a runner-image rebuild, keyed by contract digest.
-
-The launch-path hook that triggers this (233c-2b) is a follow-on PR; this
-module is exercised directly by its own tests and by the worker poller.
-"""
+"""233c-2: enqueue-or-join a runner-image rebuild keyed by contract digest;
+the launch-path hook that triggers it is 233c-2b."""
 
 from __future__ import annotations
 
@@ -54,13 +51,8 @@ async def ensure_runner_image_build(
     executor: str,
     requested_by: str | None = None,
 ) -> RunnerImageBuild:
-    """The pending/running row for `contract_digest`, or a new one.
-
-    Race-safe via a savepoint: two concurrent callers both miss the
-    `_active_build` read, both insert, and the partial unique index
-    (migration `83da9f2883d8`) fails one of them -- that caller re-reads
-    and joins the winner instead of raising.
-    """
+    """The pending/running row for `contract_digest`, or a new one; a concurrent
+    loser of the partial unique index re-reads and joins the winner."""
     existing = await _active_build(session, contract_digest)
     if existing is not None:
         return existing
@@ -87,9 +79,8 @@ def rebuilding_message(build: RunnerImageBuild) -> str:
 
 
 async def build_status_note(session: AsyncSession, contract_digest: str) -> str | None:
-    """Appended to the `runner_image_behind_contract` readiness reason
-    (233c-2 review adjustment 1) -- read-only, fails open like the rest of
-    readiness by simply returning `None` on no news."""
+    """Note appended to the `runner_image_behind_contract` readiness reason;
+    read-only, `None` when there is no build news."""
     active = await _active_build(session, contract_digest)
     if active is not None:
         return f" (rebuild in progress since {active.requested_at.isoformat()})"
