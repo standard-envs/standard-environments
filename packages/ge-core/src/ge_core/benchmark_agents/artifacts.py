@@ -290,7 +290,7 @@ def write_port_artifacts(
     extra_env: dict[str, str],
     tool_definitions: list[dict[str, Any]] | None = None,
 ) -> None:
-    """Write sanitized native and validated ATIF artifacts atomically."""
+    """Publish sanitized artifacts without pairing a new transcript with stale ATIF."""
     logs_dir.mkdir(parents=True, exist_ok=True)
     secrets = [
         value
@@ -321,5 +321,7 @@ def write_port_artifacts(
     )
     safe_trajectory = scrub_structure(trajectory, scrubber)
     validated_trajectory = Trajectory.model_validate(safe_trajectory).to_json_dict()
+    # Invalidate the old pairing before publishing either replacement.
+    (logs_dir / "trajectory.json").unlink(missing_ok=True)
     _atomic_json(logs_dir / "transcript.json", transcript)
     _atomic_json(logs_dir / "trajectory.json", validated_trajectory)
