@@ -107,10 +107,12 @@ async def test_build_status_note_names_the_last_failure(
 
     note = await build_status_note(session, DIGEST)
 
+    # Round 1 #10: the raw error (paths, hosts) stays on the row and in worker logs.
     assert note == (
-        f" (last rebuild failed {build.finished_at.isoformat()}: "
-        "exit 1: no space left on device)"
+        f" (last rebuild failed {build.finished_at.isoformat()}, "
+        f"build {str(build.id)[:8]}; see worker logs)"
     )
+    assert "no space left" not in note
 
 
 async def test_build_status_note_is_none_with_no_history(

@@ -234,9 +234,11 @@ async def test_run_subprocess_kills_and_awaits_the_child_on_timeout(
     import asyncio
 
     calls: list[str] = []
+    exec_kwargs: dict = {}
 
     class _FakeProcess:
         returncode = None
+        pid = 4242
 
         async def communicate(self) -> tuple[bytes, bytes]:
             calls.append("communicate")
@@ -251,15 +253,22 @@ async def test_run_subprocess_kills_and_awaits_the_child_on_timeout(
             return -9
 
     async def fake_create_subprocess_exec(*args, **kwargs):  # noqa: ANN001,ANN002
+        exec_kwargs.update(kwargs)
         return _FakeProcess()
 
+    def fake_killpg(pgid: int, sig: int) -> None:
+        calls.append(f"killpg:{pgid}:{int(sig)}")
+
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+    monkeypatch.setattr(runner_image_build.os, "killpg", fake_killpg)
     monkeypatch.setattr(runner_image_build, "_BUILD_TIMEOUT_SECONDS", 0.01)
 
     with pytest.raises(TimeoutError):
         await runner_image_build._run_subprocess(["true"], {}, ".")
 
-    assert calls == ["communicate", "kill", "wait"]
+    # Round 1 #11: the whole group started with start_new_session dies, not only `uv run`.
+    assert exec_kwargs["start_new_session"] is True
+    assert calls == ["communicate", "killpg:4242:9", "wait"]
 
 
 async def test_cloud_build_executor_is_not_implemented() -> None:

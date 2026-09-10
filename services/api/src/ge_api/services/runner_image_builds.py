@@ -94,7 +94,8 @@ async def build_status_note(session: AsyncSession, contract_digest: str) -> str 
         finished = (
             terminal.finished_at.isoformat() if terminal.finished_at else "unknown"
         )
-        return f" (last rebuild failed {finished}: {terminal.error})"
+        # Round 1 #10: never echo the raw error (hosts, paths) to any authenticated reader.
+        return f" (last rebuild failed {finished}, build {str(terminal.id)[:8]}; see worker logs)"
     return None
 
 

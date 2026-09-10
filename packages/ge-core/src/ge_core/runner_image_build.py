@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -54,6 +55,14 @@ def _parse_pushed_digest(stdout: str) -> str | None:
     return None
 
 
+def _kill_process_group(process: asyncio.subprocess.Process) -> None:
+    """SIGKILL the whole group started with `start_new_session`; fall back to the leader."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        process.kill()
+
+
 async def _run_subprocess(
     argv: list[str], env: dict[str, str], cwd: str
 ) -> tuple[int, str, str]:
@@ -64,15 +73,15 @@ async def _run_subprocess(
         env=env,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,  # own process group: the nested docker build dies too
     )
     try:
         stdout, stderr = await asyncio.wait_for(
             process.communicate(), timeout=_BUILD_TIMEOUT_SECONDS
         )
     except TimeoutError:
-        # 233c-2 review finding 5: `wait_for` cancelling `communicate()` never
-        # touches the child -- a timed-out build otherwise runs forever.
-        process.kill()
+        # `wait_for` cancelling `communicate()` never touches the child (round 1 #5/#11).
+        _kill_process_group(process)
         await process.wait()
         raise
     return (
