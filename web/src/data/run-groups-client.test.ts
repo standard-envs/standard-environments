@@ -419,6 +419,7 @@ it("reads the server's execution-lane registry with readiness", async () => {
         supportsParallelism: false,
         acceptsDrafts: true,
         ready: false,
+        rebuildRequired: false,
         reason: "Docker daemon is not running",
       },
       {
@@ -428,6 +429,7 @@ it("reads the server's execution-lane registry with readiness", async () => {
         supportsParallelism: true,
         acceptsDrafts: false,
         ready: true,
+        rebuildRequired: false,
         reason: null,
       },
     ],
