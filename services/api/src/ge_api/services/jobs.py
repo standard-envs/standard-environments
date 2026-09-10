@@ -112,6 +112,7 @@ from ge_core.models.model_shapes import (
 )
 from ge_core.models.review import ReviewState
 from ge_core.ports.gateway_route import (
+    GatewayChannel,
     GatewayRouteLifecycle,
     GatewayRoutePlan,
 )
@@ -1234,6 +1235,12 @@ async def _lock_submission_scope(
     )
 
 
+def _fanout_config(config: Mapping[str, Any]) -> dict[str, Any]:
+    """`harbor_job_config` minus the frozen gateway channel (233b): derived
+    from routing evidence, not caller intent, so a replay must ignore it."""
+    return {key: value for key, value in config.items() if key != "gateway_channel"}
+
+
 def _incompatible_active_fields(
     active: JobSubmission,
     *,
@@ -1249,7 +1256,7 @@ def _incompatible_active_fields(
     environment_kwargs: dict[str, Any] | None = None,
 ) -> list[str]:
     fields: list[str] = []
-    if active.harbor_job_config != config:
+    if _fanout_config(active.harbor_job_config) != _fanout_config(config):
         fields.append("agents/models/task fanout")
     if active.environment != environment:
         fields.append("environment")
@@ -1375,6 +1382,7 @@ def task_job_config(
     models: list[str] | None = None,
     targets: Sequence[ModelTarget] | None = None,
     n_attempts: int = 1,
+    gateway_channel: GatewayChannel | None = None,
 ) -> dict[str, Any]:
     """The Harbor `JobConfig` for one task, as a plain dict.
 
@@ -1401,6 +1409,10 @@ def task_job_config(
     The path is the materialised one, which does not exist yet. That is
     deliberate: it is a pure function of the archive digest, so the config is
     complete at enqueue time and the worker rebuilds the bytes at claim time.
+
+    `gateway_channel` (233b): the route this submit proved, frozen beside `agents`
+
+    so a runner never re-derives it; Harbor drops the unknown key.
     """
     entries: list[dict[str, Any]] = (
         [
@@ -1421,11 +1433,14 @@ def task_job_config(
             else [{"name": agent} for agent in agents]
         )
     )
-    return {
+    config: dict[str, Any] = {
         "n_attempts": n_attempts,
         "agents": entries,
         "tasks": [{"path": str(bundle_path(bundle_root, task.archive_digest or ""))}],
     }
+    if gateway_channel is not None:
+        config["gateway_channel"] = gateway_channel.as_mapping()
+    return config
 
 
 async def submit_task_job(
@@ -1681,6 +1696,7 @@ async def submit_task_job(
         models=[gateway_intent.plan.harbor_model] if gateway_intent else models,
         targets=None if gateway_model is not None else normalized_targets,
         n_attempts=n_attempts,
+        gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
     )
     if prepared_route is not None and datetime.now(UTC) >= prepared_route.fresh_until:
         await _abandon_prepared_route(model_gateway, prepared_route)

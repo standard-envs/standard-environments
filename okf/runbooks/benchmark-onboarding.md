@@ -10,14 +10,14 @@ tags:
   - docker
   - terraform
   - verification
-timestamp: "2026-09-07T16:01:19Z"
+timestamp: "2026-09-09T21:45:41Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
 verified:
-  by: "claude/ticket-187-runner-preflight"
-  at: "2026-09-07T16:01:19Z"
-  method: "source-inspection; re-attested for ticket 187, which changed only the rebuild-hint command (GE_BATCH_REGISTRY now defaults from .env) and its version-skew paragraph; the onboarding steps this runbook documents are unchanged"
+  by: "claude/lane-233b-gateway"
+  at: "2026-09-09T21:45:41Z"
+  method: "233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: source-inspection; re-attested for ticket 187, which changed only the rebuild-hint command (GE_BATCH_REGISTRY now defaults from .env) and its version-skew paragraph; the onboarding steps this runbook documents are unchanged"
   status: pass
 stale_after: "2027-08-29"
 related:

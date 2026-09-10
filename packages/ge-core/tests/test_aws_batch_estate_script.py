@@ -533,3 +533,109 @@ def test_removed_legacy_digest_flags_refuse_before_cloud_access(monkeypatch, fla
     with pytest.raises(SystemExit) as exc:
         estate.main()
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("missing_role", ["runner", "egress_sidecar"])
+@pytest.mark.parametrize("missing_value", [None, "", "absent"])
+@pytest.mark.parametrize("existing_other", [False, True])
+def test_plan_requires_both_images_when_enabling_or_cutting_over(
+    tmp_path, monkeypatch, missing_role, missing_value, existing_other
+):
+    estate = _load()
+    monkeypatch.setattr(estate, "ESTATES", tmp_path)
+    other = "egress_sidecar" if missing_role == "runner" else "runner"
+    central = "us-east1-docker.pkg.dev/project/ge/image@sha256:" + "a" * 64
+    current = {}
+    if missing_value != "absent":
+        current[missing_role + "_image"] = missing_value
+    argv = ["estate", "plan", "--regions", "us-east-2"]
+    if existing_other:
+        current[other + "_image"] = central
+    else:
+        current[other + "_image"] = (
+            "account.dkr.ecr.us-east-2.amazonaws.com/ge@sha256:old"
+        )
+        argv.extend(["--" + other.replace("_", "-") + "-image", central])
+    monkeypatch.setattr("sys.argv", argv)
+    client = SimpleNamespace(
+        get_caller_identity=lambda: {"Account": "076463784618"},
+        describe_regions=lambda: {"Regions": [{"RegionName": "us-east-2"}]},
+    )
+    monkeypatch.setattr(
+        estate.boto3,
+        "Session",
+        lambda **kwargs: SimpleNamespace(
+            client=lambda name: client, get_available_regions=lambda name: ["us-east-2"]
+        ),
+    )
+    calls = []
+
+    def terraform(module, work, *args, **kwargs):
+        calls.append(args[0])
+        return json.dumps({"configuration": {"value": current}})
+
+    monkeypatch.setattr(estate, "terraform", terraform)
+    monkeypatch.setattr(estate, "plan_summary", lambda *args, **kwargs: {})
+    with pytest.raises(
+        SystemExit, match="--" + missing_role.replace("_", "-") + "-image"
+    ):
+        estate.main()
+    assert "plan" not in calls
+    assert not list(tmp_path.rglob("variables.auto.tfvars.json"))
+
+
+@pytest.mark.parametrize("configured", [False, True, "explicit-cutover"])
+def test_plan_preserves_empty_bootstrap_and_complete_central_configuration(
+    tmp_path, monkeypatch, configured
+):
+    estate = _load()
+    monkeypatch.setattr(estate, "ESTATES", tmp_path)
+    monkeypatch.setattr("sys.argv", ["estate", "plan"])
+    central = "us-east1-docker.pkg.dev/project/ge/image@sha256:" + "a" * 64
+    current = (
+        {role + "_image": central for role in ["runner", "egress_sidecar"]}
+        if configured
+        else {}
+    )
+    if configured == "explicit-cutover":
+        current = {
+            role + "_image": "account.dkr.ecr.us-east-2.amazonaws.com/ge@sha256:old"
+            for role in ["runner", "egress_sidecar"]
+        }
+        monkeypatch.setattr(
+            "sys.argv",
+            [
+                "estate",
+                "plan",
+                "--runner-image",
+                central,
+                "--egress-sidecar-image",
+                central,
+            ],
+        )
+    client = SimpleNamespace(
+        get_caller_identity=lambda: {"Account": "076463784618"},
+        describe_regions=lambda: {"Regions": [{"RegionName": "us-east-2"}]},
+    )
+    monkeypatch.setattr(
+        estate.boto3,
+        "Session",
+        lambda **kwargs: SimpleNamespace(
+            client=lambda name: client, get_available_regions=lambda name: ["us-east-2"]
+        ),
+    )
+    calls = []
+
+    def terraform(module, work, *args, **kwargs):
+        calls.append(args[0])
+        return json.dumps({"configuration": {"value": current}})
+
+    monkeypatch.setattr(estate, "terraform", terraform)
+    monkeypatch.setattr(estate, "plan_summary", lambda *args, **kwargs: {})
+    estate.main()
+    assert calls.count("plan") == 1
+    variables = json.loads(
+        next(tmp_path.rglob("variables.auto.tfvars.json")).read_text()
+    )
+    for role in ["runner", "egress_sidecar"]:
+        assert variables.get(role + "_image") == (central if configured else None)

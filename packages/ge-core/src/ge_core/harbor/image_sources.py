@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import csv
+import json
+import math
 import re
 import shlex
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,6 +20,113 @@ _FROM = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?", 
 _VAR = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))")
 _RESERVED = ("ge-", "ge_", "harbor-prebuilt:", "hb__")
 _LEADING_TOKEN = re.compile(r'\s*("[^"]*"|\'[^\']*\'|\S+)')
+_HEREDOC_WORD = re.compile(r"^\d*<<(-?)([^<]+)$")
+_DIRECTIVE = re.compile(r"^#\s*(syntax|escape|check)\s*=\s*(.+?)\s*$", re.I)
+
+
+def _raw_words(text: str) -> Iterator[str]:
+    """Split Dockerfile words while retaining quotes and escapes."""
+    start = 0
+    quote = ""
+    escaped = False
+    for index, char in enumerate(text):
+        if escaped:
+            escaped = False
+        elif char == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char.isspace():
+            if start < index:
+                yield text[start:index]
+            start = index + 1
+    if start < len(text):
+        yield text[start:]
+
+
+def _json_form(operands: list[str]) -> bool:
+    if not operands or not operands[0].startswith("["):
+        return False
+    try:
+        value = json.loads(" ".join(operands))
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(value, list):
+        return False
+    if not all(isinstance(item, str) for item in value):
+        raise ImageSourceError("Dockerfile JSON arrays must contain only strings")
+    return True
+
+
+def _platform_key(platform: str) -> tuple[str, ...]:
+    parts = platform.lower().split("/")
+    if len(parts) >= 2:
+        parts[1] = {"x86_64": "amd64", "aarch64": "arm64"}.get(parts[1], parts[1])
+        if parts[1] == "arm64" and (len(parts) == 2 or parts[2] == "v8"):
+            return tuple(parts[:2])
+    return tuple(parts)
+
+
+def _dockerfile_instructions(text: str) -> Iterator[str]:
+    """Keep instruction continuations separate from literal heredoc bodies."""
+    lines = iter(text.lstrip("\ufeff").splitlines())
+    escape = "\\"
+    directives = True
+    seen_directives: set[str] = set()
+    for line in lines:
+        stripped = line.lstrip()
+        directive = _DIRECTIVE.fullmatch(stripped) if directives else None
+        if directive:
+            key, value = directive[1].lower(), directive[2]
+            if key in seen_directives:
+                raise ImageSourceError(f"duplicate Dockerfile {key} directive")
+            seen_directives.add(key)
+            if key == "escape":
+                escape = value
+                if escape not in ("\\", "`"):
+                    raise ImageSourceError("invalid Dockerfile escape directive")
+            continue
+        directives = False
+        if not stripped or stripped.startswith("#"):
+            continue
+        line = stripped
+        while line.rstrip().endswith(escape) and not line.rstrip().endswith(escape * 2):
+            line = line.rstrip()[:-1]
+            for continuation in lines:
+                if continuation.strip() and not continuation.lstrip().startswith("#"):
+                    line += continuation
+                    break
+            else:
+                raise ImageSourceError("unterminated Dockerfile continuation")
+        instruction = line.split(None, 1)
+        body = instruction[1] if len(instruction) > 1 else ""
+        command = instruction[0].upper()
+        if command == "ONBUILD":
+            nested = body.split(None, 1)
+            if not nested:
+                raise ImageSourceError("ONBUILD requires an instruction")
+            command, body = nested[0].upper(), nested[1] if len(nested) > 1 else ""
+        words = list(_raw_words(body))
+        operands = list(words)
+        while operands and operands[0].startswith("--"):
+            operands.pop(0)
+        if command in ("RUN", "COPY", "ADD") and not _json_form(operands):
+            for word in words:
+                match = _HEREDOC_WORD.fullmatch(word)
+                if not match:
+                    continue
+                names = shlex.split(match[2])
+                if len(names) != 1:
+                    continue
+                for content in lines:
+                    if (content.lstrip("\t") if match[1] else content) == names[0]:
+                        break
+                else:
+                    raise ImageSourceError("unterminated Dockerfile heredoc")
+        yield line
 
 
 def _leading_flags(rest: str) -> list[str]:
@@ -85,10 +195,8 @@ def dockerfile_dependencies(
     variables = dict(args)
     stages: list[list[str]] = []
     names: dict[str, int] = {}
-    for line in text.replace("\\\n", " ").splitlines():
+    for line in _dockerfile_instructions(text):
         instruction = line.strip().split(None, 1)
-        if not instruction:
-            continue
         if instruction[0].upper() == "ARG" and not stages:
             declaration = instruction[1].strip() if len(instruction) > 1 else ""
             declarations = shlex.split(declaration)
@@ -170,6 +278,8 @@ class ImageRecipe:
 class ImageSources:
     recipes: tuple[ImageRecipe, ...]
     external_images: tuple[str, ...]
+    image_services: dict[str, str] = field(default_factory=dict)
+    image_service_platforms: dict[str, str] = field(default_factory=dict)
 
     @property
     def base_images(self) -> tuple[str, ...]:
@@ -206,6 +316,9 @@ class ImageSources:
         for recipe in self.recipes:
             if recipe.role == role:
                 visit(recipe)
+        for key, alias in self.image_services.items():
+            if key.startswith(role + "/") and alias in aliases:
+                visit(aliases[alias])
         if role == "environment" and any(
             recipe.role != role for recipe in ordered.values()
         ):
@@ -229,7 +342,8 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
     if image_policy(raw) != POLICY:
         return None
     recipes: list[ImageRecipe] = []
-    external: list[str] = []
+    image_services: dict[str, str] = {}
+    image_service_platforms: dict[str, str] = {}
     verifier = raw.get("verifier") or {}
     for role, config in (
         ("environment", raw.get("environment") or {}),
@@ -269,18 +383,24 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
                 raise ImageSourceError(
                     f"{role}/{service}: platform must be a resolved string"
                 )
-            alias = settings.get("image") or (
-                config.get("docker_image") if service == "main" else None
+            declared = "image" in settings or (
+                service == "main" and "docker_image" in config
+            )
+            alias = (
+                settings.get("image")
+                if "image" in settings
+                else (config.get("docker_image") if service == "main" else None)
             )
             if isinstance(alias, str):
                 require_workload_image_names([alias])
-            if alias is not None and (
+            if declared and (
                 not isinstance(alias, str)
+                or not alias.strip()
                 or "$" in alias
                 or alias.startswith(_RESERVED)
             ):
                 raise ImageSourceError(
-                    f"reserved or unresolved source image alias: {alias!r}"
+                    f"reserved, empty, or unresolved source image alias: {alias!r}"
                 )
             build = settings.get("build")
             if (
@@ -291,7 +411,9 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
                 build = {"context": "."}
             if build is None:
                 if alias:
-                    external.append(alias)
+                    image_services[f"{role}/{service}"] = alias
+                    if platform is not None:
+                        image_service_platforms[f"{role}/{service}"] = platform
                 continue
             if isinstance(build, str):
                 build = {"context": build}
@@ -310,10 +432,24 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
                 )
             for child in context.rglob("*"):
                 contained(directory, child)
-            args = build.get("args") or {}
-            if not isinstance(args, dict) or any(v is None for v in args.values()):
-                raise ImageSourceError("build args must have explicit values")
-            args = {str(k): str(v) for k, v in args.items()}
+            args = build.get("args", {})
+            if not isinstance(args, dict) or any(
+                not isinstance(k, str)
+                or not k
+                or "=" in k
+                or "\x00" in k
+                or not isinstance(v, (str, int, float, bool))
+                or (isinstance(v, str) and "\x00" in v)
+                or (isinstance(v, float) and not math.isfinite(v))
+                for k, v in args.items()
+            ):
+                raise ImageSourceError(
+                    "build args must have explicit scalar values and string names"
+                )
+            args = {
+                k: str(v).lower() if isinstance(v, bool) else str(v)
+                for k, v in args.items()
+            }
             recipes.append(
                 ImageRecipe(
                     key=f"{role}/{service}",
@@ -337,7 +473,31 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
     aliases = [r.alias for r in recipes if r.alias]
     if len(set(aliases)) != len(aliases):
         raise ImageSourceError("multiple recipes produce the same image alias")
-    result = ImageSources(tuple(recipes), tuple(dict.fromkeys(external)))
+    result = ImageSources(
+        tuple(recipes),
+        tuple(
+            dict.fromkeys(
+                alias for alias in image_services.values() if alias not in aliases
+            )
+        ),
+        image_services,
+        image_service_platforms,
+    )
+    for key, alias in image_services.items():
+        producer = result.aliases.get(alias)
+        platform = image_service_platforms.get(key)
+        if (
+            producer
+            and platform
+            and (
+                producer.platform is None
+                or _platform_key(producer.platform) != _platform_key(platform)
+            )
+        ):
+            raise ImageSourceError(
+                f"{key}: platform {platform} conflicts with source alias {alias} "
+                f"built for {producer.platform or 'an implicit platform'}"
+            )
     result.ordered("environment")
     result.ordered("tests")
     return result

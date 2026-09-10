@@ -204,3 +204,48 @@ async def test_forced_backfill_pages_past_already_indexed_tasks(
     assert second.updated == 1
     assert second.last_task_id == ids[2]
     assert second.page_exhausted is True
+
+
+async def test_deployment_force_promotes_pre_policy_indexed_source_task(
+    session, users, tmp_path
+) -> None:
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "environment").mkdir()
+    (root / "task.toml").write_text(
+        '[metadata.ge]\nimage_policy="on_demand"\n'
+        '[environment]\ndocker_image="task-local:1"\n'
+    )
+    (root / "environment/Dockerfile").write_text("FROM alpine:3.22\n")
+    storage = LocalFileStorage(tmp_path / "objects")
+    archive = (await storage.put_dir_layered(root)).digest
+    task = Task(
+        org="example",
+        name="pre-policy-source",
+        version=1,
+        digest=_digest("pre-policy-source"),
+        archive_digest=archive,
+        contributor_id="dev-admin",
+        title="Pre-policy source",
+        runtime_verifier_environment_mode="shared",
+        runtime_has_explicit_steps=False,
+        runtime_image_references=["task-local:1", "alpine:3.22"],
+        runtime_image_policy=None,
+    )
+    session.add(task)
+    await session.flush()
+    assert (
+        await backfill_task_runtime(session, storage, tmp_path / "cache")
+    ).updated == 0
+    report = await backfill_task_runtime(
+        session, storage, tmp_path / "cache", force=True
+    )
+    assert report.updated == 1
+    assert report.failures == []
+    assert task.runtime_image_policy == "on_demand"
+    assert task.runtime_image_references == []
+    assert (
+        await backfill_task_runtime(session, storage, tmp_path / "cache")
+    ).updated == 0

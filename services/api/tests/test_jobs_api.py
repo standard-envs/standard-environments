@@ -226,6 +226,7 @@ def _with_gateway_registry(
     smoke_model = {
         "goose": "openrouter/openai/gpt-4.1",
         "claude-code": "openrouter/inclusionai/ling-3.0-flash-fin:free",
+        "terminus-2": "openrouter/openai/gpt-4.1",
     }[smoke_harness]
     rows = tuple(
         HarnessRegistryRow(
@@ -427,6 +428,110 @@ async def test_explicit_litellm_gateway_normalizes_exact_targets(
         {"name": "goose", "model_name": "openai/openrouter/openai/gpt-4.1"}
     ]
     assert job.harbor_job_config["n_attempts"] == 8
+
+
+async def test_platform_gateway_freezes_the_resolved_channel_and_still_refuses_unproven(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """233b origin: three GCP Batch jobs failed on the VM with "terminus-2 has
+    no source-proven gateway route" because the runner image's own copy of
+    `PINNED_HARNESS_PROVIDER_SUPPORT` had fallen behind the control plane that
+    offered the launch. `submit_task_job` (services/api/src/ge_api/services/
+    jobs.py) now resolves `gateway_intent.plan.channel` -- the same
+    `GatewayChannel` `_platform_gateway_intent` proved against the retained
+    registry -- and `task_job_config` freezes it into
+    `harbor_job_config["gateway_channel"]` so a runner never re-derives it."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="terminus-2")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": "terminus-2", "provider_model_id": "openai/gpt-4.1"}
+            ],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.harbor_job_config["agents"] == [
+        {"name": "terminus-2", "model_name": "openai/openrouter/openai/gpt-4.1"}
+    ]
+    assert job.harbor_job_config["gateway_channel"] == {
+        "harbor_provider": "openai",
+        "harbor_model_prefix": "openai",
+        "reported_model_prefix": None,
+        "api_key_env": "OPENAI_API_KEY",
+        "base_url_env": "OPENAI_BASE_URL",
+        "base_url_suffix": "/v1",
+        "extra_env": {},
+        "agent_kwargs": {},
+    }
+
+    # The registry still refuses an agent with no proven route (unchanged by
+    # the freeze): only the harness the registry proved gets a channel at all.
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "aider transport is awaiting a retained LiteLLM smoke run"
+    )
+
+
+async def test_active_legacy_job_without_a_frozen_channel_still_dedupes(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """233b review round 1: `_incompatible_active_fields` compared the whole
+    `harbor_job_config`, so an active job frozen before this PR (no
+    `gateway_channel` key, the shape `task_job_config` wrote pre-change) made
+    an identical replay look changed and returned 409 instead of the existing
+    job id. `gateway_channel` is derived routing evidence, not caller intent."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="terminus-2")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [{"harness": "terminus-2", "provider_model_id": "openai/gpt-4.1"}],
+        "gateway": "litellm",
+    }
+
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    assert first.status_code == 202, first.text
+    job_id = first.json()["job_id"]
+
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    assert "gateway_channel" in job.harbor_job_config
+    legacy_config = dict(job.harbor_job_config)
+    del legacy_config["gateway_channel"]
+    job.harbor_job_config = legacy_config
+    await session.commit()
+
+    replay = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == job_id
 
 
 async def test_explicit_litellm_gateway_enforces_selection_attempt_limit(

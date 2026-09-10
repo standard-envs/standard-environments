@@ -145,11 +145,18 @@ class TaskImageBuilder:
                 f"{self.role}: task image build timed out after {timeout}s; "
                 f"see {self.evidence.name}"
             ) from exc
-        return {
+        images = {
             r.service: self.images[r.key]
             for r in self.sources.recipes
             if r.role == self.role
         }
+
+        for key, alias in self.sources.image_services.items():
+            if key.startswith(self.role + "/") and alias in self.sources.aliases:
+                images[key.split("/", 1)[1]] = self.images[
+                    self.sources.aliases[alias].key
+                ]
+        return images
 
     async def build_recipe(self, recipe: ImageRecipe, timeout: float) -> None:
         tag = f"{self.name}:{recipe.key.replace('/', '-')}"

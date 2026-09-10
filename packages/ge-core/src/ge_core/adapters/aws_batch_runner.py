@@ -7,7 +7,7 @@ import copy
 import json
 import logging
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 from botocore.exceptions import ClientError
 from pydantic import TypeAdapter
 
+from ge_core import build_info
 from ge_core.adapters.s3_storage import S3Storage, copy_bundle
 from ge_core.aws_batch.capacity import AllocationJournal, CapacityAcquirer
 from ge_core.aws_batch.client import AwsClients, AwsFleetClient, regional_capacity
@@ -27,6 +28,7 @@ from ge_core.aws_batch.models import (
     MANUAL_RETRY_REASONS,
     AllocationIntent,
     AwsBatchSettings,
+    RegionConfig,
     Resources,
 )
 from ge_core.aws_batch.objects import S3NamedObjectStore
@@ -37,6 +39,9 @@ from ge_core.aws_batch.registry_credentials import (
 from ge_core.bundle import digest_from_bundle_path
 from ge_core.gcp_batch.egress import require_workload_image_names, sidecar_local_name
 from ge_core.gcp_batch.manifest import (
+    BUILT_AT_LABEL,
+    SOURCE_BRANCH_LABEL,
+    SOURCE_COMMIT_LABEL,
     SOURCE_PATH_PLACEHOLDER,
     TASK_PATH_SCHEME,
     BatchPhase,
@@ -70,6 +75,27 @@ class ReconcileReport:
 logger = logging.getLogger(__name__)
 
 
+def _digest_of(image: str) -> str:
+    """233a review #4: the `sha256:...` half of `repo@digest` -- the same
+    digest replicated to two regions' ECRs must dedupe by this, not the URL."""
+    return image.rpartition("@")[2] or image
+
+
+def _unique_runner_images(
+    regions: Mapping[str, RegionConfig],
+) -> Iterator[tuple[str, str, str]]:
+    """One `(region, runner_image, digest)` per distinct image digest (233b
+    review): admission can place a job in any enabled region, not only home,
+    so every region's image needs the schema check -- but regions sharing one
+    digest cost a single ECR fetch rather than one per region."""
+    seen: set[str] = set()
+    for region in sorted(regions):
+        digest = regions[region].runner_image.rpartition("@")[2]
+        if digest and digest not in seen:
+            seen.add(digest)
+            yield region, regions[region].runner_image, digest
+
+
 class AwsBatchRunner:
     materialises_remote_bundles = True
 
@@ -90,6 +116,15 @@ class AwsBatchRunner:
         self._handles: dict[UUID, AwsBatchHandle] = {}
         self._allocation_journal = journal
         self._schema_checked = False
+        #: 233a review #4: per enabled region -- regions may pin different
+        #: digests. {digest, source_commit, source_branch, built_at} each.
+        self.runner_image_info: dict[str, dict[str, str | None]] = {}
+        #: 233a review #3: gate the INFO/WARNING lines per digest, not per call.
+        self._provenance_logged: set[str] = set()
+        self._provenance_warned: set[str] = set()
+        #: 233a review round 3 #2: digests whose malformed-label WARNING
+        #: has already been logged.
+        self._provenance_invalid_logged: set[str] = set()
         self.registry_credentials = (
             RegistryCredentials(
                 self.clients,
@@ -198,7 +233,7 @@ class AwsBatchRunner:
                 await self.registry_credentials.ensure(
                     region.region, region.registry_secret_arn
                 )
-        if not self._schema_checked and self.home is not None:
+        if not self._schema_checked:
             # 229a #7: refuse a runner image whose baked schema disagrees,
             # the way the GCP lane does before launch.
             assert self.settings.registry is not None
@@ -207,10 +242,76 @@ class AwsBatchRunner:
             async def token() -> str:
                 return (await source()).value
 
-            await check_manifest_schema(
-                RegistryImageResolver(token=token), self.home.runner_image
-            )
+            images = RegistryImageResolver(token=token)
+            # 229a #7 / 233b: every enabled region's image is checked once per
+            # digest; 233a: those labels feed provenance with no second read.
+            labels_by_digest: dict[str, dict[str, str] | None] = {}
+            for _, runner_image, digest in _unique_runner_images(self.regions):
+                labels_by_digest[digest] = await check_manifest_schema(
+                    images, runner_image
+                )
+            await self._surface_runner_image_provenance(labels_by_digest)
             self._schema_checked = True
+
+    async def _surface_runner_image_provenance(
+        self, by_digest: dict[str, dict[str, str] | None]
+    ) -> None:
+        """233a: one entry per enabled region, keyed by digest; `by_digest` holds the
+        schema check's labels (None = failed read sentinel) so nothing is read twice."""
+        info: dict[str, dict[str, str | None]] = {}
+        for region_name, config in self.regions.items():
+            image = config.runner_image
+            digest = _digest_of(image)
+            labels = by_digest[digest]
+            if labels is None:
+                continue
+            info[region_name] = await self._provenance_entry(image, labels)
+        self.runner_image_info = info
+
+    async def _provenance_entry(
+        self, image: str, labels: dict[str, str]
+    ) -> dict[str, str | None]:
+        """Log the INFO/WARNING lines at most once per digest (review #3),
+        not per reference -- regions sharing a digest must not double-log.
+        Git probes run off the event loop (#5)."""
+        digest = _digest_of(image)
+        raw_commit = labels.get(SOURCE_COMMIT_LABEL)
+        image_commit = build_info.validate_commit(raw_commit)
+        # 233a review round 3 #2: a malformed label is unreadable provenance,
+        # never a value that reaches a git call.
+        if (
+            raw_commit is not None
+            and image_commit is None
+            and digest not in self._provenance_invalid_logged
+        ):
+            self._provenance_invalid_logged.add(digest)
+            logger.warning(
+                "runner image %s has a malformed ge.source_commit label: %r",
+                image,
+                raw_commit,
+            )
+        built_at = labels.get(BUILT_AT_LABEL)
+        if digest not in self._provenance_logged:
+            self._provenance_logged.add(digest)
+            logger.info(
+                "runner image %s built from %s at %s",
+                image,
+                image_commit or "unknown",
+                built_at or "unknown",
+            )
+        worker_commit = await asyncio.to_thread(build_info.worker_source_commit)
+        warning = await asyncio.to_thread(
+            build_info.provenance_warning, image_commit, worker_commit
+        )
+        if warning is not None and digest not in self._provenance_warned:
+            self._provenance_warned.add(digest)
+            logger.warning("%s: %s", image, warning)
+        return {
+            "digest": image,
+            "source_commit": image_commit,
+            "source_branch": labels.get(SOURCE_BRANCH_LABEL),
+            "built_at": built_at,
+        }
 
     async def admit(
         self,
@@ -539,6 +640,7 @@ class AwsBatchRunner:
                 )
                 if spec.model_route is not None and phase is BatchPhase.AGENT
                 else None,
+                gateway_channel=config.get("gateway_channel"),
             )
             await self._named(region).write(
                 manifest_object(spec.job_id, phase), manifest.model_dump_json().encode()

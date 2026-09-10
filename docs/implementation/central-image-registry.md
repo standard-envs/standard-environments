@@ -88,6 +88,9 @@ Apply the credential and runtime layers first, retaining the old ECR repository
 while existing jobs drain. Supply both central platform-image references
 explicitly on the first estate plan. An implicit plan against old ECR outputs
 refuses to proceed, preventing an accidental removal of the job definitions.
+A plan with either platform image requires both: a missing or null sidecar cannot
+silently turn a runner cutover into a disabled estate. An empty new estate may
+still provision infrastructure with no job definitions before images are supplied.
 
 After fresh-host acceptance, apply the final estate layer: it removes the ECR
 repository, all host/phase/worker ECR permissions, the mirror script and CLI

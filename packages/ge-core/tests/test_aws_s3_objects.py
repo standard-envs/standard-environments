@@ -37,3 +37,23 @@ async def test_create_gives_up_after_persistent_conflicts():
     store = S3NamedObjectStore("bucket", client=client, prefix="control")
     with pytest.raises(ClientError):
         await store.create("allocations/a.json", b"{}")
+
+
+async def test_conditional_delete_preserves_a_changed_marker():
+    client = MagicMock()
+    client.delete_object.side_effect = _error("PreconditionFailed")
+    store = S3NamedObjectStore("bucket", client=client, prefix="control")
+    await store.delete("jobs/a/agent/acquisition.json", etag='"version"')
+    client.delete_object.assert_called_once_with(
+        Bucket="bucket",
+        Key="control/jobs/a/agent/acquisition.json",
+        IfMatch='"version"',
+    )
+
+
+async def test_conditional_delete_surfaces_a_real_storage_failure():
+    client = MagicMock()
+    client.delete_object.side_effect = _error("AccessDenied")
+    store = S3NamedObjectStore("bucket", client=client)
+    with pytest.raises(ClientError):
+        await store.delete("marker", etag="version")

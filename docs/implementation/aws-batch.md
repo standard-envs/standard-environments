@@ -21,10 +21,16 @@ region requests. From this lane on (principal, 2026-09-08):
 - **One region, `us-east-2`.** Quotas read on 2026-09-08: Running On-Demand
   Standard instances 1,920 vCPUs; All Standard Spot requests 384 vCPUs. Neither
   was touched.
-- **Root credentials only for setup, never persisted.** The CLI, Terraform and
-  image publication use the ambient credential chain (`aws login` sessions need
-  `eval "$(aws configure export-credentials --format env)"`). Nothing under the
-  repository holds a credential or key; the account id appears only where the
+- **Root credentials only for setup, never persisted.** The AWS CLI and Terraform
+  use the ambient AWS credential chain (`aws login` sessions need
+  `eval "$(aws configure export-credentials --format env)"`). Image publication
+  uses Docker's Google Artifact Registry authentication separately; configure the
+  publishing client's credential helper with
+  `gcloud auth configure-docker us-east1-docker.pkg.dev` using a Google identity
+  with write access to the repository. AWS session credentials do not authorize
+  that push. See [Docker authentication](https://cloud.google.com/artifact-registry/docs/docker/authentication).
+  Worker ADC/puller impersonation is the separate runtime read path. Nothing under
+  the repository holds a credential or key; the account id appears only where the
   live-acceptance record needs it, and the code reads it from STS.
 
 ## Accepted behavior

@@ -337,7 +337,7 @@ def main() -> None:
                 terraform(REGION, work, "output", "-json", capture=True)
             )
             current = outputs.get("configuration", {}).get("value", {})
-            image = current.get("runner_image", "")
+            image = current.get("runner_image") or ""
             variables = {"region": region, "account_id": account, "cidr": args.cidr}
             variables["disk_gib"] = args.disk_gib or current.get("disk_gib", 100)
             if args.instance_types or current.get("instance_types"):
@@ -350,13 +350,20 @@ def main() -> None:
                 )
             if args.runner_image or ".pkg.dev/" in image:
                 variables["runner_image"] = args.runner_image or image
-            egress = current.get("egress_sidecar_image", "")
+            egress = current.get("egress_sidecar_image") or ""
             if egress and ".pkg.dev/" not in egress and not args.egress_sidecar_image:
                 raise SystemExit(
                     "cutover requires an explicit --egress-sidecar-image AR digest"
                 )
             if args.egress_sidecar_image or ".pkg.dev/" in egress:
                 variables["egress_sidecar_image"] = args.egress_sidecar_image or egress
+            if variables.get("runner_image") or variables.get("egress_sidecar_image"):
+                for role in ("runner", "egress_sidecar"):
+                    if not variables.get(role + "_image"):
+                        flag = "--" + role.replace("_", "-") + "-image"
+                        raise SystemExit(
+                            f"cutover requires an explicit {flag} AR digest"
+                        )
             path = work / "variables.auto.tfvars.json"
             path.write_text(json.dumps(variables))
             terraform(
