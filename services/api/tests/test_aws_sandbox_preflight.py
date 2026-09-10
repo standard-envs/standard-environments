@@ -299,13 +299,23 @@ async def test_source_bases_contribute_once_to_aws_disk_reservation(
     storage, task = await task_bundle(tmp_path)
     root = tmp_path / "task"
     with (root / "task.toml").open("a") as stream:
-        stream.write('\n[metadata.ge]\nimage_policy="on_demand"\n')
+        stream.write(
+            '\n[metadata.ge]\nimage_policy="on_demand"\n[metadata.ge.build_network]\nmode="none"\n'
+        )
+        stream.write(
+            '\n[metadata.ge.source_images]\n"large-base:1"="registry.example/base@sha256:'
+            + "a" * 64
+            + '"\n'
+        )
     for role in ("environment", "tests"):
         (root / role).mkdir()
         (root / role / "Dockerfile").write_text("FROM large-base:1\n")
     task.archive_digest = (await storage.put_dir_layered(root)).digest
     settings = configured()
     settings.awsbatch.regions[0].disk_gib = host_disk
+    settings.awsbatch.regions[0].images["large-base:1"] = settings.awsbatch.regions[
+        0
+    ].egress_sidecar_image
     session.add(
         EnvironmentImage(
             reference="large-base:1",
@@ -339,13 +349,9 @@ async def test_source_bases_contribute_once_to_aws_disk_reservation(
         environment, values = await call
         assert environment == "awsbatch"
         assert values["resources"]["disk_gib"] == 120
-        if recorded:
-            assert values["images"]["large-base:1"] == (
-                "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/large-base"
-                "@sha256:" + "b" * 64
-            )
-        else:
-            assert "large-base:1" not in values["images"]
+        assert values["images"]["large-base:1"] == (
+            settings.awsbatch.regions[0].egress_sidecar_image
+        )
 
 
 async def test_unfederated_region_refuses_before_bundle_materialisation(tmp_path):
@@ -494,6 +500,8 @@ async def test_pinned_central_source_base_is_staged_without_a_catalog_row(
     )
     with (root / "task.toml").open("a") as stream:
         stream.write('\n[metadata.ge]\nimage_policy="on_demand"\n')
+        stream.write(f'\n[metadata.ge.source_images]\n"{pinned}"="{pinned}"\n')
+        stream.write('\n[metadata.ge.build_network]\nmode="none"\n')
     for role in ("environment", "tests"):
         (root / role).mkdir()
         (root / role / "Dockerfile").write_text(f"FROM {pinned}\n")

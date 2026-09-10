@@ -1,0 +1,172 @@
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
+
+import pytest
+import test_gcp_batch_runner_script as fixtures
+
+from ge_core.aws_batch.registry_credentials import PullToken
+from ge_core.gcp_batch.egress import sidecar_local_name
+from ge_core.gcp_batch.manifest import BatchPhase, SecretPayload, manifest_object
+from ge_core.gcp_batch.runner import run_phase
+from ge_core.ports.runner import RunStatus
+from ge_core.source_token_channel import SourceTokenChannel, read_source_token_channel
+
+HOST = "registry.example"
+BASE = HOST + "/base@sha256:" + "a" * 64
+SIDECAR = HOST + "/sidecar@sha256:" + "e" * 64
+
+
+async def setup(tmp_path, monkeypatch, *, kind="private", phase=BatchPhase.AGENT):
+    original = fixtures._task_bundle
+
+    def bundle(path):
+        root = original(path)
+        if kind == "shared":
+            return root
+        base = BASE if kind == "private" else BASE.replace(HOST, "public.example")
+        approvals = f'"base:1"="{base}"\n' if kind != "scratch" else ""
+        with (root / "task.toml").open("a") as stream:
+            stream.write(
+                '\n[metadata.ge]\nimage_policy="on_demand"\n'
+                f"[metadata.ge.source_images]\n{approvals}"
+                '[metadata.ge.build_network]\nmode="none"\n'
+            )
+        (root / "environment/Dockerfile").write_text(
+            "FROM scratch\n" if kind == "scratch" else "FROM base:1\n"
+        )
+        return root
+
+    monkeypatch.setattr(fixtures, "_task_bundle", bundle)
+    named, batch_cas, task_cas, manifest = await fixtures._stage(tmp_path, phase=phase)
+    images = {sidecar_local_name(): SIDECAR}
+    if kind in {"private", "public"}:
+        images["base:1"] = (
+            BASE if kind == "private" else BASE.replace(HOST, "public.example")
+        )
+    manifest.images = images
+    if phase is BatchPhase.GRADER:
+        source = tmp_path / "agent"
+        job = source / "jobs" / str(manifest.job_id)
+        job.mkdir(parents=True)
+        (job / "result.json").write_text("{}")
+        manifest.source_output_digest = (await batch_cas.put_dir_layered(source)).digest
+    await named.write(
+        manifest_object(manifest.job_id, phase), manifest.model_dump_json().encode()
+    )
+    staged = []
+    return dict(
+        job_id=manifest.job_id,
+        phase=phase,
+        named=named,
+        batch_cas=batch_cas,
+        task_cas_for=lambda _: task_cas,
+        work=tmp_path / "work",
+        secret=SecretPayload(),
+        harbor_bin=str(fixtures._fake_harbor(tmp_path)),
+        poll_seconds=0.01,
+        stage=staged.append,
+        collect_image_digests=lambda *_: {},
+    ), staged
+
+
+@pytest.mark.parametrize("kind", ["shared", "scratch", "public"])
+async def test_phases_without_private_source_dependencies_never_mint(
+    tmp_path, monkeypatch, kind
+):
+    options, _ = await setup(tmp_path, monkeypatch, kind=kind)
+    mint = AsyncMock(side_effect=AssertionError("must not mint"))
+    done = await run_phase(**options, source_build_token_source=mint)
+    assert done.status is RunStatus.SUCCEEDED
+    mint.assert_not_awaited()
+
+
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+@pytest.mark.parametrize("failure", [None, "initial", "renewal", "submit"])
+async def test_private_source_phase_owns_token_and_failure_lifecycle(
+    tmp_path, monkeypatch, phase, failure
+):
+    options, staged = await setup(tmp_path, monkeypatch, phase=phase)
+    channels = []
+    renew = asyncio.Event()
+    attempted = asyncio.Event()
+    calls = 0
+
+    async def mint():
+        nonlocal calls
+        calls += 1
+        if failure == "initial" or (failure == "renewal" and calls > 1):
+            attempted.set()
+            raise RuntimeError("provider-secret-must-not-leak")
+        return PullToken("synthetic-pull-token", datetime.now(UTC) + timedelta(hours=1))
+
+    async def sleep(_):
+        await renew.wait()
+
+    def channel(host, callback):
+        item = SourceTokenChannel(host, callback, sleep=sleep)
+        channels.append(item)
+        return item
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner.SourceTokenChannel", channel)
+    from ge_core.adapters.local_runner import LocalHarborRunner
+
+    cancel = LocalHarborRunner.cancel
+    cancellations = []
+
+    async def cancel_runner(self, handle):
+        cancellations.append(handle.job_id)
+        return await cancel(self, handle)
+
+    monkeypatch.setattr(LocalHarborRunner, "cancel", cancel_runner)
+    if failure == "submit":
+        monkeypatch.setattr(
+            "ge_core.gcp_batch.runner.LocalHarborRunner.submit",
+            AsyncMock(side_effect=RuntimeError("submit failed")),
+        )
+
+    async def started(_):
+        assert channels[0].path is not None
+        assert (
+            read_source_token_channel(channels[0].path, (HOST,))[1].value
+            == "synthetic-pull-token"
+        )
+        assert not channels[0].path.is_relative_to(options["work"])
+        if failure == "renewal":
+            renew.set()
+            await asyncio.wait_for(attempted.wait(), 1)
+
+    if failure in {"initial", "submit"}:
+        message = (
+            "cannot refresh source registry authentication"
+            if failure == "initial"
+            else "submit failed"
+        )
+        with pytest.raises(RuntimeError, match=message) as caught:
+            await run_phase(
+                **options, source_build_token_source=mint, on_started=started
+            )
+        assert "provider-secret" not in str(caught.value)
+    else:
+        done = await run_phase(
+            **options, source_build_token_source=mint, on_started=started
+        )
+        assert done.status is (RunStatus.FAILED if failure else RunStatus.SUCCEEDED)
+        restored = tmp_path / "receipt"
+        await options["batch_cas"].materialise_dir(done.output_digest, restored)
+        if failure:
+            assert "source registry authentication renewal failed" in done.error
+            assert cancellations == [options["job_id"]]
+        else:
+            result = json.loads(
+                (restored / "jobs" / str(options["job_id"]) / "result.json").read_text()
+            )
+            assert result["config"]["environment"]["kwargs"][
+                "source_build_registry_token_path"
+            ] == str(channels[0].path)
+        for path in restored.rglob("*"):
+            if path.is_file():
+                assert b"synthetic-pull-token" not in path.read_bytes()
+    assert staged == [{sidecar_local_name(): SIDECAR}]
+    assert channels[0].path is not None and not channels[0].path.parent.exists()

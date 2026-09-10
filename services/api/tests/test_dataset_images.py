@@ -656,7 +656,7 @@ async def _readiness(monkeypatch, refs, mapping, registry, build):
     from unittest.mock import AsyncMock
 
     async def _refs(*_a, **_k):
-        return list(refs), []
+        return list(refs), [], {}
 
     async def _mapping(*_a, **_k):
         return dict(mapping)
@@ -869,7 +869,7 @@ async def test_dataset_images_ready_aborts_on_a_build_host_outage(monkeypatch) -
     from unittest.mock import AsyncMock
 
     async def _refs(*_a, **_k):
-        return ["a-env:1", "b-env:1"], []
+        return ["a-env:1", "b-env:1"], [], {}
 
     async def _mapping(*_a, **_k):
         return {}
@@ -882,6 +882,84 @@ async def test_dataset_images_ready_aborts_on_a_build_host_outage(monkeypatch) -
     pub = _ready_publisher(FakeShell(), FakeShell())
     monkeypatch.setattr(pub, "plan", _boom)
     with pytest.raises(ImagePublishError, match="build_host_unreachable"):
+        await di.dataset_images_ready(
+            AsyncMock(),
+            AsyncMock(),
+            pub,
+            dataset="example",
+            dataset_dir="example",
+            catalog_root=PurePosixPath("/catalog"),
+            build_shell=FakeShell(),
+            bundle_root=Path("/tmp/bundles"),
+        )
+
+
+@pytest.mark.parametrize("actual", [None, "sha256:" + "b" * 64, DIGEST])
+async def test_source_readiness_probes_exact_task_digest_once(monkeypatch, actual):
+    from unittest.mock import AsyncMock
+
+    target = f"{REGISTRY}/approved@{DIGEST}"
+    inventory = AsyncMock(
+        return_value=(
+            [],
+            ["task/environment/main"],
+            {
+                "task/source/shared:latest": target,
+                "other-task/source/other:1": target,
+            },
+        )
+    )
+    mapping = AsyncMock(return_value={})
+    monkeypatch.setattr(di, "_dataset_image_inventory", inventory)
+    monkeypatch.setattr(di, "_dataset_is_known", AsyncMock(return_value=True))
+    monkeypatch.setattr(di, "current_mapping", mapping)
+    pub = _ready_publisher(FakeShell(), FakeShell())
+    probe = AsyncMock(return_value=actual)
+    monkeypatch.setattr(pub, "registry_digest", probe)
+    result = await di.dataset_images_ready(
+        AsyncMock(),
+        AsyncMock(),
+        pub,
+        dataset="example",
+        dataset_dir="example",
+        catalog_root=PurePosixPath("/catalog"),
+        build_shell=FakeShell(),
+        bundle_root=Path("/tmp/bundles"),
+    )
+    assert result.ready is (actual == DIGEST)
+    assert len(result.not_ready) == (0 if actual == DIGEST else 2)
+    assert result.images[-1].action == "build_on_run"
+    assert result.images[0].detail == target
+    probe.assert_awaited_once_with(target)
+    assert inventory.await_count == 1
+    assert mapping.call_args.args[1] == []
+
+
+async def test_source_readiness_aborts_registry_outage(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr(
+        di,
+        "_dataset_image_inventory",
+        AsyncMock(
+            return_value=(
+                [],
+                [],
+                {
+                    "task/source/shared:latest": f"{REGISTRY}/approved@{DIGEST}",
+                },
+            )
+        ),
+    )
+    monkeypatch.setattr(di, "_dataset_is_known", AsyncMock(return_value=True))
+    monkeypatch.setattr(di, "current_mapping", AsyncMock(return_value={}))
+    pub = _ready_publisher(FakeShell(), FakeShell())
+    monkeypatch.setattr(
+        pub,
+        "registry_digest",
+        AsyncMock(side_effect=ImagePublishError("registry_unreachable", "down")),
+    )
+    with pytest.raises(ImagePublishError, match="registry_unreachable"):
         await di.dataset_images_ready(
             AsyncMock(),
             AsyncMock(),

@@ -834,12 +834,19 @@ async def test_submit_is_idempotent_on_the_batch_job_id(tmp_path: Path) -> None:
     assert _typed(third).agent.job_name == _typed(first).agent.job_name
 
 
+@pytest.mark.parametrize("protocol", [1, 2, 3])
 async def test_state_machine_agent_then_grader_then_materialised_terminal(
     tmp_path: Path,
+    protocol,
 ) -> None:
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
+    manifest_name = manifest_object(spec.job_id, BatchPhase.GRADER)
+    staged = json.loads(await h.named.read(manifest_name))
+    assert staged["source_build_protocol"] == 3
+    staged["source_build_protocol"] = protocol
+    await h.named.write(manifest_name, json.dumps(staged).encode())
     agent_name = h.job_name(spec.job_id, BatchPhase.AGENT)
 
     h.batch.set_state(agent_name, RUNNING)
@@ -862,6 +869,7 @@ async def test_state_machine_agent_then_grader_then_materialised_terminal(
     grader_manifest = PhaseManifest.model_validate_json(
         await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
     )
+    assert grader_manifest.source_build_protocol == protocol
     assert grader_manifest.source_output_digest == agent_done.output_digest
 
     grader_name = h.job_name(spec.job_id, BatchPhase.GRADER)

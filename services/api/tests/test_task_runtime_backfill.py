@@ -215,7 +215,7 @@ async def test_deployment_force_promotes_pre_policy_indexed_source_task(
     root.mkdir()
     (root / "environment").mkdir()
     (root / "task.toml").write_text(
-        '[metadata.ge]\nimage_policy="on_demand"\n'
+        '[metadata.ge]\nimage_policy="on_demand"\n[metadata.ge.build_network]\nmode="none"\n'
         '[environment]\ndocker_image="task-local:1"\n'
     )
     (root / "environment/Dockerfile").write_text("FROM alpine:3.22\n")
