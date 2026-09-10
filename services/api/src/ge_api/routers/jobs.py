@@ -21,6 +21,7 @@ This is the opposite direction, and the two are deliberately not the same verb.
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from typing import cast
 from uuid import UUID
@@ -32,6 +33,7 @@ from ge_api.db.tables import (
     DraftRevision,
     DraftRevisionRun,
     JobGatewayRoute,
+    JobProviderPhase,
     JobSubmission,
     Task,
     TaskDraft,
@@ -59,6 +61,14 @@ from ge_api.services.credentials import (
     CredentialPreflight,
     CredentialSelectionAmbiguous,
     CredentialUnusable,
+)
+from ge_api.services.job_logs import (
+    LOG_READS,
+    JobLogRead,
+    LogPreviewWithheld,
+    LogReadBusy,
+    credential_scrubber,
+    read_job_logs,
 )
 from ge_api.services.jobs import (
     ActiveJobInvariantError,
@@ -463,3 +473,51 @@ async def retry_agent(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no credential {exc}"
         ) from exc
     return await _read(session, job)
+
+
+@router.get(
+    "/{job_id}/logs",
+    response_model=list[JobLogRead],
+    summary="Retained Harbor logs, including failures before trial creation",
+)
+async def get_job_logs(
+    principal: CurrentUser, session: DbSession, services: CoreServices, job_id: UUID
+) -> list[JobLogRead]:
+    job = await session.get(JobSubmission, job_id)
+    if job is None or not (principal.is_admin or job.submitted_by == principal.user_id):
+        raise HTTPException(status_code=404, detail=f"no job {job_id}")
+
+    async def read() -> list[JobLogRead]:
+        phases = list(
+            await session.scalars(
+                sa.select(JobProviderPhase).where(JobProviderPhase.job_id == job_id)
+            )
+        )
+        try:
+            scrub_log, fingerprint = await credential_scrubber(
+                session, services.secrets, job
+            )
+        except LogPreviewWithheld:
+            return [JobLogRead(phase="execution", status="withheld")]
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "Job log credentials unavailable job=%s", job_id
+            )
+            return [JobLogRead(phase="execution", status="unavailable")]
+        return await read_job_logs(
+            job,
+            phases,
+            services.settings,
+            services.secrets,
+            scrub_log,
+            cache_scope=(principal.user_id, fingerprint),
+        )
+
+    try:
+        return await LOG_READS.run(principal.user_id, read)
+    except LogReadBusy as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="Log reads are busy; retry shortly",
+            headers={"Retry-After": "2"},
+        ) from exc

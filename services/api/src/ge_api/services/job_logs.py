@@ -1,0 +1,330 @@
+"""Read bounded job-level Harbor logs even when no trial was created."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from collections import OrderedDict
+from collections.abc import Callable, Coroutine
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import JobProviderPhase, JobSubmission, UserCredential
+from ge_api.services.credentials import live_secrets
+from ge_api.services.task_workspace import _await_without_cancelling
+from ge_core.adapters.factory import load_gcp_worker_credentials
+from ge_core.adapters.gcs_storage import GcsStorage
+from ge_core.adapters.s3_storage import S3Storage
+from ge_core.aws_batch.client import AwsClients
+from ge_core.config import Settings
+from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
+from ge_core.models.credential import CredentialKind, CredentialRole
+from ge_core.ports.runner import RunStatus
+from ge_core.ports.secrets import SecretStore
+from ge_core.ports.storage import ObjectStorage
+from ge_core.scrubber import Scrubber, has_credential_shape, is_sensitive_key, scrub
+
+logger = logging.getLogger(__name__)
+MAX_LOG_BYTES = 256 * 1024
+MAX_SOURCE_BYTES = 32 * 1024 * 1024
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+
+
+class JobLogRead(BaseModel):
+    phase: str
+    path: str = "harbor.log"
+    status: Literal[
+        "available", "missing", "unavailable", "too_large", "withheld", "pending"
+    ]
+    content: str | None = None
+    truncated: bool = False
+
+
+class LogPreviewWithheld(Exception):
+    pass
+
+
+class LogReadBusy(Exception):
+    pass
+
+
+class LogReadAdmission:
+    """Bound heavy requests and principal bookkeeping within this API process."""
+
+    def __init__(self) -> None:
+        self.active: set[str] = set()
+        self.started: OrderedDict[str, float] = OrderedDict()
+
+    async def run[T](
+        self, principal: str, read: Callable[[], Coroutine[Any, Any, T]]
+    ) -> T:
+        now = time.monotonic()
+        if len(self.active) >= 2 or principal in self.active:
+            raise LogReadBusy()
+        if now - self.started.get(principal, float("-inf")) < 2:
+            raise LogReadBusy()
+        self.started.pop(principal, None)
+        self.started[principal] = now
+        while len(self.started) > 1024:
+            self.started.popitem(last=False)
+        self.active.add(principal)
+        try:
+            return await _await_without_cancelling(asyncio.create_task(read()))
+        finally:
+            self.active.remove(principal)
+
+
+LOG_READS = LogReadAdmission()
+_LOG_CACHE: OrderedDict[tuple[str, ...], JobLogRead] = OrderedDict()
+
+
+def cache_log(key: tuple[str, ...], value: JobLogRead) -> None:
+    _LOG_CACHE.pop(key, None)
+    _LOG_CACHE[key] = value
+    while len(_LOG_CACHE) > 16:
+        _LOG_CACHE.popitem(last=False)
+
+
+async def credential_scrubber(
+    session: AsyncSession, store: SecretStore, job: JobSubmission
+) -> tuple[Scrubber, str]:
+    ids = {
+        bound_id for role in CredentialRole if (bound_id := job.credential_for(role))
+    }
+    materials = []
+    if job.gateway_route is not None:
+        if job.gateway_route.job_id != job.job_id:
+            raise ValueError("gateway route does not belong to this job")
+        materials.append(await store.get(job.gateway_route.secret_ref))
+    if not job.submitted_by:
+        if ids:
+            raise ValueError("bound credentials have no owner")
+        return Scrubber(materials), digest_bytes(json.dumps(materials).encode())
+    for credential_id in ids:
+        credential = await session.get(UserCredential, credential_id)
+        if credential is None or credential.user_id != job.submitted_by:
+            raise ValueError("bound credential is unavailable")
+        if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION:
+            raise LogPreviewWithheld()
+        materials.append(await store.get(credential.secret_ref))
+    materials.extend(
+        await live_secrets(
+            session, store, user_id=job.submitted_by, include_revoked=True
+        )
+    )
+    scrubber = Scrubber(materials)
+    for material in materials:
+        try:
+            pending: list[tuple[str | None, object]] = [(None, json.loads(material))]
+        except ValueError:
+            continue
+        while pending:
+            key, value = pending.pop()
+            if isinstance(value, dict):
+                pending.extend(value.items())
+            elif isinstance(value, list):
+                pending.extend((key, item) for item in value)
+            elif (
+                isinstance(value, str)
+                and key
+                and is_sensitive_key(key)
+                and has_credential_shape(value)
+            ):
+                scrubber.register(value)
+    fingerprint = digest_bytes(json.dumps(sorted(set(materials))).encode())
+    return scrubber, fingerprint
+
+
+async def retained_log(
+    storage: ObjectStorage,
+    digest: str,
+    phase: str,
+    scrub_log: Callable[[str], str] = scrub,
+) -> JobLogRead:
+    raw = await storage.get_prefix(digest, MAX_MANIFEST_BYTES + 1)
+    if (
+        len(raw) > MAX_MANIFEST_BYTES
+        or await asyncio.to_thread(digest_bytes, raw) != digest
+    ):
+        raise ValueError("invalid output manifest")
+    entries = await asyncio.to_thread(decode_layer_manifest, raw)
+    entry = next(
+        (e for e in entries if e.path == "harbor.log" and not e.directory), None
+    )
+    if entry is None or entry.digest is None:
+        return JobLogRead(phase=phase, status="missing")
+    data = await storage.get_prefix(entry.digest, MAX_SOURCE_BYTES + 1)
+    if len(data) > MAX_SOURCE_BYTES:
+        return JobLogRead(phase=phase, status="too_large")
+    if await asyncio.to_thread(digest_bytes, data) != entry.digest:
+        raise ValueError("invalid log digest")
+    return await asyncio.to_thread(log_tail, data, phase, scrub_log)
+
+
+def log_tail(data: bytes, phase: str, scrub_log: Callable[[str], str]) -> JobLogRead:
+    text = scrub_log(data.decode("utf-8", errors="replace")).encode("utf-8")
+    return JobLogRead(
+        phase=phase,
+        status="available",
+        truncated=len(text) > MAX_LOG_BYTES,
+        content=text[-MAX_LOG_BYTES:].decode("utf-8", errors="ignore"),
+    )
+
+
+async def phase_storage(
+    settings: Settings, secrets: SecretStore, job: JobSubmission, phase: str
+) -> GcsStorage | S3Storage:
+    reference = json.loads(job.external_ref or "{}")
+    if job.environment == "gcpbatch":
+        estate = settings.gcpbatch
+        if (
+            reference.get("bucket") != estate.bucket
+            or reference.get("project") != estate.project
+        ):
+            raise ValueError("phase storage does not match configured estate")
+        if not estate.bucket or not estate.project:
+            raise ValueError("GCP storage is not configured")
+        from google.cloud import storage as gcs
+
+        _, credentials = await load_gcp_worker_credentials(settings, secrets)
+        client = await asyncio.to_thread(
+            gcs.Client, project=estate.project, credentials=credentials
+        )
+        return GcsStorage(
+            estate.bucket,
+            project=estate.project,
+            client=client,
+            credentials=credentials,
+        )
+    if job.environment == "awsbatch":
+        ref = reference.get(phase) or {}
+        region = next(
+            (
+                r
+                for r in settings.awsbatch.regions
+                if r.region == ref.get("region") and r.bucket == ref.get("bucket")
+            ),
+            None,
+        )
+        if region is None:
+            raise ValueError("phase storage does not match configured estate")
+        client = await asyncio.to_thread(
+            AwsClients(settings.awsbatch).get, "s3", region.region
+        )
+        return S3Storage(region.bucket, client=client, prefix=phase)
+    raise ValueError("no remote phase storage for this lane")
+
+
+def local_log(
+    job: JobSubmission, scrub_log: Callable[[str], str] = scrub
+) -> JobLogRead:
+    if not job.output_dir:
+        return JobLogRead(phase="execution", status="missing")
+    output = Path(job.output_dir)
+    path = output / "harbor.log"
+    # CLI snapshots retain logs directly; local runner output is <root>/jobs/<id>.
+    if not path.exists() and not path.is_symlink():
+        if output.name != str(job.job_id) or output.parent.name != "jobs":
+            return JobLogRead(phase="execution", status="unavailable")
+        path = output.parent.parent / "harbor.log"
+    if path.is_symlink():
+        raise ValueError("log cannot be a symlink")
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(MAX_SOURCE_BYTES + 1)
+    except FileNotFoundError:
+        return JobLogRead(phase="execution", status="missing")
+    if len(data) > MAX_SOURCE_BYTES:
+        return JobLogRead(phase="execution", status="too_large")
+    return log_tail(data, "execution", scrub_log)
+
+
+async def read_job_logs(
+    job: JobSubmission,
+    phases: list[JobProviderPhase],
+    settings: Settings,
+    secrets: SecretStore,
+    scrub_log: Callable[[str], str],
+    cache_scope: tuple[str, str] | None = None,
+) -> list[JobLogRead]:
+    if job.environment not in {"gcpbatch", "awsbatch"}:
+        if job.status not in {
+            RunStatus.SUCCEEDED,
+            RunStatus.FAILED,
+            RunStatus.CANCELLED,
+        }:
+            return [JobLogRead(phase="execution", status="pending")]
+        try:
+            return [await asyncio.to_thread(local_log, job, scrub_log)]
+        except (OSError, ValueError):
+            logger.exception("Cannot read local job log job=%s", job.job_id)
+            return [JobLogRead(phase="execution", status="unavailable")]
+    digests = {phase.phase: phase.output_digest for phase in phases}
+    reference = {}
+    try:
+        reference = json.loads(job.external_ref or "{}")
+        for name in ("agent", "grader"):
+            record = reference.get(name)
+            if isinstance(record, dict) and not digests.get(name):
+                digests[name] = record.get("output_digest")
+    except (ValueError, TypeError, AttributeError):
+        logger.warning("Cannot decode job handle job=%s", job.job_id)
+    result = []
+    for phase, digest in sorted(digests.items()):
+        if not digest:
+            result.append(JobLogRead(phase=phase, status="missing"))
+            continue
+        key = None
+        if cache_scope is not None and isinstance(reference, dict):
+            location = (
+                reference.get(phase) if job.environment == "awsbatch" else reference
+            )
+            location = location if isinstance(location, dict) else {}
+            storage_identity = json.dumps(
+                {name: location.get(name) for name in ("project", "region", "bucket")}
+            )
+            estate = digest_bytes(
+                getattr(settings, job.environment).model_dump_json().encode()
+            )
+            key = (
+                *cache_scope,
+                str(job.job_id),
+                phase,
+                digest,
+                estate,
+                digest_bytes(storage_identity.encode()),
+            )
+            cached = _LOG_CACHE.get(key)
+            if cached is not None:
+                _LOG_CACHE.move_to_end(key)
+                result.append(cached)
+                continue
+        storage = None
+        try:
+            storage = await phase_storage(settings, secrets, job, phase)
+            log = await retained_log(storage, digest, phase, scrub_log)
+            if key is not None:
+                cache_log(key, log)
+            result.append(log)
+        except Exception:
+            logger.exception(
+                "Cannot read retained job log job=%s phase=%s", job.job_id, phase
+            )
+            result.append(JobLogRead(phase=phase, status="unavailable"))
+        finally:
+            if storage is not None:
+                try:
+                    await storage.close()
+                except Exception:
+                    logger.warning(
+                        "Log storage cleanup failed job=%s phase=%s", job.job_id, phase
+                    )
+                    if key is not None:
+                        _LOG_CACHE.pop(key, None)
+                    result[-1] = JobLogRead(phase=phase, status="unavailable")
+    return result

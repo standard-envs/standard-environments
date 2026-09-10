@@ -4,14 +4,15 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-10T20:05:00Z"
+timestamp: "2026-09-10T21:17:33.415462Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-10T20:05:00Z"
-  method: "Re-attested after additive self-hosted endpoint-model OpenAPI fields; run submission contracts and behavior are unchanged. OpenAPI contract and the 5,197-test pre-push gate passed. Prior evidence: Re-attested after 233c-2b launch-path hook and admission gate; then as before: Re-attested after merging main into 233c-2a; then as before: Late PR298 GCP credential-origin fix: the public-bootstrap/private-registry regression failed in both phases before repair; 64 focused runner, source-client and token-phase tests now pass. Existing AWS/local scope and private builder intersection remain unchanged. No cloud acceptance claimed. Prior evidence: PR298 central-registry compatibility: 255 focused core tests passed, including private token rotation, both phase failure lifecycles, no-token shared/scratch/public tasks, and exact-host client scoping. No live cloud acceptance claimed. Prior evidence: PR298 GCP registry refresh evidence: 46 focused tests and one real Docker hostile token-realm fixture passed; no cloud acceptance claimed. GE-265A prior evidence: 143 focused core tests and 14 real Docker fixtures cover network and token-realm isolation; cloud acceptance remains pending. GE-265B integration with main PR289: 151 focused API admission/readiness/CLI tests and 71 AWS lifecycle/provenance/GCP runner tests passed. Source approvals use explicit central digests or same-digest mirrors without catalog alias selection; foreign and stale AWS targets refuse before allocation. Shared task-bound central registry flow and protocol-1 compatibility are preserved. No cloud deployment or live acceptance claimed. Prior evidence: GE-265B: 101 focused core tests, 54 API admission tests, 30 runner/manifest tests passed; real Docker approved-base, inherited-ONBUILD denial and local-registry tag-repoint proofs passed. No cloud deployment or network-isolation acceptance claimed. Prior merged evidence: 233b round one: PhaseManifest.gateway_channel is a typed field feeding manifest_schema_hash (0aaf70d6b85b8355 -> 75363181e3f864ba) so pre-233b runner images are refused by the existing schema label check; legacy active jobs dedupe with the derived channel excluded from intent comparison; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming main evidence: Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
+  at: "2026-09-10T21:17:33.415462Z"
+  method: "PR334 retained job logs: commit f8ad1b2e passed 5235 Python tests (one skipped), 1387 web tests and shared static checks. A read-only GCP probe for job d9d7825c-bfd4-4cdc-939b-639199138597 retrieved its pretrial Harbor error directly from the retained phase manifest. The merged self-hosted endpoint-model additions preserve submission behavior. No API/web deployment or live AWS validation claimed."
   status: pass
 covers:
+  - "services/api/src/ge_api/services/job_logs.py"
   - "services/api/src/ge_api/services/review.py"
   - "services/api/openapi.json"
   - "services/api/src/ge_api/db/tables/model_routes.py"
@@ -253,3 +254,39 @@ failure propagation and the claim gate are provider-scoped: a GCP build cannot
 release AWS work. Before dispatch, the worker adopts the latest successful
 immutable reference for the selected provider and contract. See [worker recovery](../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10)
 for Beast execution, verification, bounded retries, migration and evidence limits.
+
+## Retained job logs (2026-09-10)
+
+`GET /jobs/{job_id}/logs` exposes each retained phase's `harbor.log` to the
+submitter or an admin, using the same non-disclosing 404 as job status. It does
+not require a Trial row. GCP and AWS reads use the phase output manifest and
+configured cloud estate; the local lane reads the fixed runner log path.
+No caller may select arbitrary paths, buckets or content digests.
+
+Reads are bounded to a 16 MiB manifest and 32 MiB source log. The complete
+bounded log is verified and scrubbed against submitter credential values as well
+as recognized token patterns before returning its final 256 KiB, so
+truncation cannot expose credentials spanning the preview boundary and late
+errors remain visible. Larger sources return an explicit `too_large` state.
+The scrubber also loads the job-scoped gateway secret reference, including released
+routes whose material remains retained; unavailable gateway material refuses the
+preview before cache reuse. Missing artifacts and retrieval failures remain distinct states. Subscription-bound
+logs without capture-time credential provenance are withheld: current vault material
+cannot reliably scrub tokens rotated away after execution. Capture-time redaction
+is a high-priority follow-up; this API does not certify historical raw logs.
+Mutable local logs remain pending until execution terminates, so a partially
+written credential cannot escape through a live snapshot. Cloud cleanup failures
+affect only their own phase and do not discard other phase diagnostics.
+
+Per-process request admission bounds expensive reads globally and per principal.
+A bounded cache retains sanitized remote previews by immutable output digest,
+storage identity and credential fingerprint; credential availability is checked
+before reuse. Mutable local logs are read afresh. Cancellation does not release
+an admission slot while its background read or scrubbing work is still active.
+
+GCP reads honor the configured worker credential through the shared factory
+loader; AWS reads use the configured profile and phase-specific CAS prefix.
+Completed agent/grader digests can be read from the current durable handle while
+the job is still running, without waiting for terminal phase-table projection.
+This is retained output, not live cloud stdout streaming. Reading logs neither
+creates a trial nor changes job status.

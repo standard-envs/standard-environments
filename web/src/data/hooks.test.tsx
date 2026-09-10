@@ -529,6 +529,19 @@ describe("usePlatformRun", () => {
     expect(active).not.toHaveBeenCalled();
   });
 
+  it("rejects exact jobs belonging to another draft revision", async () => {
+    vi.spyOn(api, "fetchJob").mockResolvedValue({ ...pendingJob, draftRevisionId: "different-revision" });
+    const { Wrapper } = wrapper();
+    const mounted = renderHook(() => usePlatformRun({
+      draftId: "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd",
+      revisionId: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+    }, "dev-contributor", pendingJob.id), { wrapper: Wrapper });
+    await waitFor(() => expect(mounted.result.current.error?.message).toBe(
+      "This run does not belong to the requested draft revision.",
+    ));
+    expect(mounted.result.current.job).toBeUndefined();
+  });
+
   it("launches and restores an authored run in the exact draft revision scope", async () => {
     const active = vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
     const start = vi.spyOn(api, "startRun").mockResolvedValue(pendingJob);

@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-10T19:24:43Z"
+timestamp: "2026-09-10T21:17:33.415462Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-10T19:24:43Z"
-  method: "Confirmed batch result ingestion and concurrent historical CLI imports acquire transaction-scoped advisory locks for agent and model identities in one deterministic order before projecting trials. Two-session PostgreSQL regressions cover reversed CLI/CLI and CLI/ordinary-batch trial orders, complete both imports, converge on unique identities, and leave no identities for quarantined trials; focused API tests, Ruff, mypy, strict OKF validation, and impact validation passed. No production import was run."
+  at: "2026-09-10T21:17:33.415462Z"
+  method: "PR334 retained job logs: commit f8ad1b2e passed 5235 Python tests (one skipped), 1387 web tests and shared static checks. A read-only GCP probe for job d9d7825c-bfd4-4cdc-939b-639199138597 retrieved its pretrial Harbor error directly from the retained phase manifest. No API/web deployment or live AWS validation claimed."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -31,6 +31,7 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "web/src/app/(app)/tasks/[[]id]/job-logs.tsx"
   - "services/api/src/ge_api/cli.py"
   - "web/src/modules/verifier-panel/module.tsx"
   - "services/api/openapi.json"
@@ -348,3 +349,27 @@ not a completed zero reward. Source inspection and builds happen inside Harbor's
 per-trial lifecycle so one invalid recipe does not cancel sibling tasks. The real
 Docker fixture in `test_task_image_build.py` verifies that a good task scores while
 a sibling with a failing Dockerfile has an exception and no verifier result.
+
+## Logs are job evidence, independent of trial retention (2026-09-10)
+
+The exact-run workbench displays retained job logs even when Harbor exits before
+creating a trial. Terminal jobs no longer promise that execution details will
+appear later. Runs with retained trials also expose execution logs in a separate
+expandable panel; success, failure and cancellation do not gate access to them.
+Completed Runs entries preserve their trial link and provide a separate owner log
+link carrying the exact task and job identity.
+
+Draft run controls expose the same panel and preserve the exact job in the URL.
+Reload verifies the job belongs to the selected draft revision before showing it.
+A New run action exits that exact-job view so a completed run does not permanently
+disable submission controls.
+
+Optional log panels load only when expanded. The visible log panel polls while
+active and supports explicit refresh after termination; failed pretrial panels
+remain immediately visible.
+It distinguishes missing output, oversized sources, read failures, withheld
+subscription history and local execution still pending, labels tail previews,
+and keeps agent/grader logs separate. The API authorizes submitter/admin access.
+Reading these logs does not synthesize trials, infer scores, or rewrite historical
+results. The GDP-PDF preflight failure reported in PR334 retained an agent log
+with a required AGY_MODEL_EFFORT error despite producing zero trials.

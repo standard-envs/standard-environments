@@ -7,7 +7,7 @@ import { Chip } from "@/components/ui/chip";
 import { useActiveRuns } from "@/data/runs-hooks";
 import type { Run, RunQuery } from "@/data/runs-client";
 
-import { runHref } from "./run-link";
+import { runHref, runLogsHref } from "./run-link";
 import { formatRunTimestamp, runTaskLabel } from "./runs-table";
 
 /**
@@ -153,6 +153,7 @@ export function RunsActivity({
 
 function ActiveRunRow({ run, devUserId }: { run: Run; devUserId: string }) {
   const href = runHref(run, devUserId);
+  const logsHref = runLogsHref(run, devUserId);
   const detail = (
     <>
       <Chip
@@ -205,6 +206,7 @@ function ActiveRunRow({ run, devUserId }: { run: Run; devUserId: string }) {
           <Chip>activity</Chip>
         </span>
       )}
+      {logsHref ? <Link href={logsHref} className="px-1 text-xs text-muted underline">Execution logs</Link> : null}
     </li>
   );
 }

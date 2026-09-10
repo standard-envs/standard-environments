@@ -192,6 +192,7 @@ describe("RunsSurface in-progress aggregation", () => {
 
     expect(await screen.findByText("activity")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /codex/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Execution logs" })).not.toBeInTheDocument();
   });
 
   it("says nothing is running rather than leaving the section blank", async () => {
@@ -451,6 +452,9 @@ describe("RunsSurface table", () => {
     expect(
       await screen.findByRole("link", { name: "apex-agents/world131-ib-05" }),
     ).toHaveAttribute("href", `/trials/${TRIAL_ID}`);
+    expect(screen.getByRole("link", { name: "Execution logs" })).toHaveAttribute(
+      "href", `/tasks/${TASK_ID}?job=3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10`,
+    );
   });
 
   it("sends the search to the server rather than filtering a page client-side", async () => {

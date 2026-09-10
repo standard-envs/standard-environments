@@ -295,3 +295,13 @@ builds on Beast. Published images are verified before success is recorded; API
 and workers adopt the retained immutable reference automatically, including
 AWS region pins and fresh processes. See [worker recovery](../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10)
 for detection cadence, bounded retries, migration ordering and evidence limits.
+
+## Retained execution logs (PR334)
+
+The job-log API reads AWS retained output through the same configured AWS profile
+as the runner. The manifest and log blobs retain their `agent/` or `grader/` CAS
+prefix; an unprefixed bucket lookup is not equivalent. Completed phase digests
+can be read from the durable handle before terminal metadata projection. Access
+remains submitter/admin only. The paired GCP factory exposes its existing worker
+credential loader for reuse by diagnostic reads instead of falling back to
+ambient credentials when an explicit worker credential is configured.

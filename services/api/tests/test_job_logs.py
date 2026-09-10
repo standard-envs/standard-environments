@@ -1,0 +1,667 @@
+"""Job diagnostics remain readable without creating synthetic trials."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi import FastAPI
+
+from ge_api.deps import get_current_user, get_services, get_session
+from ge_api.routers.jobs import router
+from ge_api.services.job_logs import MAX_LOG_BYTES, local_log, retained_log
+from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.models.credential import CredentialKind
+from ge_core.scrubber import scrub
+
+
+@pytest.fixture(autouse=True)
+def isolated_log_admission(monkeypatch):
+    from ge_api.routers import jobs
+    from ge_api.services import job_logs
+
+    monkeypatch.setattr(jobs, "LOG_READS", job_logs.LogReadAdmission())
+    job_logs._LOG_CACHE.clear()
+
+
+@pytest.mark.anyio
+async def test_retained_pretrial_log_is_bounded_and_scrubbed(tmp_path):
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    secret = "sk-ant-api03-" + "aB3dE5fG7h" * 10
+    (output / "harbor.log").write_text("AGY_MODEL_EFFORT is missing " + secret)
+    (output / "job.yaml").write_text("private configuration")
+    stored = await storage.put_dir_layered(output)
+    log = await retained_log(storage, stored.digest, "agent")
+    assert log.status == "available"
+    assert "AGY_MODEL_EFFORT is missing" in log.content
+    assert secret not in log.content
+    assert not log.truncated
+    (output / "harbor.log").write_text("x" * (MAX_LOG_BYTES + 50))
+    stored = await storage.put_dir_layered(output)
+    log = await retained_log(storage, stored.digest, "agent")
+    assert log.truncated
+    assert len(log.content) == MAX_LOG_BYTES
+
+
+@pytest.mark.anyio
+async def test_manifest_digest_mismatch_is_refused():
+    storage = SimpleNamespace(get_prefix=AsyncMock(return_value=b"{}"))
+    with pytest.raises(ValueError, match="invalid output manifest"):
+        await retained_log(storage, "sha256:" + "0" * 64, "agent")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "admin,owner,status", [(False, False, 404), (False, True, 200), (True, False, 200)]
+)
+async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, status):
+    job_id = uuid4()
+    root = tmp_path / "run"
+    (root / "jobs" / str(job_id)).mkdir(parents=True)
+    (root / "harbor.log").write_text("AGY_MODEL_EFFORT is missing")
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="owner",
+        gateway_route=None,
+        status="failed",
+        credential_for=lambda role: None,
+        environment="docker",
+        output_dir=str(root / "jobs" / str(job_id)),
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=job), scalars=AsyncMock(return_value=[])
+    )
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        user_id="owner" if owner else "other", is_admin=admin
+    )
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[get_services] = lambda: SimpleNamespace(
+        settings=None, secrets=None
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        response = await client.get(f"/jobs/{job_id}/logs")
+        if status == 200:
+            throttled = await client.get(f"/jobs/{job_id}/logs")
+            assert throttled.status_code == 429
+            assert throttled.headers["Retry-After"] == "2"
+    assert response.status_code == status
+    if status == 200:
+        assert response.json()[0]["content"] == "AGY_MODEL_EFFORT is missing"
+    else:
+        session.scalars.assert_not_called()
+
+
+@pytest.mark.parametrize("snapshot", [False, True])
+def test_local_log_refuses_symlinks(tmp_path, snapshot):
+    job_id = uuid4()
+    root = tmp_path / "run"
+    (root / "jobs" / str(job_id)).mkdir(parents=True)
+    secret = tmp_path / "secret"
+    secret.write_text("secret")
+    output = root / "snapshot" if snapshot else root / "jobs" / str(job_id)
+    output.mkdir(parents=True, exist_ok=True)
+    (output if snapshot else root).joinpath("harbor.log").symlink_to(secret)
+    with pytest.raises(ValueError):
+        local_log(SimpleNamespace(job_id=job_id, output_dir=str(output)))
+
+
+@pytest.mark.parametrize("snapshot", [False, True])
+def test_local_log_supports_runner_and_snapshot_layouts(tmp_path, snapshot):
+    job_id = uuid4()
+    output = tmp_path / "snapshot" if snapshot else tmp_path / "jobs" / str(job_id)
+    output.mkdir(parents=True)
+    log_root = output if snapshot else tmp_path
+    (log_root / "harbor.log").write_text("retained local failure")
+    log = local_log(SimpleNamespace(job_id=job_id, output_dir=str(output)))
+    assert log.status == "available"
+    assert log.content == "retained local failure"
+
+
+@pytest.mark.anyio
+async def test_scrub_before_tail_retains_final_error_without_partial_pem(tmp_path):
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    pem = "-----BEGIN PRIVATE KEY-----\n" + "PRIVATEKEYDATA" * 20
+    payload = (
+        "x" * (MAX_LOG_BYTES - 100) + pem + "\n-----END PRIVATE KEY-----\nfinal failure"
+    )
+    (output / "harbor.log").write_text(payload)
+    stored = await storage.put_dir_layered(output)
+    remote = await retained_log(storage, stored.digest, "agent")
+    local = local_log(SimpleNamespace(job_id=uuid4(), output_dir=str(output)))
+    for log in (remote, local):
+        assert log.content.endswith("final failure")
+        assert "PRIVATEKEYDATA" not in log.content
+        assert len(log.content.encode()) <= MAX_LOG_BYTES
+
+
+@pytest.mark.anyio
+async def test_source_limit_is_explicit_for_local_and_remote(tmp_path, monkeypatch):
+    from ge_api.services import job_logs
+
+    monkeypatch.setattr(job_logs, "MAX_SOURCE_BYTES", 100)
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "harbor.log").write_text("x" * 101)
+    stored = await storage.put_dir_layered(output)
+    assert (await retained_log(storage, stored.digest, "agent")).status == "too_large"
+    assert (
+        local_log(SimpleNamespace(job_id=uuid4(), output_dir=str(output))).status
+        == "too_large"
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("partial_rows", [False, True])
+async def test_running_handle_exposes_retained_phase_before_metadata_rows(
+    tmp_path, monkeypatch, partial_rows
+):
+    import json
+
+    from ge_api.services import job_logs
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "harbor.log").write_text("agent completed; grader pending")
+    stored = await storage.put_dir_layered(output)
+    factory = AsyncMock(
+        return_value=SimpleNamespace(get_prefix=storage.get_prefix, close=AsyncMock())
+    )
+    monkeypatch.setattr(job_logs, "phase_storage", factory)
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        environment="gcpbatch",
+        external_ref=json.dumps(
+            {
+                "agent": {"output_digest": stored.digest},
+                "grader": {"output_digest": None},
+            }
+        ),
+    )
+    phases = (
+        [SimpleNamespace(phase="agent", output_digest=None)] if partial_rows else []
+    )
+    logs = await job_logs.read_job_logs(job, phases, None, None, scrub)
+    assert [(log.phase, log.status) for log in logs] == [
+        ("agent", "available"),
+        ("grader", "missing"),
+    ]
+    assert logs[0].content == "agent completed; grader pending"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("phase", ["agent", "grader"])
+async def test_aws_log_reads_configured_profile_and_phase_keys(
+    tmp_path, monkeypatch, phase
+):
+    import io
+    import json
+    from unittest.mock import Mock
+
+    from ge_api.services.job_logs import phase_storage
+    from ge_core.adapters.s3_storage import key_for
+    from ge_core.layer_manifest import digest_bytes
+
+    source = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    payload = b"retained AWS failure"
+    (output / "harbor.log").write_bytes(payload)
+    manifest = await source.put_dir_layered(output)
+    raw = await source.get_bytes(manifest.digest)
+    objects = {
+        f"{phase}/{key_for(manifest.digest)}": raw,
+        f"{phase}/{key_for(digest_bytes(payload))}": payload,
+    }
+    client = Mock()
+    client.get_object.side_effect = lambda **kwargs: {
+        "Body": io.BytesIO(objects[kwargs["Key"]])
+    }
+    clients = Mock()
+    clients.get.return_value = client
+    clients_factory = Mock(return_value=clients)
+    monkeypatch.setattr("ge_api.services.job_logs.AwsClients", clients_factory)
+    region = SimpleNamespace(region="us-east-1", bucket="logs")
+    settings = SimpleNamespace(
+        awsbatch=SimpleNamespace(
+            profile="configured-worker", regions=[region], api_concurrency=4
+        )
+    )
+    job = SimpleNamespace(
+        environment="awsbatch",
+        external_ref=json.dumps(
+            {phase: {"region": region.region, "bucket": region.bucket}}
+        ),
+    )
+    storage = await phase_storage(settings, None, job, phase)
+    try:
+        assert (
+            await retained_log(storage, manifest.digest, phase)
+        ).content == payload.decode()
+    finally:
+        await storage.close()
+    clients_factory.assert_called_once_with(settings.awsbatch)
+    clients.get.assert_called_once_with("s3", region.region)
+    assert all(
+        call.kwargs["Bucket"] == "logs" for call in client.get_object.call_args_list
+    )
+
+
+@pytest.mark.anyio
+async def test_gcp_log_client_uses_vault_worker_credential(monkeypatch):
+    import json
+    from unittest.mock import Mock
+
+    from ge_api.services.job_logs import phase_storage
+
+    info = {"client_email": "worker@example.test"}
+    secrets = SimpleNamespace(get=AsyncMock(return_value=json.dumps(info)))
+    credentials = Mock()
+    loader = Mock(return_value=credentials)
+    monkeypatch.setattr(
+        "google.oauth2.service_account.Credentials.from_service_account_info", loader
+    )
+    client = Mock()
+    constructor = Mock(return_value=client)
+    monkeypatch.setattr("google.cloud.storage.Client", constructor)
+    settings = SimpleNamespace(
+        gcpbatch=SimpleNamespace(
+            project="project", bucket="logs", worker_credential_ref="worker-secret"
+        )
+    )
+    job = SimpleNamespace(
+        environment="gcpbatch",
+        external_ref=json.dumps({"project": "project", "bucket": "logs"}),
+    )
+    storage = await phase_storage(settings, secrets, job, "agent")
+    await storage.close()
+    secrets.get.assert_awaited_once_with("worker-secret")
+    loader.assert_called_once_with(
+        info, scopes=("https://www.googleapis.com/auth/cloud-platform",)
+    )
+    constructor.assert_called_once_with(project="project", credentials=credentials)
+
+
+@pytest.mark.anyio
+async def test_oversized_log_keeps_final_failure_in_both_lanes(tmp_path):
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "harbor.log").write_text("old output " * MAX_LOG_BYTES + "FINAL FAILURE")
+    stored = await storage.put_dir_layered(output)
+    for log in (
+        await retained_log(storage, stored.digest, "agent"),
+        local_log(SimpleNamespace(job_id=uuid4(), output_dir=str(output))),
+    ):
+        assert log.truncated
+        assert log.content.endswith("FINAL FAILURE")
+        assert len(log.content.encode()) <= MAX_LOG_BYTES
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("admin", [False, True])
+@pytest.mark.parametrize("available", [False, True])
+@pytest.mark.parametrize("subscription", [False, True])
+async def test_log_route_masks_opaque_owner_credentials_or_refuses(
+    tmp_path, admin, available, subscription
+):
+    import json
+
+    from ge_api.db.tables import JobSubmission, UserCredential
+    from ge_core.models.credential import CredentialRole
+    from ge_core.ports.secrets import SecretNotFound
+
+    job_id, credential_id = uuid4(), uuid4()
+    opaque = "vendoropaque-7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    token_json = json.dumps(
+        {"tokens": {"access_token": opaque, "refresh_token": "rt-old"}}
+    )
+    output = tmp_path / "snapshot"
+    output.mkdir()
+    (output / "harbor.log").write_text(
+        "failed with " + opaque + ' {"refresh_token":"rt-old"}'
+    )
+    credential = SimpleNamespace(
+        user_id="owner", secret_ref="bound", kind=CredentialKind.API_KEY
+    )
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="owner",
+        gateway_route=None,
+        status="failed",
+        environment="docker",
+        output_dir=str(output),
+        credential_for=lambda role: (
+            credential_id if role == CredentialRole.JUDGE else None
+        ),
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(
+            side_effect=lambda model, key: job if model is JobSubmission else credential
+        ),
+        scalars=AsyncMock(side_effect=[[], [credential]]),
+    )
+    store = SimpleNamespace(
+        get=AsyncMock(return_value=token_json if subscription else opaque)
+    )
+    if not available:
+        store.get.side_effect = SecretNotFound("bound")
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        user_id="admin" if admin else "owner", is_admin=admin
+    )
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[get_services] = lambda: SimpleNamespace(
+        settings=None, secrets=store
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        response = await client.get(f"/jobs/{job_id}/logs")
+    assert response.status_code == 200
+    assert opaque not in response.text
+    assert "rt-old" not in response.text
+    assert response.json()[0]["status"] == ("available" if available else "unavailable")
+    if available:
+        assert "failed with" in response.json()[0]["content"]
+    session.get.assert_any_await(UserCredential, credential_id)
+
+
+@pytest.mark.anyio
+async def test_remote_log_uses_registered_opaque_scrubber(tmp_path):
+    from ge_core.scrubber import Scrubber
+
+    opaque = "vendoropaque-7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    storage = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "harbor.log").write_text("remote failure: " + opaque)
+    stored = await storage.put_dir_layered(output)
+    log = await retained_log(storage, stored.digest, "agent", Scrubber([opaque]))
+    assert log.status == "available"
+    assert "remote failure:" in log.content
+    assert opaque not in log.content
+
+
+@pytest.mark.anyio
+async def test_log_admission_rejects_parallel_reads_and_retains_cancelled_slot():
+    import asyncio
+
+    from ge_api.services.job_logs import LogReadAdmission, LogReadBusy
+
+    gate = LogReadAdmission()
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def heavy():
+        entered.set()
+        await release.wait()
+
+    first = asyncio.create_task(gate.run("owner", heavy))
+    await entered.wait()
+    with pytest.raises(LogReadBusy):
+        await gate.run("owner", heavy)
+    second = asyncio.create_task(gate.run("admin", heavy))
+    await asyncio.sleep(0)
+    with pytest.raises(LogReadBusy):
+        await gate.run("third", heavy)
+    first.cancel()
+    await asyncio.sleep(0)
+    assert "owner" in gate.active
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    await second
+    assert not gate.active
+    with pytest.raises(LogReadBusy):
+        await gate.run("owner", heavy)
+
+
+@pytest.mark.anyio
+async def test_log_admission_principal_history_is_bounded():
+    from ge_api.services.job_logs import LogReadAdmission
+
+    gate = LogReadAdmission()
+    for index in range(1025):
+        await gate.run(str(index), AsyncMock())
+    assert len(gate.started) == 1024
+    assert "0" not in gate.started
+
+
+@pytest.mark.anyio
+async def test_remote_cache_reuses_digest_and_invalidates_credentials_and_estate(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from ge_api.services import job_logs
+    from ge_core.scrubber import Scrubber
+
+    source = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    opaque = "vendoropaque-7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    (output / "harbor.log").write_text(opaque)
+    stored = await source.put_dir_layered(output)
+    factory = AsyncMock(
+        return_value=SimpleNamespace(get_prefix=source.get_prefix, close=AsyncMock())
+    )
+    monkeypatch.setattr(job_logs, "phase_storage", factory)
+    settings = SimpleNamespace(
+        gcpbatch=SimpleNamespace(model_dump_json=lambda: "estate-a")
+    )
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        environment="gcpbatch",
+        external_ref=json.dumps({"agent": {"output_digest": stored.digest}}),
+    )
+
+    async def read(scope, masker):
+        return await job_logs.read_job_logs(job, [], settings, None, masker, scope)
+
+    await read(("owner", "before-registration"), scrub)
+    job.external_ref = json.dumps(
+        {"agent": {"output_digest": stored.digest}, "grader": {"status": "running"}}
+    )
+    await read(("owner", "before-registration"), scrub)
+    assert factory.await_count == 1
+    masked = await read(("owner", "after-registration"), Scrubber([opaque]))
+    assert opaque not in masked[0].content
+    assert factory.await_count == 2
+    await read(("admin", "after-registration"), Scrubber([opaque]))
+    assert factory.await_count == 3
+    settings.gcpbatch.model_dump_json = lambda: "estate-b"
+    await read(("admin", "after-registration"), Scrubber([opaque]))
+    assert factory.await_count == 4
+
+
+def test_sanitized_log_cache_evicts_old_entries():
+    from ge_api.services import job_logs
+
+    for index in range(17):
+        job_logs.cache_log(
+            (str(index),),
+            job_logs.JobLogRead(phase="agent", status="available", content="safe"),
+        )
+    assert len(job_logs._LOG_CACHE) == 16
+    assert ("0",) not in job_logs._LOG_CACHE
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("admin", [False, True])
+async def test_rotated_subscription_logs_are_withheld_before_any_material_read(
+    tmp_path, monkeypatch, admin
+):
+    from ge_api.db.tables import JobSubmission
+    from ge_api.routers import jobs
+
+    job_id, credential_id = uuid4(), uuid4()
+    old_token = "oldopaque-7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    (tmp_path / "harbor.log").write_text(old_token)
+    credential = SimpleNamespace(
+        user_id="owner", kind=CredentialKind.OAUTH_SUBSCRIPTION, secret_ref="rotated-B"
+    )
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="owner",
+        gateway_route=None,
+        status="failed",
+        environment="docker",
+        output_dir=str(tmp_path),
+        credential_for=lambda role: credential_id,
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(
+            side_effect=lambda model, key: job if model is JobSubmission else credential
+        ),
+        scalars=AsyncMock(return_value=[]),
+    )
+    store = SimpleNamespace(get=AsyncMock(return_value="new-token-B"))
+    reader = AsyncMock()
+    monkeypatch.setattr(jobs, "read_job_logs", reader)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        user_id="admin" if admin else "owner", is_admin=admin
+    )
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[get_services] = lambda: SimpleNamespace(
+        settings=None, secrets=store
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        response = await client.get(f"/jobs/{job_id}/logs")
+    assert response.status_code == 200
+    assert response.json()[0]["status"] == "withheld"
+    assert old_token not in response.text
+    store.get.assert_not_awaited()
+    reader.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_running_local_log_is_not_opened(monkeypatch):
+    from unittest.mock import Mock
+
+    from ge_api.services import job_logs
+
+    reader = Mock(side_effect=AssertionError("live local file must not be read"))
+    monkeypatch.setattr(job_logs, "local_log", reader)
+    job = SimpleNamespace(environment="docker", status="running")
+    logs = await job_logs.read_job_logs(job, [], None, None, scrub)
+    assert logs[0].status == "pending"
+    reader.assert_not_called()
+
+
+@pytest.mark.anyio
+async def test_phase_cleanup_failure_does_not_hide_other_logs(tmp_path, monkeypatch):
+    import json
+
+    from ge_api.services import job_logs
+
+    source = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "harbor.log").write_text("retained phase diagnostic")
+    stored = await source.put_dir_layered(output)
+    bad = SimpleNamespace(
+        get_prefix=source.get_prefix,
+        close=AsyncMock(side_effect=OSError("cleanup failed")),
+    )
+    good = SimpleNamespace(get_prefix=source.get_prefix, close=AsyncMock())
+    monkeypatch.setattr(job_logs, "phase_storage", AsyncMock(side_effect=[bad, good]))
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        environment="gcpbatch",
+        external_ref=json.dumps(
+            {
+                "agent": {"output_digest": stored.digest},
+                "grader": {"output_digest": stored.digest},
+            }
+        ),
+    )
+    logs = await job_logs.read_job_logs(job, [], None, None, scrub)
+    assert [(log.phase, log.status) for log in logs] == [
+        ("agent", "unavailable"),
+        ("grader", "available"),
+    ]
+    assert logs[1].content == "retained phase diagnostic"
+    good.close.assert_awaited_once()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("available", [False, True])
+@pytest.mark.parametrize("released", [False, True])
+async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
+    tmp_path, monkeypatch, available, released
+):
+    import json
+
+    from ge_api.services import job_logs
+    from ge_core.ports.secrets import SecretNotFound
+
+    key = "sk-" + "Ab9cD8eF7gH6iJ5kL4mN3oP2qR1sT0uV"
+    source = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "harbor.log").write_text("agent diagnostic x" + key)
+    assert key in scrub("x" + key)
+    stored = await source.put_dir_layered(output)
+    factory = AsyncMock(
+        return_value=SimpleNamespace(get_prefix=source.get_prefix, close=AsyncMock())
+    )
+    monkeypatch.setattr(job_logs, "phase_storage", factory)
+    job_id = uuid4()
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="owner",
+        environment="gcpbatch",
+        status="running",
+        credential_for=lambda role: None,
+        gateway_route=SimpleNamespace(
+            job_id=job_id,
+            secret_ref="this-job-key",
+            released_at="released" if released else None,
+        ),
+        external_ref=json.dumps({"agent": {"output_digest": stored.digest}}),
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=job), scalars=AsyncMock(return_value=[])
+    )
+    store = SimpleNamespace(get=AsyncMock(return_value=key))
+    if not available:
+        store.get.side_effect = SecretNotFound("this-job-key")
+    settings = SimpleNamespace(
+        gcpbatch=SimpleNamespace(model_dump_json=lambda: "test-estate")
+    )
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        user_id="owner", is_admin=False
+    )
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[get_services] = lambda: SimpleNamespace(
+        settings=settings, secrets=store
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        response = await client.get(f"/jobs/{job_id}/logs")
+    assert response.status_code == 200
+    assert key not in response.text
+    assert response.json()[0]["status"] == ("available" if available else "unavailable")
+    store.get.assert_awaited_once_with("this-job-key")
+    if available:
+        assert "agent diagnostic" in response.json()[0]["content"]
+    else:
+        factory.assert_not_awaited()

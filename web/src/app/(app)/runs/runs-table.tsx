@@ -19,7 +19,7 @@ import {
 } from "@/data/runs-client";
 import { cn, formatUsd } from "@/lib/utils";
 
-import { isOwnRun, runHref } from "./run-link";
+import { isOwnRun, runHref, runLogsHref } from "./run-link";
 
 /**
  * Every run in one table — searchable, filterable, sortable (principal item
@@ -370,6 +370,7 @@ function RunRow({
   retryError: string | null;
 }) {
   const href = runHref(run, devUserId);
+  const logsHref = runLogsHref(run, devUserId);
   const own = isOwnRun(run, devUserId);
   const active = run.status === "pending" || run.status === "running";
   const hasRowError = Boolean(
@@ -424,6 +425,11 @@ function RunRow({
           ) : (
             runTaskLabel(run)
           )}
+          {logsHref ? (
+            <Link href={logsHref} onClick={(event) => event.stopPropagation()} className="block text-xs text-muted hover:underline">
+              Execution logs
+            </Link>
+          ) : null}
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
           {run.dataset ?? <span className="text-faint">—</span>}

@@ -190,7 +190,7 @@ export function usePlatformRun(
 ) {
   const queryClient = useQueryClient();
   const taskId = typeof subject === "string" ? subject : null;
-  const exactJobId = taskId === null ? undefined : initialJobId;
+  const exactJobId = initialJobId;
   const draftSubject = typeof subject === "string" ? null : subject;
   const subjectKey = runSubjectKey(subject);
   const taskResolution = useQuery({
@@ -249,8 +249,14 @@ export function usePlatformRun(
   const exactJobMismatch =
     exactJobId !== undefined &&
     job.data !== undefined &&
-    job.data.taskId !== taskId
-      ? new Error("This run does not belong to the requested task.")
+    (taskId !== null
+      ? job.data.taskId !== taskId
+      : job.data.draftRevisionId !== draftSubject!.revisionId)
+      ? new Error(
+          taskId !== null
+            ? "This run does not belong to the requested task."
+            : "This run does not belong to the requested draft revision.",
+        )
       : null;
   const visibleJob = exactJobMismatch ? undefined : (job.data ?? activeJob);
   const cancelMutation = useMutation({

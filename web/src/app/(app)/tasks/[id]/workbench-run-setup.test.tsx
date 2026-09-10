@@ -24,6 +24,7 @@ const LANES = [
 ] as const;
 
 beforeEach(() => {
+  vi.spyOn(api, "fetchJobLogs").mockResolvedValue([]);
   // Registry rows as the API returns them (RunGroupLaneReadinessRead).
   vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
     lanes: [

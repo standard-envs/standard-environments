@@ -115,6 +115,20 @@ def build_job_runner(settings: Settings) -> JobRunner:
     )
 
 
+async def load_gcp_worker_credentials(
+    settings: Settings, secrets: SecretStore
+) -> tuple[dict, service_account.Credentials]:
+    """Load the configured Batch service account without ambient credentials."""
+    ref = settings.gcpbatch.worker_credential_ref
+    if not ref:
+        raise ValueError("GCP worker credential is not configured")
+    info = json.loads(await secrets.get(ref))
+    credentials = service_account.Credentials.from_service_account_info(
+        info, scopes=("https://www.googleapis.com/auth/cloud-platform",)
+    )
+    return info, credentials
+
+
 def build_gcp_batch_runner(
     settings: Settings, secrets: SecretStore
 ) -> GcpBatchRunner | None:
@@ -148,10 +162,7 @@ def build_gcp_batch_runner(
         from ge_core.gcp_batch.placement import GoogleCapacityClient
         from ge_core.gcp_batch.registry import RegistryImageResolver
 
-        info = json.loads(await secrets.get(ref))
-        credentials = service_account.Credentials.from_service_account_info(
-            info, scopes=("https://www.googleapis.com/auth/cloud-platform",)
-        )
+        info, credentials = await load_gcp_worker_credentials(settings, secrets)
         batch_client = GoogleBatchClient(
             project=project, region=region, credentials_info=info
         )

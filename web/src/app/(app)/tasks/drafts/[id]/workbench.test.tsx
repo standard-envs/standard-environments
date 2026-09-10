@@ -9,6 +9,9 @@ import { apiUrl } from "@/data/test-support";
 
 import { DraftWorkbench } from "./workbench";
 
+const replaceRoute = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: replaceRoute }) }));
+
 const DRAFT_ID = "bc5c2804-e7c5-416f-b13f-5b6e61ef25cd";
 
 function wrapper() {
@@ -238,6 +241,29 @@ describe("DraftWorkbench", () => {
       await screen.findByText("authored revision: run in progress"),
     ).toBeInTheDocument();
     expect(workspaceReads).toBeGreaterThanOrEqual(2);
+  });
+
+  it("restores retained diagnostics for an exact failed draft run", async () => {
+    const job: api.PlatformJob = {
+      id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      submittedAt: "2026-08-29T12:00:00Z",
+      kind: "harbor_run", status: "failed", environment: "docker",
+      cancelRequestedAt: null, estimatedUsd: 1, trialIds: [], liveTrialIds: [],
+      draftRevisionId: "a21c4102-86f0-408d-b39e-00b0a4f3aa42",
+    };
+    const active = vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchJob").mockResolvedValue(job);
+    vi.spyOn(api, "fetchJobLogs").mockResolvedValue([{
+      phase: "execution", path: "harbor.log", status: "available",
+      content: "draft failed before trial creation", truncated: false,
+    }]);
+    vi.stubGlobal("fetch", vi.fn(async () => workspaceResponse()));
+    render(<DraftWorkbench draftId={DRAFT_ID} initialJobId={job.id} />, { wrapper: wrapper() });
+    expect(await screen.findByText("draft failed before trial creation")).toBeInTheDocument();
+    expect(active).not.toHaveBeenCalled();
+    expect(new URL(window.location.href).searchParams.get("job")).toBe(job.id);
+    fireEvent.click(screen.getByRole("button", { name: "New run" }));
+    expect(replaceRoute).toHaveBeenCalledWith(`/tasks/drafts/${DRAFT_ID}`);
   });
 
   it("enables submission when the tracked authored run completes", async () => {

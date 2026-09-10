@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef } from "react";
 
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
@@ -23,6 +24,8 @@ import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
 import type { LayoutConfig } from "@/modules/types";
 
+import { JobLogs } from "../../[id]/job-logs";
+
 import { AppSelector } from "./app-selector";
 import { HarborAuthoringEditor } from "./harbor-authoring-editor";
 
@@ -43,7 +46,13 @@ const draftInstructionLayout: LayoutConfig = {
   },
 };
 
-export function DraftWorkbench({ draftId }: { draftId: string }) {
+export function DraftWorkbench({
+  draftId,
+  initialJobId,
+}: {
+  draftId: string;
+  initialJobId?: string;
+}) {
   const { identity, capabilities } = useIdentity();
   const queryClient = useQueryClient();
   const writeController = useRef<AbortController | undefined>(undefined);
@@ -207,7 +216,7 @@ export function DraftWorkbench({ draftId }: { draftId: string }) {
               : `App selection failed: ${selectApps.error.message}`}
           </p>
         ) : null}
-        <DraftRunControls workspace={draft} />
+        <DraftRunControls workspace={draft} initialJobId={initialJobId} />
       </main>
       <footer className="flex h-[33px] items-center gap-3 border-t border-border bg-panel px-3 font-mono text-[11px] text-faint">
         <span>{draft.apps.length} apps</span>
@@ -230,16 +239,20 @@ function AuthorRunChip({ status }: { status: AuthorRunStatus }) {
 
 function DraftRunControls({
   workspace,
+  initialJobId,
 }: {
+  initialJobId?: string;
   workspace: import("@/data/authoring-client").DraftAuthoringWorkspace;
 }) {
   const { identity, capabilities } = useIdentity();
   const executionLanes = useExecutionLanes(identity.userId);
   const queryClient = useQueryClient();
+  const router = useRouter();
   const refreshedJobState = useRef<string | null>(null);
   const setup = useRunSetupController(
     { draftId: workspace.draftId, revisionId: workspace.revisionId },
     identity.userId,
+    initialJobId,
   );
   const {
     run,
@@ -282,6 +295,9 @@ function DraftRunControls({
     if (!job) {
       return;
     }
+    const url = new URL(window.location.href);
+    url.searchParams.set("job", job.id);
+    window.history.replaceState(null, "", url);
     const observed = `${job.id}:${job.status}`;
     if (refreshedJobState.current === observed) return;
     refreshedJobState.current = observed;
@@ -300,6 +316,11 @@ function DraftRunControls({
       <div className="flex items-center gap-2 px-3 pt-3">
         <span className="section-label">Run authored revision</span>
         <div className="flex-1" />
+        {initialJobId ? (
+          <Button variant="ghost" onClick={() => router.replace(`/tasks/drafts/${workspace.draftId}`)}>
+            New run
+          </Button>
+        ) : null}
         {active ? (
           <Button
             variant="danger"
@@ -331,6 +352,7 @@ function DraftRunControls({
           Submission failed: {submit.error.message}
         </p>
       ) : null}
+      {run.job ? <JobLogs jobId={run.job.id} terminal={!active} /> : null}
       <EmptyRun
         agents={roster}
         target={chosenTargets?.[0] ?? null}
