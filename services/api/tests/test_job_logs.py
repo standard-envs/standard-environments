@@ -209,10 +209,10 @@ async def test_aws_log_reads_configured_profile_and_phase_keys(
     client.get_object.side_effect = lambda **kwargs: {
         "Body": io.BytesIO(objects[kwargs["Key"]])
     }
-    session = Mock()
-    session.client.return_value = client
-    session_factory = Mock(return_value=session)
-    monkeypatch.setattr("boto3.Session", session_factory)
+    clients = Mock()
+    clients.get.return_value = client
+    clients_factory = Mock(return_value=clients)
+    monkeypatch.setattr("ge_api.services.job_logs.AwsClients", clients_factory)
     region = SimpleNamespace(region="us-east-1", bucket="logs")
     settings = SimpleNamespace(
         awsbatch=SimpleNamespace(
@@ -232,7 +232,8 @@ async def test_aws_log_reads_configured_profile_and_phase_keys(
         ).content == payload.decode()
     finally:
         await storage.close()
-    session_factory.assert_called_once_with(profile_name="configured-worker")
+    clients_factory.assert_called_once_with(settings.awsbatch)
+    clients.get.assert_called_once_with("s3", region.region)
     assert all(
         call.kwargs["Bucket"] == "logs" for call in client.get_object.call_args_list
     )
