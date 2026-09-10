@@ -67,3 +67,7 @@ files, two `images/verifier/example/**/test.sh` files, adapter task-template
 fixture `test.sh` are benchmark/verifier entrypoints or historical fixture data.
 They are retained as source/evidence, not treated as redundant pytest/Vitest
 cases. Changes to benchmark grading would require their own authoring work.
+
+Focused pre-push pytest commands explicitly select the repository configuration
+with `-c pyproject.toml`. A package-local config otherwise skips root environment
+isolation; the existing command-execution tests assert the actual emitted argv.

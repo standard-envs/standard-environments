@@ -1,6 +1,7 @@
 # Test suite audit and CI recovery — Ticket 136
 
-Base: `1e1d5d52a3801f0c57c8584350c98e0c393c64ff`. Worktree: `test-suite-audit`.
+Audit baseline: `1e1d5d52a3801f0c57c8584350c98e0c393c64ff`. Implementation rebased
+onto `8c1bb1d1` (PR #308). Worktree: `test-suite-audit`.
 Decision: remove Playwright entirely; prune only evidence-backed duplication or
 no-signal assertions. Required repository CI checks must finish within ten minutes
 of runner startup, including setup, excluding queue time and external review bots.
@@ -57,11 +58,29 @@ operator dotenv files; explicit fixture dotenv files and opt-in live gates work.
 
 ## Validation status
 
-Implementation and validation are in progress. Final measured evidence will be
-recorded here before handoff. Hosted acceptance requires three successful runs on
-the final revision, including one cold-cache run, all inside the budget. Billing
-must be restored by the account owner before those runs can execute; local Linux
-results do not substitute for hosted acceptance.
+- Full macOS Python suite before the rebase: **6,345 passed, 3 skipped in 181.38s**
+  with four workers. The earlier integrated run loaded an old cache-harness module
+  while that file was being corrected; all four cache/alias checks subsequently
+  passed together in 8.10s.
+- Final frontend suite: **1,377 passed across 82 Vitest files in 28.05s**.
+  TypeScript and ESLint pass. Three targeted mutation probes failed as expected.
+- CLI tooling, CI partition/aggregate contracts and settings isolation:
+  **74 passed in 34.07s**. A forced hanging pytest child failed the run in 1.36s
+  with its node identified, instead of silently restarting the worker. The final
+  focused pre-push root-config correction passes **55 tooling tests in 43.90s**.
+- Ruff, mypy (316 source files), dependency policy, frozen lock checks, and
+  OpenAPI contracts pass before the rebase. OKF graph regeneration, strict
+  validation, impact and freshness checks also pass after the rebase.
+- Final Linux matrix on the rebased implementation: **6,352 passed, 5 skipped**.
+  The longest surface completed in **170 seconds wall time**; dependency and
+  hosted runner setup are excluded. Full measurements are in the
+  [Linux diagnosis](linux-ci-diagnosis.md). The pre-push hook runs the full local
+  gate on the committed branch before publication.
+
+Hosted acceptance still requires three successful runs on the final revision,
+including one cold-cache run, all inside the budget. Billing must be restored by
+the account owner before those runs can execute; local Linux results do not
+substitute for hosted acceptance.
 
 ## Review
 

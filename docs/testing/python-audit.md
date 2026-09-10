@@ -105,3 +105,13 @@ All app-selection survivors are in `services/api/tests/test_app_selection_mutati
 ## Summary
 
 Seven duplicate definitions and 31 repeated invocations are removed with explicit surviving coverage. The larger improvement comes from making failure, concurrency, and environment boundaries deterministic while preserving the tests that exposed real defects. Hosted ten-minute acceptance and the Linux runner repair are separate evidence tracked by the controller.
+
+## Rebase reconciliation
+
+Implementation was rebased onto `8c1bb1d1` (PR #308) after the audit baseline.
+Upstream independently landed most of the same ORM fixture repairs; those fixes
+appear once in the final tree. This branch retains the additional plain-job refresh
+and stable image-build recovery-page ID capture. New upstream admission, build-failure
+and redaction tests remain because they exercise distinct pending-digest states.
+The inventory current-count column reflects the rebased tree; baseline runtime
+columns retain their historical meaning.

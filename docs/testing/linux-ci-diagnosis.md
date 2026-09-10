@@ -37,4 +37,30 @@ These measurements use the audit snapshot based on `1e1d5d52`, before rebasing o
 
 The worker failure was the fake-Harbor acceptance test's hidden Docker-provider probe. The core failures came from missing root isolation fixtures. These are diagnostic results, not passing final acceptance; their corrections require subsequent validation.
 
+## Validated Linux revision
+
+The final four-surface run used a clean git checkout of `421fea23711f62950dcac635d4f111801e8b8fd4`, rebased onto `8c1bb1d1`, with the locked dependencies and fresh `ge_test_linux_final_<surface>_gw<worker>` databases. Every invocation used `-c pyproject.toml`, two xdist workers, a 60-second thread timeout, no worker restarts, and a 390-second outer timeout.
+
+| Surface | Result | Pytest time | Command wall time |
+| --- | --- | --- | --- |
+| Core | 1,960 passed | 42.86 s | 43 s |
+| Worker | 840 passed; 1 skipped | 54.62 s | 55 s |
+| API | 2,708 passed; 2 skipped | 168.96 s | 170 s |
+| Tools | 844 passed; 2 skipped | 24.30 s | 25 s |
+
+All four commands exited zero: **6,352 passed and 5 skipped**. The longest surface took 170 seconds including pytest startup and fixture setup. This excludes dependency installation and hosted runner setup. Logs and JUnit reports are retained as `/tmp/ge-test-audit/linux-final-<surface>.log` and `.xml`; `linux-final-matrix-results.txt` records exit codes and wall times.
+
+The fake-Harbor acceptance test was also verified independently on fresh databases: its original form failed in 4.82 seconds without a Docker daemon, then passed in 3.62 seconds after the test supplied provider absence for its two exact synthetic sessions. HTTP, SSE, subprocess supervision, evidence cleanup, and terminal-result assertions still execute.
+
+After the matrix, the same explicit root-config selection was applied to focused
+pre-push pytest commands. Existing real hook command tests passed: **55 tests in
+43.90 seconds** on macOS. This follow-up changes local test dispatch only; the
+product and CI matrix commands remain those validated above.
+
+## Timeout process-group probe
+
+A separate Linux probe ran the CI-style `timeout --signal=TERM --kill-after=...` pipeline with `pipefail` and `tee`. Its parent, child, and grandchild all ignored SIGTERM. The forced timeout returned 137 and all three owned PIDs disappeared within 0.713 seconds. Normal success and deliberate failure propagated exit codes 0 and 7. Evidence is retained in `/tmp/ge-test-audit/timeout-probe.json` and `timeout-command.log`.
+
+This proves cleanup of descendants in the command's process group. It does not prove cleanup of deliberately detached process groups; their ownership protocols and hosted runner teardown remain separate boundaries.
+
 The Linux container is a useful reproduction environment, not hosted-run acceptance evidence. Hosted runner setup, architecture, resources, caches, and billing still determine whether the required checks meet the ten-minute budget.

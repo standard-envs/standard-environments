@@ -331,6 +331,7 @@ def test_pre_push_runs_exact_mixed_python_test_files(tmp_path: Path):
         "<packages/ge-core/tests/test_models.py> "
         "<services/api/tests/test_tasks_api.py>",
         "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
+        "<-c> <pyproject.toml> "
         "<cli/tests/test_commands.py> <packages/ge-core/tests/test_models.py> "
         "<services/api/tests/test_tasks_api.py> <-q>",
     ]
@@ -351,7 +352,7 @@ def test_pre_push_runs_each_python_test_surface_by_exact_path(
 ):
     calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
 
-    assert calls[-1].endswith(f"<pytest> <{path}> <-q>")
+    assert calls[-1].endswith(f"<pytest> <-c> <pyproject.toml> <{path}> <-q>")
     assert "running 1 touched Python test files" in output
 
 
@@ -386,6 +387,7 @@ def test_pre_push_scopes_test_only_first_push_against_remote_main(tmp_path: Path
 
     assert calls[-1].startswith(
         "uv <run> <python> <scripts/suite_lock.py> <--> <uv> <run> <pytest> "
+        "<-c> <pyproject.toml> "
         "<services/worker/tests/test_service.py>"
     )
     assert "running 1 touched Python test files" in output
@@ -411,7 +413,9 @@ def test_pre_push_runs_the_destination_of_a_renamed_test_file(tmp_path: Path):
         capture_all=True,
     )
 
-    assert calls[-1].endswith("<pytest> <cli/tests/test_new.py> <-q>")
+    assert calls[-1].endswith(
+        "<pytest> <-c> <pyproject.toml> <cli/tests/test_new.py> <-q>"
+    )
 
 
 def test_pre_push_preserves_production_mapping_for_source_to_test_rename(
@@ -471,7 +475,7 @@ def test_pre_push_runs_python_support_files_at_the_owning_test_root(
         extra_base_paths=(f"{owner}/test_owner.py",),
     )
 
-    assert calls[-1].endswith(f"<pytest> <{owner}> <-q>")
+    assert calls[-1].endswith(f"<pytest> <-c> <pyproject.toml> <{owner}> <-q>")
     assert f"<{path}>" not in calls[-1]
     assert "contracts check-py" not in output
 
@@ -504,7 +508,7 @@ def test_pre_push_runs_non_current_ref_tests_from_the_pushed_tree(tmp_path: Path
         remove_paths_before_hook=(path,),
     )
 
-    assert calls[-1].endswith(f"<pytest> <{path}> <-q>")
+    assert calls[-1].endswith(f"<pytest> <-c> <pyproject.toml> <{path}> <-q>")
     assert "contracts check-py" not in output
 
 
@@ -544,7 +548,7 @@ def test_pre_push_preserves_literal_control_characters_in_test_path_argv(
     path = f"cli/tests/test_control{separator}character.py"
     calls, output = _hook_make_calls_for_change(tmp_path, path, capture_all=True)
 
-    assert calls[-1].endswith(f"<pytest> <{path}> <-q>")
+    assert calls[-1].endswith(f"<pytest> <-c> <pyproject.toml> <{path}> <-q>")
     assert "contracts check-py" not in output
 
 

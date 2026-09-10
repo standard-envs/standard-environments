@@ -342,6 +342,8 @@ def execute(paths: list[str]) -> None:
                 "uv",
                 "run",
                 "pytest",
+                "-c",
+                "pyproject.toml",
                 *pytest_targets,
                 "-q",
             ]
