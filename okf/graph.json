@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T01:50:09.679183+00:00",
+    "extracted_at": "2026-09-10T02:01:13.509605+00:00",
     "root_path": ".",
     "node_count": 325,
     "edge_count": 810,
@@ -246,8 +246,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4a15b581bdb470d6ce62bfb5b46c894ba5dde280346d8ffbbb3c1e37d7d4b7f0",
-        "word_count": 1158,
+        "sha256": "9995a4bfdb61f7ee8f43c81332e2bb1ea48929973d337d68542f9db003d2db22",
+        "word_count": 1175,
         "verified_count": 1
       }
     },
@@ -403,13 +403,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-10T01:49:32Z",
+      "timestamp": "2026-09-10T02:01:12Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f4e23f92ee19fea235dc4e49a5e8d0f1b1d65789026185eae0834bc4e81f4f52",
-        "word_count": 1832,
+        "sha256": "6bf0ded3d0634fa522e871e4ec5c3f524a161bf7c1d96a4c28fef59ed57516f8",
+        "word_count": 1849,
         "verified_count": 1
       }
     },
@@ -493,7 +493,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7d96d7e6cd46a2e031d912c92c20aafad263e6422657a044173a1cb7644a4ea9",
+        "sha256": "f212c018057b7acb1f22323a0b4facfe17cb2fdac6dc91ee8fcf09c6c48f894b",
         "word_count": 3777,
         "verified_count": 1,
         "generated": {
@@ -549,12 +549,12 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-10T01:48:10Z",
+      "timestamp": "2026-09-08T22:20:47Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "63623e101c92166647da70a8827eb40cae9131051766ae96f7d9920d3c545695",
+        "sha256": "efca545c80fd74e658e8449064f66b59614287e65afa4aef06214f817f436cda",
         "word_count": 1777,
         "verified_count": 1
       }
@@ -636,8 +636,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0bc7a72b693d9aa934c3a62873796db1d037a6c3f11ef61e261e2dd3eda6339c",
-        "word_count": 1147,
+        "sha256": "e0ec1bbc4ed1815bb296f0bff442d5bc63aee8e6fee150ab731c0d4e031bb211",
+        "word_count": 1164,
         "verified_count": 1
       }
     },
@@ -688,8 +688,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b317fc69e4c9a0e7f6cfae2c6b0936fdb782bef9ad2e289f633509ff7ee29b13",
-        "word_count": 1493,
+        "sha256": "ea60af181c13dd90cb65cb4b1aeb4cddf42473fa3f80a4a63d5c0813353c9cb3",
+        "word_count": 1510,
         "verified_count": 1
       }
     },
@@ -774,12 +774,12 @@
       ],
       "description": "Current Temporal dataset workflows and the separate PostgreSQL evaluation-worker queue.",
       "resource": "services/orchestrator/src/ge_orchestrator/main.py",
-      "timestamp": "2026-09-10T01:48:10Z",
+      "timestamp": "2026-09-10T01:10:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e4822eeb77cf281cdf75f957a75a2bffc1026976b1e5e629413513a0305c5645",
+        "sha256": "d0fae54c46aec7357b2b9d180f24b769549e62c9f5e53bd187f2a90e2903bf89",
         "word_count": 305,
         "verified_count": 1
       }
@@ -807,8 +807,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "58e4d851f6b9b344ff95acbbada11d7c2344992ee02424e484292b96a689a0d1",
-        "word_count": 1712,
+        "sha256": "f9eb1dad4c0d1a2f4fb444956b97362bd8525427cd0d5f51ca68ae4793fa3956",
+        "word_count": 1729,
         "verified_count": 1
       }
     },
@@ -1443,8 +1443,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8cd259db9e10ad3bfc24add959b6e3633a16c713a83de2ccef33f5afeacd1038",
-        "word_count": 1315,
+        "sha256": "fdfec9fdfe8011e261e91bbc1e020be953d31fb59d080acb0d4910891201d17c",
+        "word_count": 1332,
         "verified_count": 1
       }
     },
@@ -1556,8 +1556,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f275c595dd113438abdd9b397d6e6b158bd532585d679018a4ad6cabe1543200",
-        "word_count": 1755,
+        "sha256": "6aad85982d61ad56013b32492ed75a49f8b36d2cbfe5eb1bfe6a06e6eed86c54",
+        "word_count": 1772,
         "verified_count": 1
       }
     },
@@ -9819,7 +9819,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Compose merge reference",
-        "line_number": 256,
+        "line_number": 258,
         "raw_target": "https://docs.docker.com/reference/compose-file/merge/"
       }
     },

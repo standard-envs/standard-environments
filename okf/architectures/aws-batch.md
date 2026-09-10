@@ -4,7 +4,7 @@ title: "AWS Batch Resilience Lane"
 description: "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery."
 resource: "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
 tags: [aws, batch, resiliency, execution, capacity]
-timestamp: "2026-09-10T01:49:32+00:00"
+timestamp: "2026-09-10T02:01:12+00:00"
 status: stable
 sources:
   - resource: "docs/implementation/aws-batch.md"
@@ -12,8 +12,8 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "codex/ticket-232-registry-estate"
-  at: "2026-09-10T01:49:32+00:00"
-  method: "Retirement integration against main e05842fb: 122 focused estate, Compose isolation and AWS admission tests passed; two mocked Terraform transitions passed and both regional/global modules validate. Targeted mypy passed. Both execution roles retain logs/token access without ECR; source admission uses approved central digests after removing regional image maps. Seven admission regressions exposed the stale map reference during integration. No live cloud run, IAM deployment or repository deletion."
+  at: "2026-09-10T02:01:12+00:00"
+  method: "Final retirement integration with merged PR303/main fac45202: 196 focused source bootstrap/client/token, estate, Compose and AWS admission tests passed; one Docker test deselected. Preserved configured GCP credential origin and both execution-role identities; removed ECR grants and regional maps while retaining approved central source digests. Prior exact retirement head 9ca0d063 passed 6311 Python tests and 1381 web tests, two mocked Terraform cases, both module validations and targeted mypy. Regenerated OKF from repository sources. No live cloud run, IAM deployment or ECR deletion."
   status: pass
 stale_after: "2027-03-08"
 related:
@@ -228,7 +228,9 @@ Source-build phase manifests stage only the trusted egress helper with host Dock
 
 Registry token fetching is forced into the isolated daemon. The private build client
 retains authentication only for approved dependency hosts matching the trusted
-platform bootstrap registry origin; task kwargs cannot expand that grant.
+provider registry origin: configured GCP registry host, or AWS/local bootstrap
+registry. A public GCP bootstrap does not narrow the private dependency grant;
+task kwargs cannot expand it.
 
 For long GCP phases, every source recipe/import refreshes the private client token
 for the exact registry authorized by the GCP runner, intersected with approved

@@ -68,7 +68,9 @@ its pinned regional helper. The runner checks that source manifests include it.
 Registry authentication follows the same boundary. The private buildx client
 configuration forces `BUILDKIT_NO_CLIENT_TOKEN=true`, so registry token realms are
 fetched by the isolated daemon. It retains credentials only for approved dependency
-hosts that also match the trusted platform bootstrap registry origin. Global
+hosts that also match the trusted provider registry origin: the configured GCP
+registry host, or the bootstrap registry for AWS/local builds. A public GCP
+bootstrap may therefore live outside the private dependency registry. Global
 credential stores become host-specific helpers; unrelated credentials and proxy
 settings are excluded. Before every recipe or image-only import, GCP source builds
 refresh the VM access token for the exact registry already authorized by the runner
