@@ -20,7 +20,7 @@ sources:
 verified:
   by: "controller"
   at: "2026-09-10T18:00:13Z"
-  method: "Published task file preview verified with focused API visibility/content tests, the complete 1,380-test Vitest suite, TypeScript, and ESLint. Each click reads one bounded, digest-verified UTF-8 layer blob; no cloud deployment claimed."
+  method: "Published task file preview verified with focused API visibility/content tests, the complete 1,381-test Vitest suite, TypeScript, and ESLint. The index collects every manifest page; each click reads one bounded, digest-verified UTF-8 layer blob. No cloud deployment claimed."
   status: pass
 stale_after: "2027-08-29"
 related:

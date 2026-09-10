@@ -21,7 +21,7 @@ sources:
 verified:
   by: "controller"
   at: "2026-09-10T18:00:13Z"
-  method: "Published task inspection now reads one manifest-authorized, bounded, digest-verified UTF-8 layer object per click. Verified against live GCS through the local UI plus 13 focused API tests, 1,380 web tests, TypeScript, and ESLint; then as before: 233c-2b launch-path and admission-gate evidence remains unchanged."
+  method: "Published task inspection now collects every manifest page and reads one authorized, bounded, digest-verified UTF-8 layer object per click. Verified against live GCS through the local UI plus 13 focused API tests, 1,381 web tests, TypeScript, and ESLint; then as before: 233c-2b launch-path and admission-gate evidence remains unchanged."
   status: pass
 stale_after: "2027-08-29"
 related:

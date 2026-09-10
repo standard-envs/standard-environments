@@ -819,7 +819,21 @@ const manifestEntryWireSchema = z.object({
 const manifestWireSchema = z.object({
   entries: z.array(manifestEntryWireSchema),
   total: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+  offset: z.number().int().nonnegative(),
 });
+
+const TASK_MANIFEST_PAGE_SIZE = 500;
+
+function manifestEntriesFromWire(page: z.infer<typeof manifestWireSchema>): ManifestEntry[] {
+  return page.entries.map((entry) => ({
+    path: entry.path,
+    directory: entry.directory,
+    sizeBytes: entry.size_bytes,
+    digest: entry.digest,
+    mode: entry.mode,
+  }));
+}
 
 /**
  * The task's layer manifest — paths, sizes, modes, digests.
@@ -834,20 +848,37 @@ export async function fetchTaskManifest(
   taskId: string,
   signal?: AbortSignal,
 ): Promise<readonly ManifestEntry[] | undefined> {
+  const path = `/tasks/${encodeURIComponent(taskId)}/tree`;
   const payload = await proposedJson(
-    // The server caps tree pages at 500 (MAX_TREE_PAGE); asking for more
-    // is a 422, not a bigger page.
-    `/tasks/${encodeURIComponent(taskId)}/tree?limit=500`,
+    `${path}?limit=${TASK_MANIFEST_PAGE_SIZE}&offset=0`,
     signal,
   );
   if (payload === undefined) return undefined;
-  return manifestWireSchema.parse(payload).entries.map((entry) => ({
-    path: entry.path,
-    directory: entry.directory,
-    sizeBytes: entry.size_bytes,
-    digest: entry.digest,
-    mode: entry.mode,
-  }));
+  const first = manifestWireSchema.parse(payload);
+  if (first.offset !== 0 || first.limit !== TASK_MANIFEST_PAGE_SIZE) {
+    throw new DatasetRequestError("Task manifest page does not match the requested window", 502);
+  }
+  const entries = manifestEntriesFromWire(first);
+  while (entries.length < first.total) {
+    const nextOffset = entries.length;
+    const next = manifestWireSchema.parse(await datasetJson(
+      `${path}?limit=${TASK_MANIFEST_PAGE_SIZE}&offset=${nextOffset}`,
+      signal,
+    ));
+    if (
+      next.offset !== nextOffset ||
+      next.limit !== TASK_MANIFEST_PAGE_SIZE ||
+      next.total !== first.total ||
+      next.entries.length === 0
+    ) {
+      throw new DatasetRequestError("Task manifest changed during pagination", 502);
+    }
+    entries.push(...manifestEntriesFromWire(next));
+  }
+  if (entries.length !== first.total) {
+    throw new DatasetRequestError("Task manifest pagination exceeded its total", 502);
+  }
+  return entries;
 }
 
 export interface TaskFile {

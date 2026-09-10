@@ -539,6 +539,8 @@ describe("fetchTaskManifest", () => {
             },
           ],
           total: 2,
+          limit: 500,
+          offset: 0,
         }),
       ),
     );
@@ -553,6 +555,30 @@ describe("fetchTaskManifest", () => {
         mode: "0755",
       },
     ]);
+  });
+
+  it("collects every manifest page before returning the file index", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(json({
+        entries: [{ path: "instruction.md", directory: false, size_bytes: 12, digest: DIGEST, mode: "0644" }],
+        total: 2,
+        limit: 500,
+        offset: 0,
+      }))
+      .mockResolvedValueOnce(json({
+        entries: [{ path: "tests/run.py", directory: false, size_bytes: 20, digest: DIGEST, mode: "0755" }],
+        total: 2,
+        limit: 500,
+        offset: 1,
+      }));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(fetchTaskManifest(TASK_ID)).resolves.toHaveLength(2);
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining("limit=500&offset=1"),
+      { method: "GET", signal: undefined },
+    );
   });
 
   it("resolves undefined while the tree route is absent", async () => {
