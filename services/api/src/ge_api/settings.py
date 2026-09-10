@@ -97,7 +97,9 @@ class ApiSettings(BaseSettings):
     #: on Beast, and a dataset whose tasks share large blobs (apex-agents-v1.1:
     #: 60 GB logical over 7.9 GB unique) is copied out in full there and dies
     #: with EDQUOT (2026-09-10).
-    dataset_import_snapshot_parent: Path = Path.home() / "HDD14TB/envelopes/.import-snapshots"
+    dataset_import_snapshot_parent: Path = (
+        Path.home() / "HDD14TB/envelopes/.import-snapshots"
+    )
     #: Reviewed MCP components available to image composition on this host.
     mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
     #: Optional for local Restless experiments; the hosted default stays unset.

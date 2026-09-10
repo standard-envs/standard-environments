@@ -4,15 +4,14 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T01:11:32.815929+00:00",
+    "extracted_at": "2026-09-10T01:44:28.699543+00:00",
     "root_path": ".",
-    "node_count": 326,
+    "node_count": 325,
     "edge_count": 810,
-    "density": 0.007645,
+    "density": 0.007692,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
-      "..",
       "adrs",
       "architectures",
       "codebase",
@@ -247,8 +246,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4a15b581bdb470d6ce62bfb5b46c894ba5dde280346d8ffbbb3c1e37d7d4b7f0",
-        "word_count": 1158,
+        "sha256": "9995a4bfdb61f7ee8f43c81332e2bb1ea48929973d337d68542f9db003d2db22",
+        "word_count": 1175,
         "verified_count": 1
       }
     },
@@ -409,8 +408,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "22241f2e773c406fd6780cc5673bbe78ef321595d34ebe420240374a34b59ca2",
-        "word_count": 1820,
+        "sha256": "34692c551e617ce5779595fbe3a41f5e0ec635693792b8aa7bd93f82a4928f53",
+        "word_count": 1837,
         "verified_count": 1
       }
     },
@@ -494,7 +493,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f7536a199a0ec2b0c4fe771ac0963d72f7731e2b65c70d7a49bdcbe46eefebc5",
+        "sha256": "f212c018057b7acb1f22323a0b4facfe17cb2fdac6dc91ee8fcf09c6c48f894b",
         "word_count": 3777,
         "verified_count": 1,
         "generated": {
@@ -555,7 +554,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "90224841fa3caac1e33206e313834455f418a43ac13ebccc835a7eb1efb6715e",
+        "sha256": "efca545c80fd74e658e8449064f66b59614287e65afa4aef06214f817f436cda",
         "word_count": 1777,
         "verified_count": 1
       }
@@ -637,8 +636,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0bc7a72b693d9aa934c3a62873796db1d037a6c3f11ef61e261e2dd3eda6339c",
-        "word_count": 1147,
+        "sha256": "e0ec1bbc4ed1815bb296f0bff442d5bc63aee8e6fee150ab731c0d4e031bb211",
+        "word_count": 1164,
         "verified_count": 1
       }
     },
@@ -689,8 +688,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e04c7ec339a2292e04fcec393c515f631cc04ac64ed823e2a6885fa51c387ab2",
-        "word_count": 1336,
+        "sha256": "ea60af181c13dd90cb65cb4b1aeb4cddf42473fa3f80a4a63d5c0813353c9cb3",
+        "word_count": 1510,
         "verified_count": 1
       }
     },
@@ -780,7 +779,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1e7a8defccd2157c74d7634992d1eb921564b046584b34a04272f814b0f11430",
+        "sha256": "d0fae54c46aec7357b2b9d180f24b769549e62c9f5e53bd187f2a90e2903bf89",
         "word_count": 305,
         "verified_count": 1
       }
@@ -808,8 +807,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "58e4d851f6b9b344ff95acbbada11d7c2344992ee02424e484292b96a689a0d1",
-        "word_count": 1712,
+        "sha256": "f9eb1dad4c0d1a2f4fb444956b97362bd8525427cd0d5f51ca68ae4793fa3956",
+        "word_count": 1729,
         "verified_count": 1
       }
     },
@@ -1444,8 +1443,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8cd259db9e10ad3bfc24add959b6e3633a16c713a83de2ccef33f5afeacd1038",
-        "word_count": 1315,
+        "sha256": "fdfec9fdfe8011e261e91bbc1e020be953d31fb59d080acb0d4910891201d17c",
+        "word_count": 1332,
         "verified_count": 1
       }
     },
@@ -1557,8 +1556,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f275c595dd113438abdd9b397d6e6b158bd532585d679018a4ad6cabe1543200",
-        "word_count": 1755,
+        "sha256": "6aad85982d61ad56013b32492ed75a49f8b36d2cbfe5eb1bfe6a06e6eed86c54",
+        "word_count": 1772,
         "verified_count": 1
       }
     },
@@ -2398,17 +2397,17 @@
       "metadata": {}
     },
     {
-      "id": "../../docs/source-image-approval.md",
+      "id": "docs/source-image-approval.md",
       "label": "Source Image Approval",
-      "concept_type": "UnresolvedReference",
-      "file_type": "unresolved_reference",
-      "domain": "..",
-      "source_file": "../../docs/source-image-approval.md",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/source-image-approval.md",
       "status": "unverified",
       "tags": [
-        ".."
+        "legacy"
       ],
-      "description": "Referenced target: ../../docs/source-image-approval.md",
+      "description": "Referenced target: docs/source-image-approval.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2417,17 +2416,17 @@
       "metadata": {}
     },
     {
-      "id": "../../docs/source-build-network.md",
+      "id": "docs/source-build-network.md",
       "label": "Source Build Network",
-      "concept_type": "UnresolvedReference",
-      "file_type": "unresolved_reference",
-      "domain": "..",
-      "source_file": "../../docs/source-build-network.md",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/source-build-network.md",
       "status": "unverified",
       "tags": [
-        ".."
+        "legacy"
       ],
-      "description": "Referenced target: ../../docs/source-build-network.md",
+      "description": "Referenced target: docs/source-build-network.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2656,25 +2655,6 @@
         "external-url"
       ],
       "description": "External resource: https://workos.com/docs/pipes",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
-      "label": "2026 09 05 001 Feat Auth Byok Rollout Plan",
-      "concept_type": "UnresolvedReference",
-      "file_type": "unresolved_reference",
-      "domain": "..",
-      "source_file": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
-      "status": "unverified",
-      "tags": [
-        ".."
-      ],
-      "description": "Referenced target: ../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -8833,7 +8813,7 @@
     },
     {
       "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -8847,7 +8827,7 @@
     },
     {
       "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
-      "target": "../../docs/source-build-network.md",
+      "target": "docs/source-build-network.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -9295,7 +9275,7 @@
     },
     {
       "source": "okf/architectures/auth-byok-run-security-spec.md",
-      "target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
+      "target": "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -9607,7 +9587,7 @@
     },
     {
       "source": "okf/architectures/auth-byok-spec-review.md",
-      "target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
+      "target": "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -9681,7 +9661,7 @@
     },
     {
       "source": "okf/architectures/auth-byok-user-flows.md",
-      "target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
+      "target": "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -9803,7 +9783,21 @@
     },
     {
       "source": "okf/architectures/aws-batch.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "https://github.com/davidbzyk/general-environments/pull/298",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "PR #298",
+        "line_number": 201,
+        "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -9825,7 +9819,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Compose merge reference",
-        "line_number": 256,
+        "line_number": 258,
         "raw_target": "https://docs.docker.com/reference/compose-file/merge/"
       }
     },
@@ -11286,7 +11280,7 @@
     },
     {
       "source": "okf/architectures/platform-gateway.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -11514,7 +11508,7 @@
     },
     {
       "source": "okf/architectures/run-submission.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -11522,7 +11516,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 196,
+        "line_number": 211,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -12548,7 +12542,21 @@
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "https://github.com/davidbzyk/general-environments/pull/298",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "PR #298",
+        "line_number": 197,
+        "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
+      }
+    },
+    {
+      "source": "okf/architectures/two-vm-gcp-batch.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -15472,7 +15480,7 @@
     },
     {
       "source": "okf/runbooks/dataset-image-readiness.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -15486,7 +15494,7 @@
     },
     {
       "source": "okf/runbooks/dataset-image-readiness.md",
-      "target": "../../docs/source-build-network.md",
+      "target": "docs/source-build-network.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -15954,7 +15962,7 @@
     },
     {
       "source": "okf/runbooks/worker-loop.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
