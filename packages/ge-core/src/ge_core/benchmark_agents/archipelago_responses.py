@@ -307,6 +307,8 @@ class ArchipelagoResponsesAgent(BaseAgent):
         if kwargs:
             names = ", ".join(sorted(kwargs))
             raise ValueError(f"Unsupported Archipelago Responses option(s): {names}")
+        if load_trajectory is not None:
+            raise ValueError("Archipelago Responses does not support trajectory resume")
         super().__init__(
             logs_dir,
             model_name,
@@ -314,7 +316,7 @@ class ArchipelagoResponsesAgent(BaseAgent):
             mcp_servers,
             skills_dir,
             extra_env=extra_env,
-            load_trajectory=load_trajectory,
+            load_trajectory=None,
             environment_logs_dir=environment_logs_dir,
         )
         if not self.model_name:
