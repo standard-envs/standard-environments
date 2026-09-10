@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T01:28:52.148226+00:00",
+    "extracted_at": "2026-09-10T01:34:51.877899+00:00",
     "root_path": ".",
     "node_count": 323,
     "edge_count": 807,
@@ -296,13 +296,13 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-09T17:24:13Z",
+      "timestamp": "2026-09-10T01:10:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2a9a4f32eb8a78c440e52a2834d451d819e48ca28bd2292b6e5bf3378df44e41",
-        "word_count": 687,
+        "sha256": "d638a2b8e7abf75402b0076b70b88b16346791e5ac5c0d3b61dc1389a1dd6544",
+        "word_count": 739,
         "verified_count": 1
       }
     },
@@ -658,13 +658,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-09T21:45:41Z",
+      "timestamp": "2026-09-10T01:10:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8310f0998c54908176d2de083dacb053802a2e25ccf323237e9e70aaa1f28912",
-        "word_count": 2279,
+        "sha256": "09fbeed2da51f752e2e8fe4a920cadbfe9e3542b555a4eb578d3aab4922681c7",
+        "word_count": 2351,
         "verified_count": 1
       }
     },
@@ -683,13 +683,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-10T00:17:07Z",
+      "timestamp": "2026-09-10T01:10:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4e744b15e7f9f330ab864679ffa86169869d6f06d4a794929bf64eb015d4d7f1",
-        "word_count": 1281,
+        "sha256": "fe62e0515486a5367a8a487d335fb9bb9770ac30891e29c3d0573daaafe983e8",
+        "word_count": 1353,
         "verified_count": 1
       }
     },
@@ -774,13 +774,13 @@
       ],
       "description": "Current Temporal dataset workflows and the separate PostgreSQL evaluation-worker queue.",
       "resource": "services/orchestrator/src/ge_orchestrator/main.py",
-      "timestamp": "2026-09-06T03:35:10Z",
+      "timestamp": "2026-09-10T01:10:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e43fb3dd33b49db533ab181228f639ccbab5caedb2f0b104ab34391c10de87bd",
-        "word_count": 257,
+        "sha256": "1e7a8defccd2157c74d7634992d1eb921564b046584b34a04272f814b0f11430",
+        "word_count": 305,
         "verified_count": 1
       }
     },
@@ -1551,13 +1551,13 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-09T22:46:22Z",
+      "timestamp": "2026-09-10T01:10:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "46ea841f8a5bd2fc8493bc102016863d8da30883f43eec7da06272912f1f66d4",
-        "word_count": 1658,
+        "sha256": "6aad85982d61ad56013b32492ed75a49f8b36d2cbfe5eb1bfe6a06e6eed86c54",
+        "word_count": 1772,
         "verified_count": 1
       }
     },
@@ -11380,7 +11380,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 129,
+        "line_number": 137,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -11394,7 +11394,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 130,
+        "line_number": 138,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
@@ -11408,7 +11408,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 131,
+        "line_number": 139,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -11422,7 +11422,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 131,
+        "line_number": 139,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -11436,7 +11436,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 141,
+        "line_number": 149,
         "raw_target": "aws-batch.md"
       }
     },
@@ -11450,7 +11450,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 188,
+        "line_number": 196,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -12234,7 +12234,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 67,
+        "line_number": 72,
         "raw_target": "run-submission.md"
       }
     },
@@ -12248,7 +12248,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 67,
+        "line_number": 72,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12262,7 +12262,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker runbook",
-        "line_number": 67,
+        "line_number": 72,
         "raw_target": "../runbooks/worker-loop.md"
       }
     },
@@ -12276,7 +12276,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Dataset loading",
-        "line_number": 72,
+        "line_number": 77,
         "raw_target": "dataset-loading-pipeline.md"
       }
     },
@@ -12290,7 +12290,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Control-plane hosting",
-        "line_number": 72,
+        "line_number": 77,
         "raw_target": "gcp-control-plane.md"
       }
     },
@@ -15848,7 +15848,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS lane",
-        "line_number": 57,
+        "line_number": 56,
         "raw_target": "../architectures/aws-batch.md"
       }
     },
@@ -15862,7 +15862,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 80,
+        "line_number": 79,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -15876,7 +15876,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 170,
+        "line_number": 169,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -15890,7 +15890,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 220,
+        "line_number": 232,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

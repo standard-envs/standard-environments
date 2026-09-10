@@ -108,3 +108,139 @@ async def test_opening_an_unpassed_draft_submission_never_mints_a_task(
 
     assert response.status_code == 409
     assert await session.scalar(sa.select(sa.func.count()).select_from(Task)) == 0
+
+
+async def test_approved_source_draft_preserves_runtime_image_policy(
+    session, tmp_path, users
+):
+    from datetime import UTC, datetime
+
+    from ge_api.db.tables import (
+        DraftQualityCheckRun,
+        DraftRevision,
+        DraftRevisionGateResult,
+        GateHistory,
+        JobSubmission,
+        Submission,
+        TaskDraft,
+        ValidityGateRun,
+    )
+    from ge_api.services.bundles import archive_dir, harbor_content_digest
+    from ge_api.services.review import decide
+    from ge_api.testing import write_bundle
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.models.review import ReviewDecision, ReviewState
+    from ge_core.models.task import GateOutcome, GateRung
+    from ge_core.ports.identity import Capability, Principal, Role
+
+    storage = LocalFileStorage(tmp_path / "cas")
+    root = write_bundle(tmp_path / "source-draft", name="review/source-draft")
+    toml = root / "task.toml"
+    toml.write_text(toml.read_text() + '\n[metadata.ge]\nimage_policy = "on_demand"\n')
+    (root / "environment" / "Dockerfile").write_text("FROM scratch\n")
+    digest = harbor_content_digest(root)
+    archive_digest = (await storage.put_bytes(archive_dir(root))).digest
+    draft_id, revision_id = uuid4(), uuid4()
+    session.add_all(
+        [
+            TaskDraft(
+                draft_id=draft_id,
+                contributor_id=users["contributor"],
+                org="review",
+                name="source-draft",
+                current_revision_id=revision_id,
+            ),
+            DraftRevision(
+                revision_id=revision_id,
+                draft_id=draft_id,
+                sequence=1,
+                manifest_digest=archive_digest,
+                harbor_digest=digest,
+                created_by=users["contributor"],
+            ),
+        ]
+    )
+    await session.flush()
+    history = GateHistory(
+        digest=digest,
+        draft_revision_id=revision_id,
+        checked_at=datetime.now(UTC),
+        outcome=GateOutcome.PASSING,
+        canary_present=True,
+        schema_valid=True,
+        quality_check_passed=True,
+        n_rungs=2,
+    )
+    oracle, quality = (
+        JobSubmission(harbor_job_config={}),
+        JobSubmission(harbor_job_config={}),
+    )
+    session.add_all([history, oracle, quality])
+    await session.flush()
+    session.add(
+        ValidityGateRun(
+            job_id=oracle.job_id,
+            draft_revision_id=revision_id,
+            digest=digest,
+            rung=GateRung.ORACLE,
+        )
+    )
+    await session.flush()
+    session.add(
+        DraftQualityCheckRun(
+            job_id=quality.job_id,
+            revision_id=revision_id,
+            digest=digest,
+            predecessor_oracle_job_id=oracle.job_id,
+            harbor_version="fixture",
+            agent="fixture",
+            model="fixture",
+            rubric_digest=digest,
+            prompt_digest=digest,
+            output_digest=digest,
+            evidence_history_id=history.history_id,
+        )
+    )
+    await session.flush()
+    session.add(
+        DraftRevisionGateResult(
+            revision_id=revision_id,
+            digest=digest,
+            nop_reward=0.0,
+            oracle_reward=1.0,
+            canary_present=True,
+            schema_valid=True,
+            quality_check_passed=True,
+            quality_check_job_id=quality.job_id,
+            evidence_history_id=history.history_id,
+            checked_at=datetime.now(UTC),
+        )
+    )
+    submission = Submission(
+        draft_revision_id=revision_id,
+        contributor_id=users["contributor"],
+        state=ReviewState.IN_REVIEW,
+        assigned_reviewer_id=users["reviewer"],
+        evidence_history_id=history.history_id,
+    )
+    session.add(submission)
+    await session.flush()
+    await decide(
+        session,
+        submission,
+        Principal(
+            user_id=users["reviewer"],
+            role=Role.CONTRIBUTOR,
+            capabilities=frozenset({Capability.CAN_REVIEW}),
+        ),
+        ReviewDecision.APPROVE,
+        storage=storage,
+    )
+    task = await session.scalar(
+        sa.select(Task).where(Task.source_draft_revision_id == revision_id)
+    )
+    assert task is not None
+    assert task.state is ReviewState.ACCEPTED
+    assert task.archive_digest == archive_digest
+    assert task.runtime_image_policy == "on_demand"
+    assert task.runtime_image_references == []

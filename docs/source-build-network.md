@@ -94,6 +94,19 @@ Cleanup removes the builder before its network resources. The private build
 journal records network ownership before allocation so cancellation and partial
 startup can be recovered using the same exact resource names. Failed cleanup
 remains visible and retryable; no global Docker prune is used.
+Completed builder, network, and image cleanup steps are journaled before advancing.
+An uncertain inventory retains pending ownership for a later recovery attempt.
+
+Network initialization, builder bootstrap, and scoped client/token setup failures
+produce retryable `task_image_build_setup_failed` outcomes, including setup before
+a later recipe. Contributor policy rejection and Dockerfile failures retain
+non-retryable task attribution. Cancellation preserves the original phase state.
+
+The source-review integration passed 541 focused source, runner, token, and API
+tests plus two group-retry regressions. Its 17 Docker/Harbor tests were deselected;
+the real-network evidence below belongs to the earlier network lane and was not
+rerun for this integration. No new cloud execution or deployment is claimed.
+
 
 ## Validation and rollout
 

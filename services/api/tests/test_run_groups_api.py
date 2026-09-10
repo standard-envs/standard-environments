@@ -6984,3 +6984,35 @@ async def test_aws_explicit_estimate_is_prorated_across_physical_slots(
     )
     assert len(estimates) == 8
     assert all(estimate == pytest.approx(2.0) for estimate in estimates)
+
+
+@pytest.mark.parametrize("phase,stage", [("agent", "agent"), ("verifier", "grader")])
+def test_source_builder_setup_failure_enters_bounded_group_retry(phase, stage):
+    from ge_api.services.run_group_retries import _retained_retry_classification
+    from ge_core.harbor.attempt_outcome import (
+        classify_agent_record,
+        classify_verifier_phase,
+    )
+    from ge_core.retry_policy import RetryDisposition, SystemErrorKind
+
+    role = "environment" if phase == "agent" else "tests"
+    record = {
+        "exception_info": {
+            "exception_type": "TaskImageBuildSetupError",
+            "exception_message": f"{role}: setup failed",
+        }
+    }
+    failure = (
+        classify_agent_record(record)
+        if phase == "agent"
+        else classify_verifier_phase(record, None)
+    )
+    classification = _retained_retry_classification(
+        JobSubmission(
+            failure_reason=failure.code,
+            failure_stage=stage,
+            failure_retryable=failure.retryable,
+        )
+    )
+    assert classification.disposition is RetryDisposition.RETRY_ELIGIBLE
+    assert classification.reason is SystemErrorKind.SANDBOX_STARTUP_LOSS
