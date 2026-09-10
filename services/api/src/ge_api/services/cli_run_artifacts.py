@@ -239,7 +239,7 @@ class _AnalysisIndex:
     job_payload: dict[str, Any]
     job_digest: str
     reports: Mapping[str, tuple[tuple[dict[str, Any], bytes], ...]]
-    candidates: Mapping[str, tuple[str, _TrialCandidate]]
+    candidates: Mapping[str, tuple[tuple[str, _TrialCandidate], ...]]
 
 
 def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
@@ -264,8 +264,7 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
         )
 
     batch = _read_trial_results(directory)
-    candidate_by_core: dict[str, tuple[str, _TrialCandidate]] = {}
-    duplicate_cores: set[str] = set()
+    candidate_by_core: dict[str, list[tuple[str, _TrialCandidate]]] = {}
     for trial_name, candidate in _candidate_map(batch).items():
         artifact_path = directory / trial_name / "artifacts/analysis.json"
         if not artifact_path.is_file():
@@ -275,11 +274,7 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
         except (OSError, ValueError):
             continue
         core = _report_core(artifact)
-        if core in candidate_by_core:
-            duplicate_cores.add(core)
-        candidate_by_core[core] = (trial_name, candidate)
-    for core in duplicate_cores:
-        candidate_by_core.pop(core, None)
+        candidate_by_core.setdefault(core, []).append((trial_name, candidate))
     return _AnalysisIndex(
         directory=directory,
         job_ref=job_ref,
@@ -287,7 +282,9 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
         job_payload=job_payload,
         job_digest=_digest(job_raw),
         reports={target: tuple(attempts) for target, attempts in reports.items()},
-        candidates=candidate_by_core,
+        candidates={
+            core: tuple(candidates) for core, candidates in candidate_by_core.items()
+        },
     )
 
 
@@ -338,27 +335,21 @@ def _analysis_finished_at(candidate: _TrialCandidate) -> datetime | None:
     return parsed if parsed.utcoffset() is not None else None
 
 
-def _newest_non_errored_attempt(
-    index: _AnalysisIndex,
-    attempts: tuple[tuple[dict[str, Any], bytes], ...],
-) -> tuple[dict[str, Any], bytes, str]:
-    viable: list[tuple[datetime | None, dict[str, Any], bytes, str]] = []
-    for report, raw in attempts:
-        core = _report_core(report)
-        matched = index.candidates.get(core)
-        if matched is None:
-            raise ValueError("analysis result does not identify one analyzer trial")
-        _, candidate = matched
+def _newest_non_errored_candidate(
+    candidates: tuple[tuple[str, str, _TrialCandidate], ...],
+) -> tuple[str, str, _TrialCandidate]:
+    viable: list[tuple[datetime | None, str, str, _TrialCandidate]] = []
+    for core, trial_name, candidate in candidates:
         if not isinstance(candidate.result, Mapping):
             raise ValueError("analysis trial result is invalid")
         if candidate.result.get("exception_info"):
             continue
-        viable.append((_analysis_finished_at(candidate), report, raw, core))
+        viable.append((_analysis_finished_at(candidate), core, trial_name, candidate))
     if not viable:
         raise ValueError("analysis aggregate has no non-errored attempt")
     if len(viable) == 1:
-        _, report, raw, core = viable[0]
-        return report, raw, core
+        _, core, trial_name, candidate = viable[0]
+        return core, trial_name, candidate
     if any(finished_at is None for finished_at, *_ in viable):
         raise _AnalysisAmbiguousError(
             "analysis attempts lack an unambiguous completion order"
@@ -369,8 +360,29 @@ def _newest_non_errored_attempt(
         raise _AnalysisAmbiguousError(
             "analysis attempts lack an unambiguous completion order"
         )
-    _, report, raw, core = newest[0]
-    return report, raw, core
+    _, core, trial_name, candidate = newest[0]
+    return core, trial_name, candidate
+
+
+def _newest_non_errored_attempt(
+    index: _AnalysisIndex,
+    attempts: tuple[tuple[dict[str, Any], bytes], ...],
+) -> tuple[dict[str, Any], bytes, str, str, _TrialCandidate]:
+    reports_by_core: dict[str, tuple[dict[str, Any], bytes]] = {}
+    candidates: list[tuple[str, str, _TrialCandidate]] = []
+    for report, raw in attempts:
+        core = _report_core(report)
+        reports_by_core.setdefault(core, (report, raw))
+    for core in reports_by_core:
+        matches = index.candidates.get(core)
+        if matches is None:
+            raise ValueError("analysis result does not identify one analyzer trial")
+        candidates.extend(
+            (core, trial_name, candidate) for trial_name, candidate in matches
+        )
+    core, trial_name, candidate = _newest_non_errored_candidate(tuple(candidates))
+    report, raw = reports_by_core[core]
+    return report, raw, core, trial_name, candidate
 
 
 def _analysis_for_trial(
@@ -399,12 +411,19 @@ def _analysis_for_trial(
             for attempt_report, _ in attempts
         ):
             raise ValueError("retained analysis disagrees with the analyzer job")
+        matches = index.candidates.get(report_core)
+        if matches is None:
+            raise ValueError("analysis result does not identify one analyzer trial")
+        _, analysis_trial_name, candidate = _newest_non_errored_candidate(
+            tuple(
+                (report_core, trial_name, candidate)
+                for trial_name, candidate in matches
+            )
+        )
     else:
-        report, report_raw, report_core = _newest_non_errored_attempt(index, attempts)
-    matched = index.candidates.get(report_core)
-    if matched is None:
-        raise ValueError("analysis result does not identify one analyzer trial")
-    analysis_trial_name, candidate = matched
+        report, report_raw, _, analysis_trial_name, candidate = (
+            _newest_non_errored_attempt(index, attempts)
+        )
     if not isinstance(candidate.result, dict):
         raise ValueError("analysis trial result is invalid")
     analysis_trial_id = _uuid(candidate.result.get("id"))
