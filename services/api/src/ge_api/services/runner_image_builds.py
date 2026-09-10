@@ -194,9 +194,7 @@ async def sweep_stale_running_builds(
     )
     swept = result.all()
     for _build_id, digest in swept:  # 233c-2b: waiting jobs learn the build died
-        await fail_jobs_awaiting_build(
-            session, contract_digest=digest, error="worker lost"
-        )
+        await fail_jobs_awaiting_build(session, contract_digest=digest)
     await session.flush()
     return len(swept)
 
@@ -235,7 +233,7 @@ async def record_build_succeeded(
 
 
 async def fail_jobs_awaiting_build(
-    session: AsyncSession, *, contract_digest: str, error: str
+    session: AsyncSession, *, contract_digest: str
 ) -> int:
     """233c-2b: a build that will never succeed must not leave its admission-
     gated jobs queued forever -- fails every PENDING one, non-retryable."""
@@ -255,7 +253,7 @@ async def fail_jobs_awaiting_build(
     for job in jobs:
         job.status = RunStatus.FAILED
         job.finished_at = now
-        job.last_error = f"runner image build failed: {error}"
+        job.last_error = "runner image build failed; see runner-image build logs"
         job.failure_stage = "agent"
         job.failure_reason = "runner_image_build_failed"
         job.failure_retryable = False
@@ -285,7 +283,7 @@ async def record_build_failed(
         # A later successful build for this digest must not resurrect these --
         # only a fresh launch (a new PENDING row) opens a new admission wait.
         failed = await fail_jobs_awaiting_build(
-            session, contract_digest=build.contract_digest, error=error
+            session, contract_digest=build.contract_digest
         )
         if failed:
             logger.info(

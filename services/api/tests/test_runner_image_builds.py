@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
@@ -23,6 +24,7 @@ from ge_api.services.runner_image_builds import (
     refresh_heartbeat,
     sweep_stale_running_builds,
 )
+from ge_api.testing import as_user
 from ge_core.ports.runner import RunStatus
 
 DIGEST = "deadbeefcafef00d"
@@ -394,16 +396,16 @@ async def test_fail_jobs_awaiting_build_fails_only_matching_pending_jobs(
     session.add_all([waiting, other_digest, unstamped])
     await session.flush()
 
-    failed = await fail_jobs_awaiting_build(
-        session, contract_digest=DIGEST, error="ssh: connection refused"
-    )
+    failed = await fail_jobs_awaiting_build(session, contract_digest=DIGEST)
 
     assert failed == 1
     await session.refresh(waiting)
     assert waiting.status is RunStatus.FAILED
     assert waiting.failure_reason == "runner_image_build_failed"
     assert waiting.failure_retryable is False
-    assert "ssh: connection refused" in (waiting.last_error or "")
+    assert (
+        waiting.last_error == "runner image build failed; see runner-image build logs"
+    )
     await session.refresh(other_digest)
     await session.refresh(unstamped)
     assert other_digest.status is RunStatus.PENDING
@@ -411,7 +413,7 @@ async def test_fail_jobs_awaiting_build_fails_only_matching_pending_jobs(
 
 
 async def test_record_build_failed_propagates_to_waiting_jobs(
-    session: AsyncSession, users: dict[str, str]
+    session: AsyncSession, users: dict[str, str], client: httpx.AsyncClient
 ) -> None:
     """233c-2b: the executor-failure path (not just the sweep) must fail the
     jobs it was gating -- a fixed digest never resurrects them later."""
@@ -423,12 +425,26 @@ async def test_record_build_failed_propagates_to_waiting_jobs(
     session.add(waiting)
     await session.flush()
 
-    await record_build_failed(session, build, error="checkout contract mismatch")
+    diagnostic = "checkout failed on builder.internal at /srv/private/runner-checkout"
+    await record_build_failed(session, build, error=diagnostic)
 
     await session.refresh(waiting)
+    await session.refresh(build)
     assert waiting.status is RunStatus.FAILED
     assert waiting.failure_reason == "runner_image_build_failed"
     assert waiting.failure_stage == "agent"
+    assert waiting.failure_retryable is False
+    assert (
+        waiting.last_error == "runner image build failed; see runner-image build logs"
+    )
+    assert build.error == diagnostic
+    response = await client.get(
+        f"/jobs/{waiting.job_id}", headers=as_user(users["contributor"])
+    )
+    assert response.status_code == 200
+    assert response.json()["last_error"] == waiting.last_error
+    assert "builder.internal" not in response.text
+    assert "/srv/private/runner-checkout" not in response.text
 
     # A later successful build for the same digest must not reopen it.
     second = await ensure_runner_image_build(
