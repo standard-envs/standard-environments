@@ -99,12 +99,15 @@ def _usage_metrics(usage: dict[str, Any], total_steps: int) -> dict[str, Any]:
     for source, destination in _USAGE_METRICS.items():
         value = usage.get(source)
         if source == "cost_usd":
-            known = (
-                isinstance(value, (int, float))
-                and not isinstance(value, bool)
-                and math.isfinite(float(value))
-                and value >= 0
-            )
+            try:
+                known = (
+                    isinstance(value, (int, float))
+                    and not isinstance(value, bool)
+                    and math.isfinite(float(value))
+                    and value >= 0
+                )
+            except OverflowError:
+                known = False
         else:
             known = type(value) is int and value >= 0
         if known:
