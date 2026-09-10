@@ -38,7 +38,8 @@ depends_on:
 
 The platform LiteLLM gateway lives in `infra/litellm/gcp`: a Cloud Run v2
 service `ge-litellm-<env>`, a Cloud SQL Postgres 16 instance
-`ge-litellm-<env>-pg`, five Secret Manager secrets and one service account.
+`ge-litellm-<env>-pg`, five Secret Manager secrets, and a scheduled catalog
+sync Cloud Run Job with separate execution and invocation identities.
 Background and alternatives: ADR-0007. First deployed 2026-09-03 to
 `general-envs-poc-20260824`, region `us-east1`.
 
@@ -62,18 +63,25 @@ terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 > treat a leaked state as a key rotation, and prefer injecting the secret
 > version out of band once the estate is past POC.
 
-After the service is ready, synchronize CheaperInference's exact model rows:
+Cloud Scheduler refreshes CheaperInference's exact model rows at minute 17
+every six hours. This provides four normal attempts before the platform marks a
+registration stale at 24 hours, plus three scheduler retries and one Cloud Run
+task retry. Trigger and inspect the job manually with:
 
 ```bash
-export GE_METER__LITELLM_BASE_URL=$(terraform -chdir="$REPO_ROOT/infra/litellm/gcp" output -raw gateway_url)
-export GE_METER__LITELLM_MASTER_KEY=$(gcloud secrets versions access latest \
-  --secret=$(terraform -chdir="$REPO_ROOT/infra/litellm/gcp" output -raw master_key_secret))
-uv run python "$REPO_ROOT/infra/litellm/sync_cheaperinference.py"
+JOB=$(terraform -chdir="$REPO_ROOT/infra/litellm/gcp" output -raw catalog_sync_job)
+gcloud run jobs execute "$JOB" --region us-east1 --wait
+gcloud run jobs executions list --job "$JOB" --region us-east1 --limit 5
+gcloud scheduler jobs describe "$JOB" --location us-east1 \
+  --format='yaml(state,schedule,timeZone,lastAttemptTime,status)'
 ```
 
-Expected output reports the current provider model count. Re-running is
-idempotent. The sync retires only stale rows carrying the CheaperInference
-provider tag; it does not touch OpenRouter or self-hosted registrations.
+Successful execution logs contain a JSON result with the current provider model
+count, never either credential. Re-running is idempotent. The sync retires only
+stale rows carrying the CheaperInference provider tag; it does not touch
+OpenRouter or self-hosted registrations. Alerting on repeated scheduler or job
+failures remains an operational follow-up; use the execution list during the
+POC.
 
 A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three failures
 met on the first deploy, each with its fix already in `main.tf`:

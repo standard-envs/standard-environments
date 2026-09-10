@@ -17,6 +17,9 @@ What it creates, all in the batch project:
 - Secret Manager secrets for the master key (generated), database URL,
   OpenRouter key and the rendered config; a service account that can read
   exactly those and connect to the instance.
+- A digest-pinned Cloud Run Job that refreshes CheaperInference registrations
+  every six hours through Cloud Scheduler. Its identity can read only the
+  LiteLLM master key and CheaperInference key.
 
 Roughly $15/month idle. Authentication is LiteLLM's own master and virtual
 keys; the URL is public and unauthenticated at the Cloud Run layer.
@@ -31,10 +34,22 @@ terraform init -backend-config=bucket=<project>-tfstate
 terraform apply
 ```
 
-After the gateway is ready, export its URL and master key as described below,
-then run `uv run python infra/litellm/sync_cheaperinference.py` from the
-repository root. The idempotent sync retires only stale rows marked
-`ge_platform_provider=cheaperinference`.
+`catalog_sync_image` must point at the immutable Artifact Registry digest built
+from this checkout. The build script uses the same exact-pinned dependencies as
+the runner images but selects the catalog-only entrypoint:
+
+```bash
+uv run python scripts/build_batch_runner_image.py \
+  --registry us-east1-docker.pkg.dev/<project>/ge \
+  --repository catalog-sync --image-version <commit> --provider catalogsync
+```
+
+The scheduled sync is idempotent and retires only stale rows marked
+`ge_platform_provider=cheaperinference`. To run it immediately:
+
+```bash
+gcloud run jobs execute ge-litellm-<env>-catalog-sync --region <region> --wait
+```
 
 Mirror a new LiteLLM version before changing `litellm_image`:
 

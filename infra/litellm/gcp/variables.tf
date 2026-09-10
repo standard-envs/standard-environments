@@ -21,6 +21,15 @@ variable "litellm_image" {
   }
 }
 
+variable "catalog_sync_image" {
+  description = "Digest-pinned image for the CheaperInference catalog Cloud Run Job."
+  type        = string
+  validation {
+    condition     = can(regex("@sha256:[0-9a-f]{64}$", var.catalog_sync_image))
+    error_message = "catalog_sync_image must be digest-pinned."
+  }
+}
+
 # Upstream provider credential the gateway spends; pass as TF_VAR_openrouter_api_key.
 variable "openrouter_api_key" {
   type      = string

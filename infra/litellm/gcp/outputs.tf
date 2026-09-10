@@ -10,3 +10,11 @@ output "master_key_secret" {
 output "sql_connection_name" {
   value = google_sql_database_instance.litellm.connection_name
 }
+
+output "catalog_sync_job" {
+  value = google_cloud_run_v2_job.catalog_sync.name
+}
+
+output "catalog_sync_schedule" {
+  value = google_cloud_scheduler_job.catalog_sync.name
+}

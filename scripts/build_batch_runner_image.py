@@ -118,8 +118,7 @@ class BuildInputs:
         ]
         for name, value in self.build_args().items():
             command += ["--build-arg", f"{name}={value}"]
-        if self.provider == "awsbatch":
-            command += ["--target", "awsbatch"]
+        command += ["--target", self.provider]
         if push and metadata_file is not None:
             command += ["--metadata-file", str(metadata_file)]
         command.append("--push" if push else "--load")
@@ -278,7 +277,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--print", dest="print_only", action="store_true")
     parser.add_argument("--no-push", action="store_true")
     parser.add_argument(
-        "--provider", choices=["gcpbatch", "awsbatch"], default="gcpbatch"
+        "--provider",
+        choices=["gcpbatch", "awsbatch", "catalogsync"],
+        default="gcpbatch",
     )
     parser.add_argument(
         "--allow-dirty", action="store_true", help="skip the 233a clean-tree check"

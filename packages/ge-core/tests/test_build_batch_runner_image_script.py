@@ -113,3 +113,30 @@ def test_build_inputs_build_args_bakes_the_233a_labels() -> None:
     assert args["GE_SOURCE_BRANCH"] == "main"
     assert args["GE_BUILT_AT"] == "2026-09-09T00:00:00Z"
     assert args["GE_RUNNER_CONTRACT"] == "contract-digest-123"
+
+
+@pytest.mark.parametrize("provider", ["gcpbatch", "awsbatch", "catalogsync"])
+def test_docker_command_selects_the_requested_target(
+    tmp_path: Path, provider: str
+) -> None:
+    mod = _load()
+    inputs = mod.BuildInputs(
+        harbor_url="https://example.invalid/fork",
+        harbor_commit="a" * 40,
+        harbor_wheel="harbor-0.1-py3-none-any.whl",
+        rewardkit_wheel="harbor_rewardkit-0.1-py3-none-any.whl",
+        ge_core_wheel="ge_core-0.1-py3-none-any.whl",
+        manifest_schema="schema-hash",
+        ge_core_version="0.1.0",
+        source_commit="deadbeef",
+        source_branch="main",
+        built_at="2026-09-09T00:00:00Z",
+        runner_contract="contract-digest-123",
+        tag="repo:main",
+        provider=provider,
+    )
+
+    command = inputs.docker_command(push=False, context=tmp_path)
+
+    target_index = command.index("--target")
+    assert command[target_index + 1] == provider
