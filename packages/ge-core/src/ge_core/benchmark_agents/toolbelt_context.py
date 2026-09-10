@@ -115,6 +115,14 @@ def _format_messages(messages: list[dict]) -> str:
         role = role_value if isinstance(role_value, str) else str(role_value)
         raw_content = message.get("content")
         content = raw_content if isinstance(raw_content, str) else ""
+        if isinstance(raw_content, list):
+            content = "\n".join(
+                block["text"]
+                for block in raw_content
+                if isinstance(block, dict)
+                and block.get("type") == "text"
+                and isinstance(block.get("text"), str)
+            )
         if len(content) > 2_000:
             content = content[:2_000] + "\n[truncated]"
 
