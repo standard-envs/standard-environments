@@ -1281,6 +1281,29 @@ def test_submit_preserves_root_error_when_credential_cleanup_also_fails(
         runner._submit_sync(spec)
 
 
+def test_cancel_before_supervisor_claim_fences_delayed_launch(tmp_path: Path) -> None:
+    from ge_core.harbor_runtime import claim_launch_intent, write_launch_intent
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    handle = RunHandle(job_id=job_id, status=RunStatus.RUNNING)
+    runner._write_handle(handle)
+    runtime_path = job_dir / "runtime.json"
+    run_id = str(uuid4())
+    write_launch_intent(runtime_path, run_id)
+
+    assert probe_runtime_state(runtime_path) is RuntimeState.UNKNOWN
+    cancelled = runner._cancel_sync(handle)
+
+    assert cancelled.status is RunStatus.CANCELLED
+    assert not claim_launch_intent(runtime_path, run_id)
+    assert probe_runtime_state(runtime_path) is RuntimeState.INACTIVE
+    assert runner._status_sync(cancelled).status is RunStatus.CANCELLED
+    assert not (job_dir / "exit_code").exists()
+
+
 def test_delayed_sigterm_exit_remains_cancelled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1302,6 +1325,31 @@ def test_delayed_sigterm_exit_remains_cancelled(
     (job_dir / "exit_code").write_text(str(128 + signal.SIGTERM))
 
     assert runner._status_sync(handle).status is RunStatus.CANCELLED
+
+
+def test_cancel_does_not_retire_another_process_launch_intent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core.harbor_runtime import write_launch_intent
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    handle = RunHandle(job_id=job_id, status=RunStatus.RUNNING)
+    runner._write_handle(handle)
+    runtime_path = job_dir / "runtime.json"
+    write_launch_intent(runtime_path, str(uuid4()))
+    claimed = json.loads(runtime_path.read_text())
+    claimed["owner_pid"] = os.getpid() + 1
+    runtime_path.write_text(json.dumps(claimed))
+    monkeypatch.setattr(runner, "_status_sync", lambda _: handle)
+    ticks = iter([0.0, 7.0])
+    monkeypatch.setattr(time, "monotonic", lambda: next(ticks))
+
+    assert runner._cancel_sync(handle).status is RunStatus.RUNNING
+    assert json.loads(runtime_path.read_text()) == claimed
+    assert not (job_dir / "exit_code").exists()
 
 
 async def test_cancel_kills_a_harbor_descendant_that_ignores_term(

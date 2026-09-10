@@ -1387,6 +1387,12 @@ class LocalHarborRunner:
         cancel_marker = self.job_dir(handle.job_id) / _CANCEL_REQUESTED_FILE
         cancel_marker.write_text("requested\n")
         os.chmod(cancel_marker, 0o600)
+        # Cancellation may beat the supervisor's first nonce claim. Retiring
+        # only our own launch intent under its lock prevents a delayed child
+        # from starting; a claimed or uncertain handoff still needs exit proof.
+        launch_retired = abandon_owned_launch_intent(
+            self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE
+        )
         if persisted.external_ref:
             # Kill the process group: `harbor run` spawns containers and child
             # processes, and signalling only the shell orphans them. An already
@@ -1401,6 +1407,11 @@ class LocalHarborRunner:
         signal_runtime(
             self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE, signal.SIGTERM
         )
+        if launch_retired:
+            persisted.status = RunStatus.CANCELLED
+            persisted.finished_at = datetime.now(UTC)
+            self._write_handle(persisted)
+            return persisted
         # Do not stamp CANCELLED over a result that won the signal race. The
         # trusted supervisor takes at most five seconds to reap the complete
         # Harbor group and publish its exit code; leave the handle RUNNING if
