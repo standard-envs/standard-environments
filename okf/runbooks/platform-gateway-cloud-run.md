@@ -65,8 +65,10 @@ terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 
 Cloud Scheduler refreshes CheaperInference's exact model rows at minute 17
 every six hours. This provides four normal attempts before the platform marks a
-registration stale at 24 hours, plus three scheduler retries and one Cloud Run
-task retry. Trigger and inspect the job manually with:
+registration stale at 24 hours. The Cloud Run task retries once; Scheduler's
+three retries cover only a failed request to start an execution, not a task that
+fails after the Jobs API accepts it. A failed task recovers at the next
+six-hour run unless an operator intervenes. Trigger and inspect the job with:
 
 ```bash
 JOB=$(terraform -chdir="$REPO_ROOT/infra/litellm/gcp" output -raw catalog_sync_job)
@@ -79,7 +81,8 @@ gcloud scheduler jobs describe "$JOB" --location us-east1 \
 Successful execution logs contain a JSON result with the current provider model
 count, never either credential. Re-running is idempotent. The sync retires only
 stale rows carrying the CheaperInference provider tag; it does not touch
-OpenRouter or self-hosted registrations. Alerting on repeated scheduler or job
+OpenRouter or self-hosted registrations. An empty usable provider catalog fails
+before any gateway writes, preserving the last known roster. Alerting on repeated scheduler or job
 failures remains an operational follow-up; use the execution list during the
 POC.
 

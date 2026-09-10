@@ -147,13 +147,17 @@ rows named `cheaperinference/<model>` whose upstream is `openai/<model>` at
 chat models, and retires only stale rows tagged
 `ge_platform_provider=cheaperinference`. The API reads those tagged rows for
 the gateway-proven roster; a provider-qualified model remains unambiguous at
-job admission and is forwarded through the same per-job virtual key.
+job admission and is forwarded through the same per-job virtual key. A catalog
+with no usable models fails before gateway writes so a transient empty response
+cannot erase the retained roster.
 
 A digest-pinned `catalogsync` image runs the same operation as a Cloud Run Job
 every six hours. Its execution identity reads only the LiteLLM master key and
 CheaperInference key; a separate Scheduler identity has only `run.invoker` on
 that job. The interval provides four normal attempts before the API's 24-hour
-freshness boundary, with bounded retries at both Scheduler and task layers.
+freshness boundary. The task retries once; Scheduler retries only a failed Jobs
+API invocation, while an accepted execution that later fails waits for the next
+scheduled run or operator intervention.
 
 Catalog prices are discovery and budget estimates. CheaperInference's settled
 `billed_cost_usd` is authoritative because market routing can settle below the

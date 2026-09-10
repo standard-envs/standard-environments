@@ -253,11 +253,6 @@ resource "google_cloud_run_v2_service_iam_member" "public" {
 
 # -- CheaperInference catalog refresh ----------------------------------------
 
-data "google_cloud_run_v2_service" "gateway" {
-  name     = local.name
-  location = var.region
-}
-
 resource "google_cloud_run_v2_job" "catalog_sync" {
   name                = "${local.name}-catalog-sync"
   location            = var.region
@@ -279,7 +274,7 @@ resource "google_cloud_run_v2_job" "catalog_sync" {
         }
         env {
           name  = "GE_METER__LITELLM_BASE_URL"
-          value = data.google_cloud_run_v2_service.gateway.uri
+          value = google_cloud_run_v2_service.gateway.uri
         }
         env {
           name = "GE_METER__LITELLM_MASTER_KEY"
@@ -305,6 +300,8 @@ resource "google_cloud_run_v2_job" "catalog_sync" {
 
   depends_on = [
     google_secret_manager_secret_iam_member.catalog_sync_reads,
+    google_secret_manager_secret_version.master_key,
+    google_secret_manager_secret_version.cheaperinference_api_key,
   ]
 }
 

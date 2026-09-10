@@ -128,6 +128,8 @@ async def sync_cheaperinference_catalog(
             and model.capabilities.streaming
             and model.pricing.currency == "USD"
         ]
+        if not registrations:
+            raise ValueError("CheaperInference catalog has no usable models")
         if len(registrations) > _MAX_REGISTERED_MODELS:
             raise ValueError("CheaperInference catalog exceeds the roster page limit")
         live = {str(item["model_name"]) for item in registrations}

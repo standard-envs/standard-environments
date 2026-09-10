@@ -158,3 +158,31 @@ async def test_sync_rejects_more_models_than_the_roster_can_expose() -> None:
                 api_key="ci-secret",
                 http=http,
             )
+
+
+async def test_sync_rejects_an_empty_usable_catalog_before_gateway_writes() -> None:
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "pricing_version": "v1",
+                "pricing_checked_at": "2026-09-10T21:01:09Z",
+                "data": [],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        with pytest.raises(ValueError, match="has no usable models"):
+            await sync_cheaperinference_catalog(
+                proxy=proxy,
+                api_key="ci-secret",
+                http=http,
+            )
+
+    assert [request.url.host for request in requests] == ["api.cheaperinference.com"]
