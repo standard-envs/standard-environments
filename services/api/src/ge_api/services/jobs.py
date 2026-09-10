@@ -1473,6 +1473,7 @@ async def submit_task_job(
     credential_preflight: CredentialPreflight | None = None,
     env: dict[str, str] | None = None,
     run_group_id: UUID | None = None,
+    runner_contract_digest: str | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version."""
     normalized_targets = tuple(targets or ())
@@ -1811,6 +1812,7 @@ async def submit_task_job(
         estimated_usd=estimated_usd,
         litellm_key=litellm_key,
         max_attempts=max_attempts,
+        runner_contract_digest=runner_contract_digest,
     )
     session.add(job)
     try:
