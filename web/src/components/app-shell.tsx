@@ -40,7 +40,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 key={item.href}
                 href={item.href}
                 className={cn(
-                  "relative rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-all duration-150",
+                  "relative shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-all duration-150",
                   active
                     ? "bg-accent-dim text-accent shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_22%,transparent)]"
                     : "text-muted hover:bg-elev hover:text-text",

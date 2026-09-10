@@ -12,6 +12,23 @@ const ALL_CAPS: ModuleCapabilities = {
 };
 
 describe("NAV", () => {
+  it("shows the agent catalog to every identity", () => {
+    for (const identity of Object.values(PRESETS)) {
+      expect(
+        visibleNav(identity, {
+          canWrite: false,
+          canReview: false,
+          isAdmin: false,
+        }),
+      ).toContainEqual(
+        expect.objectContaining({
+          href: "/agents",
+          label: "Agents & harnesses",
+        }),
+      );
+    }
+  });
+
   /**
    * The bench moved inside the benchmark (principal ruling, 2026-08-26): it
    * is the Results tab of `/benchmarks/[id]`, not a destination of its own.

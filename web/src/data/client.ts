@@ -861,13 +861,47 @@ function modelCatalogFromWire(
 export async function fetchAgentRoster(
   signal?: AbortSignal,
 ): Promise<Page<AgentRosterEntry>> {
-  const response = await fetch(`${API_BASE_URL}/agents`, {
+  const response = await fetch(`${API_BASE_URL}/agents?limit=500`, {
     method: "GET",
     signal,
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) throw new Error(jobErrorDetail(payload, response.status));
   const wire = agentRosterPageWireSchema.parse(payload);
+  const names = new Set(wire.items.map((agent) => agent.name));
+  if (
+    wire.offset !== 0 ||
+    wire.items.length > wire.total ||
+    names.size !== wire.items.length
+  ) {
+    throw new Error("Agent roster returned an invalid first page.");
+  }
+  while (wire.items.length < wire.total) {
+    const offset = wire.items.length;
+    const nextResponse = await fetch(
+      `${API_BASE_URL}/agents?offset=${offset}&limit=${wire.limit}`,
+      { method: "GET", signal },
+    );
+    const nextPayload: unknown = await nextResponse.json().catch(() => null);
+    if (!nextResponse.ok)
+      throw new Error(jobErrorDetail(nextPayload, nextResponse.status));
+    const next = agentRosterPageWireSchema.parse(nextPayload);
+    if (
+      next.offset !== offset ||
+      next.total !== wire.total ||
+      next.limit !== wire.limit ||
+      next.items.length === 0 ||
+      offset + next.items.length > wire.total
+    ) {
+      throw new Error("Agent roster changed during pagination; refresh it.");
+    }
+    for (const agent of next.items) {
+      if (names.has(agent.name))
+        throw new Error("Agent roster contains duplicate names.");
+      names.add(agent.name);
+      wire.items.push(agent);
+    }
+  }
   return {
     ...wire,
     items: wire.items.map((agent) => ({
