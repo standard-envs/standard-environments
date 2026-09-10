@@ -5,7 +5,6 @@ description: "Real operator-run results, test reduction, and remaining GUI accep
 tags: [agents, harbor, qualification]
 status: draft
 sources:
-  - resource: "okf/research/gateway-smokes.json"
   - resource: "cli/src/ge_cli/_gateway_smoke.py"
   - resource: "packages/ge-core/src/ge_core/harbor/custom_agents.py"
 covers:
@@ -79,18 +78,18 @@ Ling means `inclusionai/ling-3.0-flash-fin:free`; GPT means
 
 ## Retained evidence and API
 
-The [gateway ledger](../research/gateway-smokes.json) contains source-bound proof
-for each completed route, including grade-zero outcomes: it certifies transport,
-not correctness. Existing built-in proofs remain intact. Full sanitized
+The trial IDs above record completed routes, including grade-zero outcomes:
+they certify transport, not correctness. This catalog layer does not add them
+to the active gateway ledger because direct-policy admission and final source
+digest validation belong to the following registry layer. Full sanitized
 successful-execution records are retained in this worktree's ignored
 `.ge-data/direct-functional-20260910/`; failed Ling/EnterpriseBench artifacts
 remain under `/tmp/ge-direct-functional-0kIrJs/runner/`. These local artifacts
 are not published or guaranteed to survive removal of the workspace.
 
-The real API returned all 53 roster entries. The provenance endpoint returned
-67 unique entries: 41 built-ins plus 26 maintained benchmark sources. Imported
-policies are not duplicated as built-ins. The GUI roster client fetches all
-pages rather than stopping at the first 50.
+An exercise of the complete local stack returned 53 roster entries and 67
+unique provenance entries: 41 built-ins plus 26 maintained benchmark sources.
+Those API and pagination changes are not part of this catalog layer.
 
 ## Verification scope
 
@@ -98,9 +97,10 @@ Added test/support code was reduced from 17,920 to approximately 4,200 lines
 (over 76% removed), retaining small policy scenarios, credential/cleanup
 boundaries and an installed-wheel smoke. Mainline's removed tests were not
 restored. The retained functional set passed 44 checks; the existing operator
-smoke suite passed 15 checks, with no new cases added. The installed-wheel smoke
-and catalog API checks passed. TypeScript and focused lint/type checks passed.
+smoke suite passed 15 checks, with no new cases added. The installed-wheel and
+focused lint/type checks passed. API and TypeScript checks belong to later
+stack layers.
 
-The local catalog and task pages returned HTTP 200. Rendered GUI click-through,
-select-to-results acceptance, Graphite splitting into 500–800-line PRs, and
-publishing remain unfinished. No automatic merge is authorized.
+The complete local stack's catalog and task pages returned HTTP 200. This layer
+does not expose those pages. Rendered GUI click-through, select-to-results
+acceptance and publishing remain unfinished. No automatic merge is authorized.

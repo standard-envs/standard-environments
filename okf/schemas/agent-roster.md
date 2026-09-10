@@ -39,8 +39,7 @@ supersedes:
 
 ## Contract Overview
 
-`GET /agents` resolves native Harbor harnesses and registered direct benchmark
-policies against the caller's
+`GET /agents` resolves every native Harbor 0.21 harness against the caller's
 credential metadata and the retained harness registry. It returns availability,
 an actionable refusal reason, a model catalog, and source-backed routing facts.
 

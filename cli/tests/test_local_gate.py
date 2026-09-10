@@ -452,8 +452,12 @@ def test_free_secure_gate_uses_stock_harbor_with_only_bootstrap_env(
     jobs_dir = tmp_path / "jobs"
     task_dir.mkdir()
     jobs_dir.mkdir()
+    harbor_binary = tmp_path / "harbor-real"
+    harbor_binary.write_text("")
+    harbor_link = tmp_path / "harbor"
+    harbor_link.symlink_to(harbor_binary)
     monkeypatch.setenv("OPENAI_API_KEY", "ambient-must-not-cross")
-    monkeypatch.setattr(_harbor, "require", lambda *_args: "/usr/bin/true")
+    monkeypatch.setattr(_harbor, "require", lambda *_args: str(harbor_link))
     observed: dict[str, object] = {}
 
     def fake_run(
@@ -474,7 +478,7 @@ def test_free_secure_gate_uses_stock_harbor_with_only_bootstrap_env(
     )
 
     assert observed["command"] == [
-        "/usr/bin/true",
+        str(harbor_binary),
         "run",
         "--config",
         str(jobs_dir / ".ge-launch/job.json"),

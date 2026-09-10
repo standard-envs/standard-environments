@@ -9,7 +9,7 @@ import pytest
 from ge_core.agent_catalog import AgentCatalog, load_agent_catalog
 
 
-def test_catalog_has_all_archipelago_variants_and_unique_ids():
+def test_catalog_has_reviewed_direct_policies_and_unique_ids():
     catalog = load_agent_catalog()
     ids = [item.id for item in catalog.items]
     assert len(ids) == len(set(ids))
@@ -60,14 +60,16 @@ def test_malformed_packaged_catalog_is_rejected(monkeypatch):
 def _minimal_subprocess_env(tmp_path: Path) -> dict[str, str]:
     temporary_directory = tmp_path / "tmp"
     temporary_directory.mkdir()
-    return {
+    env = {
         "PATH": os.environ["PATH"],
         "PYTHONNOUSERSITE": "1",
         "PYTHONSAFEPATH": "1",
         "TMPDIR": str(temporary_directory),
-        "UV_CACHE_DIR": str(Path.home() / ".cache/uv"),
         "UV_OFFLINE": "1",
     }
+    if uv_cache_dir := os.environ.get("UV_CACHE_DIR"):
+        env["UV_CACHE_DIR"] = uv_cache_dir
+    return env
 
 
 def _run_checked(command: list[str], *, cwd: Path, env: dict[str, str]):
@@ -88,6 +90,7 @@ def _run_checked(command: list[str], *, cwd: Path, env: dict[str, str]):
 
 def test_source_distribution_contains_packaged_agent_catalog(tmp_path):
     package_root = Path(__file__).resolve().parents[1]
+    expected_count = len(load_agent_catalog().items)
     env = _minimal_subprocess_env(tmp_path)
     _run_checked(
         [
@@ -133,9 +136,10 @@ def test_source_distribution_contains_packaged_agent_catalog(tmp_path):
                 "import sys; sys.path.insert(0, sys.argv[1]); "
                 "import ge_core.agent_catalog as module; "
                 "assert sys.argv[1] in module.__file__; "
-                "assert len(module.load_agent_catalog().items) == 26"
+                "assert len(module.load_agent_catalog().items) == int(sys.argv[2])"
             ),
             str(wheel),
+            str(expected_count),
         ],
         cwd=tmp_path,
         env=env,

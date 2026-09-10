@@ -9,13 +9,27 @@
       "description": "Direct Harbor loop policy with bounded turns and usage accounting; it uses Harbor shell execution when task MCP is absent, or a nonempty task-provided stdio MCP catalog when configured.",
       "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
       "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
-      "source_paths": ["agents/runner/agents/loop_agent/main.py"],
+      "source_paths": [
+        "agents/runner/agents/loop_agent/main.py"
+      ],
       "license": "Apache-2.0",
-      "benchmark_ids": ["apex-agents"],
+      "benchmark_ids": [
+        "apex-agents"
+      ],
       "status": "adapting",
-      "blockers": ["GUI select-to-results acceptance remains pending; see the dated qualification record."],
-      "runtime_requirements": ["Harbor BaseAgent direct policy", "Harbor shell execution when task MCP is absent, or a nonempty task-provided stdio MCP catalog", "Configured model route"],
-      "evidence": ["https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py", "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md", "okf/agents/qualification-2026-09-10.md"],
+      "blockers": [
+        "Runtime roster, gateway admission, and GUI select-to-results acceptance remain pending; see the dated qualification record."
+      ],
+      "runtime_requirements": [
+        "Harbor BaseAgent direct policy",
+        "Harbor shell execution when task MCP is absent, or a nonempty task-provided stdio MCP catalog",
+        "Configured model route"
+      ],
+      "evidence": [
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_agent/main.py",
+        "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+        "okf/agents/qualification-2026-09-10.md"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -26,13 +40,27 @@
       "description": "Direct Harbor loop policy that truncates tool observations; it uses Harbor shell execution when task MCP is absent, or a nonempty task-provided stdio MCP catalog when configured.",
       "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
       "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
-      "source_paths": ["agents/runner/agents/loop_truncated_tools_agent/main.py"],
+      "source_paths": [
+        "agents/runner/agents/loop_truncated_tools_agent/main.py"
+      ],
       "license": "Apache-2.0",
-      "benchmark_ids": ["apex-agents"],
+      "benchmark_ids": [
+        "apex-agents"
+      ],
       "status": "adapting",
-      "blockers": ["GUI select-to-results acceptance remains pending; see the dated qualification record."],
-      "runtime_requirements": ["Harbor BaseAgent direct policy", "Harbor shell execution when task MCP is absent, or a nonempty task-provided stdio MCP catalog", "Configured model route"],
-      "evidence": ["https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py", "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md", "okf/agents/qualification-2026-09-10.md"],
+      "blockers": [
+        "Runtime roster, gateway admission, and GUI select-to-results acceptance remain pending; see the dated qualification record."
+      ],
+      "runtime_requirements": [
+        "Harbor BaseAgent direct policy",
+        "Harbor shell execution when task MCP is absent, or a nonempty task-provided stdio MCP catalog",
+        "Configured model route"
+      ],
+      "evidence": [
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/loop_truncated_tools_agent/main.py",
+        "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+        "okf/agents/qualification-2026-09-10.md"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -43,13 +71,31 @@
       "description": "Direct Harbor ReAct Toolbelt policy with dynamic discovery, planning, context summarization and explicit final answers over a required nonempty task-provided stdio MCP catalog.",
       "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
       "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
-      "source_paths": ["agents/runner/agents/react_toolbelt_agent/main.py", "agents/runner/agents/react_toolbelt_agent/tools.py", "agents/runner/agents/react_toolbelt_agent/resum.py"],
+      "source_paths": [
+        "agents/runner/agents/react_toolbelt_agent/main.py",
+        "agents/runner/agents/react_toolbelt_agent/tools.py",
+        "agents/runner/agents/react_toolbelt_agent/resum.py"
+      ],
       "license": "Apache-2.0",
-      "benchmark_ids": ["apex-agents"],
+      "benchmark_ids": [
+        "apex-agents"
+      ],
       "status": "adapting",
-      "blockers": ["GUI select-to-results acceptance remains pending; see the dated qualification record."],
-      "runtime_requirements": ["Harbor BaseAgent direct policy", "Nonempty task-provided stdio MCP catalog", "Configured model route"],
-      "evidence": ["https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py", "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py", "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py", "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md", "okf/agents/qualification-2026-09-10.md"],
+      "blockers": [
+        "Runtime roster, gateway admission, and GUI select-to-results acceptance remain pending; see the dated qualification record."
+      ],
+      "runtime_requirements": [
+        "Harbor BaseAgent direct policy",
+        "Nonempty task-provided stdio MCP catalog",
+        "Configured model route"
+      ],
+      "evidence": [
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/main.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/tools.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/react_toolbelt_agent/resum.py",
+        "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+        "okf/agents/qualification-2026-09-10.md"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -60,13 +106,27 @@
       "description": "Direct Harbor single-request Chat Completions policy that refuses task MCP and does not execute model-emitted tools.",
       "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
       "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
-      "source_paths": ["agents/runner/agents/singleshot_agent/main.py"],
+      "source_paths": [
+        "agents/runner/agents/singleshot_agent/main.py"
+      ],
       "license": "Apache-2.0",
-      "benchmark_ids": ["apex-agents"],
+      "benchmark_ids": [
+        "apex-agents"
+      ],
       "status": "adapting",
-      "blockers": ["GUI select-to-results acceptance remains pending; see the dated qualification record."],
-      "runtime_requirements": ["Harbor BaseAgent direct policy", "Task configuration without MCP", "Chat Completions-compatible model route"],
-      "evidence": ["https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py", "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md", "okf/agents/qualification-2026-09-10.md"],
+      "blockers": [
+        "Runtime roster, gateway admission, and GUI select-to-results acceptance remain pending; see the dated qualification record."
+      ],
+      "runtime_requirements": [
+        "Harbor BaseAgent direct policy",
+        "Task configuration without MCP",
+        "Chat Completions-compatible model route"
+      ],
+      "evidence": [
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/singleshot_agent/main.py",
+        "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+        "okf/agents/qualification-2026-09-10.md"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -77,13 +137,29 @@
       "description": "Direct Harbor single-request Responses policy that refuses task MCP and records provider-hosted tool events without operating a local execution service.",
       "upstream_url": "https://github.com/Mercor-Intelligence/archipelago",
       "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
-      "source_paths": ["agents/runner/agents/responses_agent/main.py", "agents/runner/agents/responses_agent/conversion.py"],
+      "source_paths": [
+        "agents/runner/agents/responses_agent/main.py",
+        "agents/runner/agents/responses_agent/conversion.py"
+      ],
       "license": "Apache-2.0",
-      "benchmark_ids": ["apex-agents"],
+      "benchmark_ids": [
+        "apex-agents"
+      ],
       "status": "adapting",
-      "blockers": ["GUI select-to-results acceptance remains pending; see the dated qualification record."],
-      "runtime_requirements": ["Harbor BaseAgent direct policy", "Task configuration without MCP", "Responses-compatible model route"],
-      "evidence": ["https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py", "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py", "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md", "okf/agents/qualification-2026-09-10.md"],
+      "blockers": [
+        "Runtime roster, gateway admission, and GUI select-to-results acceptance remain pending; see the dated qualification record."
+      ],
+      "runtime_requirements": [
+        "Harbor BaseAgent direct policy",
+        "Task configuration without MCP",
+        "Responses-compatible model route"
+      ],
+      "evidence": [
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/main.py",
+        "https://github.com/Mercor-Intelligence/archipelago/blob/5782671c5bfefb154fd13210b21705feb29e38f0/agents/runner/agents/responses_agent/conversion.py",
+        "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+        "okf/agents/qualification-2026-09-10.md"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -94,13 +170,26 @@
       "description": "Source-researched Handbook OpenHands policy candidate; no direct Harbor policy port exists.",
       "upstream_url": "https://github.com/surge-ai/handbook",
       "upstream_revision": "86505865fefe4c0565298ec7380498beb87a9049",
-      "source_paths": ["agent_harness/src/agent_harness/openhands_agent.py", "agent_harness/src/agent_harness/openhands_runner.py"],
+      "source_paths": [
+        "agent_harness/src/agent_harness/openhands_agent.py",
+        "agent_harness/src/agent_harness/openhands_runner.py"
+      ],
       "license": "Apache-2.0",
-      "benchmark_ids": ["handbook"],
+      "benchmark_ids": [
+        "handbook"
+      ],
       "status": "discovered",
-      "blockers": ["A separate user decision on the Handbook SDK/dependency direction is pending; no direct Harbor policy, registry admission or qualification evidence exists."],
-      "runtime_requirements": ["Upstream source uses an OpenHands SDK loop inside a Handbook task container", "Upstream source uses a Syntara MCP proxy"],
-      "evidence": ["https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_agent.py", "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_runner.py"],
+      "blockers": [
+        "A separate user decision on the Handbook SDK/dependency direction is pending; no direct Harbor policy, registry admission or qualification evidence exists."
+      ],
+      "runtime_requirements": [
+        "Upstream source uses an OpenHands SDK loop inside a Handbook task container",
+        "Upstream source uses a Syntara MCP proxy"
+      ],
+      "evidence": [
+        "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_agent.py",
+        "https://github.com/surge-ai/handbook/blob/86505865fefe4c0565298ec7380498beb87a9049/agent_harness/src/agent_harness/openhands_runner.py"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -111,13 +200,32 @@
       "description": "Direct Python Harbor port of the Atlas multi-turn decision policy over task-provided tools; it is not the upstream TypeScript/Node harness or sandbox client.",
       "upstream_url": "https://github.com/scaleapi/mcp-atlas",
       "upstream_revision": "f24ba3fb0bfa484c86acb28431fad6d7282455f9",
-      "source_paths": ["services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts", "services/agent-harness/src/mcp-agent/handler.ts", "services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts"],
+      "source_paths": [
+        "services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts",
+        "services/agent-harness/src/mcp-agent/handler.ts",
+        "services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts"
+      ],
       "license": "MIT",
-      "benchmark_ids": ["mcp-atlas"],
+      "benchmark_ids": [
+        "mcp-atlas"
+      ],
       "status": "adapting",
-      "blockers": ["GUI select-to-results acceptance remains pending; see the dated qualification record."],
-      "runtime_requirements": ["Python Harbor BaseAgent direct policy", "Nonempty task-provided stdio MCP catalog", "Configured model route"],
-      "evidence": ["https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts", "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/handler.ts", "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts", "2026-09-08: GitHub immutable tree comparison matched 20 tracked blobs under services/agent-harness/ and LICENSE to the local archive.", "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md", "okf/agents/qualification-2026-09-10.md"],
+      "blockers": [
+        "Runtime roster, gateway admission, and GUI select-to-results acceptance remain pending; see the dated qualification record."
+      ],
+      "runtime_requirements": [
+        "Python Harbor BaseAgent direct policy",
+        "Nonempty task-provided stdio MCP catalog",
+        "Configured model route"
+      ],
+      "evidence": [
+        "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/agent-evals/agent-eval.ts",
+        "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/handler.ts",
+        "https://github.com/scaleapi/mcp-atlas/blob/f24ba3fb0bfa484c86acb28431fad6d7282455f9/services/agent-harness/src/mcp-agent/helpers/mcp-client/sandbox-client.ts",
+        "2026-09-08: GitHub immutable tree comparison matched 20 tracked blobs under services/agent-harness/ and LICENSE to the local archive.",
+        "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+        "okf/agents/qualification-2026-09-10.md"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -128,13 +236,30 @@
       "description": "Direct Harbor ReAct policy over task-provided tools, with no EnterpriseOps runner, LangChain client, gym server lifecycle or database ownership.",
       "upstream_url": "https://github.com/ServiceNow/EnterpriseOps-Gym",
       "upstream_revision": "271f2c357f763376997dfd16807fcde2474ae41b",
-      "source_paths": ["orchestrators/react.py", "orchestrators/base.py"],
+      "source_paths": [
+        "orchestrators/react.py",
+        "orchestrators/base.py"
+      ],
       "license": "Apache-2.0",
-      "benchmark_ids": ["enterpriseops-gym"],
+      "benchmark_ids": [
+        "enterpriseops-gym"
+      ],
       "status": "adapting",
-      "blockers": ["GUI select-to-results acceptance remains pending; see the dated qualification record."],
-      "runtime_requirements": ["Harbor BaseAgent direct policy", "Nonempty task-provided stdio MCP catalog", "Configured model route"],
-      "evidence": ["https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/react.py", "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/base.py", "2026-09-08: GitHub immutable tree comparison matched 12 tracked blobs under orchestrators/, benchmark/, pyproject.toml and LICENSE to the local archive.", "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md", "okf/agents/qualification-2026-09-10.md"],
+      "blockers": [
+        "Runtime roster, gateway admission, and GUI select-to-results acceptance remain pending; see the dated qualification record."
+      ],
+      "runtime_requirements": [
+        "Harbor BaseAgent direct policy",
+        "Nonempty task-provided stdio MCP catalog",
+        "Configured model route"
+      ],
+      "evidence": [
+        "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/react.py",
+        "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/base.py",
+        "2026-09-08: GitHub immutable tree comparison matched 12 tracked blobs under orchestrators/, benchmark/, pyproject.toml and LICENSE to the local archive.",
+        "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+        "okf/agents/qualification-2026-09-10.md"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -145,13 +270,28 @@
       "description": "Direct Harbor planner-guided ReAct policy using the selected model for planning and execution, with no separate planner provider, LangChain, gym or database lifecycle.",
       "upstream_url": "https://github.com/ServiceNow/EnterpriseOps-Gym",
       "upstream_revision": "271f2c357f763376997dfd16807fcde2474ae41b",
-      "source_paths": ["orchestrators/planner_react.py"],
+      "source_paths": [
+        "orchestrators/planner_react.py"
+      ],
       "license": "Apache-2.0",
-      "benchmark_ids": ["enterpriseops-gym"],
+      "benchmark_ids": [
+        "enterpriseops-gym"
+      ],
       "status": "adapting",
-      "blockers": ["GUI select-to-results acceptance remains pending; see the dated qualification record."],
-      "runtime_requirements": ["Harbor BaseAgent direct policy", "Nonempty task-provided stdio MCP catalog", "One configured model route shared by planner and executor"],
-      "evidence": ["https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/planner_react.py", "2026-09-08: GitHub immutable tree comparison matched 12 tracked blobs under orchestrators/, benchmark/, pyproject.toml and LICENSE to the local archive.", "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md", "okf/agents/qualification-2026-09-10.md"],
+      "blockers": [
+        "Runtime roster, gateway admission, and GUI select-to-results acceptance remain pending; see the dated qualification record."
+      ],
+      "runtime_requirements": [
+        "Harbor BaseAgent direct policy",
+        "Nonempty task-provided stdio MCP catalog",
+        "One configured model route shared by planner and executor"
+      ],
+      "evidence": [
+        "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/planner_react.py",
+        "2026-09-08: GitHub immutable tree comparison matched 12 tracked blobs under orchestrators/, benchmark/, pyproject.toml and LICENSE to the local archive.",
+        "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+        "okf/agents/qualification-2026-09-10.md"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -162,13 +302,28 @@
       "description": "Direct Harbor sequential decomposing-planner policy with working memory and task-provided tools, with no separate planner provider, LangChain, gym or database lifecycle.",
       "upstream_url": "https://github.com/ServiceNow/EnterpriseOps-Gym",
       "upstream_revision": "271f2c357f763376997dfd16807fcde2474ae41b",
-      "source_paths": ["orchestrators/decomposing_planner.py"],
+      "source_paths": [
+        "orchestrators/decomposing_planner.py"
+      ],
       "license": "Apache-2.0",
-      "benchmark_ids": ["enterpriseops-gym"],
+      "benchmark_ids": [
+        "enterpriseops-gym"
+      ],
       "status": "adapting",
-      "blockers": ["GUI select-to-results acceptance remains pending; see the dated qualification record."],
-      "runtime_requirements": ["Harbor BaseAgent direct policy", "Nonempty task-provided stdio MCP catalog", "One configured model route shared by planning and execution"],
-      "evidence": ["https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/decomposing_planner.py", "2026-09-08: GitHub immutable tree comparison matched 12 tracked blobs under orchestrators/, benchmark/, pyproject.toml and LICENSE to the local archive.", "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md", "okf/agents/qualification-2026-09-10.md"],
+      "blockers": [
+        "Runtime roster, gateway admission, and GUI select-to-results acceptance remain pending; see the dated qualification record."
+      ],
+      "runtime_requirements": [
+        "Harbor BaseAgent direct policy",
+        "Nonempty task-provided stdio MCP catalog",
+        "One configured model route shared by planning and execution"
+      ],
+      "evidence": [
+        "https://github.com/ServiceNow/EnterpriseOps-Gym/blob/271f2c357f763376997dfd16807fcde2474ae41b/orchestrators/decomposing_planner.py",
+        "2026-09-08: GitHub immutable tree comparison matched 12 tracked blobs under orchestrators/, benchmark/, pyproject.toml and LICENSE to the local archive.",
+        "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+        "okf/agents/qualification-2026-09-10.md"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -179,13 +334,29 @@
       "description": "Fresh conversation at each game decision stop, with notebook retrieval, tool execution and spend limits.",
       "upstream_url": "https://github.com/Analogy-AI/fm-bench",
       "upstream_revision": "271323ba6b70f9295b4cbd30923c80b0202c71ce",
-      "source_paths": ["runner/llm_agent.py", "runner/memory.py", "runner/costs.py"],
+      "source_paths": [
+        "runner/llm_agent.py",
+        "runner/memory.py",
+        "runner/costs.py"
+      ],
       "license": "Apache-2.0",
-      "benchmark_ids": ["fm-bench"],
+      "benchmark_ids": [
+        "fm-bench"
+      ],
       "status": "blocked",
-      "blockers": ["A direct Harbor policy, task-owned game factory, isolated runtime and full Harbor lifecycle adaptation remain unimplemented; historical native seam fixtures do not qualify a replacement agent."],
-      "runtime_requirements": ["FM-Bench Python game engine", "Model provider adapter", "Game state and notebook persistence"],
-      "evidence": ["https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/llm_agent.py", "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/memory.py", "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/costs.py"],
+      "blockers": [
+        "A direct Harbor policy, task-owned game factory, isolated runtime and full Harbor lifecycle adaptation remain unimplemented; historical native seam fixtures do not qualify a replacement agent."
+      ],
+      "runtime_requirements": [
+        "FM-Bench Python game engine",
+        "Model provider adapter",
+        "Game state and notebook persistence"
+      ],
+      "evidence": [
+        "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/llm_agent.py",
+        "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/memory.py",
+        "https://github.com/Analogy-AI/fm-bench/blob/271323ba6b70f9295b4cbd30923c80b0202c71ce/runner/costs.py"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -196,13 +367,28 @@
       "description": "Computer-use agent with mutable context compaction, memory flushing and delegated tools.",
       "upstream_url": "https://github.com/rdi-berkeley/agents-last-exam",
       "upstream_revision": "75a3f866535946b67f9a57e4f158eb30ad50be8a",
-      "source_paths": ["ale_run/agents/ale_claw/harness/agent_loop.py", "ale_run/agents/ale_claw/harness/model/unified_loop.py"],
+      "source_paths": [
+        "ale_run/agents/ale_claw/harness/agent_loop.py",
+        "ale_run/agents/ale_claw/harness/model/unified_loop.py"
+      ],
       "license": "Apache-2.0 (code; task data has separate LICENSE-DATA)",
-      "benchmark_ids": ["agents-last-exam"],
+      "benchmark_ids": [
+        "agents-last-exam"
+      ],
       "status": "blocked",
-      "blockers": ["A direct Harbor policy, task-owned computer/deployer bridge and pinned image remain unimplemented; historical fake-deployer lifecycle fixtures do not qualify a replacement agent.", "Native ALE-v1.0 trajectories are not Harbor ATIF; an explicit converter is required."],
-      "runtime_requirements": ["ALE computer environment and desktop lifecycle", "Pinned CUA/OpenClaw-derived runtime dependencies", "Multimodal model route"],
-      "evidence": ["https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py", "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/model/unified_loop.py"],
+      "blockers": [
+        "A direct Harbor policy, task-owned computer/deployer bridge and pinned image remain unimplemented; historical fake-deployer lifecycle fixtures do not qualify a replacement agent.",
+        "Native ALE-v1.0 trajectories are not Harbor ATIF; an explicit converter is required."
+      ],
+      "runtime_requirements": [
+        "ALE computer environment and desktop lifecycle",
+        "Pinned CUA/OpenClaw-derived runtime dependencies",
+        "Multimodal model route"
+      ],
+      "evidence": [
+        "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/agent_loop.py",
+        "https://github.com/rdi-berkeley/agents-last-exam/blob/75a3f866535946b67f9a57e4f158eb30ad50be8a/ale_run/agents/ale_claw/harness/model/unified_loop.py"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -213,13 +399,30 @@
       "description": "Reference desktop agent using screenshots, accessibility trees and structured desktop actions.",
       "upstream_url": "https://github.com/xlang-ai/OSWorld-V2",
       "upstream_revision": "bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d",
-      "source_paths": ["mm_agents/agent.py", "mm_agents/prompts.py"],
+      "source_paths": [
+        "mm_agents/agent.py",
+        "mm_agents/prompts.py"
+      ],
       "license": "Apache-2.0",
-      "benchmark_ids": ["osworld-v2"],
+      "benchmark_ids": [
+        "osworld-v2"
+      ],
       "status": "blocked",
-      "blockers": ["Acquisition metadata says gated task classes and assets are not mirrored.", "A direct Harbor desktop bridge and runtime qualification remain unimplemented; historical prediction/action seam fixtures do not qualify a replacement agent.", "Pinned computer_13 PromptAgent construction fails with KeyError on unescaped prompt braces; the pyautogui native fixture passes."],
-      "runtime_requirements": ["OSWorld desktop VM/QEMU lifecycle", "Desktop observation and action API", "Multimodal model route", "Gated OSWorld v2 task and asset datasets"],
-      "evidence": ["https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/agent.py", "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/prompts.py"],
+      "blockers": [
+        "Acquisition metadata says gated task classes and assets are not mirrored.",
+        "A direct Harbor desktop bridge and runtime qualification remain unimplemented; historical prediction/action seam fixtures do not qualify a replacement agent.",
+        "Pinned computer_13 PromptAgent construction fails with KeyError on unescaped prompt braces; the pyautogui native fixture passes."
+      ],
+      "runtime_requirements": [
+        "OSWorld desktop VM/QEMU lifecycle",
+        "Desktop observation and action API",
+        "Multimodal model route",
+        "Gated OSWorld v2 task and asset datasets"
+      ],
+      "evidence": [
+        "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/agent.py",
+        "https://github.com/xlang-ai/OSWorld-V2/blob/bf0ee4338c32cbbf817fd8473d0a5a9a601a0f6d/mm_agents/prompts.py"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -230,13 +433,28 @@
       "description": "Dataset-aware code-generation baseline with retries and execution of generated analysis.",
       "upstream_url": "https://github.com/mitdbg/Kramabench",
       "upstream_revision": "b2e0d77540263f8b6119f977fe79a8c4386b5a02",
-      "source_paths": ["systems/dsguru/baseline_system.py", "systems/dsguru/baseline_system_variations.py"],
+      "source_paths": [
+        "systems/dsguru/baseline_system.py",
+        "systems/dsguru/baseline_system_variations.py"
+      ],
       "license": "Unresolved: no root code license in inspected archive",
-      "benchmark_ids": ["kramabench"],
+      "benchmark_ids": [
+        "kramabench"
+      ],
       "status": "blocked",
-      "blockers": ["Code reuse terms remain unresolved; data license metadata does not establish a code license.", "Harbor adapter and runtime trial evidence are pending."],
-      "runtime_requirements": ["KramaBench Python runtime", "Sandboxed generated-code execution", "Benchmark datasets and model route"],
-      "evidence": ["https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system.py", "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system_variations.py"],
+      "blockers": [
+        "Code reuse terms remain unresolved; data license metadata does not establish a code license.",
+        "Harbor adapter and runtime trial evidence are pending."
+      ],
+      "runtime_requirements": [
+        "KramaBench Python runtime",
+        "Sandboxed generated-code execution",
+        "Benchmark datasets and model route"
+      ],
+      "evidence": [
+        "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system.py",
+        "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/dsguru/baseline_system_variations.py"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -247,15 +465,36 @@
       "description": "Benchmark-specific DeepResearch, Reflexion and PDT agents extending a bundled Smolagents implementation.",
       "upstream_url": "https://github.com/mitdbg/Kramabench",
       "upstream_revision": "b2e0d77540263f8b6119f977fe79a8c4386b5a02",
-      "source_paths": ["systems/smolagents/deepresearch.py", "systems/smolagents/reflexion.py", "systems/smolagents/pdt.py"],
+      "source_paths": [
+        "systems/smolagents/deepresearch.py",
+        "systems/smolagents/reflexion.py",
+        "systems/smolagents/pdt.py"
+      ],
       "license": "Unresolved: no root code license in inspected archive",
-      "benchmark_ids": ["kramabench"],
+      "benchmark_ids": [
+        "kramabench"
+      ],
       "status": "blocked",
-      "blockers": ["Code reuse terms remain unresolved; data license metadata does not establish a code license.", "Each variant requires a separate behavior-preserving adapter and trial evidence."],
-      "runtime_requirements": ["KramaBench Python runtime and bundled Smolagents", "Sandboxed generated-code execution", "Benchmark datasets and model routes"],
-      "evidence": ["https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/deepresearch.py", "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/reflexion.py", "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/pdt.py"],
+      "blockers": [
+        "Code reuse terms remain unresolved; data license metadata does not establish a code license.",
+        "Each variant requires a separate behavior-preserving adapter and trial evidence."
+      ],
+      "runtime_requirements": [
+        "KramaBench Python runtime and bundled Smolagents",
+        "Sandboxed generated-code execution",
+        "Benchmark datasets and model routes"
+      ],
+      "evidence": [
+        "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/deepresearch.py",
+        "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/reflexion.py",
+        "https://github.com/mitdbg/Kramabench/blob/b2e0d77540263f8b6119f977fe79a8c4386b5a02/systems/smolagents/pdt.py"
+      ],
       "docs_path": "okf/agents/README.md",
-      "variants": ["DeepResearch", "Reflexion", "PDT"]
+      "variants": [
+        "DeepResearch",
+        "Reflexion",
+        "PDT"
+      ]
     },
     {
       "id": "apex-swe-integration",
@@ -265,13 +504,28 @@
       "description": "Direct Harbor APEX-SWE text-action policy using the supplied Linux environment and its preinstalled bash and tmux; it refuses task MCP.",
       "upstream_url": "https://github.com/Mercor-Intelligence/apex-swe",
       "upstream_revision": "7cfa580dd59704ff15cf558bda80257c23b6cb04",
-      "source_paths": ["integration/src/harness/multi_step_runner.py"],
+      "source_paths": [
+        "integration/src/harness/multi_step_runner.py"
+      ],
       "license": "MIT",
-      "benchmark_ids": ["apex-swe"],
+      "benchmark_ids": [
+        "apex-swe"
+      ],
       "status": "adapting",
-      "blockers": ["GUI select-to-results acceptance remains pending; see the dated qualification record."],
-      "runtime_requirements": ["Harbor BaseAgent direct policy", "Supplied Linux Harbor environment with preinstalled bash and tmux", "Task configuration without MCP", "Configured model route"],
-      "evidence": ["https://github.com/Mercor-Intelligence/apex-swe/blob/7cfa580dd59704ff15cf558bda80257c23b6cb04/integration/src/harness/multi_step_runner.py", "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md", "okf/agents/qualification-2026-09-10.md"],
+      "blockers": [
+        "Runtime roster, gateway admission, and GUI select-to-results acceptance remain pending; see the dated qualification record."
+      ],
+      "runtime_requirements": [
+        "Harbor BaseAgent direct policy",
+        "Supplied Linux Harbor environment with preinstalled bash and tmux",
+        "Task configuration without MCP",
+        "Configured model route"
+      ],
+      "evidence": [
+        "https://github.com/Mercor-Intelligence/apex-swe/blob/7cfa580dd59704ff15cf558bda80257c23b6cb04/integration/src/harness/multi_step_runner.py",
+        "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+        "okf/agents/qualification-2026-09-10.md"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -282,13 +536,30 @@
       "description": "Direct Harbor port of EnterpriseBench think/action policy over a required nonempty task-provided stdio MCP catalog; clarification is refused and no LangGraph runtime is used.",
       "upstream_url": "https://github.com/ast-fri/EnterpriseBench",
       "upstream_revision": "6b3c501763645cbe1d7f314c6481643f6cd0c52e",
-      "source_paths": ["Evaluate/graph.py", "Evaluate/client.py"],
+      "source_paths": [
+        "Evaluate/graph.py",
+        "Evaluate/client.py"
+      ],
       "license": "MIT",
-      "benchmark_ids": ["enterprisebench"],
+      "benchmark_ids": [
+        "enterprisebench"
+      ],
       "status": "adapting",
-      "blockers": ["GUI select-to-results acceptance remains pending; see the dated qualification record."],
-      "runtime_requirements": ["Harbor BaseAgent direct policy", "Nonempty task-provided stdio MCP catalog", "Configured model route", "Noninteractive task flow without clarification"],
-      "evidence": ["https://github.com/ast-fri/EnterpriseBench/blob/6b3c501763645cbe1d7f314c6481643f6cd0c52e/Evaluate/graph.py", "https://github.com/ast-fri/EnterpriseBench/blob/6b3c501763645cbe1d7f314c6481643f6cd0c52e/Evaluate/client.py", "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md", "okf/agents/qualification-2026-09-10.md"],
+      "blockers": [
+        "Runtime roster, gateway admission, and GUI select-to-results acceptance remain pending; see the dated qualification record."
+      ],
+      "runtime_requirements": [
+        "Harbor BaseAgent direct policy",
+        "Nonempty task-provided stdio MCP catalog",
+        "Configured model route",
+        "Noninteractive task flow without clarification"
+      ],
+      "evidence": [
+        "https://github.com/ast-fri/EnterpriseBench/blob/6b3c501763645cbe1d7f314c6481643f6cd0c52e/Evaluate/graph.py",
+        "https://github.com/ast-fri/EnterpriseBench/blob/6b3c501763645cbe1d7f314c6481643f6cd0c52e/Evaluate/client.py",
+        "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+        "okf/agents/qualification-2026-09-10.md"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -299,13 +570,29 @@
       "description": "Direct Python Harbor port of the LHAW tool loop using task-provided tools without simulator or privileged-user ownership.",
       "upstream_url": "https://github.com/scaleapi/mcp-atlas",
       "upstream_revision": "5e39dbe398fefccd1590e4f8b2c71a47bca11ec1",
-      "source_paths": ["services/mcp_eval/mcp_completion/agent_eval.py", "services/mcp_eval/mcp_completion/user_tool.py"],
+      "source_paths": [
+        "services/mcp_eval/mcp_completion/agent_eval.py",
+        "services/mcp_eval/mcp_completion/user_tool.py"
+      ],
       "license": "MIT",
-      "benchmark_ids": ["lhaw"],
+      "benchmark_ids": [
+        "lhaw"
+      ],
       "status": "adapting",
-      "blockers": ["GUI select-to-results acceptance remains pending; see the dated qualification record."],
-      "runtime_requirements": ["Python Harbor BaseAgent direct policy", "Nonempty task-provided stdio MCP catalog", "Configured model route"],
-      "evidence": ["https://github.com/scaleapi/mcp-atlas/blob/5e39dbe398fefccd1590e4f8b2c71a47bca11ec1/services/mcp_eval/mcp_completion/agent_eval.py", "https://github.com/scaleapi/mcp-atlas/blob/5e39dbe398fefccd1590e4f8b2c71a47bca11ec1/services/mcp_eval/mcp_completion/user_tool.py", "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md", "okf/agents/qualification-2026-09-10.md"],
+      "blockers": [
+        "Runtime roster, gateway admission, and GUI select-to-results acceptance remain pending; see the dated qualification record."
+      ],
+      "runtime_requirements": [
+        "Python Harbor BaseAgent direct policy",
+        "Nonempty task-provided stdio MCP catalog",
+        "Configured model route"
+      ],
+      "evidence": [
+        "https://github.com/scaleapi/mcp-atlas/blob/5e39dbe398fefccd1590e4f8b2c71a47bca11ec1/services/mcp_eval/mcp_completion/agent_eval.py",
+        "https://github.com/scaleapi/mcp-atlas/blob/5e39dbe398fefccd1590e4f8b2c71a47bca11ec1/services/mcp_eval/mcp_completion/user_tool.py",
+        "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+        "okf/agents/qualification-2026-09-10.md"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -316,13 +603,30 @@
       "description": "tau2-derived policy-conditioned message/tool agent with dual-control simulated-user orchestration.",
       "upstream_url": "https://github.com/ASTAR123/KC-Bench",
       "upstream_revision": "adf93de16d5fe5d21e77aa715f5f8abc27066b0b",
-      "source_paths": ["src/kc/agent/llm_agent.py", "src/kc/orchestrator/orchestrator.py", "pyproject.toml"],
+      "source_paths": [
+        "src/kc/agent/llm_agent.py",
+        "src/kc/orchestrator/orchestrator.py",
+        "pyproject.toml"
+      ],
       "license": "MIT declared in pyproject.toml; inherited tau2 provenance unresolved",
-      "benchmark_ids": ["kc-bench"],
+      "benchmark_ids": [
+        "kc-bench"
+      ],
       "status": "blocked",
-      "blockers": ["Compare tau2 fork and resolve inherited license notices; root LICENSE is absent.", "Bridge dual-control simulator/environment lifecycle; exclude ground-truth agent that receives expected actions."],
-      "runtime_requirements": ["Python kc/tau2 runtime", "Domain policy and stateful tools", "Isolated simulated-user model route"],
-      "evidence": ["https://github.com/ASTAR123/KC-Bench/blob/adf93de16d5fe5d21e77aa715f5f8abc27066b0b/src/kc/agent/llm_agent.py", "https://github.com/ASTAR123/KC-Bench/blob/adf93de16d5fe5d21e77aa715f5f8abc27066b0b/src/kc/orchestrator/orchestrator.py", "https://github.com/ASTAR123/KC-Bench/blob/adf93de16d5fe5d21e77aa715f5f8abc27066b0b/pyproject.toml"],
+      "blockers": [
+        "Compare tau2 fork and resolve inherited license notices; root LICENSE is absent.",
+        "Bridge dual-control simulator/environment lifecycle; exclude ground-truth agent that receives expected actions."
+      ],
+      "runtime_requirements": [
+        "Python kc/tau2 runtime",
+        "Domain policy and stateful tools",
+        "Isolated simulated-user model route"
+      ],
+      "evidence": [
+        "https://github.com/ASTAR123/KC-Bench/blob/adf93de16d5fe5d21e77aa715f5f8abc27066b0b/src/kc/agent/llm_agent.py",
+        "https://github.com/ASTAR123/KC-Bench/blob/adf93de16d5fe5d21e77aa715f5f8abc27066b0b/src/kc/orchestrator/orchestrator.py",
+        "https://github.com/ASTAR123/KC-Bench/blob/adf93de16d5fe5d21e77aa715f5f8abc27066b0b/pyproject.toml"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -333,15 +637,35 @@
       "description": "Shared editing-agent runtime with mini/live SWE, DeepSWE/R2EGym and significantly modified experimental OpenHands behaviors.",
       "upstream_url": "https://github.com/DeepSoftwareAnalytics/SWE-Gate",
       "upstream_revision": "5f303b30dd53af3499d05558cfd82eda641be22b",
-      "source_paths": ["scripts/agent_runtime/inference/agenthub/agent/agent.py", "scripts/agent_runtime/inference/README.md"],
+      "source_paths": [
+        "scripts/agent_runtime/inference/agenthub/agent/agent.py",
+        "scripts/agent_runtime/inference/README.md"
+      ],
       "license": "Unresolved; no root license file found",
-      "benchmark_ids": ["swe-gate"],
+      "benchmark_ids": [
+        "swe-gate"
+      ],
       "status": "blocked",
-      "blockers": ["Resolve code reuse terms and upstream scaffold deltas before packaging.", "Bridge /testbed execution and budget/termination semantics separately for each scaffold; no runtime evidence yet."],
-      "runtime_requirements": ["Isolated Python agenthub runtime", "Task editing environment mounted at /testbed", "LiteLLM route"],
-      "evidence": ["https://github.com/DeepSoftwareAnalytics/SWE-Gate/blob/5f303b30dd53af3499d05558cfd82eda641be22b/scripts/agent_runtime/inference/agenthub/agent/agent.py", "https://github.com/DeepSoftwareAnalytics/SWE-Gate/blob/5f303b30dd53af3499d05558cfd82eda641be22b/scripts/agent_runtime/inference/README.md"],
+      "blockers": [
+        "Resolve code reuse terms and upstream scaffold deltas before packaging.",
+        "Bridge /testbed execution and budget/termination semantics separately for each scaffold; no runtime evidence yet."
+      ],
+      "runtime_requirements": [
+        "Isolated Python agenthub runtime",
+        "Task editing environment mounted at /testbed",
+        "LiteLLM route"
+      ],
+      "evidence": [
+        "https://github.com/DeepSoftwareAnalytics/SWE-Gate/blob/5f303b30dd53af3499d05558cfd82eda641be22b/scripts/agent_runtime/inference/agenthub/agent/agent.py",
+        "https://github.com/DeepSoftwareAnalytics/SWE-Gate/blob/5f303b30dd53af3499d05558cfd82eda641be22b/scripts/agent_runtime/inference/README.md"
+      ],
       "docs_path": "okf/agents/README.md",
-      "variants": ["mini_swe_agent", "live_swe_agent", "r2egym", "openhands"]
+      "variants": [
+        "mini_swe_agent",
+        "live_swe_agent",
+        "r2egym",
+        "openhands"
+      ]
     },
     {
       "id": "hil-bench-swe-agent",
@@ -351,13 +675,28 @@
       "description": "SWE-agent variant with SQL environment and task-scoped ask_human clarification service.",
       "upstream_url": "https://github.com/hilbenchauthors/hil-bench",
       "upstream_revision": "352d14c861f2531949dfa91848d4b2fe46b8a247",
-      "source_paths": ["SWE-agent/sweagent/environment/sql_env.py", "SWE-agent/tools/ask_human/bin/ask_human"],
+      "source_paths": [
+        "SWE-agent/sweagent/environment/sql_env.py",
+        "SWE-agent/tools/ask_human/bin/ask_human"
+      ],
       "license": "Unresolved fork licensing; root license file absent",
-      "benchmark_ids": ["hil-bench"],
+      "benchmark_ids": [
+        "hil-bench"
+      ],
       "status": "blocked",
-      "blockers": ["Audit bundled SWE-agent fork provenance and license notices.", "Bridge clarification judge and task identifiers; validate SQL and SWE modes with separate service state."],
-      "runtime_requirements": ["Bundled SWE-agent runtime", "SQL/SWE task environment", "Task-scoped ask_human judge service"],
-      "evidence": ["https://github.com/hilbenchauthors/hil-bench/blob/352d14c861f2531949dfa91848d4b2fe46b8a247/SWE-agent/sweagent/environment/sql_env.py", "https://github.com/hilbenchauthors/hil-bench/blob/352d14c861f2531949dfa91848d4b2fe46b8a247/SWE-agent/tools/ask_human/bin/ask_human"],
+      "blockers": [
+        "Audit bundled SWE-agent fork provenance and license notices.",
+        "Bridge clarification judge and task identifiers; validate SQL and SWE modes with separate service state."
+      ],
+      "runtime_requirements": [
+        "Bundled SWE-agent runtime",
+        "SQL/SWE task environment",
+        "Task-scoped ask_human judge service"
+      ],
+      "evidence": [
+        "https://github.com/hilbenchauthors/hil-bench/blob/352d14c861f2531949dfa91848d4b2fe46b8a247/SWE-agent/sweagent/environment/sql_env.py",
+        "https://github.com/hilbenchauthors/hil-bench/blob/352d14c861f2531949dfa91848d4b2fe46b8a247/SWE-agent/tools/ask_human/bin/ask_human"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -368,13 +707,27 @@
       "description": "Source-researched continuation policy that retries after binary-verifier rejection while isolating interim verifier artifacts.",
       "upstream_url": "https://github.com/zli12321/LHTB",
       "upstream_revision": "",
-      "source_paths": ["harbor/skills/apply-lhtb-patches/PATCH.md", "README.md"],
+      "source_paths": [
+        "harbor/skills/apply-lhtb-patches/PATCH.md",
+        "README.md"
+      ],
       "license": "Apache-2.0",
-      "benchmark_ids": ["lhtb"],
+      "benchmark_ids": [
+        "lhtb"
+      ],
       "status": "blocked",
-      "blockers": ["Acquisition lacks an upstream revision; ancestor datasets Git HEAD is not a source pin.", "Requires pinned Harbor lifecycle integration and verification of process freezing, artifact isolation, binary feedback and continuation semantics; cannot be a plain BaseAgent wrapper."],
-      "runtime_requirements": ["Compatible patched Harbor lifecycle", "Resumable agent", "Isolated interim verifier and host-only artifacts"],
-      "evidence": ["https://github.com/zli12321/LHTB"],
+      "blockers": [
+        "Acquisition lacks an upstream revision; ancestor datasets Git HEAD is not a source pin.",
+        "Requires pinned Harbor lifecycle integration and verification of process freezing, artifact isolation, binary feedback and continuation semantics; cannot be a plain BaseAgent wrapper."
+      ],
+      "runtime_requirements": [
+        "Compatible patched Harbor lifecycle",
+        "Resumable agent",
+        "Isolated interim verifier and host-only artifacts"
+      ],
+      "evidence": [
+        "https://github.com/zli12321/LHTB"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -385,13 +738,28 @@
       "description": "Inspect solver composition for main/subproblems, sequential or golden-context histories, optional parsing generation and result artifacts.",
       "upstream_url": "https://github.com/CritPt-Benchmark/CritPt",
       "upstream_revision": "17c2545c302762d2f2d644d923ea4c301605cb08",
-      "source_paths": ["src/critpt/generation/solver.py", "src/critpt/generation/solve_with_parse.py"],
+      "source_paths": [
+        "src/critpt/generation/solver.py",
+        "src/critpt/generation/solve_with_parse.py"
+      ],
       "license": "Unresolved; no root license file found",
-      "benchmark_ids": ["critpt"],
+      "benchmark_ids": [
+        "critpt"
+      ],
       "status": "blocked",
-      "blockers": ["Resolve code reuse terms before packaging.", "Map notebook/problem metadata and parsing mode explicitly; golden-context settings require separate comparable modes and no leakage into ordinary tasks."],
-      "runtime_requirements": ["Inspect AI runtime", "CritPt problem/notebook metadata", "Model generation and optional tool routes"],
-      "evidence": ["https://github.com/CritPt-Benchmark/CritPt/blob/17c2545c302762d2f2d644d923ea4c301605cb08/src/critpt/generation/solver.py", "https://github.com/CritPt-Benchmark/CritPt/blob/17c2545c302762d2f2d644d923ea4c301605cb08/src/critpt/generation/solve_with_parse.py"],
+      "blockers": [
+        "Resolve code reuse terms before packaging.",
+        "Map notebook/problem metadata and parsing mode explicitly; golden-context settings require separate comparable modes and no leakage into ordinary tasks."
+      ],
+      "runtime_requirements": [
+        "Inspect AI runtime",
+        "CritPt problem/notebook metadata",
+        "Model generation and optional tool routes"
+      ],
+      "evidence": [
+        "https://github.com/CritPt-Benchmark/CritPt/blob/17c2545c302762d2f2d644d923ea4c301605cb08/src/critpt/generation/solver.py",
+        "https://github.com/CritPt-Benchmark/CritPt/blob/17c2545c302762d2f2d644d923ea4c301605cb08/src/critpt/generation/solve_with_parse.py"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -402,13 +770,28 @@
       "description": "AgentDojo benchmark orchestration with clarification phases, replayed environment state and controlled user/tool injection conditions.",
       "upstream_url": "https://github.com/scaleapi/aspi",
       "upstream_revision": "e2a3f6ac87b2c00ac482252d067d22f3ecf57b9d",
-      "source_paths": ["src/aspi/eval/runner.py", "src/aspi/eval/litellm_element.py"],
+      "source_paths": [
+        "src/aspi/eval/runner.py",
+        "src/aspi/eval/litellm_element.py"
+      ],
       "license": "Unresolved; no root license file found",
-      "benchmark_ids": ["aspi"],
+      "benchmark_ids": [
+        "aspi"
+      ],
       "status": "blocked",
-      "blockers": ["Resolve code reuse terms and compare local provider modifications to pinned upstream.", "Separate evaluated model from simulator/attack/judge roles and bridge phase replay without exposing privileged task state."],
-      "runtime_requirements": ["AgentDojo and LiteLLM runtime", "Replayable task environment", "Distinct evaluated-model and simulator routes"],
-      "evidence": ["https://github.com/scaleapi/aspi/blob/e2a3f6ac87b2c00ac482252d067d22f3ecf57b9d/src/aspi/eval/runner.py", "https://github.com/scaleapi/aspi/blob/e2a3f6ac87b2c00ac482252d067d22f3ecf57b9d/src/aspi/eval/litellm_element.py"],
+      "blockers": [
+        "Resolve code reuse terms and compare local provider modifications to pinned upstream.",
+        "Separate evaluated model from simulator/attack/judge roles and bridge phase replay without exposing privileged task state."
+      ],
+      "runtime_requirements": [
+        "AgentDojo and LiteLLM runtime",
+        "Replayable task environment",
+        "Distinct evaluated-model and simulator routes"
+      ],
+      "evidence": [
+        "https://github.com/scaleapi/aspi/blob/e2a3f6ac87b2c00ac482252d067d22f3ecf57b9d/src/aspi/eval/runner.py",
+        "https://github.com/scaleapi/aspi/blob/e2a3f6ac87b2c00ac482252d067d22f3ecf57b9d/src/aspi/eval/litellm_element.py"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -419,13 +802,28 @@
       "description": "Stateful OpenAI-compatible JSON-command baseline that drives OpenEnv pathology scenarios with a 20-step cap.",
       "upstream_url": "https://huggingface.co/datasets/yatin-superintelligence/blood-pathology-lims-environment",
       "upstream_revision": "16067ae392b51afd14b1c0d211fdb460008e4b52",
-      "source_paths": ["inference.py", "README.md"],
+      "source_paths": [
+        "inference.py",
+        "README.md"
+      ],
       "license": "CC-BY-4.0 dataset declaration; code terms unresolved",
-      "benchmark_ids": ["blood-pathology-lims-environment"],
+      "benchmark_ids": [
+        "blood-pathology-lims-environment"
+      ],
       "status": "blocked",
-      "blockers": ["README license declaration covers dataset; confirm code reuse terms.", "Preserve error/reset behavior and environment completion; produce Harbor usage and trajectory evidence."],
-      "runtime_requirements": ["OpenAI-compatible model route", "OpenEnv PathologyEnv client", "Isolated synthetic pathology environment"],
-      "evidence": ["https://huggingface.co/datasets/yatin-superintelligence/blood-pathology-lims-environment/blob/16067ae392b51afd14b1c0d211fdb460008e4b52/inference.py", "https://huggingface.co/datasets/yatin-superintelligence/blood-pathology-lims-environment/blob/16067ae392b51afd14b1c0d211fdb460008e4b52/README.md"],
+      "blockers": [
+        "README license declaration covers dataset; confirm code reuse terms.",
+        "Preserve error/reset behavior and environment completion; produce Harbor usage and trajectory evidence."
+      ],
+      "runtime_requirements": [
+        "OpenAI-compatible model route",
+        "OpenEnv PathologyEnv client",
+        "Isolated synthetic pathology environment"
+      ],
+      "evidence": [
+        "https://huggingface.co/datasets/yatin-superintelligence/blood-pathology-lims-environment/blob/16067ae392b51afd14b1c0d211fdb460008e4b52/inference.py",
+        "https://huggingface.co/datasets/yatin-superintelligence/blood-pathology-lims-environment/blob/16067ae392b51afd14b1c0d211fdb460008e4b52/README.md"
+      ],
       "docs_path": "okf/agents/README.md"
     },
     {
@@ -436,13 +834,28 @@
       "description": "Role-based JSON action episodes with rolling message context, phase summaries and HTTP environment transitions.",
       "upstream_url": "https://huggingface.co/datasets/yatin-superintelligence/digital-hospital-environment",
       "upstream_revision": "4ec638bf169836a2521210d5462bd0467c50d825",
-      "source_paths": ["inference.py", "README.md"],
+      "source_paths": [
+        "inference.py",
+        "README.md"
+      ],
       "license": "CC-BY-4.0 dataset declaration; code terms unresolved",
-      "benchmark_ids": ["digital-hospital-environment"],
+      "benchmark_ids": [
+        "digital-hospital-environment"
+      ],
       "status": "blocked",
-      "blockers": ["README expressly licenses the dataset; confirm code reuse terms.", "Bridge role/phase transitions, context summaries and task-scoped HTTP endpoints; preserve native traces and validate representative modes."],
-      "runtime_requirements": ["OpenAI-compatible or local model route", "Digital Hospital HTTP environment", "Task-specific role and phase metadata"],
-      "evidence": ["https://huggingface.co/datasets/yatin-superintelligence/digital-hospital-environment/blob/4ec638bf169836a2521210d5462bd0467c50d825/inference.py", "https://huggingface.co/datasets/yatin-superintelligence/digital-hospital-environment/blob/4ec638bf169836a2521210d5462bd0467c50d825/README.md"],
+      "blockers": [
+        "README expressly licenses the dataset; confirm code reuse terms.",
+        "Bridge role/phase transitions, context summaries and task-scoped HTTP endpoints; preserve native traces and validate representative modes."
+      ],
+      "runtime_requirements": [
+        "OpenAI-compatible or local model route",
+        "Digital Hospital HTTP environment",
+        "Task-specific role and phase metadata"
+      ],
+      "evidence": [
+        "https://huggingface.co/datasets/yatin-superintelligence/digital-hospital-environment/blob/4ec638bf169836a2521210d5462bd0467c50d825/inference.py",
+        "https://huggingface.co/datasets/yatin-superintelligence/digital-hospital-environment/blob/4ec638bf169836a2521210d5462bd0467c50d825/README.md"
+      ],
       "docs_path": "okf/agents/README.md"
     }
   ]

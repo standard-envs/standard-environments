@@ -58,11 +58,10 @@ covers:
 ## Direct benchmark policies (2026-09-10)
 
 The [agent catalog](../agents/README.md) adds twelve exact `BaseAgent` bindings
-to the existing roster. Harbor still owns all execution and environments.
-Direct source digests and completed real-run metadata bind their gateway proofs;
-the runner injects only registered import paths and rejects caller-supplied ones.
-Operator smoke runs now use short-lived, model-restricted $0.10 keys, revoked on
-completion or failure, rather than handing agents the gateway master key.
+as provenance candidates. This catalog layer does not add them to the roster,
+runner or gateway support matrix. Registration and source-bound gateway proofs
+belong to the following registry layer; short-lived smoke credentials belong to
+the subsequent smoke-runner layer. Harbor still owns execution and environments.
 
 ## Implemented contract (source checked 2026-09-05)
 

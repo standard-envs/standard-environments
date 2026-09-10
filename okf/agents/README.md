@@ -15,7 +15,6 @@ covers:
   - "packages/ge-core/src/ge_core/benchmark_agents/**"
   - "packages/ge-core/src/ge_core/harbor/custom_agents.py"
   - "packages/ge-core/src/ge_core/harbor/source_identity.py"
-  - "services/api/src/ge_api/services/agent_catalog.py"
 generated:
   by: "process:harbor-direct-catalog-reconstruction"
   at: "2026-09-10T00:00:00Z"
@@ -34,10 +33,9 @@ supersedes: []
 
 The [catalog](catalog.json) records 26 benchmark-authored source identities.
 Discovery is provenance, not permission to run an agent. Twelve policies have
-reviewed direct Harbor implementations registered alongside built-in harnesses.
-The existing source-bound gateway smoke ledger controls route availability;
-catalog status does not. Harbor remains the
-sole owner of environments, trials, cancellation, grading and results.
+reviewed direct Harbor implementations, but this catalog layer does not add
+them to the runtime roster or authorize a gateway route. Harbor remains the sole
+owner of environments, trials, cancellation, grading and results.
 
 The package [catalog loader](../../packages/ge-core/src/ge_core/agent_catalog.py)
 validates this data from an installed wheel or a canonical checkout. The
@@ -60,16 +58,11 @@ chosen task and four completed execution but failed grading. See the
 [qualification record](qualification-2026-09-10.md), including unsuccessful runs.
 They remain `adapting` until GUI select-to-results acceptance is complete.
 
-`GET /agents` includes built-ins and imported policies; the GUI fetches every
-page. `GET /agents/catalog` retains distinct provenance without duplicate IDs.
-Select a task matching each policy's requirements: most MCP policies require
-task-provided stdio servers; Singleshot and Responses do not execute task tools.
-
-For operator smoke runs, `ge registry smoke-gateway --agent-config config.json`
-accepts non-secret Harbor agent kwargs. One-request policies can set
-`final_answer_path` for file-graded tasks. This option uploads the exact model
-answer; it does not extract an integer or otherwise repair an incorrect answer.
-The GUI does not yet expose these custom kwargs.
+This layer adds no API endpoint, roster entry, runner binding, smoke admission
+or GUI behavior. Those changes belong to later stack layers. When admitted,
+operators must select a task matching each policy's requirements: most MCP
+policies require task-provided stdio servers; Singleshot and Responses do not
+execute task tools.
 
 ## Research candidates
 
