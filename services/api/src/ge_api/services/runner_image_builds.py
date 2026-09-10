@@ -175,20 +175,35 @@ async def refresh_heartbeat(session: AsyncSession, build_id: UUID) -> None:
 async def sweep_stale_running_builds(
     session: AsyncSession, *, lease_seconds: float
 ) -> int:
-    """Fails a `running` row whose heartbeat is older than `lease_seconds` --
-    a crashed worker's build otherwise blocks every future claim forever."""
+    """One conditional UPDATE (round 3 #1): a heartbeat that lands between a
+    read and the write can no longer be expired; only rows still stale fail."""
     cutoff = datetime.now(UTC) - timedelta(seconds=lease_seconds)
-    stale = (
-        await session.scalars(
-            sa.select(RunnerImageBuild).where(
-                RunnerImageBuild.status == RunStatus.RUNNING,
-                RunnerImageBuild.heartbeat_at < cutoff,
-            )
+    result = await session.execute(
+        sa.update(RunnerImageBuild)
+        .where(
+            RunnerImageBuild.status == RunStatus.RUNNING,
+            RunnerImageBuild.heartbeat_at < cutoff,
         )
-    ).all()
-    for build in stale:
-        await record_build_failed(session, build, error="worker lost")
-    return len(stale)
+        .values(
+            status=RunStatus.FAILED, finished_at=datetime.now(UTC), error="worker lost"
+        )
+        .returning(RunnerImageBuild.id)
+    )
+    swept = [row[0] for row in result.all()]
+    await session.flush()
+    return len(swept)
+
+
+async def latest_succeeded_finished_at(
+    session: AsyncSession, contract_digest: str
+) -> datetime | None:
+    """When the newest successful build for `contract_digest` finished (round 3 #2)."""
+    return await session.scalar(
+        sa.select(sa.func.max(RunnerImageBuild.finished_at)).where(
+            RunnerImageBuild.contract_digest == contract_digest,
+            RunnerImageBuild.status == RunStatus.SUCCEEDED,
+        )
+    )
 
 
 async def record_build_succeeded(
@@ -234,6 +249,7 @@ async def record_build_failed(
 
 __all__ = [
     "build_status_note",
+    "latest_succeeded_finished_at",
     "claim_next_pending_build",
     "ensure_runner_image_build",
     "rebuilding_message",

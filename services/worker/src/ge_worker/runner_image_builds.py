@@ -63,6 +63,7 @@ async def advance_runner_image_builds(
         return touched, current_task
     build = await claim_next_pending_build(session, executors=executors)
     if build is None:
+        await session.rollback()  # round 3 #3: release the claim's advisory lock now
         return touched, None
     await session.commit()
     logger.info(
@@ -110,41 +111,40 @@ async def _build_and_record(
     build_id: UUID,
     services: Services,
 ) -> None:
+    """Round 3 #4: read the inputs, close the session, build with no connection
+    held, then fence and record on a fresh session."""
     async with sessionmaker() as session:
         build = await session.get(RunnerImageBuild, build_id)
         if build is None:
             return
-        executor = RUNNER_IMAGE_BUILD_EXECUTORS.get(build.executor)
-        if executor is None:
-            await record_build_failed(
-                session,
-                build,
-                error=f"unknown runner image build executor: {build.executor}",
-            )
-            await session.commit()
-            logger.info("runner image build failed: id=%s unknown executor", build_id)
+        digest, executor_name = build.contract_digest, build.executor
+    executor = RUNNER_IMAGE_BUILD_EXECUTORS.get(executor_name)
+    if executor is None:
+        await _record_failure(
+            sessionmaker,
+            build_id,
+            f"unknown runner image build executor: {executor_name}",
+        )
+        return
+    try:
+        outcome = await executor.build(digest, services.settings)
+    except Exception as exc:  # never let a bad build crash the background task
+        await _record_failure(sessionmaker, build_id, f"{type(exc).__name__}: {exc}")
+        return
+    if outcome.error is not None:
+        await _record_failure(
+            sessionmaker,
+            build_id,
+            outcome.error,
+            argv=outcome.argv,
+            env_keys=outcome.env_keys,
+        )
+        return
+    assert outcome.pushed_digest is not None
+    async with sessionmaker() as session:
+        build = await session.get(RunnerImageBuild, build_id)
+        if build is None:
             return
-        try:
-            outcome = await executor.build(build.contract_digest, services.settings)
-        except Exception as exc:  # never let a bad build crash the background task
-            await record_build_failed(
-                session, build, error=f"{type(exc).__name__}: {exc}"
-            )
-            await session.commit()
-            logger.info("runner image build failed: id=%s %s", build_id, exc)
-            return
-        if outcome.error is not None:
-            await record_build_failed(
-                session,
-                build,
-                error=outcome.error,
-                argv=outcome.argv,
-                env_keys=outcome.env_keys,
-            )
-            await session.commit()
-            logger.info("runner image build failed: id=%s %s", build_id, outcome.error)
-            return
-        assert outcome.pushed_digest is not None
         recorded = await record_build_succeeded(
             session,
             build,
@@ -162,6 +162,25 @@ async def _build_and_record(
     logger.info(
         "runner image build finished: id=%s pushed=%s", build_id, outcome.pushed_digest
     )
+
+
+async def _record_failure(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    build_id: UUID,
+    error: str,
+    *,
+    argv: list[str] | None = None,
+    env_keys: list[str] | None = None,
+) -> None:
+    async with sessionmaker() as session:
+        build = await session.get(RunnerImageBuild, build_id)
+        if build is None:
+            return
+        await record_build_failed(
+            session, build, error=error, argv=argv, env_keys=env_keys
+        )
+        await session.commit()
+    logger.info("runner image build failed: id=%s %s", build_id, error)
 
 
 __all__ = ["RUNNER_IMAGE_BUILD_LEASE_SECONDS", "advance_runner_image_builds"]

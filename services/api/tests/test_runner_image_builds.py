@@ -14,6 +14,7 @@ from ge_api.services.runner_image_builds import (
     build_status_note,
     claim_next_pending_build,
     ensure_runner_image_build,
+    latest_succeeded_finished_at,
     rebuilding_message,
     record_build_failed,
     record_build_succeeded,
@@ -324,3 +325,42 @@ async def test_claim_takes_the_advisory_lock(
     await claim_next_pending_build(session, executors=["beast_ssh"])
     assert any("pg_advisory_xact_lock" in s for s in statements), statements
     assert module.CLAIM_LOCK_KEY == "runner_image_builds:claim"
+
+
+async def test_sweep_is_one_conditional_update_on_the_heartbeat(
+    session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 3 #1: one conditional UPDATE; a heartbeat landing in between survives."""
+    statements: list[str] = []
+    real_execute = session.execute
+
+    async def spy(statement, *args, **kwargs):  # noqa: ANN001,ANN002,ANN003
+        statements.append(str(statement))
+        return await real_execute(statement, *args, **kwargs)
+
+    monkeypatch.setattr(session, "execute", spy)
+    await sweep_stale_running_builds(session, lease_seconds=120)
+    updates = [s for s in statements if s.startswith("UPDATE runner_image_builds")]
+    assert len(updates) == 1
+    assert "heartbeat_at <" in updates[0] and "status = " in updates[0]
+
+
+async def test_latest_succeeded_finished_at_ignores_failures(
+    session: AsyncSession,
+) -> None:
+    build = await ensure_runner_image_build(
+        session, contract_digest=DIGEST, executor="beast_ssh"
+    )
+    assert await latest_succeeded_finished_at(session, DIGEST) is None
+    claimed = await claim_next_pending_build(session, executors=["beast_ssh"])
+    assert claimed is not None
+    await record_build_failed(session, build, error="boom")
+    assert await latest_succeeded_finished_at(session, DIGEST) is None
+    second = await ensure_runner_image_build(
+        session, contract_digest=DIGEST, executor="beast_ssh"
+    )
+    assert await claim_next_pending_build(session, executors=["beast_ssh"]) is not None
+    await record_build_succeeded(
+        session, second, pushed_digest="sha256:" + "b" * 64, argv=["x"], env_keys=[]
+    )
+    assert await latest_succeeded_finished_at(session, DIGEST) == second.finished_at

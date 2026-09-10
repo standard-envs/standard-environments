@@ -336,3 +336,68 @@ async def test_tick_does_not_block_on_a_slow_runner_image_build(
         assert refreshed.status is RunStatus.SUCCEEDED
     finally:
         await _delete(engine, build.id)
+
+
+async def test_no_build_leaves_no_open_transaction(engine: AsyncEngine) -> None:
+    """Round 3 #3: the claim's advisory lock must not outlive a no-build tick."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        touched, task = await advance_runner_image_builds(
+            session,
+            factory,
+            _services(_FakeGcpRunner(), _FakeAwsRunner()),
+            executors=["beast_ssh"],
+            current_task=None,
+        )
+        assert (touched, task) == (0, None)
+        assert not session.in_transaction()
+
+
+async def test_no_session_is_held_while_the_executor_runs(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 3 #4: a 30-minute build must not pin a pooled connection."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    build = await _create_build(factory)
+    open_sessions = [0]
+
+    class _CountingCtx:
+        def __init__(self) -> None:
+            self._inner = factory()
+
+        async def __aenter__(self):  # noqa: ANN204
+            open_sessions[0] += 1
+            return await self._inner.__aenter__()
+
+        async def __aexit__(self, *exc):  # noqa: ANN002,ANN204
+            open_sessions[0] -= 1
+            return await self._inner.__aexit__(*exc)
+
+    seen_during_build: list[int] = []
+
+    async def probe_build(digest: str, settings: object) -> _Outcome:
+        seen_during_build.append(open_sessions[0])
+        return _Outcome(pushed_digest="ge/batch-runner@sha256:" + "d" * 64)
+
+    monkeypatch.setitem(
+        poller_module.RUNNER_IMAGE_BUILD_EXECUTORS,
+        "beast_ssh",
+        SimpleNamespace(name="beast_ssh", build=probe_build),
+    )
+    try:
+        async with factory() as session:
+            claimed = await poller_module.claim_next_pending_build(
+                session, executors=["beast_ssh"]
+            )
+            assert claimed is not None
+            await session.commit()
+        await poller_module._run_runner_image_build(
+            lambda: _CountingCtx(),
+            build.id,
+            _services(_FakeGcpRunner(), _FakeAwsRunner()),
+        )
+        assert seen_during_build == [0]
+        refreshed = await _reread(factory, build.id)
+        assert refreshed.status is RunStatus.SUCCEEDED
+    finally:
+        await _delete(engine, build.id)

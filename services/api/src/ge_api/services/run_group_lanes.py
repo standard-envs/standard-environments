@@ -14,7 +14,10 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services.jobs import JobSubmissionRefused
-from ge_api.services.runner_image_builds import build_status_note
+from ge_api.services.runner_image_builds import (
+    build_status_note,
+    latest_succeeded_finished_at,
+)
 from ge_core.adapters.aws_batch_runner import AwsBatchRunner
 from ge_core.adapters.factory import Services
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
@@ -111,6 +114,22 @@ async def _docker_reasons(services: Services, session: AsyncSession) -> list[str
     return []
 
 
+async def _reset_if_rebuilt(runner: GcpBatchRunner, session: AsyncSession) -> None:
+    """Round 3 #2: the API process never sees the worker's cache bust, so a
+    succeeded build newer than this runner's last reset resets it here."""
+    try:
+        digest = await asyncio.to_thread(worker_runner_contract_digest)
+        if digest is None:
+            return
+        finished = await latest_succeeded_finished_at(session, digest)
+    except Exception as exc:  # readiness must not 500 on this lookup
+        logger.warning("rebuild lookup failed: %s: %s", type(exc).__name__, exc)
+        return
+    last_reset = runner.contract_cache_reset_at
+    if finished is not None and (last_reset is None or finished > last_reset):
+        runner.reset_contract_cache()
+
+
 async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[str]:
     settings = services.settings
     task_cas = (
@@ -131,6 +150,8 @@ async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[s
     # 233c: skip the live contract check when settings already refuse the
     # lane -- a readiness poll must not add a registry call to a dead lane.
     runner = services.runner_for(RunnerEnvironment.GCPBATCH.value)
+    if not reasons and isinstance(runner, GcpBatchRunner):
+        await _reset_if_rebuilt(runner, session)
     if (
         not reasons
         and isinstance(runner, GcpBatchRunner)

@@ -311,6 +311,7 @@ class GcpBatchRunner:
         #: 233c: (expiry, reason) for `contract_reason()` -- a readiness poll
         #: must not add a registry round trip per call.
         self._contract_reason_cache: tuple[float, str | None] | None = None
+        self.contract_cache_reset_at: datetime | None = None
         #: 233a: {digest, source_commit, source_branch, built_at,
         #: contract_mismatch} of the last runner image resolved -- read-only
         #: introspection, not a gate.
@@ -477,6 +478,7 @@ class GcpBatchRunner:
         """233c-2: called once a runner-image build succeeds, so the next
         readiness poll re-reads labels instead of the stale cached reason."""
         self._contract_reason_cache = None
+        self.contract_cache_reset_at = datetime.now(UTC)
         clients = self._clients
         forget = getattr(getattr(clients, "images", None), "forget", None)
         if forget is not None:  # round 2: the resolver caches the tag for 300 s too
