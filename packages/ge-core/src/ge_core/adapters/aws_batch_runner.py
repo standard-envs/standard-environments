@@ -60,6 +60,12 @@ from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.storage import ObjectStorage
+from ge_core.runner_contract import (
+    RUNNER_CONTRACT_LABEL,
+    contract_mismatch_reason,
+    contract_unknown_side,
+    worker_runner_contract_digest,
+)
 
 _TERMINAL = {"SUCCEEDED", "FAILED", "STOPPED"}
 
@@ -126,6 +132,9 @@ class AwsBatchRunner:
         #: 233a review round 3 #2: digests whose malformed-label WARNING
         #: has already been logged.
         self._provenance_invalid_logged: set[str] = set()
+        #: 233c: digests whose "contract side unknown" INFO line has
+        #: already been logged.
+        self._contract_unknown_logged: set[str] = set()
         self.registry_credentials = (
             RegistryCredentials(
                 self.clients,
@@ -255,6 +264,9 @@ class AwsBatchRunner:
         """233a: one entry per enabled region, keyed by digest; `by_digest` holds the
         schema check's labels (None = failed read sentinel) so nothing is read twice."""
         info: dict[str, dict[str, str | None]] = {}
+        #: 233c: hashed once for the whole call, not once per region; kept
+        #: off the event loop like the other git probes here (#5).
+        worker_contract = await asyncio.to_thread(worker_runner_contract_digest)
         for region_name, config in self.regions.items():
             image = config.runner_image
             digest = _digest_of(image)
@@ -265,11 +277,13 @@ class AwsBatchRunner:
             labels = by_digest[digest]
             if labels is None:
                 continue
-            info[region_name] = await self._provenance_entry(image, labels)
+            info[region_name] = await self._provenance_entry(
+                image, labels, worker_contract
+            )
         self.runner_image_info = info
 
     async def _provenance_entry(
-        self, image: str, labels: dict[str, str]
+        self, image: str, labels: dict[str, str], worker_contract: str | None
     ) -> dict[str, str | None]:
         """Log the INFO/WARNING lines at most once per digest (review #3),
         not per reference -- the same digest replicated to two regions'
@@ -306,12 +320,35 @@ class AwsBatchRunner:
         if warning is not None and digest not in self._provenance_warned:
             self._provenance_warned.add(digest)
             logger.warning("%s: %s", image, warning)
+        image_contract = labels.get(RUNNER_CONTRACT_LABEL)
+        side = contract_unknown_side(
+            image_contract=image_contract, worker_contract=worker_contract
+        )
+        if side is not None and digest not in self._contract_unknown_logged:
+            self._contract_unknown_logged.add(digest)
+            logger.info("runner contract not compared for %s: %s unknown", image, side)
         return {
             "digest": image,
             "source_commit": image_commit,
             "source_branch": labels.get(SOURCE_BRANCH_LABEL),
             "built_at": built_at,
+            "contract_mismatch": contract_mismatch_reason(
+                image_digest=image,
+                image_contract=image_contract,
+                worker_contract=worker_contract,
+                source_commit=image_commit,
+                built_at=built_at,
+            ),
         }
+
+    async def contract_reasons(self) -> list[str]:
+        """233c: read-only -- reports only what the last `ensure_ready()`
+        already found; never itself triggers a registry read or a call."""
+        return [
+            reason
+            for entry in self.runner_image_info.values()
+            if (reason := entry.get("contract_mismatch")) is not None
+        ]
 
     async def admit(
         self,

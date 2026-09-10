@@ -14,6 +14,7 @@ from ge_core.gcp_batch.manifest import (
     SOURCE_COMMIT_LABEL,
     manifest_schema_hash,
 )
+from ge_core.runner_contract import RUNNER_CONTRACT_LABEL
 
 IMAGE = "111111111111.dkr.ecr.us-east-2.amazonaws.com/ge-runner@sha256:" + "a" * 64
 IMAGE_B = "111111111111.dkr.ecr.us-west-2.amazonaws.com/ge-runner@sha256:" + "d" * 64
@@ -236,6 +237,8 @@ async def test_ensure_ready_surfaces_runner_image_provenance(tmp_path, monkeypat
             "source_commit": "abc1234",
             "source_branch": None,
             "built_at": "t",
+            # 233c: no `ge.runner_contract` label on this fixture -- tolerated.
+            "contract_mismatch": None,
         }
     }
 
@@ -621,3 +624,117 @@ async def test_ensure_ready_checks_regions_sharing_a_digest_once(tmp_path, monke
     )
     await runner.ensure_ready()
     assert checked == [("us-east-2", east_image)]
+
+
+async def test_contract_reasons_is_empty_before_anything_has_been_checked(
+    tmp_path,
+) -> None:
+    """233c: read-only -- never triggers a registry read or mints credentials
+    on its own; readiness only reports what a real `ensure_ready()` found."""
+    runner = _ensure_ready_runner(tmp_path)
+
+    reasons = await runner.contract_reasons()
+
+    assert reasons == []
+    runner.clients.call.assert_not_called()
+
+
+async def test_contract_reasons_surfaces_a_behind_contract_mismatch(
+    tmp_path, monkeypatch
+) -> None:
+    runner = _ensure_ready_runner(tmp_path)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
+        AsyncMock(return_value={RUNNER_CONTRACT_LABEL: "image-contract"}),
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: "worker-contract",
+    )
+
+    await runner.ensure_ready()
+    reasons = await runner.contract_reasons()
+
+    assert len(reasons) == 1
+    assert "runner_image_behind_contract" in reasons[0]
+    assert "image-contract" in reasons[0]
+    assert "worker-contract" in reasons[0]
+
+
+async def test_contract_reasons_is_empty_on_a_matching_contract(
+    tmp_path, monkeypatch
+) -> None:
+    runner = _ensure_ready_runner(tmp_path)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
+        AsyncMock(return_value={RUNNER_CONTRACT_LABEL: "same-contract"}),
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: "same-contract",
+    )
+
+    await runner.ensure_ready()
+
+    assert await runner.contract_reasons() == []
+
+
+async def test_contract_reasons_names_one_reason_per_mismatched_region(
+    tmp_path, monkeypatch
+) -> None:
+    east_image = IMAGE
+    west_image = IMAGE_B
+    runner = _runner(
+        tmp_path,
+        [_region("us-east-2", east_image), _region("us-west-2", west_image)],
+    )
+    labels_by_image = {
+        east_image: {RUNNER_CONTRACT_LABEL: "east-contract"},
+        west_image: {RUNNER_CONTRACT_LABEL: "same-contract"},
+    }
+
+    async def fake_check(check_clients, check_region, image):
+        return labels_by_image[image]
+
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema", fake_check
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: "same-contract",
+    )
+
+    await runner.ensure_ready()
+    reasons = await runner.contract_reasons()
+
+    assert len(reasons) == 1
+    assert "east-contract" in reasons[0]
+
+
+async def test_an_unknown_worker_or_image_contract_logs_once_at_info(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    """233c: missing/unknown means no reason, but it is visible in the log at
+    INFO -- never a WARNING."""
+    runner = _ensure_ready_runner(tmp_path)
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.check_manifest_schema",
+        AsyncMock(return_value={RUNNER_CONTRACT_LABEL: "image-contract"}),
+    )
+    monkeypatch.setattr(
+        "ge_core.adapters.aws_batch_runner.worker_runner_contract_digest",
+        lambda: None,
+    )
+
+    with caplog.at_level("INFO"):
+        await runner.ensure_ready()
+
+    assert await runner.contract_reasons() == []
+    info_lines = [
+        r
+        for r in caplog.records
+        if r.levelname == "INFO" and "contract not compared" in r.message
+    ]
+    assert len(info_lines) == 1
+    assert "worker unknown" in info_lines[0].message
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]

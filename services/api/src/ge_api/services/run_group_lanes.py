@@ -11,8 +11,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from ge_api.services.jobs import JobSubmissionRefused
+from ge_core.adapters.aws_batch_runner import AwsBatchRunner
 from ge_core.adapters.factory import Services
-from ge_core.adapters.gcp_batch_runner import preflight_reasons
+from ge_core.adapters.gcp_batch_runner import GcpBatchRunner, preflight_reasons
 from ge_core.config import RunnerEnvironment, Settings, StorageBackend
 from ge_core.gcp_batch.manifest import CasLocation
 from ge_core.harbor.provider_liveness import docker_client_environment
@@ -88,7 +89,7 @@ async def _gcpbatch_reasons(services: Services) -> list[str]:
         and settings.storage.project
         else None
     )
-    return preflight_reasons(
+    reasons = preflight_reasons(
         settings.gcpbatch,
         task_cas=task_cas,
         environment_kwargs={
@@ -96,10 +97,24 @@ async def _gcpbatch_reasons(services: Services) -> list[str]:
             "region": settings.gcpbatch.region,
         },
     )
+    # 233c: skip the live contract check when settings already refuse the
+    # lane -- a readiness poll must not add a registry call to a dead lane.
+    runner = services.runner_for(RunnerEnvironment.GCPBATCH.value)
+    if (
+        not reasons
+        and isinstance(runner, GcpBatchRunner)
+        and (reason := await runner.contract_reason()) is not None
+    ):
+        reasons.append(reason)
+    return reasons
 
 
 async def _awsbatch_reasons(services: Services) -> list[str]:
-    return services.settings.awsbatch.missing()
+    reasons = services.settings.awsbatch.missing()
+    runner = services.runner_for(RunnerEnvironment.AWSBATCH.value)
+    if not reasons and isinstance(runner, AwsBatchRunner):
+        reasons.extend(await runner.contract_reasons())
+    return reasons
 
 
 @dataclass(frozen=True, slots=True)

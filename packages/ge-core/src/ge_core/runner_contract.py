@@ -1,0 +1,132 @@
+"""233c: the runner-image contract as one digest, baked at build and compared
+at readiness; a checkout-less worker's `GE_RUNNER_CONTRACT` ships in 233c-2.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import subprocess
+from pathlib import Path
+
+from ge_core.gcp_batch.manifest import manifest_schema_hash
+from ge_core.harbor.pin import PinUnreadable, harbor_pin
+
+#: OCI label baked at build: `runner_contract_digest()` of the checkout that
+#: built the image.
+RUNNER_CONTRACT_LABEL = "ge.runner_contract"
+#: A readiness poll must not add a registry round trip per call.
+READINESS_CACHE_TTL_SECONDS = 60.0
+#: Set by a deploy for a worker with no checkout to hash from (233c-2).
+_CONTRACT_ENV = "GE_RUNNER_CONTRACT"
+_GIT_TIMEOUT_SECONDS = 5.0
+
+#: Content-hashed, relative to the repo root -- everything a runner image
+#: must agree with the worker about to execute a phase correctly. `manifest.py`
+#: is deliberately absent: `manifest_schema_hash()` below is its semantic
+#: stand-in, so a comment-only edit there does not move this digest.
+CONTRACT_PATHS: tuple[str, ...] = (
+    "images/batch-runner/Dockerfile",
+    "packages/ge-core/src/ge_core/gcp_batch/runner.py",
+    "packages/ge-core/src/ge_core/aws_batch/runner.py",
+    "packages/ge-core/src/ge_core/adapters/local_runner.py",
+)
+
+
+def repo_root(cwd: Path | None = None) -> Path | None:
+    """The checkout `cwd` (default: this file's directory) belongs to, or
+    `None` for a deployed install with no `.git` -- never raises."""
+    candidate = cwd or Path(__file__).resolve().parent
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(candidate), "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            timeout=_GIT_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return Path(result.stdout.strip())
+
+
+def _harbor_pin_ingredient() -> str:
+    """The Harbor pin as read from installed metadata -- agrees at build and
+    run time by construction, since both call the same function."""
+    try:
+        return harbor_pin().identity
+    except PinUnreadable:
+        return "unpinned"
+
+
+def runner_contract_digest(root: Path) -> str:
+    """sha256 of `CONTRACT_PATHS`' raw bytes under `root`, plus
+    `manifest_schema_hash()` and the Harbor pin; truncated like its sibling."""
+    hasher = hashlib.sha256()
+    for rel in CONTRACT_PATHS:
+        hasher.update(rel.encode())
+        hasher.update((root / rel).read_bytes())
+    hasher.update(manifest_schema_hash().encode())
+    hasher.update(_harbor_pin_ingredient().encode())
+    return hasher.hexdigest()[:16]
+
+
+def worker_runner_contract_digest() -> str | None:
+    """This worker's own contract digest: `GE_RUNNER_CONTRACT` if a deploy
+    set it, else computed from an auto-detected checkout, else `None`."""
+    env = os.environ.get(_CONTRACT_ENV, "").strip()
+    if env:
+        return env
+    root = repo_root()
+    if root is None:
+        return None
+    return runner_contract_digest(root)
+
+
+def contract_unknown_side(
+    *, image_contract: str | None, worker_contract: str | None
+) -> str | None:
+    """`"worker"` or `"image"` -- whichever digest is unavailable to compare,
+    for a one-line INFO log; `None` when both sides are known."""
+    if worker_contract is None:
+        return "worker"
+    if image_contract is None:
+        return "image"
+    return None
+
+
+def contract_mismatch_reason(
+    *,
+    image_digest: str,
+    image_contract: str | None,
+    worker_contract: str | None,
+    source_commit: str | None,
+    built_at: str | None,
+) -> str | None:
+    """`runner_image_behind_contract`, or `None` -- unknown, a pre-233c image
+    missing the label, and a match are all `None`, never a refusal."""
+    if (
+        worker_contract is None
+        or image_contract is None
+        or image_contract == worker_contract
+    ):
+        return None
+    return (
+        f"runner_image_behind_contract: {image_digest} has contract "
+        f"{image_contract} (commit {source_commit or 'unknown'}, built "
+        f"{built_at or 'unknown'}), worker wants {worker_contract}; "
+        "rebuild with `make build-batch-runner`"
+    )
+
+
+__all__ = [
+    "CONTRACT_PATHS",
+    "READINESS_CACHE_TTL_SECONDS",
+    "RUNNER_CONTRACT_LABEL",
+    "contract_mismatch_reason",
+    "contract_unknown_side",
+    "repo_root",
+    "runner_contract_digest",
+    "worker_runner_contract_digest",
+]
