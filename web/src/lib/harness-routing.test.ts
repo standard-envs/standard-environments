@@ -124,6 +124,28 @@ describe("gateway targets", () => {
     );
   });
 
+  it("keeps a non-OpenRouter platform provider qualified", () => {
+    const model = "cheaperinference/gpt-4.1-nano";
+    const routed = agent({
+      gatewayModels: {
+        state: "gateway_proven",
+        freshness: "fresh",
+        choices: [model],
+      },
+      routing: {
+        ...agent().routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: model,
+      },
+    });
+
+    expect(agentOffersGatewayModel(routed, model)).toBe(true);
+    expect(agentUsesGatewayRoute(routed, model, "litellm")).toBe(true);
+    expect(targetsUseGateway([routed], [{ harness: "goose", providerModelId: model }])).toBe(
+      true,
+    );
+  });
+
   it("recognise a self-hosted target as a gateway run", () => {
     expect(
       targetsUseGateway([agent()], [{ harness: "goose", providerModelId: ALIAS }]),

@@ -267,3 +267,7 @@ the roster can offer every platform provider whose namespace is registered and
 whose catalog is available through the LiteLLM control plane. OpenRouter keeps
 its historical bare selection ids; CheaperInference selections retain the
 `cheaperinference/` prefix. This does not upgrade any unproven harness row.
+The roster fetches operator-funded registrations only when both the gateway
+lifecycle and LiteLLM client are configured. A LiteLLM catalog error is logged
+and degrades to the fresh OpenRouter catalog or the retained smoke model; it
+does not make the roster endpoint unavailable.

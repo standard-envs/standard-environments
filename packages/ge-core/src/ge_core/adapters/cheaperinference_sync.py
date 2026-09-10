@@ -35,7 +35,7 @@ class _Pricing(_Tolerant):
 
 class _Model(_Tolerant):
     id: Annotated[str, Field(min_length=1, max_length=200)]
-    owned_by: str = ""
+    owned_by: Annotated[str, Field(max_length=200)] = ""
     type: str
     endpoint: str
     context_length: Annotated[int | None, Field(ge=1, le=100_000_000)] = None

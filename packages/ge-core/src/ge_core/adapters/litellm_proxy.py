@@ -299,17 +299,20 @@ class LiteLlmProxyClient:
         output_price = cls._decimal(info.get("output_cost_per_token"))
         if input_price is None or output_price is None or observed_at is None:
             return None
-        return ModelPrice(
-            input_usd_per_token=input_price,
-            output_usd_per_token=output_price,
-            input_cache_read_usd_per_token=cls._decimal(
-                info.get("cache_read_input_token_cost")
-            ),
-            input_cache_write_usd_per_token=cls._decimal(
-                info.get("cache_creation_input_token_cost")
-            ),
-            observed_at=observed_at,
-        )
+        try:
+            return ModelPrice(
+                input_usd_per_token=input_price,
+                output_usd_per_token=output_price,
+                input_cache_read_usd_per_token=cls._decimal(
+                    info.get("cache_read_input_token_cost")
+                ),
+                input_cache_write_usd_per_token=cls._decimal(
+                    info.get("cache_creation_input_token_cost")
+                ),
+                observed_at=observed_at,
+            )
+        except ValueError:
+            return None
 
     async def revoke_virtual_key(self, key: str) -> None:
         await self._request(

@@ -12,6 +12,7 @@ import {
   agentOffersGatewayModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
+  gatewayModelId,
 } from "@/lib/harness-routing";
 
 export function selectPreferredCredential(
@@ -86,8 +87,7 @@ export function targetsUseGateway(
           // 193: every live gateway model is proven, not only the smoke pin.
           agentOffersGatewayModel(candidate, target.providerModelId) ||
           (candidate?.routing.gatewaySmokeProven === true &&
-            candidate.routing.gatewaySmokeModel ===
-              `openrouter/${target.providerModelId ?? ""}`))
+            gatewayModelId(candidate) === target.providerModelId))
       );
     })
   );

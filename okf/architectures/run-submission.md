@@ -299,3 +299,6 @@ model to OpenRouter, while a registered prefix such as
 ids fail before a key is minted. The browser uses the same qualified roster id
 when deciding whether a selection needs the gateway, so it cannot silently
 reinterpret a CheaperInference choice as OpenRouter.
+The run-setup credential selector delegates that comparison to the shared
+`gatewayModelId` helper, keeping the retained smoke fallback consistent with
+the provider-qualified choices returned by the roster.

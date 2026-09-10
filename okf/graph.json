@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T22:38:29.766643+00:00",
+    "extracted_at": "2026-09-10T22:38:49.900062+00:00",
     "root_path": ".",
-    "node_count": 327,
-    "edge_count": 816,
-    "density": 0.007655,
+    "node_count": 329,
+    "edge_count": 818,
+    "density": 0.00758,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -557,8 +557,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ba9777b20cd21a40fac04399f61d7b2e0a76d684e3b10ffcbf11b72731ab7d64",
-        "word_count": 1838,
+        "sha256": "206b31a2a9b04e3d0414463b9636756fe3c56b7ca65440d6d4be2e9e914d350b",
+        "word_count": 1880,
         "verified_count": 1
       }
     },
@@ -639,7 +639,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7a7fa69ce341be8d1b12bb1c80d8c69430be2682dad57bc2bb84b384cec58791",
+        "sha256": "398801c3e4e533411414b74322ce5ad036fa6883fb06807733f8bc1dda44f6d3",
         "word_count": 1303,
         "verified_count": 1
       }
@@ -691,8 +691,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f09b00633c0b0e032f423d215a0ff9d6c0df2ec66bbf00f7ec6a94ad45c34c89",
-        "word_count": 2037,
+        "sha256": "1e8d156406350839add2cbf7461b5499f580638a5210faa2a62a91cca57fda68",
+        "word_count": 2063,
         "verified_count": 1
       }
     },
@@ -1506,7 +1506,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fd51b7a50532389a38a9f506c6370e84ee9af5adbc8149630572bfad16b87616",
+        "sha256": "0f3cb5ba3d9a914f3398511851aa1ec49c5ad376554dcc0e97064567149766b5",
         "word_count": 1857,
         "verified_count": 1
       }
@@ -1640,8 +1640,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "09dba6f5678754c6c4f8567366e4a2db2922e8bfe42e28afaefa572abb22297d",
-        "word_count": 791,
+        "sha256": "6d5ccfff3abae6e9e948664757f87c5cea78e75a2a58f43b4a4c3c631bfce4d0",
+        "word_count": 827,
         "verified_count": 1
       }
     },
@@ -3591,6 +3591,25 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/models/credential.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/cheaperinference_sync.py",
+      "label": "Cheaperinference Sync",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/cheaperinference_sync.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/cheaperinference_sync.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -6137,6 +6156,25 @@
         "codebase"
       ],
       "description": "Referenced target: infra/litellm/gcp/README.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/litellm/sync_cheaperinference.py",
+      "label": "Sync Cheaperinference",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/litellm/sync_cheaperinference.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/litellm/sync_cheaperinference.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -11202,6 +11240,18 @@
     },
     {
       "source": "okf/architectures/platform-gateway.md",
+      "target": "packages/ge-core/src/ge_core/adapters/cheaperinference_sync.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/cheaperinference_sync.py"
+      }
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
       "target": "packages/ge-core/src/ge_core/models/platform_gateway_providers.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -11342,7 +11392,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 185,
+        "line_number": 186,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -11356,7 +11406,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 185,
+        "line_number": 186,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -11370,7 +11420,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 212,
+        "line_number": 213,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15695,6 +15745,18 @@
     },
     {
       "source": "okf/runbooks/platform-gateway-cloud-run.md",
+      "target": "infra/litellm/sync_cheaperinference.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/litellm/sync_cheaperinference.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/platform-gateway-cloud-run.md",
       "target": "infra/litellm/gcp/tests/security.tftest.hcl",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -15787,7 +15849,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Cloud SQL instance settings",
-        "line_number": 209,
+        "line_number": 210,
         "raw_target": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance"
       }
     },

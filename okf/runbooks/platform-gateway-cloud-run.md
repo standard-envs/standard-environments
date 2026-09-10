@@ -17,6 +17,7 @@ sources:
   - "infra/litellm/gcp/main.tf"
   - "infra/litellm/gcp/README.md"
   - "infra/litellm/config.yaml"
+  - "infra/litellm/sync_cheaperinference.py"
   - "infra/litellm/gcp/tests/security.tftest.hcl"
   - "infra/control-plane/modules/cloud-sql/main.tf"
   - "packages/ge-core/src/ge_core/config.py"

@@ -16,6 +16,7 @@ status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
   - resource: "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/cheaperinference_sync.py"
   - resource: "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
   - resource: "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py"
   - resource: "services/worker/src/ge_worker/service.py"

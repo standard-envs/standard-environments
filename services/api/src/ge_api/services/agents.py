@@ -119,6 +119,53 @@ def _live_catalog(
     )
 
 
+def _platform_gateway_catalog(
+    openrouter: ModelCatalog | None,
+    registered: Sequence[CatalogModel],
+) -> AgentModelCatalogRead | None:
+    """Merge dynamic DB registrations with the fresh OpenRouter snapshot."""
+    openrouter_models = (
+        list(openrouter.models)
+        if openrouter is not None
+        and openrouter.freshness is CatalogFreshness.FRESH
+        and openrouter.models
+        else []
+    )
+    if not registered and openrouter is not None and openrouter_models:
+        return _live_catalog(
+            openrouter,
+            openrouter_models,
+            state=ModelCatalogState.GATEWAY_PROVEN,
+        )
+    registered_models = sorted(registered, key=lambda model: model.provider_model_id)
+    registered_ids = {model.provider_model_id for model in registered_models}
+    models = registered_models + [
+        model
+        for model in openrouter_models
+        if model.provider_model_id not in registered_ids
+    ]
+    if not models:
+        return None
+    page = models[:_ROSTER_CATALOG_PAGE_SIZE]
+    observed = [
+        model.price.observed_at for model in registered if model.price is not None
+    ]
+    return AgentModelCatalogRead(
+        state=ModelCatalogState.GATEWAY_PROVEN,
+        choices=[model.harbor_model_name for model in page],
+        freshness=CatalogFreshness.FRESH,
+        models=[_catalog_model(model) for model in page],
+        observed_at=min(observed) if observed else None,
+        provider_total=len(models),
+        truncated=len(models) > _ROSTER_CATALOG_PAGE_SIZE,
+    )
+
+
+def _gateway_selection_id(model: str) -> str:
+    """Keep the historical bare OpenRouter id; other providers stay qualified."""
+    return model.removeprefix("openrouter/")
+
+
 def _routing_facts(
     row: HarnessRegistryRow,
     *,
@@ -150,6 +197,7 @@ async def list_agent_roster(
     model_catalogs: Sequence[CredentialModelCatalog] = (),
     harness_registry: HarnessRegistryView | None = None,
     platform_gateway_available: bool = False,
+    platform_gateway_models: Sequence[CatalogModel] = (),
     self_hosted_catalog: ModelCatalog | None = None,
 ) -> list[AgentRosterRead]:
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
@@ -271,24 +319,13 @@ async def list_agent_roster(
             and platform_gateway_available
             and gateway_model is not None
         ):
-            # 193: the live platform OpenRouter catalog decides what a gateway row
-            # offers; LiteLLM's `openrouter/*` wildcard accepts every id in it.
-            fresh_platform_models = (
-                platform_openrouter_catalog is not None
-                and platform_openrouter_catalog.freshness is CatalogFreshness.FRESH
-                and bool(platform_openrouter_catalog.models)
-            )
-            gateway_models = (
-                _live_catalog(
-                    platform_openrouter_catalog,
-                    list(platform_openrouter_catalog.models),
-                    state=ModelCatalogState.GATEWAY_PROVEN,
-                )
-                if fresh_platform_models and platform_openrouter_catalog is not None
-                else AgentModelCatalogRead(
-                    state=ModelCatalogState.GATEWAY_PROVEN,
-                    choices=[gateway_model.removeprefix("openrouter/")],
-                )
+            # Live OpenRouter discovery and operator-funded DB registrations
+            # share the same proven LiteLLM transport.
+            gateway_models = _platform_gateway_catalog(
+                platform_openrouter_catalog, platform_gateway_models
+            ) or AgentModelCatalogRead(
+                state=ModelCatalogState.GATEWAY_PROVEN,
+                choices=[_gateway_selection_id(gateway_model)],
             )
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."

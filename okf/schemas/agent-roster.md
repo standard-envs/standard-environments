@@ -63,6 +63,10 @@ provider-tagged operator registrations read from LiteLLM's control-plane
 `cheaperinference/gpt-4.1-nano`; the prefix is part of route identity. Only when
 neither source returns usable models does the row fall back to its one retained
 gateway-smoke model;
+operator registrations are sorted by qualified provider model id, take
+precedence over duplicate OpenRouter ids, and share the roster page limit.
+Malformed or incomplete LiteLLM price metadata is omitted without dropping an
+otherwise valid registered model.
 missing gateway lifecycle configuration, stale evidence, or a moved source
 proof keeps the harness unavailable outright.
 

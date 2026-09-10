@@ -848,11 +848,10 @@ async def test_a_model_past_the_roster_page_is_reachable_via_search(
     assert [item["provider_model_id"] for item in search.json()["items"]] == [target]
 
 
-async def test_retained_gateway_transport_uses_the_live_platform_catalog_not_litellm(
+async def test_retained_gateway_transport_merges_live_and_registered_catalogs(
     session: AsyncSession,
 ) -> None:
-    """193: a gateway row offers the platform's live OpenRouter catalog, not
-    LiteLLM's frozen table, including a model LiteLLM never compiled in."""
+    """A proven gateway offers live OpenRouter and provider-tagged DB rows."""
     from ge_api.services.agents import list_agent_roster
     from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
 
@@ -892,6 +891,11 @@ async def test_retained_gateway_transport_uses_the_live_platform_catalog_not_lit
             display_name=model_id,
         )
         for model_id in live_ids
+    )
+    registered = CatalogModel(
+        provider_model_id="cheaperinference/gpt-4.1-nano",
+        harbor_model_name="openai/cheaperinference/gpt-4.1-nano",
+        display_name="GPT 4.1 Nano",
     )
 
     class _PublicOpenRouterGateway:
@@ -940,15 +944,25 @@ async def test_retained_gateway_transport_uses_the_live_platform_catalog_not_lit
         catalogs=catalogs,
         harness_registry=registry,
         platform_gateway_available=True,
+        platform_gateway_models=(registered,),
     )
 
     goose = next(row for row in roster if row.name == "goose")
     assert goose.gateway_models is not None
     assert goose.gateway_models.state == "gateway_proven"
     assert goose.gateway_models.choices == [
-        f"openrouter/{model_id}" for model_id in live_ids
+        "openai/cheaperinference/gpt-4.1-nano",
+        "openrouter/anthropic/claude-sonnet-4.6",
+        "openrouter/inclusionai/ling-3.0-flash-sante:free",
+        "openrouter/openai/gpt-5-mini",
     ]
-    assert goose.gateway_models.provider_total == len(live_ids)
+    assert [model.provider_model_id for model in goose.gateway_models.models or []] == [
+        "cheaperinference/gpt-4.1-nano",
+        "anthropic/claude-sonnet-4.6",
+        "inclusionai/ling-3.0-flash-sante:free",
+        "openai/gpt-5-mini",
+    ]
+    assert goose.gateway_models.provider_total == len(live_ids) + 1
     assert goose.model_catalog == goose.gateway_models
 
 
