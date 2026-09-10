@@ -16,6 +16,7 @@ from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyError,
     VirtualKeyRequest,
 )
+from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 
 JOB_ID = UUID("11111111-1111-1111-1111-111111111111")
 TRIAL_ID = UUID("22222222-2222-2222-2222-222222222222")
@@ -462,6 +463,48 @@ def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> Non
         "database_url": "os.environ/LITELLM_DATABASE_URL",
         "store_model_in_db": True,
     }
+
+
+async def test_proxy_lists_only_one_platform_providers_db_models() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/model/info"
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "model_name": "cheaperinference/gpt-4.1-nano",
+                        "model_info": {
+                            "ge_platform_provider": "cheaperinference",
+                            "display_name": "GPT 4.1 Nano",
+                            "context_window": 1047576,
+                            "input_cost_per_token": 0.000000085,
+                            "output_cost_per_token": 0.00000034,
+                            "pricing_checked_at": "2026-09-10T21:01:09Z",
+                        },
+                    },
+                    {
+                        "model_name": "openrouter/openai/gpt-4.1",
+                        "model_info": {"ge_platform_provider": "openrouter"},
+                    },
+                ]
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        models = await client.platform_models(
+            PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+        )
+
+    assert len(models) == 1
+    assert models[0].provider_model_id == "cheaperinference/gpt-4.1-nano"
+    assert models[0].harbor_model_name == "openai/cheaperinference/gpt-4.1-nano"
+    assert models[0].display_name == "GPT 4.1 Nano"
+    assert models[0].price is not None
+    assert str(models[0].price.input_usd_per_token) == "8.5E-8"
 
 
 def test_runtime_uses_the_container_facing_address_when_configured() -> None:
