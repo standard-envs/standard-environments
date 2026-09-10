@@ -152,6 +152,12 @@ def _platform_gateway_catalog(
     observed = [
         model.price.observed_at for model in registered if model.price is not None
     ]
+    if (
+        openrouter_models
+        and openrouter is not None
+        and openrouter.observed_at is not None
+    ):
+        observed.append(openrouter.observed_at)
     return AgentModelCatalogRead(
         state=ModelCatalogState.GATEWAY_PROVEN,
         choices=[model.harbor_model_name for model in page],
@@ -167,6 +173,16 @@ def _platform_gateway_catalog(
         ),
         models=[_catalog_model(model) for model in page],
         observed_at=min(observed) if observed else None,
+        fresh_until=(
+            openrouter.fresh_until
+            if openrouter_models and openrouter is not None
+            else None
+        ),
+        stale_until=(
+            openrouter.stale_until
+            if openrouter_models and openrouter is not None
+            else None
+        ),
         provider_total=len(models),
         truncated=len(models) > _ROSTER_CATALOG_PAGE_SIZE,
     )

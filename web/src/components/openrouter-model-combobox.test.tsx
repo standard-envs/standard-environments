@@ -1061,12 +1061,17 @@ describe("OpenRouterModelCombobox", () => {
         id="target-0-model"
         label="goose model"
         agent={agent({
+          credentialProvider: undefined,
           modelCatalog: { state: "gateway_proven", choices: [] },
           gatewayModels: {
             state: "gateway_proven",
             choices: ["cheaperinference/gpt-4.1-nano"],
             freshness: "fresh",
-            models: [model("cheaperinference/gpt-4.1-nano")],
+            models: [
+              model("cheaperinference/gpt-4.1-nano", {
+                harborModelName: "openai/cheaperinference/gpt-4.1-nano",
+              }),
+            ],
           },
         })}
         value=""

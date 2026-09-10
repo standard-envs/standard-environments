@@ -1027,6 +1027,9 @@ async def test_retained_gateway_transport_merges_live_and_registered_catalogs(
         "openai/gpt-5-mini",
     ]
     assert goose.gateway_models.provider_total == len(live_ids) + 1
+    assert goose.gateway_models.observed_at == observed
+    assert goose.gateway_models.fresh_until == observed + timedelta(seconds=300)
+    assert goose.gateway_models.stale_until == observed + timedelta(seconds=1800)
     assert goose.model_catalog == goose.gateway_models
 
 

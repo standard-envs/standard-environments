@@ -253,7 +253,7 @@ class LiteLlmProxyClient:
             return cached[1]
         cached_error = self._platform_model_error_cache.get(provider.id)
         if cached_error is not None and now < cached_error[0]:
-            raise LiteLlmProxyError(
+            raise type(cached_error[1])(
                 str(cached_error[1]), status_code=cached_error[1].status_code
             )
         lock = self._platform_model_locks.setdefault(provider.id, asyncio.Lock())
@@ -264,7 +264,7 @@ class LiteLlmProxyClient:
                 return cached[1]
             cached_error = self._platform_model_error_cache.get(provider.id)
             if cached_error is not None and now < cached_error[0]:
-                raise LiteLlmProxyError(
+                raise type(cached_error[1])(
                     str(cached_error[1]), status_code=cached_error[1].status_code
                 )
             try:
@@ -306,11 +306,12 @@ class LiteLlmProxyClient:
                 if observed_at is not None
                 else None
             )
-            availability_reason = (
-                None
-                if age is not None and -300 <= age < _PLATFORM_CATALOG_FRESH_SECONDS
-                else CatalogUnavailableReason.CACHE_EXPIRED
-            )
+            if age is None or not -300 <= age < _PLATFORM_CATALOG_FRESH_SECONDS:
+                availability_reason = CatalogUnavailableReason.CACHE_EXPIRED
+            elif price is None:
+                availability_reason = CatalogUnavailableReason.INVALID_RESPONSE
+            else:
+                availability_reason = None
             context = info.get("context_window")
             models.append(
                 CatalogModel(
