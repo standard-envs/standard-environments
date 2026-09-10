@@ -68,6 +68,7 @@ class HarborTaskTools:
         self._socket_path = f"{self._remote_dir}/tools.sock"
         self._status_path = f"{self._remote_dir}/status.json"
         self._created = False
+        self._launch_attempted = False
         self._entered = False
         self._closed = False
         self._cleaned = False
@@ -148,6 +149,7 @@ class HarborTaskTools:
                     self._status_path,
                 ]
             )
+            self._launch_attempted = True
             result = await self._exec(
                 command, timeout_sec=math.ceil(self._timeout_sec) + 5
             )
@@ -326,7 +328,7 @@ class HarborTaskTools:
         self._closed = True
 
         async def cleanup() -> None:
-            if self._created:
+            if self._created and self._launch_attempted:
                 close = shlex.join(
                     [
                         "python3",
@@ -349,6 +351,7 @@ class HarborTaskTools:
                     result = await self._environment.exec(command=stop, timeout_sec=3)
                     if result.return_code:
                         return
+            if self._created:
                 remove = shlex.join(["rm", "-rf", "--", self._remote_dir])
                 result = await self._environment.exec(command=remove, timeout_sec=3)
                 if result.return_code:

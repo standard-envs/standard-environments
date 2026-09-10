@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from asyncio.exceptions import TimeoutError as AsyncioTimeoutError  # noqa: UP041
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -73,20 +74,33 @@ class ServerSession:
         self._broken = False
         self._reader_task: asyncio.Task[None] | None = None
         self._pending: tuple[int, float, asyncio.Future[dict[str, Any]]] | None = None
+        self.on_spawn: Callable[[], None] | None = None
 
     async def start(self) -> None:
         deadline = time.monotonic() + self.timeout
         try:
-            self.process = await asyncio.create_subprocess_exec(
-                self.command,
-                *self.arguments,
-                stdin=asyncio.subprocess.PIPE,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-                start_new_session=True,
-                limit=MAX_RESPONSE,
+            spawning = asyncio.create_task(
+                asyncio.create_subprocess_exec(
+                    self.command,
+                    *self.arguments,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.DEVNULL,
+                    start_new_session=True,
+                    limit=MAX_RESPONSE,
+                )
             )
+            try:
+                self.process = await asyncio.shield(spawning)
+            except asyncio.CancelledError:
+                self.process = await spawning
+                self.process_identity = _process_identity(self.process.pid)
+                if self.on_spawn is not None:
+                    self.on_spawn()
+                raise
             self.process_identity = _process_identity(self.process.pid)
+            if self.on_spawn is not None:
+                self.on_spawn()
             self._reader_task = asyncio.create_task(self._read_messages())
             if self.process.stdin is not None:
                 self.process.stdin.transport.set_write_buffer_limits(
@@ -459,10 +473,35 @@ async def _serve(config_path: Path, socket_path: Path, status_path: Path) -> int
     sessions: list[ServerSession] = []
     helper: Helper | None = None
     server: asyncio.AbstractServer | None = None
+    status: dict[str, Any] = {"ready": False, "starting": True}
+
+    def publish() -> None:
+        status.update(
+            pid=os.getpid(),
+            children=[session.process.pid for session in sessions if session.process],
+            process_identities={
+                str(os.getpid()): _process_identity(os.getpid()),
+                **{
+                    str(session.process.pid): session.process_identity
+                    for session in sessions
+                    if session.process
+                },
+            },
+        )
+        _write_status(status_path, status)
+
+    task = asyncio.current_task()
+    assert task is not None
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, task.cancel)
+    publish()
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))
         timeout = float(config["timeout_sec"])
         sessions = [ServerSession(item, timeout) for item in config["servers"]]
+        for session in sessions:
+            session.on_spawn = publish
         outcomes = await asyncio.gather(
             *(session.start() for session in sessions), return_exceptions=True
         )
@@ -476,36 +515,17 @@ async def _serve(config_path: Path, socket_path: Path, status_path: Path) -> int
             helper.handle, path=socket_path, limit=MAX_REQUEST + 2
         )
         os.chmod(socket_path, 0o600)
-        _write_status(
-            status_path,
-            {
-                "ready": True,
-                "pid": os.getpid(),
-                "process_identities": {
-                    str(os.getpid()): _process_identity(os.getpid()),
-                    **{
-                        str(session.process.pid): session.process_identity
-                        for session in sessions
-                        if session.process
-                    },
-                },
-                "children": [
-                    session.process.pid for session in sessions if session.process
-                ],
-            },
-        )
-        loop = asyncio.get_running_loop()
+        status.update(ready=True, starting=False)
+        publish()
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, helper.stop_event.set)
         await helper.stop_event.wait()
         return 0
     except TransportFailure as error:
-        _write_status(status_path, {"ready": False, "error": error.category})
+        status.update(ready=False, error=error.category)
         return 1
     except BaseException:
-        _write_status(
-            status_path, {"ready": False, "error": "helper_lifecycle_failure"}
-        )
+        status.update(ready=False, error="helper_lifecycle_failure")
         return 1
     finally:
         if server is not None:
@@ -517,6 +537,8 @@ async def _serve(config_path: Path, socket_path: Path, status_path: Path) -> int
             await asyncio.gather(*(session.stop() for session in sessions))
         if socket_path.exists():
             socket_path.unlink()
+        status.update(ready=False, starting=False, stopped=True)
+        publish()
 
 
 def _start(config_path: Path, socket_path: Path, status_path: Path) -> int:
@@ -542,6 +564,9 @@ def _start(config_path: Path, socket_path: Path, status_path: Path) -> int:
             if status.get("ready"):
                 print(json.dumps({"ok": True, "result": None}))
                 return 0
+            if status.get("starting"):
+                time.sleep(0.01)
+                continue
             category = status.get("error")
             if category not in SAFE_ERRORS:
                 category = "helper_lifecycle_failure"
@@ -653,11 +678,13 @@ def _terminate_status(status_path: Path) -> None:
     try:
         status = json.loads(status_path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return
+        raise TransportFailure("helper_lifecycle_failure") from None
     except (OSError, json.JSONDecodeError) as error:
         raise TransportFailure("helper_lifecycle_failure") from error
     if not isinstance(status, dict) or not isinstance(status.get("children", []), list):
         raise TransportFailure("helper_lifecycle_failure")
+    if status.get("stopped") is True:
+        return
     pids = status.get("children", []).copy()
     if any(type(pid) is not int or pid <= 0 for pid in pids):
         raise TransportFailure("helper_lifecycle_failure")
@@ -681,6 +708,22 @@ def _terminate_status(status_path: Path) -> None:
             raise TransportFailure("helper_lifecycle_failure")
     descriptors: list[int] = []
     try:
+        if status.get("starting") is True:
+            if type(pid) is not int or pid <= 0:
+                raise TransportFailure("helper_lifecycle_failure")
+            descriptor = _owned_pidfd(pid, identities.get(str(pid)))
+            if descriptor is None:
+                raise TransportFailure("helper_lifecycle_failure")
+            descriptors.append(descriptor)
+            with contextlib.suppress(ProcessLookupError):
+                _pidfd_call("pidfd_send_signal", descriptor, signal.SIGTERM)
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                current = json.loads(status_path.read_text(encoding="utf-8"))
+                if current.get("stopped") is True:
+                    return
+                time.sleep(0.01)
+            raise TransportFailure("helper_lifecycle_failure")
         for owned_pid in pids:
             descriptors.extend(
                 _owned_session_pidfds(owned_pid, identities.get(str(owned_pid)))
