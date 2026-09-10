@@ -86,7 +86,10 @@ export const PROBE_REASON_LABEL: Record<string, string> = {
   cache_expired: "the recorded model list expired",
 };
 
-export function probeReasonLabel(reason: string): string {
+export function probeReasonLabel(reason: string, hasUpstreamKey = true): string {
+  if (reason === "credential_unusable" && !hasUpstreamKey) {
+    return "the server requires authentication; no server token is stored";
+  }
   return PROBE_REASON_LABEL[reason] ?? reason;
 }
 
@@ -118,15 +121,56 @@ export interface CapabilityChip {
  */
 export function capabilityChips(model: EndpointModel): readonly CapabilityChip[] {
   const chips: CapabilityChip[] = [];
+  if (model.modelFormat) {
+    chips.push({ label: model.modelFormat.toUpperCase(), tone: "neutral" });
+  }
+  if (model.quantization) {
+    chips.push({ label: model.quantization, tone: "model" });
+  } else if (model.modelFormat === "gguf" || model.modelId.toLowerCase().includes("gguf")) {
+    chips.push({ label: "quantization required to run", tone: "warn" });
+  }
+  if (model.parameterCount) {
+    chips.push({ label: `${formatCompact(model.parameterCount)} params`, tone: "neutral" });
+  }
+  if (model.sizeBytes) {
+    chips.push({ label: formatBytes(model.sizeBytes), tone: "neutral" });
+  }
   if (model.supportsTools) chips.push({ label: "tools", tone: "model" });
   if (model.supportsVision) chips.push({ label: "vision", tone: "model" });
   if (model.supportsReasoning) chips.push({ label: "reasoning", tone: "model" });
   if (model.contextLength) {
     chips.push({ label: `${model.contextLength.toLocaleString()} ctx`, tone: "neutral" });
   }
+  if (model.trainingContextLength) {
+    chips.push({
+      label: `${model.trainingContextLength.toLocaleString()} train ctx`,
+      tone: "neutral",
+    });
+  }
+  if (model.parallelSlots) {
+    chips.push({ label: `${model.parallelSlots} slots`, tone: "neutral" });
+  }
+  if (model.speculativeDecoding) {
+    chips.push({ label: "speculative", tone: "model" });
+  }
+  if (model.serverBuild) {
+    chips.push({ label: `llama.cpp ${model.serverBuild}`, tone: "neutral" });
+  }
   if (model.loaded === true) chips.push({ label: "loaded", tone: "ok" });
   if (model.loaded === false) chips.push({ label: "not loaded", tone: "warn" });
   return chips;
+}
+
+function formatCompact(value: number): string {
+  return new Intl.NumberFormat("en-US", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value);
+}
+
+function formatBytes(value: number): string {
+  const gigabytes = value / 1_000_000_000;
+  return `${gigabytes.toLocaleString("en-US", { maximumFractionDigits: 1 })} GB`;
 }
 
 /** Copy the connector configuration; false when the browser refuses, which

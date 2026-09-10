@@ -64,6 +64,36 @@ LMSTUDIO_V1 = {
 }
 OLLAMA_TAGS = {"models": [{"name": "gpt-oss:20b", "model": "gpt-oss:20b"}]}
 OPENAI_MODELS = {"data": [{"id": "served-model", "object": "model"}]}
+LLAMA_CPP_MODELS = {
+    "data": [
+        {
+            "id": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "object": "model",
+            "meta": {
+                "n_ctx": 128512,
+                "n_ctx_train": 262144,
+                "n_params": 176943899520,
+                "size": 74527731200,
+                "ftype": "IQ1_M - 1.75 bpw",
+            },
+        }
+    ]
+}
+LLAMA_CPP_PROPS = {
+    "model_path": "/home/example/models/UD-IQ1_M/Qwen3.8-Flash-Next-UD-IQ1_M.gguf",
+    "model_alias": "unsloth/Qwen3.8-Flash-Next-GGUF",
+    "modalities": {"vision": True, "video": True, "audio": False},
+    "total_slots": 4,
+    "build_info": "b10840-58670d128",
+    "chat_template_caps": {
+        "supports_tools": True,
+        "supports_reasoning_effort": True,
+    },
+}
+LLAMA_CPP_SLOTS = [
+    {"id": slot, "n_ctx": 128512, "speculative": True, "is_processing": False}
+    for slot in range(4)
+]
 
 
 class FakeServer:
@@ -151,11 +181,115 @@ async def test_generic_openai_floor_and_bearer_header() -> None:
     assert "tok" not in repr(keyed)
 
 
+async def test_llama_cpp_records_loaded_gguf_build_metadata() -> None:
+    server = FakeServer(
+        {
+            ("GET", "/v1/models"): (200, LLAMA_CPP_MODELS),
+            ("GET", "/props"): (200, LLAMA_CPP_PROPS),
+            ("GET", "/slots"): (200, LLAMA_CPP_SLOTS),
+        }
+    )
+    result = await probe_endpoint(TARGET, server)
+    assert result.server_kind is ServerKind.OPENAI_COMPATIBLE
+    (model,) = result.models
+    assert model.model_format == "gguf"
+    assert model.quantization == "UD-IQ1_M"
+    assert model.context_length == 128512
+    assert model.training_context_length == 262144
+    assert model.parameter_count == 176943899520
+    assert model.size_bytes == 74527731200
+    assert model.supports_vision is True
+    assert model.supports_tools is True
+    assert model.supports_reasoning is True
+    assert model.loaded is True
+    assert model.parallel_slots == 4
+    assert model.speculative_decoding is True
+    assert model.server_build == "b10840-58670d128"
+    assert all("home/example" not in repr(value) for value in model.__dict__.values())
+
+
+async def test_unsloth_vllm_enriches_loaded_model_in_cached_catalog() -> None:
+    catalog = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    catalog["data"].append(
+        {
+            "id": "unsloth/Other-Cached-GGUF",
+            "object": "model",
+            "meta": {"ftype": "Q4_K_M - 4.8 bpw"},
+        }
+    )
+    server = FakeServer(
+        {
+            ("GET", "/version"): (200, {"version": "0.9"}),
+            ("GET", "/v1/models"): (200, catalog),
+            ("GET", "/props"): (200, LLAMA_CPP_PROPS),
+            ("GET", "/slots"): (200, LLAMA_CPP_SLOTS),
+        }
+    )
+
+    result = await probe_endpoint(TARGET, server)
+
+    assert result.server_kind is ServerKind.VLLM
+    by_id = {model.model_id: model for model in result.models}
+    loaded = by_id["unsloth/Qwen3.8-Flash-Next-GGUF"]
+    cached = by_id["unsloth/Other-Cached-GGUF"]
+    assert loaded.quantization == "UD-IQ1_M"
+    assert loaded.loaded is True
+    assert loaded.parallel_slots == 4
+    assert cached.quantization == "Q4_K_M"
+    assert cached.loaded is None
+    assert cached.parallel_slots is None
+
+
+async def test_llama_cpp_rejects_path_names_and_values_that_cannot_be_stored() -> None:
+    models = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    models["data"][0]["name"] = "/home/example/secret/model.gguf"
+    models["data"][0]["details"] = {"format": "gguf\u0000secret"}
+    models["data"][0]["meta"].update(
+        {
+            "n_ctx": 2_147_483_648,
+            "n_ctx_train": 2_147_483_648,
+            "n_params": 9_007_199_254_740_992,
+            "size": 9_007_199_254_740_992,
+        }
+    )
+    props = dict(LLAMA_CPP_PROPS)
+    props["model_path"] = "/home/example/customer_secret_1/model.gguf"
+    props["build_info"] = "build\u0000secret"
+    server = FakeServer(
+        {
+            ("GET", "/v1/models"): (200, models),
+            ("GET", "/props"): (200, props),
+            ("GET", "/slots"): (200, LLAMA_CPP_SLOTS),
+        }
+    )
+
+    (model,) = (await probe_endpoint(TARGET, server)).models
+
+    assert model.display_name == model.model_id
+    assert model.quantization == "IQ1_M"
+    assert model.context_length is None
+    assert model.training_context_length is None
+    assert model.parameter_count is None
+    assert model.size_bytes is None
+    assert model.server_build is None
+    assert "customer_secret" not in repr(model)
+
+
+def test_openai_catalog_accepts_unsloth_xl_quantization() -> None:
+    payload = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    payload["data"][0]["meta"]["ftype"] = "UD-Q4_K_XL - 4.5 bpw"
+
+    (model,) = parse_openai_models(json.dumps(payload).encode())
+
+    assert model.quantization == "UD-Q4_K_XL"
+
+
 async def test_auth_refusal_and_unreachable_are_named() -> None:
     denied = FakeServer({("GET", "/api/v1/models"): (401, {})})
     assert (await probe_endpoint(TARGET, denied)).reason is (
         CatalogUnavailableReason.CREDENTIAL_UNUSABLE
     )
+    assert "Authorization" not in denied.calls[0][2]
     nothing = FakeServer({})
     assert (await probe_endpoint(TARGET, nothing)).reason is (
         CatalogUnavailableReason.PROVIDER_UNAVAILABLE

@@ -10,7 +10,7 @@ tags:
   - ollama
   - relay
   - frpc
-timestamp: "2026-09-02T14:00:00Z"
+timestamp: "2026-09-10T19:50:00Z"
 status: stable
 sources:
   - "web/src/modules/self-hosted-servers/module.tsx"
@@ -18,10 +18,10 @@ sources:
   - "packages/ge-core/src/ge_core/relay/connector_config.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-02T14:00:00Z"
-  method: "automated-schema-check; steps exercised against the local API, frps, frpc, and LM Studio on 2026-09-02"
+  at: "2026-09-10T19:50:00Z"
+  method: "automated-schema-check; steps exercised against the local API and a keyless Unsloth llama.cpp runtime through public HTTPS on 2026-09-10"
   status: pass
-stale_after: "2027-09-02"
+stale_after: "2027-09-10"
 related:
   - "okf/architectures/self-hosted-model-relay.md"
   - "okf/research/local-model-server-facts.md"
@@ -64,6 +64,19 @@ token.
 **LiteLLM proxy** — a virtual key with access to the models you want becomes
 the server token.
 
+**Unsloth Studio** — connect the model runtime port shown in the loaded
+`llama-server` process, rather than Studio's UI port `8888`. The UI's
+`/v1/models` route may require Studio authentication even when the loaded
+llama.cpp server needs no token. If you use a tunnel, point it at the runtime
+port and verify the public URL before registration:
+
+```bash
+curl https://your-model-tunnel.example/v1/models
+```
+
+The runtime port changes when Studio restarts or reloads the model, so update
+or restart the tunnel before refreshing the endpoint.
+
 ## Option A: connect through the relay (recommended)
 
 1. Settings → **Self-hosted servers** → **+ Add server** → *Connect through
@@ -96,7 +109,16 @@ the server token.
    server and add it again.
 5. Press **Refresh models**. The platform detects the server kind, lists
    its models with capability chips (tools, vision, reasoning, context,
-   loaded), and registers each one with the gateway.
+   loaded), and registers each one with the gateway. For llama.cpp GGUF
+   servers, the model row also records the active format, exact quantization,
+   parameter count, file size, and training context. It derives those facts
+   from `/v1/models`, `/props`, and `/slots`. When advertised, the row also
+   shows tool and reasoning support, parallel slots, speculative decoding,
+   and the llama.cpp build. The local model path is never retained.
+   A GGUF model whose exact quantization is still unknown remains visible here
+   with a warning but is unavailable in run selectors. Refresh after loading
+   the intended build. Each accepted run records the selected quantization;
+   retries refuse to proceed if the same alias now resolves to another build.
 
 ## Option B: public HTTPS URL
 
@@ -110,6 +132,11 @@ the server token.
    is pinned to the address that was checked and redirects are not followed.
    So a name that only turns private after registration fails on the next
    probe, not on the form.
+3. A `401` or `403` means the published server requires authentication. If
+   the endpoint has no stored server token, add the server again with its
+   token or put it behind a reverse proxy or tunnel that authenticates every
+   request. Use the platform relay when the model runtime is intentionally
+   keyless. The status message says whether a stored token was actually sent.
 
 ## Run against a model
 

@@ -39,6 +39,16 @@ class JobGatewayRoute(Base):
             name="judge_model_bounded",
         ),
         sa.CheckConstraint(
+            "model_quantization IS NULL OR "
+            "length(model_quantization) BETWEEN 1 AND 100",
+            name="model_quantization_bounded",
+        ),
+        sa.CheckConstraint(
+            "judge_model_quantization IS NULL OR "
+            "length(judge_model_quantization) BETWEEN 1 AND 100",
+            name="judge_model_quantization_bounded",
+        ),
+        sa.CheckConstraint(
             "protocol IN ('openai_compatible', 'anthropic_compatible')",
             name="protocol_supported",
         ),
@@ -70,6 +80,8 @@ class JobGatewayRoute(Base):
     model: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: A self-hosted judge alias the same key must also reach (ticket 144).
     judge_model: Mapped[str | None] = mapped_column(sa.Text)
+    model_quantization: Mapped[str | None] = mapped_column(sa.Text)
+    judge_model_quantization: Mapped[str | None] = mapped_column(sa.Text)
     protocol: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default=GatewayProtocol.OPENAI_COMPATIBLE.value
     )

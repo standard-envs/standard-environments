@@ -589,6 +589,7 @@ async def refresh_endpoint(
     for probed in result.models:
         seen.add(probed.model_id)
         row = existing.get(probed.model_id)
+        existed = row is not None
         if row is None:
             row = EndpointModel(
                 endpoint_id=endpoint.endpoint_id,
@@ -599,12 +600,70 @@ async def refresh_endpoint(
             )
             session.add(row)
             endpoint.models.append(row)
+        supports_tools = (
+            probed.supports_tools
+            if probed.supports_tools is not None
+            else row.supports_tools
+        )
+        supports_vision = (
+            probed.supports_vision
+            if probed.supports_vision is not None
+            else row.supports_vision
+        )
+        supports_reasoning = (
+            probed.supports_reasoning
+            if probed.supports_reasoning is not None
+            else row.supports_reasoning
+        )
+        context_length = (
+            probed.context_length
+            if probed.context_length is not None
+            else row.context_length
+        )
+        loaded = probed.loaded if probed.loaded is not None else row.loaded
+        model_format = probed.model_format or row.model_format
+        quantization = probed.quantization or row.quantization
+        if (
+            existed
+            and not probed.llama_cpp_enriched
+            and probed.quantization is not None
+            and row.quantization is not None
+            and row.quantization.removeprefix("UD-") == probed.quantization
+        ):
+            # `/v1/models` reports the family (IQ1_M); `/props` supplies the
+            # exact Unsloth dynamic build (UD-IQ1_M). Do not degrade it during
+            # a transient `/props` outage, but accept a genuinely new family.
+            quantization = row.quantization
+        training_context_length = (
+            probed.training_context_length or row.training_context_length
+        )
+        parameter_count = probed.parameter_count or row.parameter_count
+        size_bytes = probed.size_bytes or row.size_bytes
+        parallel_slots = (
+            probed.parallel_slots
+            if probed.parallel_slots is not None
+            else row.parallel_slots
+        )
+        speculative_decoding = (
+            probed.speculative_decoding
+            if probed.speculative_decoding is not None
+            else row.speculative_decoding
+        )
+        server_build = probed.server_build or row.server_build
         facts = (
             probed.display_name,
-            probed.supports_tools,
-            probed.supports_vision,
-            probed.supports_reasoning,
-            probed.context_length,
+            supports_tools,
+            supports_vision,
+            supports_reasoning,
+            context_length,
+            model_format,
+            quantization,
+            training_context_length,
+            parameter_count,
+            size_bytes,
+            parallel_slots,
+            speculative_decoding,
+            server_build,
         )
         served_before = (
             row.display_name,
@@ -612,6 +671,14 @@ async def refresh_endpoint(
             row.supports_vision,
             row.supports_reasoning,
             row.context_length,
+            row.model_format,
+            row.quantization,
+            row.training_context_length,
+            row.parameter_count,
+            row.size_bytes,
+            row.parallel_slots,
+            row.speculative_decoding,
+            row.server_build,
         )
         if row.judge_certified_at is not None and (
             row.disappeared_at is not None or facts != served_before
@@ -619,11 +686,19 @@ async def refresh_endpoint(
             row.judge_certified_at = None
             row.judge_certification_reason = "the served model changed; certify again"
         row.display_name = probed.display_name
-        row.supports_tools = probed.supports_tools
-        row.supports_vision = probed.supports_vision
-        row.supports_reasoning = probed.supports_reasoning
-        row.context_length = probed.context_length
-        row.loaded = probed.loaded
+        row.supports_tools = supports_tools
+        row.supports_vision = supports_vision
+        row.supports_reasoning = supports_reasoning
+        row.context_length = context_length
+        row.loaded = loaded
+        row.model_format = model_format
+        row.quantization = quantization
+        row.training_context_length = training_context_length
+        row.parameter_count = parameter_count
+        row.size_bytes = size_bytes
+        row.parallel_slots = parallel_slots
+        row.speculative_decoding = speculative_decoding
+        row.server_build = server_build
         row.seen_at = now
         row.disappeared_at = None
         # Without a gateway there is no deployment to detach later.
@@ -754,6 +829,16 @@ class SelfHostedAliasFacts:
     alias: str
     endpoint_id: UUID
     judge_certified: bool
+    quantization: str | None
+    requires_quantization: bool
+
+
+def model_reproducibility_refusal(model: EndpointModel) -> str | None:
+    """Require exact quantization for GGUF models before execution."""
+    is_gguf = model.model_format == "gguf" or "gguf" in model.model_id.casefold()
+    if is_gguf and not model.quantization:
+        return "GGUF model quantization is unknown; refresh the endpoint before running"
+    return None
 
 
 async def owned_alias_facts(
@@ -780,6 +865,8 @@ async def owned_alias_facts(
             alias=model.gateway_alias,
             endpoint_id=endpoint.endpoint_id,
             judge_certified=model.judge_certified_at is not None,
+            quantization=model.quantization,
+            requires_quantization=model_reproducibility_refusal(model) is not None,
         )
         for model, endpoint in rows.all()
         if endpoint_is_live(endpoint, now)
@@ -787,7 +874,14 @@ async def owned_alias_facts(
 
 
 async def self_hosted_route_refusal(
-    session: AsyncSession, *, user_id: str, model: str, judge_model: str | None
+    session: AsyncSession,
+    *,
+    user_id: str,
+    model: str,
+    judge_model: str | None,
+    model_quantization: str | None = None,
+    judge_model_quantization: str | None = None,
+    require_snapshot_match: bool = False,
 ) -> str | None:
     """Why a frozen route's self-hosted aliases may not run now; None when they may."""
     aliases = {
@@ -800,17 +894,36 @@ async def self_hosted_route_refusal(
         return (
             "self-hosted model is no longer served by one of your connected endpoints"
         )
+    if is_self_hosted_alias(model) and facts[model].requires_quantization:
+        return "self-hosted GGUF model quantization is unknown; refresh the endpoint"
     if judge_model and is_self_hosted_alias(judge_model):
         if judge_model not in facts:
             return (
                 "self-hosted judge is no longer served by one of your connected "
                 "endpoints"
             )
+        if facts[judge_model].requires_quantization:
+            return (
+                "self-hosted GGUF judge quantization is unknown; refresh the endpoint"
+            )
         if not facts[judge_model].judge_certified:
             return (
                 "self-hosted judge model is no longer certified; "
                 "run certify-judge first"
             )
+    if require_snapshot_match:
+        for alias, expected in (
+            (model, model_quantization),
+            (judge_model, judge_model_quantization),
+        ):
+            if (
+                alias
+                and is_self_hosted_alias(alias)
+                and facts[alias].quantization != expected
+            ):
+                return (
+                    f"self-hosted model {alias} quantization changed; submit a new run"
+                )
     return None
 
 
@@ -830,13 +943,23 @@ async def endpoint_catalog(
         for model in endpoint.models:
             if model.disappeared_at is not None:
                 continue
+            if model_reproducibility_refusal(model) is not None:
+                continue
             if judge_only and model.judge_certified_at is None:
                 continue
             models.append(
                 CatalogModel(
                     provider_model_id=model.gateway_alias,
                     harbor_model_name=f"openai/{model.gateway_alias}",
-                    display_name=f"{model.display_name} · {endpoint.label}",
+                    display_name=" · ".join(
+                        part
+                        for part in (
+                            model.display_name,
+                            model.quantization,
+                            endpoint.label,
+                        )
+                        if part
+                    ),
                     context_length=model.context_length,
                     supported_parameters=tuple(
                         name
