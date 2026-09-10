@@ -69,6 +69,7 @@ from ge_api.services.run_groups import (
     read_run_group_attempt_slots,
 )
 from ge_api.testing import as_user
+from ge_core.aws_batch.models import AwsBatchSettings
 from ge_core.config import Settings
 from ge_core.models.catalog import ImageDigestSource, ImageOrigin
 from ge_core.models.credential import (
@@ -428,10 +429,23 @@ async def test_lane_readiness_names_both_server_owned_boundaries(
     assert "GE_GCPBATCH__PROJECT" in lanes["gcpbatch"]["reason"]
 
 
-async def test_lane_readiness_lists_every_registered_lane_in_order(client) -> None:
+async def test_lane_readiness_lists_every_registered_lane_in_order(
+    client, api_app, monkeypatch
+) -> None:
     """248: the launcher renders the registry, so AWS Batch appears as a row."""
     from ge_api.services.run_group_lanes import EXECUTION_LANES
 
+    services = api_app.state.services
+    monkeypatch.setattr(
+        api_app.state,
+        "services",
+        replace(
+            services,
+            settings=services.settings.model_copy(
+                update={"awsbatch": AwsBatchSettings()}
+            ),
+        ),
+    )
     response = await client.get("/run-groups/readiness", headers=as_user(USER))
 
     assert response.status_code == 200
@@ -7034,7 +7048,9 @@ async def test_aws_physical_slots_are_capped_by_the_lane_ceiling(
     original_services = api_app.state.services
     api_app.state.services = replace(
         original_services,
-        settings=Settings(awsbatch={"max_group_slots": 4}),
+        settings=original_services.settings.model_copy(
+            update={"awsbatch": AwsBatchSettings(max_group_slots=4)}
+        ),
     )
     try:
         body = _request(dataset_id, tasks, key="aws-slot-ceiling")
@@ -7079,7 +7095,9 @@ async def test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_m
     original_services = api_app.state.services
     api_app.state.services = replace(
         original_services,
-        settings=Settings(awsbatch={"max_group_slots": 4}),
+        settings=original_services.settings.model_copy(
+            update={"awsbatch": AwsBatchSettings(max_group_slots=4)}
+        ),
     )
     try:
         body = _request(dataset_id, tasks, key="aws-ceiling-before-expansion")

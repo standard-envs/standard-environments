@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-10T01:44:20Z"
+timestamp: "2026-09-10T13:47:30Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -22,8 +22,8 @@ sources:
   - "packages/ge-core/src/ge_core/config.py"
 verified:
   by: "controller"
-  at: "2026-09-10T01:44:20Z"
-  method: "Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: live apply to general-envs-poc-20260824 followed by the checks in section 3"
+  at: "2026-09-10T13:47:30Z"
+  method: "Reviewed shared Settings diff for AWS-only schema isolation; gateway configuration and deployment procedure are unchanged. Focused config regressions passed. No live gateway re-verification claimed. Prior evidence: Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: live apply to general-envs-poc-20260824 followed by the checks in section 3"
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"

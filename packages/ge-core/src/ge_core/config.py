@@ -28,7 +28,14 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ge_core.aws_batch.models import AwsBatchSettings
@@ -597,6 +604,17 @@ class Settings(BaseSettings):
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.
     openrouter_base_url: str | None = None
+
+    @field_validator("awsbatch", mode="wrap")
+    @classmethod
+    def isolate_invalid_aws_configuration(
+        cls, value: object, handler: ValidatorFunctionWrapHandler
+    ) -> AwsBatchSettings:
+        """Quarantine schema-invalid estates after settings sources decode and merge."""
+        try:
+            return handler(value)
+        except ValidationError:
+            return AwsBatchSettings.unavailable_configuration()
 
     @field_validator("openrouter_base_url")
     @classmethod
