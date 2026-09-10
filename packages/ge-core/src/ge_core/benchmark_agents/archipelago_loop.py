@@ -60,6 +60,7 @@ class ArchipelagoLoopAgent(BaseAgent):
 
     MODEL_CONNECTION = DIRECT_MODEL_CONNECTION
     SUPPORTS_ATIF = True
+    # TODO: Expose agent_config_values overrides in the GUI alongside these defaults.
     CONFIG_DEFAULTS: dict[str, int] = {
         "max_steps": 100,
         "timeout": 10800,
