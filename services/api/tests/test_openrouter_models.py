@@ -193,8 +193,8 @@ async def test_harbor_default_endpoint_is_stripped_before_request() -> None:
 async def test_free_requires_all_fresh_applicable_prices_to_be_zero() -> None:
     port, adapter = _modules()
     clock = FakeClock(datetime(2026, 8, 23, 17, tzinfo=UTC))
-    free_body = _body(model_id="not-free-by-name", request_price="0")
-    paid_body = _body(model_id="looks-free:free", request_price="0.01")
+    free_body = _body(model_id="acme/not-free-by-name", request_price="0")
+    paid_body = _body(model_id="acme/looks-free:free", request_price="0.01")
     gateway = adapter.DirectOpenRouterGateway(
         secret_store=FakeStore("sk-or-v1-shape-A9x_Kd3Qw8Ex2m"),
         transport=ControlledTransport(
