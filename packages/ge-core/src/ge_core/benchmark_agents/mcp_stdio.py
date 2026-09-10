@@ -463,7 +463,12 @@ async def _serve(config_path: Path, socket_path: Path, status_path: Path) -> int
         config = json.loads(config_path.read_text(encoding="utf-8"))
         timeout = float(config["timeout_sec"])
         sessions = [ServerSession(item, timeout) for item in config["servers"]]
-        await asyncio.gather(*(session.start() for session in sessions))
+        outcomes = await asyncio.gather(
+            *(session.start() for session in sessions), return_exceptions=True
+        )
+        for outcome in outcomes:
+            if isinstance(outcome, BaseException):
+                raise outcome
         helper = Helper(sessions, socket_path)
         if socket_path.exists():
             socket_path.unlink()
