@@ -66,6 +66,15 @@ materializes the phase manifest and task inputs, builds the credential/model
 route specification, and invokes the same local Harbor adapter. It removes role
 secrets before publishing output artifacts and a phase completion record.
 
+For registered benchmark-native agents, the local adapter resolves the agent
+name to its pinned Harbor `BaseAgent` class and inserts the trusted
+`import_path` into a copy of the job configuration. Caller-supplied import paths
+and colon-qualified agent names are refused. These policies use the same Harbor
+environment and credential routing as built-in agents; no upstream runner is
+installed. The [direct harness qualification record](../agents/qualification-2026-09-10.md)
+records bounded local runs and distinguishes completed execution from passing
+the task verifier. It does not establish cloud or GUI acceptance.
+
 While a trial runs, `ge_worker.native_tail` publishes a live ATIF preview by
 tailing the agent's transcript. Which incremental projector folds that
 transcript into steps is a registry keyed by agent name
