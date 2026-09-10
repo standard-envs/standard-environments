@@ -96,11 +96,15 @@ async def credential_scrubber(
     ids = {
         bound_id for role in CredentialRole if (bound_id := job.credential_for(role))
     }
+    materials = []
+    if job.gateway_route is not None:
+        if job.gateway_route.job_id != job.job_id:
+            raise ValueError("gateway route does not belong to this job")
+        materials.append(await store.get(job.gateway_route.secret_ref))
     if not job.submitted_by:
         if ids:
             raise ValueError("bound credentials have no owner")
-        return Scrubber(), digest_bytes(b"[]")
-    materials = []
+        return Scrubber(materials), digest_bytes(json.dumps(materials).encode())
     for credential_id in ids:
         credential = await session.get(UserCredential, credential_id)
         if credential is None or credential.user_id != job.submitted_by:

@@ -65,6 +65,7 @@ async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, s
     job = SimpleNamespace(
         job_id=job_id,
         submitted_by="owner",
+        gateway_route=None,
         status="failed",
         credential_for=lambda role: None,
         environment="docker",
@@ -336,6 +337,7 @@ async def test_log_route_masks_opaque_owner_credentials_or_refuses(
     job = SimpleNamespace(
         job_id=job_id,
         submitted_by="owner",
+        gateway_route=None,
         status="failed",
         environment="docker",
         output_dir=str(output),
@@ -512,6 +514,7 @@ async def test_rotated_subscription_logs_are_withheld_before_any_material_read(
     job = SimpleNamespace(
         job_id=job_id,
         submitted_by="owner",
+        gateway_route=None,
         status="failed",
         environment="docker",
         output_dir=str(tmp_path),
@@ -594,3 +597,71 @@ async def test_phase_cleanup_failure_does_not_hide_other_logs(tmp_path, monkeypa
     ]
     assert logs[1].content == "retained phase diagnostic"
     good.close.assert_awaited_once()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("available", [False, True])
+@pytest.mark.parametrize("released", [False, True])
+async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
+    tmp_path, monkeypatch, available, released
+):
+    import json
+
+    from ge_api.services import job_logs
+    from ge_core.ports.secrets import SecretNotFound
+
+    key = "sk-" + "Ab9cD8eF7gH6iJ5kL4mN3oP2qR1sT0uV"
+    source = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    (output / "harbor.log").write_text("agent diagnostic x" + key)
+    assert key in scrub("x" + key)
+    stored = await source.put_dir_layered(output)
+    factory = AsyncMock(
+        return_value=SimpleNamespace(get_prefix=source.get_prefix, close=AsyncMock())
+    )
+    monkeypatch.setattr(job_logs, "phase_storage", factory)
+    job_id = uuid4()
+    job = SimpleNamespace(
+        job_id=job_id,
+        submitted_by="owner",
+        environment="gcpbatch",
+        status="running",
+        credential_for=lambda role: None,
+        gateway_route=SimpleNamespace(
+            job_id=job_id,
+            secret_ref="this-job-key",
+            released_at="released" if released else None,
+        ),
+        external_ref=json.dumps({"agent": {"output_digest": stored.digest}}),
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=job), scalars=AsyncMock(return_value=[])
+    )
+    store = SimpleNamespace(get=AsyncMock(return_value=key))
+    if not available:
+        store.get.side_effect = SecretNotFound("this-job-key")
+    settings = SimpleNamespace(
+        gcpbatch=SimpleNamespace(model_dump_json=lambda: "test-estate")
+    )
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        user_id="owner", is_admin=False
+    )
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[get_services] = lambda: SimpleNamespace(
+        settings=settings, secrets=store
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as client:
+        response = await client.get(f"/jobs/{job_id}/logs")
+    assert response.status_code == 200
+    assert key not in response.text
+    assert response.json()[0]["status"] == ("available" if available else "unavailable")
+    store.get.assert_awaited_once_with("this-job-key")
+    if available:
+        assert "agent diagnostic" in response.json()[0]["content"]
+    else:
+        factory.assert_not_awaited()
