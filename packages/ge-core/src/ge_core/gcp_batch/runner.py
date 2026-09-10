@@ -230,7 +230,10 @@ async def run_phase(
                 "source builds require a pinned trusted egress sidecar in the manifest"
             ) from exc
         staged_images = {sidecar_local_name(): sidecar}
-        source_registry_hosts = [sidecar.split("/", 1)[0]]
+        # GCP may host its public bootstrap outside the configured private registry.
+        source_registry_hosts = [
+            source_build_gcp_registry_host or sidecar.split("/", 1)[0]
+        ]
     if phase is BatchPhase.GRADER:
         if manifest.source_output_digest is None:
             raise PhaseSetupError("grader manifest names no source output digest")
