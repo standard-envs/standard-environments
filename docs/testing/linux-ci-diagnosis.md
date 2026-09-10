@@ -103,3 +103,10 @@ Repository collection found eight names over 256 bytes; the next largest was
 assertions while keeping verbose logs and JUnit names bounded. This directly
 removes the pathological log input. The exact GitHub runner blocking mechanism
 is not established; subsequent hosted runs must verify the resulting behavior.
+
+The next hosted revision, `8b5fdf43`, passed the oversized-response case under its
+short name in milliseconds. API shard 1 completed 1,079 tests with two skips in
+118.42s, and the whole job took 183s. Its largest logged line was 913 bytes. All
+five Python jobs passed, with the slowest job taking 382s including setup. The
+run remained red because one high-cardinality Vitest selection case exceeded its
+15-second timeout; that separate query-cost correction is in the frontend audit.

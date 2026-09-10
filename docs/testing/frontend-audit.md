@@ -191,3 +191,35 @@ The initial label of the palette repeat-call check as a tautology was too broad:
 repeat-call check can detect nondeterminism. Its deletion is justified by the
 surviving component binding check, which separately computes the same palette,
 and the roster spread check; determinism tests elsewhere are retained.
+
+## Hosted cap-test timeout follow-up
+
+PR #309 at `8b5fdf43`, Actions run `34491886637`, web job `102920452159`,
+passed 1,376 tests and timed out the remaining benchmark-detail test,
+`removes rather than adds when a partially selected page cannot fit under the cap`,
+at its existing 15-second limit. Its reported elapsed time was 20.807 seconds.
+
+The three existing cap tests now find pagination buttons within the accessible
+`Corpus pages` navigation. A document-wide button query otherwise considers the
+hundreds of row action buttons and computes their accessible names. Checkbox
+role queries and their visibility checks remain intact. An experimental switch
+to document-wide label queries was rejected: those scans increased this case's
+local duration from 4.194 to 4.893 seconds, with individual label lookups taking
+about 1.8 seconds. Scoping pagination instead reduced two isolated runs to 1.153
+and 1.169 seconds. These local comparisons diagnose query overhead; hosted
+verification remains the CI gate's responsibility.
+
+The below-cap case additionally waits for a destination-specific row after each
+page change, because the header checkbox exists on both pages. It still selects
+one of 50 rows, then 455 other rows, leaving 44 slots for 49 unselected rows. The
+header must remain enabled and indeterminate, and clicking it must reduce the
+selection from 456 to 455, leaving Task 1 and Task 2 unchecked. The
+separate exact-500 and wholly unselected-page cases retain their original real
+row counts and assertions. No timeout, fixture size, production code, or test
+count changed.
+
+Focused validation: all 55 benchmark-detail tests passed in 9.528 seconds of
+file execution; the three cap cases took 0.969, 2.298, and 1.016 seconds. A final
+isolated run after formatting passed in 1.169 seconds. The changed file's ESLint
+check and `git diff --check` passed. Timing artifacts were captured under
+`/tmp/ge-cap-{before,scoped,file-after,final}.json` for this local investigation.

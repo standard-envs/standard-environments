@@ -704,7 +704,12 @@ describe("BenchmarkDetail", () => {
     );
     expect(screen.getByText("460 of 600 tasks selected")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Corpus pages" })).getByRole(
+        "button",
+        { name: "Next page" },
+      ),
+    );
     const header = await screen.findByRole("checkbox", {
       name: "Select all tasks on this page",
     });
@@ -746,7 +751,12 @@ describe("BenchmarkDetail", () => {
 
     // One free slot remains: select exactly one row on page two, leaving it
     // partially selected (1 of 100) and the benchmark sitting at the cap.
-    await user.click(screen.getByRole("button", { name: "Next page" }));
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Corpus pages" })).getByRole(
+        "button",
+        { name: "Next page" },
+      ),
+    );
     await user.click(
       await screen.findByRole("checkbox", { name: "Select Task 500" }),
     );
@@ -772,7 +782,12 @@ describe("BenchmarkDetail", () => {
       screen.getByRole("checkbox", { name: "Select all tasks on this page" }),
     ).toBeDisabled();
 
-    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Corpus pages" })).getByRole(
+        "button",
+        { name: "Previous page" },
+      ),
+    );
     const header = await screen.findByRole("checkbox", {
       name: "Select all tasks on this page",
     });
@@ -808,15 +823,27 @@ describe("BenchmarkDetail", () => {
       await screen.findByRole("checkbox", { name: "Select Task 1" }),
     );
 
-    // Fill the rest of the cap elsewhere, leaving only 44 free slots — not
-    // enough for page one's other 49 rows.
-    await user.click(screen.getByRole("button", { name: "Next page" }));
+    // Select 455 rows elsewhere: 456 total leaves 44 slots for 49 unselected
+    // rows. This remains below the cap, unlike the exact-500 case above.
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Corpus pages" })).getByRole(
+        "button",
+        { name: "Next page" },
+      ),
+    );
+    await screen.findByRole("checkbox", { name: "Select Task 51" });
     await user.click(
       await screen.findByRole("checkbox", { name: "Select all tasks on this page" }),
     );
     expect(screen.getByText("456 of 600 tasks selected")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "Previous page" }));
+    await user.click(
+      within(screen.getByRole("navigation", { name: "Corpus pages" })).getByRole(
+        "button",
+        { name: "Previous page" },
+      ),
+    );
+    await screen.findByRole("checkbox", { name: "Select Task 1" });
     const header = await screen.findByRole("checkbox", {
       name: "Select all tasks on this page",
     });
