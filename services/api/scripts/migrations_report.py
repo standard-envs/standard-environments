@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import sqlalchemy as sa
-from sqlalchemy.engine import make_url
 from alembic.script import Script, ScriptDirectory
 from alembic.script.revision import ResolutionError
+from sqlalchemy.engine import make_url
 
 VERSIONS_DIR = Path(__file__).resolve().parents[1] / "migrations" / "versions"
 
