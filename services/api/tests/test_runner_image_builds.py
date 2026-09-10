@@ -271,7 +271,7 @@ def test_rebuilding_message_names_the_digest_and_start_time() -> None:
 async def test_a_swept_build_cannot_be_completed_by_its_expired_worker(
     session: AsyncSession,
 ) -> None:
-    """Round 2 fencing: the sweeper failed the row; the late worker's result is discarded."""
+    """Round 2 fencing: the sweeper failed the row; the late result is discarded."""
     build = await ensure_runner_image_build(
         session, contract_digest=DIGEST, executor="beast_ssh"
     )

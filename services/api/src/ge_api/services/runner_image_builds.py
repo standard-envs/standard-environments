@@ -4,11 +4,13 @@ the launch-path hook that triggers it is 233c-2b."""
 from __future__ import annotations
 
 import shlex
+from typing import Any, cast
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -118,7 +120,7 @@ async def _finish_running_build(
     )
     await session.flush()
     await session.refresh(build)
-    return bool(result.rowcount)
+    return bool(cast(CursorResult[Any], result).rowcount)
 
 
 async def claim_next_pending_build(
