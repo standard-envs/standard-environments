@@ -42,7 +42,9 @@ class JobLogRead(BaseModel):
 async def credential_scrubber(
     session: AsyncSession, store: SecretStore, job: JobSubmission
 ) -> Scrubber:
-    ids = {value for role in CredentialRole if (value := job.credential_for(role))}
+    ids = {
+        bound_id for role in CredentialRole if (bound_id := job.credential_for(role))
+    }
     if not job.submitted_by:
         if ids:
             raise ValueError("bound credentials have no owner")
