@@ -308,8 +308,9 @@ class ArchipelagoReActToolbeltAgent(BaseAgent):
                     active,
                     lambda prompt: self._summarize(prompt, raw, usage),
                 )
-                if len(active) < before:
-                    compactions[0] += 1
+                if len(active) >= before:
+                    raise
+                compactions[0] += 1
                 continue
             except LiteLLMTimeout:
                 continue
@@ -349,7 +350,7 @@ class ArchipelagoReActToolbeltAgent(BaseAgent):
                 model=self.model_name,
                 messages=request,
                 tools=[],
-                timeout=300,
+                timeout=self.llm_response_timeout,
                 num_retries=0,
                 **model_kwargs,
                 **self.orchestrator_extra_args,
@@ -499,7 +500,7 @@ class ArchipelagoReActToolbeltAgent(BaseAgent):
         limited = [limit_tool_result(message, self.model_name) for message in immediate]
         active.extend(deepcopy(limited))
         raw.extend(deepcopy(limited))
-        return deferred
+        return [limit_tool_result(message, self.model_name) for message in deferred]
 
     @staticmethod
     def _validate_call_envelope(calls: object) -> None:

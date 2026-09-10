@@ -167,19 +167,57 @@ FINAL_ANSWER_TOOL: dict[str, Any] = {
 
 _FINAL_ANSWER_TOOL_NAME = "final_answer"
 _TODO_STATUSES = {"pending", "in_progress", "completed", "cancelled"}
+_SCHEMA_MAX_NODES = 10_000
+_SCHEMA_MAX_DEPTH = 64
+_SCHEMA_MAX_BYTES = 1024 * 1024
+_SCHEMA_MAX_REFS = 1024
+
+
+class _SchemaExpansionLimit(ValueError):
+    pass
 
 
 def _flatten_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    result_schema = deepcopy(schema)
-    definitions = result_schema.pop("$defs", {})
+    definitions = schema.get("$defs", {})
+    nodes = 0
+    remaining_bytes = _SCHEMA_MAX_BYTES
+    references = 0
 
-    def resolve_refs(value: Any, visiting: set[str] | None = None) -> Any:
+    def charge_scalar(value: Any) -> None:
+        nonlocal remaining_bytes
+        if isinstance(value, str) and len(value) > remaining_bytes:
+            raise _SchemaExpansionLimit
+        remaining_bytes -= len(json.dumps(value, separators=(",", ":")).encode()) + 2
+        if remaining_bytes < 0:
+            raise _SchemaExpansionLimit
+
+    def resolve_refs(
+        value: Any, visiting: set[str] | None = None, depth: int = 0
+    ) -> Any:
+        nonlocal nodes, remaining_bytes, references
+        nodes += 1
+        remaining_bytes -= 2
+        if (
+            nodes > _SCHEMA_MAX_NODES
+            or depth > _SCHEMA_MAX_DEPTH
+            or remaining_bytes < 0
+        ):
+            raise _SchemaExpansionLimit
         if visiting is None:
             visiting = set()
+        if isinstance(value, list):
+            return [resolve_refs(item, visiting, depth + 1) for item in value]
         if not isinstance(value, dict):
+            charge_scalar(value)
             return value
         if "$ref" in value:
+            references += 1
+            remaining_bytes -= 32
+            if references > _SCHEMA_MAX_REFS or remaining_bytes < 0:
+                raise _SchemaExpansionLimit
             ref_path = value["$ref"]
+            if isinstance(ref_path, str):
+                charge_scalar(ref_path)
             ref_name = ref_path.split("/")[-1] if isinstance(ref_path, str) else ""
             if ref_name in visiting:
                 resolved: dict[str, Any] = {"type": "object"}
@@ -195,7 +233,7 @@ def _flatten_schema(schema: dict[str, Any]) -> dict[str, Any]:
                 elif isinstance(definition, dict):
                     visiting.add(ref_name)
                     try:
-                        resolved = resolve_refs(definition, visiting)
+                        resolved = resolve_refs(definition, visiting, depth + 1)
                     finally:
                         visiting.discard(ref_name)
                 else:
@@ -203,24 +241,20 @@ def _flatten_schema(schema: dict[str, Any]) -> dict[str, Any]:
             else:
                 resolved = {"type": "object"}
             for key, item in value.items():
-                if key != "$ref":
-                    resolved[key] = resolve_refs(item, visiting)
+                if key != "$ref" and not (depth == 0 and key == "$defs"):
+                    charge_scalar(key)
+                    resolved[key] = resolve_refs(item, visiting, depth + 1)
             return resolved
 
         resolved = {}
         for key, item in value.items():
-            if isinstance(item, dict):
-                resolved[key] = resolve_refs(item, visiting)
-            elif isinstance(item, list):
-                resolved[key] = [
-                    resolve_refs(entry, visiting) if isinstance(entry, dict) else entry
-                    for entry in item
-                ]
-            else:
-                resolved[key] = item
+            if depth == 0 and key == "$defs":
+                continue
+            charge_scalar(key)
+            resolved[key] = resolve_refs(item, visiting, depth + 1)
         return resolved
 
-    return resolve_refs(result_schema)
+    return resolve_refs(schema)
 
 
 def _parse_arguments(arguments: str) -> dict[str, Any] | str:
@@ -313,7 +347,12 @@ class ToolbeltState:
         function = self._tools[name].get("function", {})
         parameters = function.get("parameters")
         if parameters and isinstance(parameters, dict):
-            parameters = _flatten_schema(parameters)
+            try:
+                parameters = _flatten_schema(parameters)
+            except _SchemaExpansionLimit:
+                return json.dumps(
+                    {"error": "Tool schema exceeds safe inspection limits"}
+                )
         return json.dumps(
             {
                 "name": function.get("name"),
