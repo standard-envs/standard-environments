@@ -50,9 +50,14 @@ run "dev_database_contract" {
       "assertion.event_name == 'workflow_dispatch'",
       "assertion.ref == 'refs/heads/main'",
       "assertion.sub == 'repo:davidbzyk@130847618/general-environments@1338716389:environment:database-migration-dev'",
-      "assertion.job_workflow_ref == 'davidbzyk/general-environments/.github/workflows/migrate-database.yml@refs/heads/main'",
+      "assertion.workflow_ref == 'davidbzyk/general-environments/.github/workflows/migrate-database.yml@refs/heads/main'",
     ])
     error_message = "Migration OIDC must bind the immutable repository, protected environment, and main workflow."
+  }
+
+  assert {
+    condition     = google_iam_workload_identity_pool_provider.github_migrations.attribute_mapping["attribute.workflow_ref"] == "assertion.workflow_ref"
+    error_message = "Migration OIDC must map the claim emitted for a directly dispatched workflow."
   }
 
   assert {

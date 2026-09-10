@@ -16,7 +16,7 @@ resource "google_iam_workload_identity_pool_provider" "github_migrations" {
     "attribute.repository"          = "assertion.repository"
     "attribute.repository_id"       = "assertion.repository_id"
     "attribute.repository_owner_id" = "assertion.repository_owner_id"
-    "attribute.job_workflow_ref"    = "assertion.job_workflow_ref"
+    "attribute.workflow_ref"        = "assertion.workflow_ref"
     "attribute.actor_id"            = "assertion.actor_id"
   }
   attribute_condition = join(" && ", [
@@ -27,7 +27,7 @@ resource "google_iam_workload_identity_pool_provider" "github_migrations" {
     "assertion.event_name == 'workflow_dispatch'",
     "assertion.ref == 'refs/heads/main'",
     "assertion.sub == '${var.github_oidc_subject_prefix}:environment:${var.github_migration_environment}'",
-    "assertion.job_workflow_ref == '${var.github_repository}/.github/workflows/migrate-database.yml@refs/heads/main'",
+    "assertion.workflow_ref == '${var.github_repository}/.github/workflows/migrate-database.yml@refs/heads/main'",
   ])
 
   oidc {
