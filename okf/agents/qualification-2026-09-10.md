@@ -32,8 +32,18 @@ operator transport checks, not GUI-submitted jobs or a benchmark performance
 estimate. No Archipelago installation or external runner was used.
 
 Runs were serial, with one task/attempt per job, a 240-second outer timeout and
-a model-restricted, short-lived $0.10 key revoked in the cleanup path. The tasks
-were owned copies of Terminal-Bench's OpenSSL certificate task and AIME 60.
+a model-restricted, short-lived $0.10 key revoked by its LiteLLM token ID in the
+cleanup path. The timeout covers Harbor submission and trial polling, and mint
+and revoke handshakes finish under cancellation so a partially completed
+operator command cannot strand a usable key. Submission gets a five-second
+post-deadline settlement window to return a handle for termination; after that,
+the runner atomically fences any pending process launch or returns an already
+published handle for termination before credential cleanup and revocation. Its
+daemon-backed operator awaitable also prevents a blocked synchronous preparation
+thread from delaying CLI shutdown after rollback, and the rollback wait has its
+own one-second bound. An indeterminate mint response is revoked by the already
+known unique alias. The tasks were owned copies of
+Terminal-Bench's OpenSSL certificate task and AIME 60.
 MCP variants expose task tools over stdio; APEX uses the existing terminal image.
 Original dataset sources and verifiers were not edited to obtain a pass.
 
@@ -100,10 +110,11 @@ acceptance remains unfinished.
 Added test/support code was reduced from 17,920 to approximately 4,200 lines
 (over 76% removed), retaining small policy scenarios, credential/cleanup
 boundaries and an installed-wheel smoke. Mainline's removed tests were not
-restored. The retained functional set passed 44 checks; the existing operator
-smoke suite passed 15 checks, with no new cases added. The installed-wheel and
-focused lint/type checks passed. API and TypeScript checks belong to later
-stack layers.
+restored. The retained functional set passed 44 checks. The operator smoke
+suite covers model scope, budget and expiry, whole-run timeout enforcement,
+cancellation during key mint and revocation, token-ID revocation, and secret
+cleanup. The installed-wheel and focused lint/type checks passed. API and
+TypeScript checks belong to later stack layers.
 
 The complete local stack's catalog and task pages returned HTTP 200. This layer
 does not expose those pages. Rendered GUI click-through, select-to-results
