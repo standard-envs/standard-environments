@@ -103,11 +103,6 @@ def plan_summary(module: Path, work: Path, plan: Path, region: str) -> dict:
     return summary
 
 
-def region_images(image_map: dict, previous: dict, region: str) -> dict:
-    """A partial --image-map keeps the images already exported for omitted regions."""
-    return image_map.get(region, previous.get(region, {}).get("images", {}))
-
-
 def recover_existing_service_linked_role(work: Path, account: str) -> None:
     """Imports a pre-existing EC2_FLEET_ROLE_TAKEN role into the active state.
 
@@ -277,12 +272,9 @@ def main() -> None:
     parser.add_argument("--runner-image")
     parser.add_argument("--egress-sidecar-image")
     parser.add_argument("--registry-config", type=Path)
-    parser.add_argument("--runner-digest")
-    parser.add_argument("--egress-sidecar-digest")
     parser.add_argument("--cidr", default="10.200.0.0/16")
     parser.add_argument("--disk-gib", type=int)
     parser.add_argument("--instance-types", nargs="+")
-    parser.add_argument("--image-map", type=Path)
     parser.add_argument(
         "--plan-only", action="store_true", help="global: print the plan, do not apply"
     )
@@ -322,12 +314,10 @@ def main() -> None:
         if configuration_path.is_file()
         else {}
     )
-    configurations = {r["region"]: r for r in previous.get("regions", [])}
-    image_map = (
-        json.loads(args.image_map.read_text())
-        if args.image_map
-        else {name: r.get("images", {}) for name, r in configurations.items()}
-    )
+    configurations = {
+        r["region"]: {key: value for key, value in r.items() if key != "images"}
+        for r in previous.get("regions", [])
+    }
     for region in regions:
         work = estate / region
         work.mkdir(exist_ok=True, mode=0o700)
@@ -347,30 +337,33 @@ def main() -> None:
                 terraform(REGION, work, "output", "-json", capture=True)
             )
             current = outputs.get("configuration", {}).get("value", {})
-            image = current.get("runner_image", "")
-            digest = args.runner_digest or (
-                image.split("@", 1)[1] if "@" in image else None
-            )
+            image = current.get("runner_image") or ""
             variables = {"region": region, "account_id": account, "cidr": args.cidr}
             variables["disk_gib"] = args.disk_gib or current.get("disk_gib", 100)
             if args.instance_types or current.get("instance_types"):
                 variables["instance_types"] = (
                     args.instance_types or current["instance_types"]
                 )
-            if args.runner_image or (not args.runner_digest and ".pkg.dev/" in image):
+            if image and ".pkg.dev/" not in image and not args.runner_image:
+                raise SystemExit(
+                    "cutover requires an explicit --runner-image AR digest"
+                )
+            if args.runner_image or ".pkg.dev/" in image:
                 variables["runner_image"] = args.runner_image or image
-            elif digest:
-                variables["runner_digest"] = digest
-            egress = current.get("egress_sidecar_image", "")
-            egress_digest = args.egress_sidecar_digest or (
-                egress.split("@", 1)[1] if "@" in egress else None
-            )
-            if args.egress_sidecar_image or (
-                not args.egress_sidecar_digest and ".pkg.dev/" in egress
-            ):
+            egress = current.get("egress_sidecar_image") or ""
+            if egress and ".pkg.dev/" not in egress and not args.egress_sidecar_image:
+                raise SystemExit(
+                    "cutover requires an explicit --egress-sidecar-image AR digest"
+                )
+            if args.egress_sidecar_image or ".pkg.dev/" in egress:
                 variables["egress_sidecar_image"] = args.egress_sidecar_image or egress
-            elif egress_digest:
-                variables["egress_sidecar_digest"] = egress_digest
+            if variables.get("runner_image") or variables.get("egress_sidecar_image"):
+                for role in ("runner", "egress_sidecar"):
+                    if not variables.get(role + "_image"):
+                        flag = "--" + role.replace("_", "-") + "-image"
+                        raise SystemExit(
+                            f"cutover requires an explicit {flag} AR digest"
+                        )
             path = work / "variables.auto.tfvars.json"
             path.write_text(json.dumps(variables))
             terraform(
@@ -392,7 +385,6 @@ def main() -> None:
                     REGION, work, "output", "-json", "configuration", capture=True
                 )
             )
-            configuration["images"] = region_images(image_map, configurations, region)
             configurations[region] = configuration
     if configurations:
         exported = {

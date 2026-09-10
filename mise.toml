@@ -53,6 +53,16 @@ set -euo pipefail
 uv run python scripts/migrate.py
 """
 
+[tasks."migrate:status"]
+description = "List every migration in chain order and mark which the API database has applied"
+dir = "services/api"
+shell = "bash -c"
+env = { _.file = { path = ".env", redact = true } }
+run = """
+set -euo pipefail
+uv run python scripts/migrations_report.py "$@"
+"""
+
 [tasks.temporal]
 description = "Temporal dev server on :7233, UI on :8233 (logs/temporal-<date>.log)"
 shell = "bash -c"

@@ -312,21 +312,26 @@ def test_terraform_stream_raises_with_the_full_output_on_failure(monkeypatch):
     assert "Error: detail line" in excinfo.value.output
 
 
-def test_a_partial_image_map_keeps_the_images_of_omitted_regions():
-    """CodeRabbit (PR 248): a one-region --image-map erased every other region."""
-    estate = _load()
-    previous = {
-        "us-east-2": {"images": {"runner": "sha256:aaa"}},
-        "us-west-2": {"images": {"runner": "sha256:bbb"}},
-    }
-    image_map = {"us-east-2": {"runner": "sha256:ccc"}}
-    assert estate.region_images(image_map, previous, "us-east-2") == {
-        "runner": "sha256:ccc"
-    }
-    assert estate.region_images(image_map, previous, "us-west-2") == {
-        "runner": "sha256:bbb"
-    }
-    assert estate.region_images(image_map, previous, "eu-west-1") == {}
+def test_region_settings_refuse_a_legacy_image_map():
+    from ge_core.aws_batch.models import RegionConfig
+
+    with pytest.raises(ValueError, match="legacy image map"):
+        RegionConfig.model_validate(
+            {
+                "region": "us-east-2",
+                "bucket": "bucket",
+                "agent_queue": "aq",
+                "grader_queue": "gq",
+                "agent_template": "at",
+                "grader_template": "gt",
+                "agent_definition": "ad",
+                "grader_definition": "gd",
+                "subnets": {"az": "subnet"},
+                "instance_types": ["m6i.xlarge"],
+                "runner_image": "image",
+                "images": {"env:test": "old-mirror"},
+            }
+        )
 
 
 def _change(address, resource_type, actions, after=None):
@@ -436,57 +441,45 @@ def test_plan_summary_allows_an_in_region_resource(tmp_path, monkeypatch):
     assert plan.exists()
 
 
-@pytest.mark.parametrize("role", ["runner", "egress-sidecar"])
-def test_explicit_legacy_digest_overrides_a_configured_central_image(
-    tmp_path, monkeypatch, role
+@pytest.mark.parametrize(
+    "field,flag",
+    [
+        ("runner_image", "--runner-image"),
+        ("egress_sidecar_image", "--egress-sidecar-image"),
+    ],
+)
+def test_plan_refuses_implicit_cutover_from_legacy_images(
+    tmp_path, monkeypatch, field, flag
 ):
-    import sys
-
     estate = _load()
-    account = "076463784618"
-    central = (
-        "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/image@sha256:" + "a" * 64
-    )
-    requested = "sha256:" + "b" * 64
     monkeypatch.setattr(estate, "ESTATES", tmp_path)
-    monkeypatch.setattr(
-        sys, "argv", [str(SCRIPT), "plan", "--" + role + "-digest", requested]
-    )
+    monkeypatch.setattr("sys.argv", ["estate", "plan", "--regions", "us-east-2"])
     client = SimpleNamespace(
-        get_caller_identity=lambda: {"Account": account},
+        get_caller_identity=lambda: {"Account": "076463784618"},
         describe_regions=lambda: {"Regions": [{"RegionName": "us-east-2"}]},
     )
-    monkeypatch.setattr(
-        estate.boto3,
-        "Session",
-        lambda **kwargs: SimpleNamespace(
-            client=lambda name: client, get_available_regions=lambda name: ["us-east-2"]
-        ),
+    session = SimpleNamespace(
+        client=lambda name: client, get_available_regions=lambda name: ["us-east-2"]
     )
+    monkeypatch.setattr(estate.boto3, "Session", lambda **kwargs: session)
+    calls = []
 
     def terraform(module, work, *args, **kwargs):
-        if args[0] == "output":
-            return json.dumps(
-                {
-                    "configuration": {
-                        "value": {
-                            "runner_image": central,
-                            "egress_sidecar_image": central,
-                        }
+        calls.append(args[0])
+        return json.dumps(
+            {
+                "configuration": {
+                    "value": {
+                        field: "account.dkr.ecr.us-east-2.amazonaws.com/ge@sha256:old"
                     }
                 }
-            )
-        return ""
+            }
+        )
 
     monkeypatch.setattr(estate, "terraform", terraform)
-    monkeypatch.setattr(estate, "plan_summary", lambda *args, **kwargs: {})
-    estate.main()
-    variables = json.loads(
-        (tmp_path / account / "us-east-2" / "variables.auto.tfvars.json").read_text()
-    )
-    key = role.replace("-", "_")
-    assert variables[key + "_digest"] == requested
-    assert key + "_image" not in variables
+    with pytest.raises(SystemExit, match=flag):
+        estate.main()
+    assert "plan" not in calls
 
 
 def test_registry_configuration_exports_as_reloadable_json(tmp_path, monkeypatch):
@@ -528,3 +521,121 @@ def test_registry_configuration_exports_as_reloadable_json(tmp_path, monkeypatch
     exported = json.loads((tmp_path / account / "configuration.json").read_text())
     registry = RegistrySettings.model_validate(exported["registry"])
     assert registry.authorized_regions == ["us-east-2"]
+
+
+@pytest.mark.parametrize("flag", ["--runner-digest", "--egress-sidecar-digest"])
+def test_removed_legacy_digest_flags_refuse_before_cloud_access(monkeypatch, flag):
+    estate = _load()
+    monkeypatch.setattr("sys.argv", ["estate", "plan", flag, "sha256:" + "a" * 64])
+    monkeypatch.setattr(
+        estate.boto3, "Session", lambda **kwargs: pytest.fail("unexpected cloud access")
+    )
+    with pytest.raises(SystemExit) as exc:
+        estate.main()
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("missing_role", ["runner", "egress_sidecar"])
+@pytest.mark.parametrize("missing_value", [None, "", "absent"])
+@pytest.mark.parametrize("existing_other", [False, True])
+def test_plan_requires_both_images_when_enabling_or_cutting_over(
+    tmp_path, monkeypatch, missing_role, missing_value, existing_other
+):
+    estate = _load()
+    monkeypatch.setattr(estate, "ESTATES", tmp_path)
+    other = "egress_sidecar" if missing_role == "runner" else "runner"
+    central = "us-east1-docker.pkg.dev/project/ge/image@sha256:" + "a" * 64
+    current = {}
+    if missing_value != "absent":
+        current[missing_role + "_image"] = missing_value
+    argv = ["estate", "plan", "--regions", "us-east-2"]
+    if existing_other:
+        current[other + "_image"] = central
+    else:
+        current[other + "_image"] = (
+            "account.dkr.ecr.us-east-2.amazonaws.com/ge@sha256:old"
+        )
+        argv.extend(["--" + other.replace("_", "-") + "-image", central])
+    monkeypatch.setattr("sys.argv", argv)
+    client = SimpleNamespace(
+        get_caller_identity=lambda: {"Account": "076463784618"},
+        describe_regions=lambda: {"Regions": [{"RegionName": "us-east-2"}]},
+    )
+    monkeypatch.setattr(
+        estate.boto3,
+        "Session",
+        lambda **kwargs: SimpleNamespace(
+            client=lambda name: client, get_available_regions=lambda name: ["us-east-2"]
+        ),
+    )
+    calls = []
+
+    def terraform(module, work, *args, **kwargs):
+        calls.append(args[0])
+        return json.dumps({"configuration": {"value": current}})
+
+    monkeypatch.setattr(estate, "terraform", terraform)
+    monkeypatch.setattr(estate, "plan_summary", lambda *args, **kwargs: {})
+    with pytest.raises(
+        SystemExit, match="--" + missing_role.replace("_", "-") + "-image"
+    ):
+        estate.main()
+    assert "plan" not in calls
+    assert not list(tmp_path.rglob("variables.auto.tfvars.json"))
+
+
+@pytest.mark.parametrize("configured", [False, True, "explicit-cutover"])
+def test_plan_preserves_empty_bootstrap_and_complete_central_configuration(
+    tmp_path, monkeypatch, configured
+):
+    estate = _load()
+    monkeypatch.setattr(estate, "ESTATES", tmp_path)
+    monkeypatch.setattr("sys.argv", ["estate", "plan"])
+    central = "us-east1-docker.pkg.dev/project/ge/image@sha256:" + "a" * 64
+    current = (
+        {role + "_image": central for role in ["runner", "egress_sidecar"]}
+        if configured
+        else {}
+    )
+    if configured == "explicit-cutover":
+        current = {
+            role + "_image": "account.dkr.ecr.us-east-2.amazonaws.com/ge@sha256:old"
+            for role in ["runner", "egress_sidecar"]
+        }
+        monkeypatch.setattr(
+            "sys.argv",
+            [
+                "estate",
+                "plan",
+                "--runner-image",
+                central,
+                "--egress-sidecar-image",
+                central,
+            ],
+        )
+    client = SimpleNamespace(
+        get_caller_identity=lambda: {"Account": "076463784618"},
+        describe_regions=lambda: {"Regions": [{"RegionName": "us-east-2"}]},
+    )
+    monkeypatch.setattr(
+        estate.boto3,
+        "Session",
+        lambda **kwargs: SimpleNamespace(
+            client=lambda name: client, get_available_regions=lambda name: ["us-east-2"]
+        ),
+    )
+    calls = []
+
+    def terraform(module, work, *args, **kwargs):
+        calls.append(args[0])
+        return json.dumps({"configuration": {"value": current}})
+
+    monkeypatch.setattr(estate, "terraform", terraform)
+    monkeypatch.setattr(estate, "plan_summary", lambda *args, **kwargs: {})
+    estate.main()
+    assert calls.count("plan") == 1
+    variables = json.loads(
+        next(tmp_path.rglob("variables.auto.tfvars.json")).read_text()
+    )
+    for role in ["runner", "egress_sidecar"]:
+        assert variables.get(role + "_image") == (central if configured else None)

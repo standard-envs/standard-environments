@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ge_core.models.sandbox_images import CENTRAL_REPOSITORY, require_registry_digest
 
@@ -52,8 +52,16 @@ class RegionConfig(CapacityPool):
     registry_secret_arn: str = ""
     egress_sidecar_image: str = ""
     pools: dict[int, CapacityPool] = Field(default_factory=dict)
-    images: dict[str, str] = Field(default_factory=dict)
     enabled: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def refuse_legacy_images(cls, value):
+        if isinstance(value, dict) and "images" in value:
+            raise ValueError(
+                "legacy image map: regenerate the AWS estate configuration"
+            )
+        return value
 
     def pool(self, vcpus: int) -> CapacityPool | None:
         return self.pools.get(vcpus) or (self if vcpus == 4 else None)

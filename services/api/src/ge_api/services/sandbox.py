@@ -578,12 +578,7 @@ async def resolve_aws_sandbox(
     refs = local_image_references(root)
     images: dict[str, str]
     if sources is not None:
-        home = next(
-            r
-            for r in settings.awsbatch.regions
-            if r.region == settings.awsbatch.home_region
-        )
-        images = _approved_sources(root, sources, task, "awsbatch", home.images)
+        images = _approved_sources(root, sources, task, "awsbatch")
     else:
         if refs and session is None:
             reasons.append("central registry image resolution requires the catalog")

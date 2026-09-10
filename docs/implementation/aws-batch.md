@@ -5,7 +5,7 @@ runs in AWS account `076463784618`, home region `us-east-2`, and passed a live
 single-job acceptance on 2026-09-08. The application switch (`GE_AWSBATCH__ENABLED`)
 stays off by default; the estate CLI exports a disabled configuration.
 
-Worker policy **v6 is deployed** (applied 2026-09-09 by the principal's session:
+Historical deployment: worker policy **v6** (applied 2026-09-09 by the principal's session:
 plan `{"update": 1, "no-op": 8}`, `aws iam get-policy-version` shows the
 `PhaseSecrets` statement conditioned on `aws:RequestedRegion = us-east-2`).
 
@@ -21,10 +21,16 @@ region requests. From this lane on (principal, 2026-09-08):
 - **One region, `us-east-2`.** Quotas read on 2026-09-08: Running On-Demand
   Standard instances 1,920 vCPUs; All Standard Spot requests 384 vCPUs. Neither
   was touched.
-- **Root credentials only for setup, never persisted.** The CLI, Terraform and
-  the image mirror use the ambient credential chain (`aws login` sessions need
-  `eval "$(aws configure export-credentials --format env)"`). Nothing under the
-  repository holds a credential or key; the account id appears only where the
+- **Root credentials only for setup, never persisted.** The AWS CLI and Terraform
+  use the ambient AWS credential chain (`aws login` sessions need
+  `eval "$(aws configure export-credentials --format env)"`). Image publication
+  uses Docker's Google Artifact Registry authentication separately; configure the
+  publishing client's credential helper with
+  `gcloud auth configure-docker us-east1-docker.pkg.dev` using a Google identity
+  with write access to the repository. AWS session credentials do not authorize
+  that push. See [Docker authentication](https://cloud.google.com/artifact-registry/docs/docker/authentication).
+  Worker ADC/puller impersonation is the separate runtime read path. Nothing under
+  the repository holds a credential or key; the account id appears only where the
   live-acceptance record needs it, and the code reads it from STS.
 
 ## Accepted behavior
@@ -52,9 +58,10 @@ eval "$(aws configure export-credentials --format env)"   # aws login session
 uv run python scripts/aws_batch_estate.py global          # state bucket, worker identity
 uv run python scripts/aws_batch_estate.py worker-profile  # one key for ge-awsbatch-worker
 uv run python scripts/aws_batch_estate.py plan --regions us-east-2 \
-  --runner-digest sha256:… --egress-sidecar-digest sha256:…
+  --runner-image us-east1-docker.pkg.dev/<project>/ge/aws-batch-runner@sha256:… \
+  --egress-sidecar-image us-east1-docker.pkg.dev/<project>/ge/harbor-egress-sidecar@sha256:…
 uv run python scripts/aws_batch_estate.py apply --regions us-east-2
-uv run python scripts/aws_batch_estate.py outputs --regions us-east-2 --image-map <regional map>
+uv run python scripts/aws_batch_estate.py outputs --regions us-east-2 --registry-config <GCP aws_registry output JSON>
 ```
 
 `global` bootstraps `ge-awsbatch-076463784618-state-us-east-2` with local state,
@@ -65,8 +72,10 @@ listing exactly the calls `AwsBatchRunner` makes (STS identity, quota reads, EC2
 describes, CreateFleet/RunInstances, tag-on-launch, TerminateInstances on
 `ge:managed=awsbatch` hosts, PassRole on the host role, ECS container-instance
 lease, Batch submit/describe/list/terminate/tag on `ge-awsbatch-*`, Secrets
-Manager on `ge/awsbatch/*`, S3 on `ge-awsbatch-<account>-*`). The regional
-module applied 61 resources plus two digest-pinned job definitions: VPC, one
+Manager on `ge/awsbatch/*`, S3 on `ge-awsbatch-<account>-*`). Ticket 232 adds
+read/write access to the dedicated registry credential secret and removes ECR
+permissions. The regional module originally applied 61 resources plus two
+digest-pinned job definitions: VPC, one
 public and three private subnets, NAT and its EIP, S3 gateway endpoint, security
 group, encrypted private S3, immutable ECR, log group (14-day retention), IAM host,
 phase and Batch service roles, and ten unmanaged Batch pools (agent/grader × 2, 4,
@@ -94,8 +103,12 @@ Two defects surfaced only in the live run and are fixed in this branch:
 
 ## Images
 
-Built on beast through the existing publish process and mirrored from Artifact
-Registry; nothing is built locally and Docker Hub is never contacted.
+Ticket 232 uses central Artifact Registry digests for runner, task and sidecar
+images. See [central registry rollout](central-image-registry.md) for identity
+setup, fresh-host acceptance, and cutover ordering. Task datasets remain on GCS.
+
+The table below preserves the September 8 acceptance
+images and their former ECR mirrors as historical evidence.
 
 | Purpose | Artifact Registry source | ECR mirror (`076463784618.dkr.ecr.us-east-2.amazonaws.com/ge-awsbatch@`) |
 |---|---|---|
@@ -106,9 +119,8 @@ Registry; nothing is built locally and Docker Hub is never contacted.
 
 ```sh
 DOCKER_HOST=ssh://beast uv run python scripts/build_batch_runner_image.py \
-  --registry us-east1-docker.pkg.dev/<project>/ge --provider awsbatch --image-version awsbatch-<sha>
-uv run python scripts/aws_batch_images.py --images <alias -> registry@digest map> \
-  --regions us-east-2 --output <regional map>
+  --registry us-east1-docker.pkg.dev/<project>/ge --provider awsbatch \
+  --repository aws-batch-runner --image-version awsbatch-<sha>
 ```
 
 233c: the image's `ge.runner_contract` label is compared to the worker's own
