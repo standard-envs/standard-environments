@@ -1,0 +1,72 @@
+# Test suite audit and CI recovery — Ticket 136
+
+Base: `1e1d5d52a3801f0c57c8584350c98e0c393c64ff`. Worktree: `test-suite-audit`.
+Decision: remove Playwright entirely; prune only evidence-backed duplication or
+no-signal assertions. Required repository CI checks must finish within ten minutes
+of runner startup, including setup, excluding queue time and external review bots.
+
+## Baseline evidence
+
+- [Cancelled CI run](https://github.com/davidbzyk/general-environments/actions/runs/34438172929):
+  tests began 04:42:52 UTC, reached 99% at 04:55:20, and were cancelled at
+  10:42:06 on 2026-09-10. The job runs Python then Vitest; it never runs Playwright.
+- [Latest main run at investigation](https://github.com/davidbzyk/general-environments/actions/runs/34478214301):
+  GitHub refused to start jobs because account payments failed or the spending
+  limit needs increasing. This is independent of the test hang.
+- macOS diagnostic baseline: 6,348 passed, 28 failed, 3 skipped; pytest 184.96s,
+  command wall 190.0s with four workers. Seventeen failures reproduced separately
+  as expired ORM reads. Eleven remaining failures were diagnostic-export artifacts
+  from missing Git history/checkout identity and are not attributed to product code.
+- Vitest baseline: 81 files, 1,381 passing tests, approximately 35s.
+- Eight Playwright specs (18 scenarios) plus browser launch/build harnesses
+  existed outside required CI. They are removed under the principal's decision.
+
+## Disposition maps
+
+- [Python inventory, deletion ledger and fixes](python-audit.md)
+- [Frontend/browser inventory, replacements and accepted gaps](frontend-audit.md)
+- [CLI and CI-tooling inventory](cli-audit.md)
+- [Linux hang reproduction and production correction](linux-ci-diagnosis.md)
+
+Inventories cover every collected test file. File classification and automated
+candidate scans are distinguished from deep semantic review of every assertion.
+No deletion quota or coverage-percentage target was used. Expensive real
+Docker/cloud/live cases remain explicit opt-in gates; no unique authorization,
+retry, persistence, cancellation or concurrency guarantee was retired for speed.
+
+## CI behavior
+
+Four Python jobs own disjoint test roots: API, worker, core, and remaining packages
+plus orchestrator/CLI. Each uses two xdist workers and its own PostgreSQL service;
+xdist isolates the per-worker databases. Vitest and static/contracts jobs run in
+parallel. Python no longer installs frontend dependencies before starting.
+
+Each test job has a nine-minute ceiling. Test commands have a 390-second process
+group timeout with ten seconds for forced shutdown, leaving time for diagnostics.
+Python additionally has a 60-second per-test timeout with thread stack dumps and
+no worker restart, so hung tests fail visibly. Logs and JUnit files are retained
+for fourteen days. A missing XML after forced termination is not treated as success.
+The `full-tests` aggregate runs after both test dependencies and accepts only
+success; failure, cancellation and skipped jobs all fail it. Static checks remain
+a separate `lint` job. Superseded PR runs are cancelled; main pushes are not.
+
+`make check-full` aliases `make check`; `make test-e2e` and Playwright dispatch are
+retired. Pre-push still selects impacted surfaces and keeps lock, pushed-tree,
+rename and shell-safe-path protections. Hermetic Python tests ignore implicit
+operator dotenv files; explicit fixture dotenv files and opt-in live gates work.
+
+## Validation status
+
+Implementation and validation are in progress. Final measured evidence will be
+recorded here before handoff. Hosted acceptance requires three successful runs on
+the final revision, including one cold-cache run, all inside the budget. Billing
+must be restored by the account owner before those runs can execute; local Linux
+results do not substitute for hosted acceptance.
+
+## Review
+
+Retained source/policy checks that protect dependency pins, subprocess secrecy,
+private evidence authority and pushed-tree isolation. A source-text assertion is
+not automatically a tautology, and mocks are not automatically redundant. The
+credential-renewal test that exposed the production hang is retained and repaired
+at the production process-lifecycle boundary rather than removed.

@@ -95,3 +95,18 @@ operational reminder scheduler. Triage and review dates still need attention.
 
 The policy, checker, and CI have source coverage here. This document makes no claim
 that public documentation or a hosted service rollout is complete.
+
+## CI test audit (2026-09-10)
+
+Required CI now runs four complete, disjoint Python partitions, Vitest, and the
+existing contracts/static checks in parallel. The `full-tests` result aggregates
+all test partitions and refuses failure, cancellation or skipped dependencies.
+Nine-minute job limits and bounded test commands leave room for the aggregate
+within the principal's ten-minute gate target. Logs and JUnit reports are retained
+for fourteen days; timeouts remain failures, never successful truncation.
+
+Playwright and its launch/build tooling are retired. `make check-full` aliases
+`make check`; touched-test dispatch supports Python and Vitest. The existing OKF
+validation, merge-base freshness and impact policy remain in the static job.
+See `docs/testing/test-suite-audit.md` for the disposition inventory, measured
+validation and the separate GitHub billing block on hosted acceptance.

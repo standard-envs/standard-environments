@@ -5,14 +5,32 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
-  full-tests:
+  python-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - surface: api
+            paths: services/api
+          - surface: worker
+            paths: services/worker
+          - surface: core
+            paths: packages/ge-core
+          - surface: tools
+            paths: packages/ge-criteria packages/ge-adapter-apex packages/ge-okf services/orchestrator cli
     env:
       NO_COLOR: "1"
+      GE_API_TEST_DATABASE_URL: postgresql+asyncpg://ge:ge@localhost:5432/ge_test_ci
     services:
       postgres:
         image: postgres:18@sha256:06cad38a5d9f5d24b4d83d86def30795d5e4b757fedbf5281172b576dedcd941
@@ -22,7 +40,7 @@ jobs:
           POSTGRES_DB: ge_test_ci
         ports: ['5432:5432']
         options: >-
-          --health-cmd pg_isready --health-interval 10s
+          --health-cmd "pg_isready -U ge -d ge_test_ci" --health-interval 10s
           --health-timeout 5s --health-retries 5
 
     steps:
@@ -34,15 +52,6 @@ jobs:
         with:
           enable-cache: true
           version: "0.11.32"
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-        with:
-          version: "10.32.1"
-          run_install: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
       # The `harbor` extra is pinned to a commit in a PRIVATE repo
       # (davidbzyk/harbor-patches), so a bare `uv sync` fails here with no
       # credential -- the runner has no git identity at all. A read-only deploy
@@ -78,16 +87,76 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - run: uv sync --locked --all-packages
-      - run: cd web && pnpm install --frozen-lockfile
-      - name: Full Python and web tests
-        env:
-          GE_API_TEST_DATABASE_URL: postgresql+asyncpg://ge:ge@localhost:5432/ge_test_ci
+      - name: Python tests
+        timeout-minutes: 7
         run: |
-          echo "::notice::Docker-marked suites remain explicit via 'make test-docker'"
-          make test
+          set -euo pipefail
+          mkdir -p test-results
+          echo "::notice::docker, apex, gcs and live suites are explicit opt-in gates"
+          timeout --signal=TERM --kill-after=10s 390s uv run pytest -c pyproject.toml ${{ matrix.paths }} \
+            -vv -n 2 --dist loadfile --timeout=60 --timeout-method=thread \
+            --max-worker-restart=0 --durations=30 \
+            --junitxml=test-results/python.xml \
+            -m "not docker and not apex and not gcs and not live" \
+            2>&1 | tee test-results/python.log
+      - name: Retain Python diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: python-${{ matrix.surface }}
+          path: test-results/
+          retention-days: 14
+
+  web-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: "10.32.1"
+          run_install: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: cd web && pnpm install --frozen-lockfile
+      - name: Vitest
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          mkdir -p test-results
+          cd web
+          timeout --signal=TERM --kill-after=10s 390s pnpm exec vitest run \
+            --maxWorkers=2 --reporter=default --reporter=junit \
+            --outputFile.junit=../test-results/web.xml 2>&1 | tee ../test-results/web.log
+      - name: Retain Vitest diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: web-tests
+          path: test-results/
+          retention-days: 14
+
+  full-tests:
+    if: always()
+    needs: [python-tests, web-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Require all test jobs to succeed
+        env:
+          PYTHON_RESULT: ${{ needs.python-tests.result }}
+          WEB_RESULT: ${{ needs.web-tests.result }}
+        run: |
+          test "$PYTHON_RESULT" = success && test "$WEB_RESULT" = success
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
