@@ -103,6 +103,7 @@ def test_build_inputs_build_args_bakes_the_233a_labels() -> None:
         source_commit="deadbeef",
         source_branch="main",
         built_at="2026-09-09T00:00:00Z",
+        runner_contract="contract-digest-123",
         tag="repo:main",
     )
 
@@ -111,3 +112,4 @@ def test_build_inputs_build_args_bakes_the_233a_labels() -> None:
     assert args["GE_SOURCE_COMMIT"] == "deadbeef"
     assert args["GE_SOURCE_BRANCH"] == "main"
     assert args["GE_BUILT_AT"] == "2026-09-09T00:00:00Z"
+    assert args["GE_RUNNER_CONTRACT"] == "contract-digest-123"

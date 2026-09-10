@@ -15,6 +15,7 @@ import logging
 import os
 import random
 import shutil
+import time
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -103,12 +104,22 @@ from ge_core.ports.runner import (
     SettledPlacement,
 )
 from ge_core.ports.storage import ObjectStorage
+from ge_core.runner_contract import (
+    READINESS_CACHE_TTL_SECONDS,
+    RUNNER_CONTRACT_LABEL,
+    contract_mismatch_reason,
+    contract_unknown_side,
+    worker_runner_contract_digest,
+)
 
 logger = logging.getLogger(__name__)
 
 _MODEL_ROUTE = TypeAdapter(ModelRoute)
 _HANDLE_FILE = "handle.json"
 _PHASES_FILE = "batch-phases.json"
+#: 233c: a module attribute, not `time.monotonic` inline, so tests can
+#: monkeypatch the readiness-cache clock without touching real time.
+_monotonic = time.monotonic
 MANAGED_LABEL = "ge-managed"
 JOB_LABEL = "ge-job-id"
 PHASE_LABEL = "ge-phase"
@@ -294,8 +305,15 @@ class GcpBatchRunner:
         #: 233a review round 3 #2: digests whose malformed-label WARNING
         #: has already been logged.
         self._provenance_invalid_logged: set[str] = set()
-        #: 233a: {digest, source_commit, source_branch, built_at} of the last
-        #: runner image resolved -- read-only introspection, not a gate.
+        #: 233c: digests whose "contract side unknown" INFO line has
+        #: already been logged.
+        self._contract_unknown_logged: set[str] = set()
+        #: 233c: (expiry, reason) for `contract_reason()` -- a readiness poll
+        #: must not add a registry round trip per call.
+        self._contract_reason_cache: tuple[float, str | None] | None = None
+        #: 233a: {digest, source_commit, source_branch, built_at,
+        #: contract_mismatch} of the last runner image resolved -- read-only
+        #: introspection, not a gate.
         self.runner_image_info: dict[str, str | None] | None = None
 
     # -- plumbing --------------------------------------------------------
@@ -332,6 +350,9 @@ class GcpBatchRunner:
         if digest == reference and "@sha256:" not in reference:
             # The lookup failed and Batch will pull the tag itself: nothing to
             # compare a label against without naming a digest it may not run.
+            # Codex review round 1 #4: an unresolvable tag is unknown, never
+            # a re-read of whatever the last resolved digest recorded.
+            self.runner_image_info = None
             logger.warning("runner image schema not checked: %s unresolved", reference)
             return digest
         if self.runner_image_info is None or self.runner_image_info["digest"] != digest:
@@ -343,6 +364,7 @@ class GcpBatchRunner:
                 "source_commit": None,
                 "source_branch": None,
                 "built_at": None,
+                "contract_mismatch": None,
             }
         schema_readable = await self._check_manifest_schema(reference, digest)
         if schema_readable:
@@ -383,6 +405,9 @@ class GcpBatchRunner:
             "source_commit": image_commit,
             "source_branch": labels.get(SOURCE_BRANCH_LABEL),
             "built_at": labels.get(BUILT_AT_LABEL),
+            "contract_mismatch": await self._contract_mismatch(
+                digest, labels, image_commit
+            ),
         }
         if digest not in self._provenance_logged:
             self._provenance_logged.add(digest)
@@ -403,6 +428,50 @@ class GcpBatchRunner:
         if warning is not None and digest not in self._provenance_warned:
             self._provenance_warned.add(digest)
             logger.warning("%s: %s", digest, warning)
+
+    async def _contract_mismatch(
+        self, digest: str, labels: dict[str, str], source_commit: str | None
+    ) -> str | None:
+        """233c: `runner_image_behind_contract`, or `None`; logs the unknown
+        side once per digest. Hashing the checkout stays off the event loop."""
+        image_contract = labels.get(RUNNER_CONTRACT_LABEL)
+        worker_contract = await asyncio.to_thread(worker_runner_contract_digest)
+        side = contract_unknown_side(
+            image_contract=image_contract, worker_contract=worker_contract
+        )
+        if side is not None and digest not in self._contract_unknown_logged:
+            self._contract_unknown_logged.add(digest)
+            logger.info("runner contract not compared for %s: %s unknown", digest, side)
+        return contract_mismatch_reason(
+            image_digest=digest,
+            image_contract=image_contract,
+            worker_contract=worker_contract,
+            source_commit=source_commit,
+            built_at=labels.get(BUILT_AT_LABEL),
+            configured_reference=self._settings.runner_image,
+            reference_setting="GE_GCPBATCH__RUNNER_IMAGE",
+        )
+
+    async def contract_reason(self) -> str | None:
+        """233c: the readiness-only `runner_image_behind_contract` reason, or
+        `None` -- cached for `READINESS_CACHE_TTL_SECONDS` so a poll never
+        adds a registry round trip; a schema refusal names its own reason."""
+        now = _monotonic()
+        cached = self._contract_reason_cache
+        if cached is not None and cached[0] > now:
+            return cached[1]
+        try:
+            await self._runner_image()
+            reason = (self.runner_image_info or {}).get("contract_mismatch")
+        except GcpBatchRefused:
+            reason = None
+        except Exception as exc:  # Codex review round 1 #2: never 500 readiness
+            logger.warning(
+                "gcpbatch contract probe failed: %s: %s", type(exc).__name__, exc
+            )
+            reason = f"gcpbatch_probe_failed: {type(exc).__name__}: {exc}"
+        self._contract_reason_cache = (now + READINESS_CACHE_TTL_SECONDS, reason)
+        return reason
 
     async def _check_manifest_schema(self, reference: str, digest: str) -> bool:
         """`False` when the registry read itself failed (an outage, not just
