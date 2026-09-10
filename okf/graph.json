@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T01:18:39.886054+00:00",
+    "extracted_at": "2026-09-10T01:33:21.237972+00:00",
     "root_path": ".",
-    "node_count": 325,
-    "edge_count": 809,
-    "density": 0.007683,
+    "node_count": 326,
+    "edge_count": 810,
+    "density": 0.007645,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -404,13 +404,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-10T01:18:39Z",
+      "timestamp": "2026-09-10T01:33:20Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "399bfe4dadaa3be4b50acf9a4b811dbedbf82a3ac7d09e4ac2d699fa08c956d8",
-        "word_count": 1685,
+        "sha256": "22241f2e773c406fd6780cc5673bbe78ef321595d34ebe420240374a34b59ca2",
+        "word_count": 1820,
         "verified_count": 1
       }
     },
@@ -2979,6 +2979,25 @@
         "external-url"
       ],
       "description": "External resource: https://github.com/davidbzyk/general-environments/pull/298",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "https://docs.docker.com/reference/compose-file/merge/",
+      "label": "https://docs.docker.com/reference/compose-file/merge/",
+      "concept_type": "ExternalResource",
+      "file_type": "external_url",
+      "domain": "external",
+      "source_file": "https://docs.docker.com/reference/compose-file/merge/",
+      "status": "external",
+      "tags": [
+        "external-url"
+      ],
+      "description": "External resource: https://docs.docker.com/reference/compose-file/merge/",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -9808,6 +9827,20 @@
         "text": "source image approval",
         "line_number": 215,
         "raw_target": "../../docs/source-image-approval.md"
+      }
+    },
+    {
+      "source": "okf/architectures/aws-batch.md",
+      "target": "https://docs.docker.com/reference/compose-file/merge/",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "Compose merge reference",
+        "line_number": 256,
+        "raw_target": "https://docs.docker.com/reference/compose-file/merge/"
       }
     },
     {

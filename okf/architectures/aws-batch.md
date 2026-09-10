@@ -4,7 +4,7 @@ title: "AWS Batch Resilience Lane"
 description: "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery."
 resource: "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
 tags: [aws, batch, resiliency, execution, capacity]
-timestamp: "2026-09-10T01:18:39Z"
+timestamp: "2026-09-10T01:33:20Z"
 status: stable
 sources:
   - resource: "docs/implementation/aws-batch.md"
@@ -12,8 +12,8 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "codex/ticket-232-runtime-followup"
-  at: "2026-09-10T01:18:39Z"
-  method: "232 follow-up reconciled with main 744608c4, preserving source protocol 3 and private token-channel contracts. 92 focused admission, Compose, source-build and token-channel tests passed with 11 Docker tests deselected; three mocked Terraform transitions passed. Verified retained execution-role permissions, distinct central role selection, exact pinned-reference inspection sizes and digest-matched alias fallback. Task schema/API/generated-job-config inspection disproves task.toml extra_docker_compose propagation; direct Harbor overlays retain runtime validation. No deployment or live cloud acceptance performed."
+  at: "2026-09-10T01:33:20Z"
+  method: "232 follow-up Compose-tag correction: 93 focused network/resource/AWS admission tests passed; six unrelated reset/override cases failed before repair. SafeLoader permits only Compose reset/override tags, checks original network payloads, then applies resets for sizing. Cyclic aliases refuse and shared aliases retain bounded traversal. Focused Ruff/mypy and OKF checks; no Docker or cloud execution in this correction. Retained-role and immutable-size evidence remains in the preceding review record."
   status: pass
 stale_after: "2027-03-08"
 related:
@@ -241,3 +241,21 @@ Every recipe/import validates its host and expiry before copying the token into
 the private Docker config. Renewal failure cancels Harbor and fails the phase;
 all exit paths remove the file outside uploaded artifacts. Shared, scratch and
 public-only tasks create no channel. Local authentication remains unchanged.
+
+
+## Compose tag compatibility at network preflight
+
+Network validation accepts Docker Compose's `!reset` and `!override` tags on
+unrelated fields. It checks the original tagged payload before applying resets,
+so tags cannot conceal forbidden `network_mode`, custom bridges or external
+networks. AWS resource sizing consumes that same validated document: resetting a
+resource field restores its existing default rather than sizing the discarded
+payload. Other custom YAML constructors remain forbidden; recursive aliases and
+excessive nesting refuse, while shared aliases are traversed once per view.
+
+This is a bounded network-preflight and sizing correction. Source-image policy
+parsing and Docker Compose's own merge execution remain their existing owners;
+it does not add general source-policy support for tagged documents. The tested
+boundaries include default Compose files and direct Harbor extra overlays.
+See Docker's [Compose merge reference](https://docs.docker.com/reference/compose-file/merge/)
+for the reset and replacement semantics.
