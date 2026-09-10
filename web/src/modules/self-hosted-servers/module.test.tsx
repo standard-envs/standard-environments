@@ -66,6 +66,14 @@ function endpoint(overrides: Partial<ModelEndpoint> = {}): ModelEndpoint {
         supportsReasoning: null,
         contextLength: 40553,
         loaded: true,
+        modelFormat: null,
+        quantization: null,
+        trainingContextLength: null,
+        parameterCount: null,
+        sizeBytes: null,
+        parallelSlots: null,
+        speculativeDecoding: null,
+        serverBuild: null,
         judgeCertified: false,
         judgeCertificationReason: "empty content from a thinking model",
         seenAt: "2026-09-02T10:00:00Z",
@@ -162,6 +170,18 @@ describe("what the servers panel shows", () => {
     expect(
       screen.getByText(/last probe failed: the server could not be reached/),
     ).toBeInTheDocument();
+  });
+
+  it("does not claim a stored token was refused when no token is stored", () => {
+    renderModule([
+      endpoint({ probeReason: "credential_unusable", hasUpstreamKey: false }),
+    ]);
+    expect(
+      screen.getByText(
+        /last probe failed: the server requires authentication; no server token is stored/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/stored server token was refused/)).toBeNull();
   });
 
   it("reads a reason this build does not know under its own id", () => {

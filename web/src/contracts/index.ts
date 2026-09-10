@@ -194,6 +194,14 @@ export interface EndpointModel {
   readonly supportsReasoning: boolean | null;
   readonly contextLength: number | null;
   readonly loaded: boolean | null;
+  readonly modelFormat: string | null;
+  readonly quantization: string | null;
+  readonly trainingContextLength: number | null;
+  readonly parameterCount: number | null;
+  readonly sizeBytes: number | null;
+  readonly parallelSlots: number | null;
+  readonly speculativeDecoding: boolean | null;
+  readonly serverBuild: string | null;
   /** Only a certified model is offered as a judge (per-model probe). */
   readonly judgeCertified: boolean;
   readonly judgeCertifiedAt?: string;

@@ -4,8 +4,9 @@ policy-checked IP with no redirects (ticket 144, ADR-0006)."""
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Protocol
 from urllib.parse import urlsplit, urlunsplit
 
@@ -29,6 +30,13 @@ __all__ = [
 _MAX_BODY = 2 * 1024 * 1024
 _TIMEOUT = 10.0
 _MAX_MODELS = 512
+_PG_INTEGER_MAX = 2_147_483_647
+_JSON_SAFE_INTEGER_MAX = 9_007_199_254_740_991
+_GGUF_QUANTIZATION = re.compile(
+    r"(?:UD-)?(?:Q[2-8]_(?:[01]|K(?:_[SML]|_XL)?|0_(?:4_4|4_8|8_8))"
+    r"|IQ[1-4]_(?:XXS|XS|S|M|NL)|TQ[12]_0|BF16|F16|F32|MXFP4(?:_MOE)?)",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -122,6 +130,15 @@ class ProbedModel:
     supports_reasoning: bool | None = None
     context_length: int | None = None
     loaded: bool | None = None
+    model_format: str | None = None
+    quantization: str | None = None
+    training_context_length: int | None = None
+    parameter_count: int | None = None
+    size_bytes: int | None = None
+    parallel_slots: int | None = None
+    speculative_decoding: bool | None = None
+    server_build: str | None = None
+    llama_cpp_enriched: bool = False
 
 
 @dataclass(frozen=True)
@@ -170,6 +187,39 @@ def _clean_id(value: object) -> str | None:
     return value if len(value) <= 500 else None
 
 
+def _positive_int(value: object, *, maximum: int) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= maximum:
+        return value
+    return None
+
+
+def _short_ascii(value: object, *, lower: bool = False) -> str | None:
+    if not isinstance(value, str) or not value.isascii():
+        return None
+    value = value.strip()
+    if (
+        not value
+        or len(value) > 100
+        or any(ord(character) < 32 or ord(character) == 127 for character in value)
+    ):
+        return None
+    return value.lower() if lower else value
+
+
+def _display_name(value: object, model_id: str) -> str:
+    value = _short_ascii(value)
+    if value is None or "/" in value or "\\" in value:
+        return model_id
+    if value.lower().endswith((".gguf", ".safetensors", ".bin")):
+        return model_id
+    return value
+
+
+def _quantization(value: object) -> str | None:
+    value = _short_ascii(value)
+    return value.upper() if value and _GGUF_QUANTIZATION.fullmatch(value) else None
+
+
 def parse_lmstudio(body: bytes) -> tuple[ProbedModel, ...]:
     """LM Studio REST v1 ``GET /api/v1/models`` (docs: 1_developer/2_rest/list)."""
     payload = _json(body)
@@ -187,10 +237,9 @@ def parse_lmstudio(body: bytes) -> tuple[ProbedModel, ...]:
         capabilities = capabilities if isinstance(capabilities, dict) else {}
         reasoning = capabilities.get("reasoning")
         loaded = item.get("loaded_instances")
-        context = item.get("max_context_length")
         parsed = ProbedModel(
             model_id=model_id,
-            display_name=str(item.get("display_name") or model_id),
+            display_name=_display_name(item.get("display_name"), model_id),
             supports_tools=_flag(capabilities.get("trained_for_tool_use")),
             supports_vision=_flag(capabilities.get("vision")),
             supports_reasoning=(
@@ -198,9 +247,9 @@ def parse_lmstudio(body: bytes) -> tuple[ProbedModel, ...]:
                 if isinstance(reasoning, dict)
                 else None
             ),
-            context_length=context
-            if isinstance(context, int) and context > 0
-            else None,
+            context_length=_positive_int(
+                item.get("max_context_length"), maximum=_PG_INTEGER_MAX
+            ),
             loaded=bool(loaded) if isinstance(loaded, list) else None,
         )
         # One key per downloaded build (GGUF and MLX share it, observed
@@ -229,7 +278,7 @@ def parse_ollama(body: bytes) -> tuple[ProbedModel, ...]:
 
 
 def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
-    """The OpenAI-compatible ``GET /v1/models`` floor: ids only."""
+    """OpenAI-compatible models, including optional llama.cpp metadata."""
     payload = _json(body)
     items = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(items, list):
@@ -241,8 +290,97 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
         model_id = _clean_id(item.get("id"))
         if model_id is None:
             continue
-        models.append(ProbedModel(model_id=model_id, display_name=model_id))
+        meta = item.get("meta")
+        meta = meta if isinstance(meta, dict) else {}
+        details = item.get("details")
+        details = details if isinstance(details, dict) else {}
+        ftype = _short_ascii(meta.get("ftype"))
+        models.append(
+            ProbedModel(
+                model_id=model_id,
+                display_name=_display_name(item.get("name"), model_id),
+                context_length=_positive_int(
+                    meta.get("n_ctx"), maximum=_PG_INTEGER_MAX
+                ),
+                model_format=_short_ascii(details.get("format"), lower=True),
+                quantization=_quantization(ftype.split(" - ", 1)[0]) if ftype else None,
+                training_context_length=_positive_int(
+                    meta.get("n_ctx_train"), maximum=_PG_INTEGER_MAX
+                ),
+                parameter_count=_positive_int(
+                    meta.get("n_params"), maximum=_JSON_SAFE_INTEGER_MAX
+                ),
+                size_bytes=_positive_int(
+                    meta.get("size"), maximum=_JSON_SAFE_INTEGER_MAX
+                ),
+            )
+        )
     return _model_ids_unique(models)
+
+
+def _enrich_llama_cpp(
+    models: tuple[ProbedModel, ...], body: bytes
+) -> tuple[ProbedModel, ...]:
+    """Add safe build facts from llama.cpp ``/props`` without retaining paths."""
+    payload = _json(body)
+    if not isinstance(payload, dict):
+        return models
+    alias = _clean_id(payload.get("model_alias"))
+    model_path = payload.get("model_path")
+    if alias is None:
+        return models
+    normalized = model_path.replace("\\", "/") if isinstance(model_path, str) else ""
+    parts = [part for part in normalized.split("/") if part]
+    filename = parts[-1] if parts else ""
+    quantization = _quantization(parts[-2]) if len(parts) >= 2 else None
+    model_format = filename.rsplit(".", 1)[-1].lower() if "." in filename else None
+    model_format = _short_ascii(model_format, lower=True)
+    modalities = payload.get("modalities")
+    modalities = modalities if isinstance(modalities, dict) else {}
+    template_caps = payload.get("chat_template_caps")
+    template_caps = template_caps if isinstance(template_caps, dict) else {}
+    enriched: list[ProbedModel] = []
+    for model in models:
+        if model.model_id != alias:
+            enriched.append(model)
+            continue
+        enriched.append(
+            replace(
+                model,
+                model_format=model.model_format or model_format,
+                quantization=quantization or model.quantization,
+                supports_vision=_flag(modalities.get("vision")),
+                supports_tools=_flag(template_caps.get("supports_tools")),
+                supports_reasoning=_flag(
+                    template_caps.get("supports_reasoning_effort")
+                ),
+                loaded=True,
+                parallel_slots=_positive_int(
+                    payload.get("total_slots"), maximum=_PG_INTEGER_MAX
+                ),
+                server_build=_short_ascii(payload.get("build_info")),
+                llama_cpp_enriched=True,
+            )
+        )
+    return tuple(enriched)
+
+
+def _enrich_llama_slots(
+    models: tuple[ProbedModel, ...], body: bytes
+) -> tuple[ProbedModel, ...]:
+    payload = _json(body)
+    if not isinstance(payload, list) or not payload:
+        return models
+    flags = [item.get("speculative") for item in payload if isinstance(item, dict)]
+    speculative = (
+        any(flags) if flags and all(isinstance(flag, bool) for flag in flags) else None
+    )
+    return tuple(
+        replace(model, speculative_decoding=speculative)
+        if model.llama_cpp_enriched
+        else model
+        for model in models
+    )
 
 
 def _flag(value: object) -> bool | None:
@@ -334,6 +472,24 @@ async def probe_endpoint(
                         probe.kind, (), False, CatalogUnavailableReason.INVALID_RESPONSE
                     )
                 models = probe.parse(listed.body)
+            if (
+                probe.kind
+                in {
+                    ServerKind.OPENAI_COMPATIBLE,
+                    ServerKind.VLLM,
+                }
+                and models
+            ):
+                try:
+                    props = await call("GET", "/props")
+                    if props.status_code == 200:
+                        models = _enrich_llama_cpp(models, props.body)
+                        if any(model.llama_cpp_enriched for model in models):
+                            slots = await call("GET", "/slots")
+                            if slots.status_code == 200:
+                                models = _enrich_llama_slots(models, slots.body)
+                except (httpx.HTTPError, _Failure):
+                    pass
             dialect = await call("POST", "/v1/messages", {})
             anthropic = dialect.status_code in (400, 422)
             return ProbeResult(probe.kind, models, anthropic)

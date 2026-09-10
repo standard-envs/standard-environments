@@ -30,6 +30,35 @@ LMSTUDIO_V1 = {
         }
     ]
 }
+LLAMA_CPP_MODELS = {
+    "data": [
+        {
+            "id": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "meta": {
+                "n_ctx": 128512,
+                "n_ctx_train": 262144,
+                "n_params": 176943899520,
+                "size": 74527731200,
+                "ftype": "IQ1_M - 1.75 bpw",
+            },
+        }
+    ]
+}
+LLAMA_CPP_PROPS = {
+    "model_path": "/Users/example/models/UD-IQ1_M/model.gguf",
+    "model_alias": "unsloth/Qwen3.8-Flash-Next-GGUF",
+    "modalities": {"vision": True, "video": True, "audio": False},
+    "total_slots": 4,
+    "build_info": "b10840-58670d128",
+    "chat_template_caps": {
+        "supports_tools": True,
+        "supports_reasoning_effort": True,
+    },
+}
+LLAMA_CPP_SLOTS = [
+    {"id": slot, "n_ctx": 128512, "speculative": True, "is_processing": False}
+    for slot in range(4)
+]
 
 
 PLUGIN = "plugin-secret-endpoints"
@@ -251,6 +280,86 @@ async def test_public_url_policy_is_enforced_at_registration(
     assert body["endpoint"]["public_url"] == "https://models.example.com"
     assert body["endpoint"]["has_upstream_key"] is True
     assert "lm-studio-token" not in accepted.text
+
+
+async def test_public_llama_cpp_model_preserves_reproducibility_metadata(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/models"): (200, LLAMA_CPP_MODELS),
+            ("GET", "/props"): (200, LLAMA_CPP_PROPS),
+            ("GET", "/slots"): (200, LLAMA_CPP_SLOTS),
+        }
+    )
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "label": "Unsloth",
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["has_upstream_key"] is False
+    assert refreshed.json()["models"], refreshed.text
+    (model,) = refreshed.json()["models"]
+    assert model["model_format"] == "gguf"
+    assert model["quantization"] == "UD-IQ1_M"
+    assert model["context_length"] == 128512
+    assert model["training_context_length"] == 262144
+    assert model["parameter_count"] == 176943899520
+    assert model["size_bytes"] == 74527731200
+    assert model["supports_vision"] is True
+    assert model["supports_tools"] is True
+    assert model["supports_reasoning"] is True
+    assert model["parallel_slots"] == 4
+    assert model["speculative_decoding"] is True
+    assert model["server_build"] == "b10840-58670d128"
+    assert "/Users/example" not in refreshed.text
+
+    class Judge:
+        async def post(self, url, *, headers, json_body):
+            content = '{"verdict": "pass", "reason": "READY"}'
+            return 200, json.dumps(
+                {"choices": [{"message": {"content": content}}]}
+            ).encode()
+
+    api_app.state.judge_transport = Judge()
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/certify-judge",
+        headers=headers,
+    )
+    assert certified.json()["judge_certified"] is True
+
+    # A transient failure of optional llama.cpp metadata must neither degrade
+    # the exact UD quantization nor revoke a working judge certification.
+    api_app.state.endpoint_transport.routes[("GET", "/props")] = (503, {})
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    (model,) = refreshed.json()["models"]
+    assert model["quantization"] == "UD-IQ1_M"
+    assert model["parallel_slots"] == 4
+    assert model["speculative_decoding"] is True
+    assert model["judge_certified"] is True
+
+    changed = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    changed["data"][0]["meta"]["ftype"] = "Q4_K_M - 4.8 bpw"
+    api_app.state.endpoint_transport.routes[("GET", "/v1/models")] = (200, changed)
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    (model,) = refreshed.json()["models"]
+    assert model["quantization"] == "Q4_K_M"
+    assert model["judge_certified"] is False
 
 
 async def test_refresh_probes_registers_models_and_revoke_releases_everything(

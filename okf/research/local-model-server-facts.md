@@ -1,7 +1,7 @@
 ---
 type: research
-title: "Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)"
-description: "Verified interface facts for the four self-hosted server kinds the platform probes and routes to: ports, binding, authentication headers, model-list schemas, dialects, and loading behaviour."
+title: "Research: Local Model Server Facts"
+description: "Verified interface facts for the self-hosted servers the platform probes and routes to, including llama.cpp runtimes launched by Unsloth Studio: ports, authentication, model schemas, metadata, dialects, and loading behaviour."
 resource: "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
 tags:
   - research
@@ -10,8 +10,10 @@ tags:
   - ollama
   - vllm
   - litellm
+  - llama-cpp
+  - unsloth
   - self-hosted
-timestamp: "2026-09-02T14:00:00Z"
+timestamp: "2026-09-10T19:50:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py"
@@ -19,10 +21,10 @@ sources:
   - "okf/research/ticket-144-local-endpoint-hf-probes.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-02T14:00:00Z"
-  method: "docs review by the ticket-144 research lane plus a live LM Studio probe on 2026-09-02"
+  at: "2026-09-10T19:50:00Z"
+  method: "docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
   status: pass
-stale_after: "2027-09-02"
+stale_after: "2027-09-10"
 related:
   - "okf/research/relay-and-tunnel-options.md"
   - "okf/architectures/self-hosted-model-relay.md"
@@ -32,7 +34,7 @@ implements: []
 supersedes: []
 ---
 
-# Research: Local Model Server Facts (LM Studio, Ollama, vLLM, LiteLLM)
+# Research: Local Model Server Facts
 
 What the platform relies on when it detects, lists, and routes to a user's own
 model server. Every fact here is either exercised by `self_hosted_probe.py`
@@ -46,6 +48,33 @@ The probe (`KIND_PROBES`) is an ordered table: the first server kind whose
 detect path answers wins. The table is only as good as the facts below, so
 when a vendor changes a path or a field, this file and the table change
 together.
+
+## Unsloth Studio and its llama.cpp runtime
+
+A live Unsloth Studio session on 2026-09-10 exposed two distinct HTTP servers.
+The Studio UI listened on port `8888` and required Studio authentication for
+its `/api/inference/*` routes. The loaded model's llama.cpp server listened on
+a separate, dynamically assigned localhost port. Its OpenAI-compatible routes
+were keyless. A public tunnel must therefore target the llama.cpp port rather
+than the Studio UI port when the platform should call the model without a
+Studio token.
+
+| Route | Safe facts observed | Platform use |
+|------|---------------------|--------------|
+| `GET /v1/models` | Served model id, loaded context, training context, parameter count, byte size, and GGUF type | Primary portable catalog; succeeds on generic OpenAI servers |
+| `GET /props` | Model alias, GGUF format and quantization, modalities, chat-template capabilities, slot count, and llama.cpp build | Optional llama.cpp enrichment after the primary catalog succeeds |
+| `GET /slots` | Per-slot context, processing state, and speculative-decoding flag | Optional runtime enrichment; the platform retains only slot count and whether speculative decoding is active |
+| `GET /metrics` | Prompt/generation token totals, latency and throughput, cache use, busy slots, and speculative acceptance counters | Operational telemetry; not persisted as model identity metadata |
+
+The observed model was served as
+`unsloth/Qwen3.8-Flash-Next-GGUF`, while the selected build was
+`UD-IQ1_M`. The quantization is a server-selected build property and is not a
+suffix on the OpenAI model id. The probe may use the safe parent component of
+the llama.cpp model path to recover that exact quantization, but it discards
+the complete local path. Unsloth Studio may identify as vLLM and return several
+cached models; `/props.model_alias` still identifies the loaded row. GGUF runs
+are admitted only after that row has an exact quantization, and the selected
+quantization is frozen on the job gateway route.
 
 ## LM Studio
 

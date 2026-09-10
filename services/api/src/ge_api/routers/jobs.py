@@ -32,6 +32,7 @@ from fastapi import APIRouter, HTTPException, status
 from ge_api.db.tables import (
     DraftRevision,
     DraftRevisionRun,
+    JobGatewayRoute,
     JobProviderPhase,
     JobSubmission,
     Task,
@@ -113,6 +114,7 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
             DraftRevisionRun.job_id == job.job_id
         )
     )
+    gateway_route = await session.get(JobGatewayRoute, job.job_id)
     return JobSubmissionRead(
         job_id=job.job_id,
         task_id=job.task_id,
@@ -133,6 +135,12 @@ async def _read(session: DbSession, job: JobSubmission) -> JobSubmissionRead:
         ),
         live_trial_ids=live_trial_ids,
         submitted_by=job.submitted_by,
+        model_quantization=(
+            gateway_route.model_quantization if gateway_route else None
+        ),
+        judge_model_quantization=(
+            gateway_route.judge_model_quantization if gateway_route else None
+        ),
         env=JobEnvSelectors.from_mapping(selector_env),
         refused_env_names=refused_env_names,
         refused_env_count=len(refused_env_names),

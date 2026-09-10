@@ -1039,6 +1039,8 @@ class JobSubmissionRead(BaseModel):
     #: Worker-published references exist before Harbor assigns durable UUIDs.
     live_trial_ids: list[str] = Field(default_factory=list)
     submitted_by: str | None = None
+    model_quantization: str | None = None
+    judge_model_quantization: str | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     #: Historical/raw-insert rows may predate the exact selector registry.
     #: Values remain hidden because this channel may have been abused to store
@@ -1837,6 +1839,14 @@ class EndpointModelRead(BaseModel):
     supports_reasoning: bool | None
     context_length: int | None
     loaded: bool | None
+    model_format: str | None
+    quantization: str | None
+    training_context_length: int | None
+    parameter_count: int | None
+    size_bytes: int | None
+    parallel_slots: int | None
+    speculative_decoding: bool | None
+    server_build: str | None
     judge_certified: bool
     judge_certified_at: datetime | None
     judge_certification_reason: str | None

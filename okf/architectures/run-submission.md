@@ -9,7 +9,7 @@ status: stable
 verified:
   by: "controller"
   at: "2026-09-10T21:17:33.415462Z"
-  method: "PR334 retained job logs: commit f8ad1b2e passed 5235 Python tests (one skipped), 1387 web tests and shared static checks. A read-only GCP probe for job d9d7825c-bfd4-4cdc-939b-639199138597 retrieved its pretrial Harbor error directly from the retained phase manifest. No API/web deployment or live AWS validation claimed."
+  method: "PR334 retained job logs: commit f8ad1b2e passed 5235 Python tests (one skipped), 1387 web tests and shared static checks. A read-only GCP probe for job d9d7825c-bfd4-4cdc-939b-639199138597 retrieved its pretrial Harbor error directly from the retained phase manifest. The merged self-hosted endpoint-model additions preserve submission behavior. No API/web deployment or live AWS validation claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
