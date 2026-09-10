@@ -53,7 +53,8 @@ The `full-tests` aggregate runs after both test dependencies and accepts only
 success; failure, cancellation and skipped jobs all fail it. Static checks remain
 a separate `lint` job. Superseded PR runs are cancelled; main pushes are not.
 
-`make check-full` aliases `make check`; `make test-e2e` and Playwright dispatch are
+`make check-full` aliases `make check`, including a production Next build after
+the Python/Vitest suites and static checks. `make test-e2e` and Playwright dispatch are
 retired. Pre-push selects the entire PR's touched surfaces, unions Python roots
 into one run and keeps lock, pushed-tree, rename and shell-safe-path protections.
 The complete local gate is opt-in via `GE_PRE_PUSH_FULL=1 git push` or `make check`;

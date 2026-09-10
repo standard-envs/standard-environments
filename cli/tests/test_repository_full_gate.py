@@ -1,4 +1,4 @@
-"""The complete local gate retains the same checks as the default gate."""
+"""Both full local entry points retain production web compilation."""
 
 from __future__ import annotations
 
@@ -18,4 +18,6 @@ def test_full_gate_is_an_alias_for_the_complete_remaining_gate() -> None:
             text=True,
         ).stdout
 
-    assert commands("check-full") == commands("check")
+    full_gate = commands("check-full")
+    assert full_gate == commands("check")
+    assert "cd web && pnpm build" in full_gate

@@ -29,7 +29,7 @@ providing complete behavioral coverage. An unavailable base stops scoped selecti
 The complete local suite is optional:
 
 ```bash
-make check                        # full Python + Vitest + static checks
+make check                        # full Python + Vitest + static checks + Next build
 GE_PRE_PUSH_FULL=1 git push        # full contracts/check gate before this push
 ```
 

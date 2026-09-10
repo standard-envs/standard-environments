@@ -19,7 +19,8 @@
    changes run the exact tests; shared Python configuration/dependencies affect all
    Python surfaces. CI owns complete Python and Vitest coverage on every PR.
    Use `GE_PRE_PUSH_FULL=1 git push` to opt into `make contracts check`, or run
-   `make check` / `make check-full` manually. Playwright is retired; browser-only
+   `make check` / `make check-full` manually; these include the production Next build.
+   Playwright is retired; browser-only
    gaps are recorded in `docs/testing/frontend-audit.md`. Required CI checks have a
    ten-minute budget from runner startup, including setup but excluding queue time
    and external review bots. **The selected gate runs exactly once per push, by the pushing session,
