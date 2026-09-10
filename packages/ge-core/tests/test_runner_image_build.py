@@ -176,6 +176,8 @@ async def test_beast_ssh_build_invokes_a_custom_repository_name(
         "registry/project",
         "--repository",
         "custom-runner",
+        "--image-version",
+        "main",
     ]
     assert outcome.pushed_digest == "registry/project/custom-runner@sha256:" + "c" * 64
 
