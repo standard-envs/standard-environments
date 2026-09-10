@@ -106,9 +106,12 @@ from ge_core.models.credential import (
 )
 from ge_core.models.model_providers import ModelProvider, ModelSurface
 from ge_core.models.model_shapes import (
-    is_openrouter_judge_route,
     is_self_hosted_alias,
     is_self_hosted_judge_route,
+)
+from ge_core.models.platform_gateway_providers import (
+    is_platform_gateway_model,
+    normalize_platform_gateway_model,
 )
 from ge_core.models.review import ReviewState
 from ge_core.ports.gateway_route import (
@@ -232,12 +235,15 @@ def _platform_gateway_intent(
         if targets
         else list(models or ())
     )
-    requested = {
-        model
-        if is_self_hosted_alias(model)
-        else (model if model.startswith("openrouter/") else f"openrouter/{model}")
-        for model in named
-    }
+    try:
+        requested = {
+            model
+            if is_self_hosted_alias(model)
+            else normalize_platform_gateway_model(model)
+            for model in named
+        }
+    except ValueError as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
     if len(requested) != 1:
         raise JobSubmissionRefused(
             "one platform gateway job must use one exact provider model"
@@ -266,10 +272,10 @@ def _platform_gateway_intent(
             model_quantization = facts[model].quantization
             plan = registry.self_hosted_plan(harnesses, model)
         else:
-            if not is_openrouter_judge_route(model):
+            if not is_platform_gateway_model(model):
                 raise JobSubmissionRefused(
-                    "platform gateway model must be an openrouter/<provider>/<model> "
-                    "route"
+                    "platform gateway model must be qualified by a registered "
+                    "platform provider"
                 )
             plan = registry.platform_litellm_plan(harnesses, model)
     except ValueError as exc:

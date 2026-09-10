@@ -47,16 +47,30 @@ def _self_hosted_proof(harness: str = "goose") -> GatewaySmokeProof:
 def test_smoke_provider_follows_the_model_shape() -> None:
     assert smoke_provider_for(ALIAS) == "self-hosted"
     assert smoke_provider_for("openrouter/openai/gpt-4.1") == "openrouter"
+    assert smoke_provider_for("cheaperinference/gpt-5.4-mini") == ("cheaperinference")
 
 
 def test_self_hosted_proof_requires_the_alias_shape() -> None:
     proof = _self_hosted_proof()
     with pytest.raises(ValueError, match="self-hosted alias"):
         replace(proof, gateway_model="openrouter/openai/gpt-4.1")
-    with pytest.raises(ValueError, match="OpenRouter route"):
+    with pytest.raises(ValueError, match="match its platform provider"):
         replace(proof, provider="openrouter")
-    with pytest.raises(ValueError, match="openrouter or self-hosted"):
+    with pytest.raises(ValueError, match="not registered"):
         replace(proof, provider="ollama")
+
+
+def test_gateway_smoke_proof_accepts_registered_platform_provider() -> None:
+    proof = _self_hosted_proof()
+
+    cheaper = replace(
+        proof,
+        provider="cheaperinference",
+        gateway_model="cheaperinference/gpt-5.4-mini",
+        harbor_model="openai/cheaperinference/gpt-5.4-mini",
+    )
+
+    assert cheaper.provider == "cheaperinference"
 
 
 def test_a_retained_self_hosted_proof_admits_any_alias_for_that_harness(
