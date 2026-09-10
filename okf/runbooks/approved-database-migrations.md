@@ -10,7 +10,7 @@ tags:
   - cloud-sql
   - database
   - migration
-timestamp: "2026-09-10T23:27:29Z"
+timestamp: "2026-09-10T23:44:40Z"
 status: draft
 sources:
   - resource: "infra/control-plane/dev/github_migrations.tf"
@@ -22,7 +22,7 @@ covers:
   - "infra/control-plane/dev/github_migrations.tf"
 verified:
   by: "terraform/1.16.0 and pytest"
-  at: "2026-09-10T23:27:29Z"
+  at: "2026-09-10T23:44:40Z"
   method: "Terraform validation and mock plan plus workflow security-contract tests"
   status: pass
 stale_after: "2026-10-10T00:00:00Z"
@@ -44,7 +44,8 @@ manually dispatching the `Migrate database` workflow from `main`. The workflow
 and GCP trust policy both bind that approval to immutable actor ID `130847618`.
 The job refuses any other actor, ref, or rerun. It rechecks that the dispatched
 commit is still current `main`, and requires a successful push-triggered CI run
-for the exact SHA immediately before it authenticates to GCP.
+for the exact SHA before loading the private dependency credential or installing
+dependencies, then repeats the gate immediately before authenticating to GCP.
 
 After approval, GitHub exchanges its OIDC token for the dedicated Cloud SQL
 migrator identity. The job starts the pinned Cloud SQL Auth Proxy, installs the

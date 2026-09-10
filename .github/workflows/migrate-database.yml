@@ -42,6 +42,23 @@ jobs:
           persist-credentials: false
           ref: ${{ env.MIGRATION_SHA }}
 
+      - name: Require current main with successful CI before setup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
+          test "$MIGRATION_SHA" = "$current_main"
+          conclusion="$(gh api --method GET \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
+            -f head_sha="$MIGRATION_SHA" \
+            -f branch=main \
+            -f event=push \
+            -f status=completed \
+            -f per_page=20 \
+            --jq '.workflow_runs | sort_by(.run_started_at) | last | .conclusion // empty')"
+          test "$conclusion" = success
+
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
           enable-cache: true

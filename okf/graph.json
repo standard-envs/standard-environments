@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T23:27:50.222506+00:00",
+    "extracted_at": "2026-09-10T23:44:50.677916+00:00",
     "root_path": ".",
     "node_count": 335,
     "edge_count": 829,
@@ -1306,13 +1306,13 @@
       ],
       "description": "Migrate the GE development database after green main CI and an explicit owner dispatch.",
       "resource": ".github/workflows/migrate-database.yml",
-      "timestamp": "2026-09-10T23:27:29Z",
+      "timestamp": "2026-09-10T23:44:40Z",
       "stale_after": "2026-10-10T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "97cdc74964211df4106f1554dff614c1aac9b23f68b13f72396f648284504fc0",
-        "word_count": 506,
+        "sha256": "b32624ab61d9c0d4566c007796aea747871a1e17c1f5365370b0d13de313f0d3",
+        "word_count": 518,
         "verified_count": 1
       }
     },
