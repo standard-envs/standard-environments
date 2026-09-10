@@ -98,6 +98,46 @@ def _write_trial(
     (trial_dir / "lock.json").write_text(json.dumps(_lock(task_name, marker)))
 
 
+def _write_analysis_attempt(
+    analysis_dir: Path,
+    *,
+    trial_name: str,
+    target_trial_name: str,
+    summary: str,
+    marker: str,
+    finished_at: str | None,
+    exception_info: dict[str, str] | None = None,
+) -> dict[str, object]:
+    _write_trial(
+        analysis_dir,
+        trial_id=uuid4(),
+        trial_name=trial_name,
+        task_name=f"analyze-{target_trial_name}",
+        marker=marker,
+    )
+    result_path = analysis_dir / trial_name / "result.json"
+    result = json.loads(result_path.read_text())
+    result["finished_at"] = finished_at
+    result["exception_info"] = exception_info
+    result_path.write_text(json.dumps(result))
+    report = {
+        "trial_name": target_trial_name,
+        "summary": summary,
+        "checks": {
+            "reward_hacking": {
+                "outcome": "pass",
+                "explanation": summary,
+            }
+        },
+    }
+    artifact = analysis_dir / trial_name / "artifacts/analysis.json"
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text(
+        json.dumps({key: value for key, value in report.items() if key != "trial_name"})
+    )
+    return report
+
+
 def _accepted_evidence(root: Path) -> tuple[Path, Path, list[UUID], str]:
     catalog_root = _catalog(root)
     jobs_root = root / "jobs"
@@ -237,6 +277,153 @@ def test_inventory_pairs_three_exact_source_and_analysis_trials(tmp_path: Path) 
         trial.analysis.report_digest.startswith("sha256:") for trial in dataset.trials
     )
     assert inventory.issues == ()
+
+
+def test_inventory_matches_retained_analysis_to_any_attempt(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    aggregate_path = analysis_dir / "analysis.json"
+    aggregate = json.loads(aggregate_path.read_text())
+    failed_report = {
+        "trial_name": "task-a__trial",
+        "summary": "failed first attempt",
+        "checks": {
+            "reward_hacking": {
+                "outcome": "fail",
+                "explanation": "first attempt was inconclusive",
+            }
+        },
+    }
+    aggregate["results"].insert(0, failed_report)
+    aggregate_path.write_text(json.dumps(aggregate))
+
+    failed_trial_name = "analysis-retry-first"
+    _write_trial(
+        analysis_dir,
+        trial_id=uuid4(),
+        trial_name=failed_trial_name,
+        task_name="analyze-task-a__trial",
+        marker="d",
+    )
+    failed_artifact = analysis_dir / failed_trial_name / "artifacts/analysis.json"
+    failed_artifact.parent.mkdir(parents=True)
+    failed_artifact.write_text(
+        json.dumps(
+            {key: value for key, value in failed_report.items() if key != "trial_name"}
+        )
+    )
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert len(dataset.trials) == 3
+    retained = next(
+        trial for trial in dataset.trials if trial.trial_name == "task-a__trial"
+    )
+    assert retained.analysis.report["summary"] == "analysis a"
+    assert retained.analysis.source_trial_dir.name == "analysis-0"
+    assert inventory.issues == ()
+
+
+def test_missing_sidecar_selects_newest_non_errored_attempt(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    source_dir = jobs_root / "example/source/run-1"
+    (source_dir / "task-a__trial/analysis.json").unlink()
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    aggregate_path = analysis_dir / "analysis.json"
+    aggregate = json.loads(aggregate_path.read_text())
+    aggregate["results"][0] = _write_analysis_attempt(
+        analysis_dir,
+        trial_name="analysis-older",
+        target_trial_name="task-a__trial",
+        summary="older analysis",
+        marker="d",
+        finished_at="2026-09-06T01:14:26Z",
+    )
+    aggregate["results"].append(
+        _write_analysis_attempt(
+            analysis_dir,
+            trial_name="analysis-newer",
+            target_trial_name="task-a__trial",
+            summary="newer analysis",
+            marker="e",
+            finished_at="2026-09-06T01:14:52Z",
+        )
+    )
+    aggregate_path.write_text(json.dumps(aggregate))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    retained = next(
+        trial for trial in dataset.trials if trial.trial_name == "task-a__trial"
+    )
+    assert retained.analysis.report["summary"] == "newer analysis"
+    assert retained.analysis.source_trial_dir.name == "analysis-newer"
+    assert inventory.issues == ()
+
+
+def test_missing_sidecar_excludes_errored_attempt(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    source_dir = jobs_root / "example/source/run-1"
+    (source_dir / "task-a__trial/analysis.json").unlink()
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    aggregate_path = analysis_dir / "analysis.json"
+    aggregate = json.loads(aggregate_path.read_text())
+    aggregate["results"].insert(
+        0,
+        _write_analysis_attempt(
+            analysis_dir,
+            trial_name="analysis-errored",
+            target_trial_name="task-a__trial",
+            summary="errored analysis",
+            marker="d",
+            finished_at="2026-09-06T01:15:52Z",
+            exception_info={"exception_type": "RuntimeError"},
+        ),
+    )
+    aggregate_path.write_text(json.dumps(aggregate))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    retained = next(
+        trial for trial in dataset.trials if trial.trial_name == "task-a__trial"
+    )
+    assert retained.analysis.report["summary"] == "analysis a"
+    assert retained.analysis.source_trial_dir.name == "analysis-0"
+    assert inventory.issues == ()
+
+
+def test_missing_sidecar_without_attempt_order_is_ambiguous(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    source_dir = jobs_root / "example/source/run-1"
+    (source_dir / "task-a__trial/analysis.json").unlink()
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    aggregate_path = analysis_dir / "analysis.json"
+    aggregate = json.loads(aggregate_path.read_text())
+    aggregate["results"].insert(
+        0,
+        _write_analysis_attempt(
+            analysis_dir,
+            trial_name="analysis-undated",
+            target_trial_name="task-a__trial",
+            summary="undated analysis",
+            marker="d",
+            finished_at=None,
+        ),
+    )
+    aggregate_path.write_text(json.dumps(aggregate))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert {trial.trial_name for trial in dataset.trials} == {
+        "task-b__trial",
+        "task-c__trial",
+    }
+    [issue] = inventory.issues
+    assert issue.code == "analysis_ambiguous"
 
 
 def test_legacy_schema_1_0_missing_receipt_remains_inventory_eligible(

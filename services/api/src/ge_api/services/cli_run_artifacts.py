@@ -8,6 +8,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, cast
 from uuid import UUID
@@ -82,6 +83,10 @@ class InventoryIssue:
     code: str
     detail: str
     artifact_ref: str | None = None
+
+
+class _AnalysisAmbiguousError(ValueError):
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,7 +238,7 @@ class _AnalysisIndex:
     job_id: UUID
     job_payload: dict[str, Any]
     job_digest: str
-    reports: Mapping[str, tuple[dict[str, Any], bytes]]
+    reports: Mapping[str, tuple[tuple[dict[str, Any], bytes], ...]]
     candidates: Mapping[str, tuple[str, _TrialCandidate]]
 
 
@@ -247,14 +252,16 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
     raw_results = aggregate.get("results")
     if not isinstance(raw_results, list):
         raise ValueError("analysis aggregate has no results list")
-    reports: dict[str, tuple[dict[str, Any], bytes]] = {}
+    reports: dict[str, list[tuple[dict[str, Any], bytes]]] = {}
     for value in raw_results:
         if not isinstance(value, dict):
             continue
         target = value.get("trial_name")
-        if not isinstance(target, str) or not target or target in reports:
+        if not isinstance(target, str) or not target:
             continue
-        reports[target] = (cast(dict[str, Any], value), aggregate_raw)
+        reports.setdefault(target, []).append(
+            (cast(dict[str, Any], value), aggregate_raw)
+        )
 
     batch = _read_trial_results(directory)
     candidate_by_core: dict[str, tuple[str, _TrialCandidate]] = {}
@@ -279,7 +286,7 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
         job_id=job_id,
         job_payload=job_payload,
         job_digest=_digest(job_raw),
-        reports=reports,
+        reports={target: tuple(attempts) for target, attempts in reports.items()},
         candidates=candidate_by_core,
     )
 
@@ -318,6 +325,54 @@ def _agent_and_model(payload: Mapping[str, Any]) -> tuple[str, str]:
     return str(agent or "unknown"), model
 
 
+def _analysis_finished_at(candidate: _TrialCandidate) -> datetime | None:
+    if not isinstance(candidate.result, Mapping):
+        return None
+    value = candidate.result.get("finished_at")
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.utcoffset() is not None else None
+
+
+def _newest_non_errored_attempt(
+    index: _AnalysisIndex,
+    attempts: tuple[tuple[dict[str, Any], bytes], ...],
+) -> tuple[dict[str, Any], bytes, str]:
+    viable: list[tuple[datetime | None, dict[str, Any], bytes, str]] = []
+    for report, raw in attempts:
+        core = _report_core(report)
+        matched = index.candidates.get(core)
+        if matched is None:
+            raise ValueError("analysis result does not identify one analyzer trial")
+        _, candidate = matched
+        if not isinstance(candidate.result, Mapping):
+            raise ValueError("analysis trial result is invalid")
+        if candidate.result.get("exception_info"):
+            continue
+        viable.append((_analysis_finished_at(candidate), report, raw, core))
+    if not viable:
+        raise ValueError("analysis aggregate has no non-errored attempt")
+    if len(viable) == 1:
+        _, report, raw, core = viable[0]
+        return report, raw, core
+    if any(finished_at is None for finished_at, *_ in viable):
+        raise _AnalysisAmbiguousError(
+            "analysis attempts lack an unambiguous completion order"
+        )
+    latest = max(cast(datetime, finished_at) for finished_at, *_ in viable)
+    newest = [attempt for attempt in viable if attempt[0] == latest]
+    if len(newest) != 1:
+        raise _AnalysisAmbiguousError(
+            "analysis attempts lack an unambiguous completion order"
+        )
+    _, report, raw, core = newest[0]
+    return report, raw, core
+
+
 def _analysis_for_trial(
     indexes: tuple[_AnalysisIndex, ...],
     *,
@@ -330,21 +385,23 @@ def _analysis_for_trial(
     if len(matching_indexes) != 1:
         raise ValueError("source trial must appear in exactly one analyzer job")
     index = matching_indexes[0]
-    aggregate = index.reports.get(source_trial_name)
-    if aggregate is None:
+    attempts = index.reports.get(source_trial_name)
+    if attempts is None:
         raise ValueError("analysis aggregate does not name the source trial")
-    aggregate_report, aggregate_raw = aggregate
     sidecar_path = source_directory / source_trial_name / "analysis.json"
     if sidecar_path.is_file():
         report, report_raw = _read_json_object(sidecar_path)
         if report.get("trial_name") != source_trial_name:
             raise LookupError("analysis target differs from its source trial")
-        if _report_core(report) != _report_core(aggregate_report):
+        report_core = _report_core(report)
+        if not any(
+            report_core == _report_core(attempt_report)
+            for attempt_report, _ in attempts
+        ):
             raise ValueError("retained analysis disagrees with the analyzer job")
     else:
-        report = aggregate_report
-        report_raw = aggregate_raw
-    matched = index.candidates.get(_report_core(report))
+        report, report_raw, report_core = _newest_non_errored_attempt(index, attempts)
+    matched = index.candidates.get(report_core)
     if matched is None:
         raise ValueError("analysis result does not identify one analyzer trial")
     analysis_trial_name, candidate = matched
@@ -479,6 +536,11 @@ def _inventory_dataset(
                 source_directory=source_directory,
                 source_trial_name=trial_name,
             )
+        except _AnalysisAmbiguousError as exc:
+            issues.append(
+                InventoryIssue(dataset_id, "analysis_ambiguous", str(exc), trial_ref)
+            )
+            continue
         except LookupError as exc:
             issues.append(
                 InventoryIssue(
