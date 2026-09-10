@@ -163,6 +163,8 @@ class ReSumContext:
     def __init__(self, model: str):
         self.model = model
         self.running_summary: str | None = None
+        self._summary_message: dict | None = None
+        self._recent_activity = ""
         self.max_tokens = _model_token_limit(model)
 
     def should_summarize(self, messages: list[dict]) -> bool:
@@ -191,7 +193,12 @@ class ReSumContext:
             return messages
         to_summarize = non_system[:cut_index]
         recent = non_system[cut_index:]
-        formatted = _format_messages(to_summarize)
+        if to_summarize[0] == self._summary_message:
+            formatted = "\n\n".join(
+                [self._recent_activity, _format_messages(to_summarize[1:])]
+            )
+        else:
+            formatted = _format_messages(to_summarize)
         if self.running_summary:
             conversation = (
                 f"## Previous Summary:\n{self.running_summary}\n\n"
@@ -205,6 +212,8 @@ class ReSumContext:
             raise ValueError("Summarization returned empty content")
         output = _summary_output(system_messages, recent, summary)
         self.running_summary = summary
+        self._summary_message = deepcopy(output[-1])
+        self._recent_activity = _format_messages(recent)
         return output
 
 
