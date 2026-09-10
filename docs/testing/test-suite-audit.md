@@ -28,6 +28,8 @@ of runner startup, including setup, excluding queue time and external review bot
 - [Frontend/browser inventory, replacements and accepted gaps](frontend-audit.md)
 - [CLI and CI-tooling inventory](cli-audit.md)
 - [Linux hang reproduction and production correction](linux-ci-diagnosis.md)
+- [Deeper core/worker assertion audit](core-worker-reduction.md)
+- [Collection-time settings isolation](settings-isolation.md)
 
 Inventories cover every collected test file. File classification and automated
 candidate scans are distinguished from deep semantic review of every assertion.
@@ -37,9 +39,11 @@ retry, persistence, cancellation or concurrency guarantee was retired for speed.
 
 ## CI behavior
 
-Five Python jobs own disjoint tests: two deterministic API file shards, worker,
-core, and remaining packages plus orchestrator/CLI. A coverage check requires every
-configured Python test file to occur exactly once across the matrix. Each uses two xdist workers and its own PostgreSQL service;
+The complete matrix has five Python jobs: two deterministic API file shards,
+worker, core, and remaining packages plus orchestrator/CLI. PR CI selects only
+touched owners; main and manual runs select all. A coverage check requires every
+configured Python test file to occur exactly once across the complete matrix.
+Each selected job uses two xdist workers and its own PostgreSQL service;
 xdist isolates the per-worker databases. Vitest and static/contracts jobs run in
 parallel. Python no longer installs frontend dependencies before starting.
 
@@ -49,16 +53,17 @@ Python additionally has a 60-second per-test timeout and no worker restart, so
 hung tests fail with the active node identified. An abruptly terminated xdist
 worker may lose its captured traceback; a worker crash is never a successful test. Logs and JUnit files are retained
 for fourteen days. A missing XML after forced termination is not treated as success.
-The `full-tests` aggregate runs after both test dependencies and accepts only
-success; failure, cancellation and skipped jobs all fail it. Static checks remain
-a separate `lint` job. Superseded PR runs are cancelled; main pushes are not.
+The `full-tests` aggregate requires planning and static checks to succeed. A
+selected test job must succeed; only deliberately unselected jobs may skip.
+Static checks remain a separate `lint` job. Superseded PR runs are cancelled; main pushes are not.
 
 `make check-full` aliases `make check`, including a production Next build after
 the Python/Vitest suites and static checks. `make test-e2e` and Playwright dispatch are
 retired. Pre-push selects the entire PR's touched surfaces, unions Python roots
 into one run and keeps lock, pushed-tree, rename and shell-safe-path protections.
 The complete local gate is opt-in via `GE_PRE_PUSH_FULL=1 git push` or `make check`;
-CI always runs the full retained suite. Hermetic Python tests ignore implicit
+PR CI selects the touched suites too; main and manual CI runs retain full coverage.
+Hermetic Python tests ignore implicit
 operator dotenv files; explicit fixture dotenv files and opt-in live gates work.
 
 ## Validation status
@@ -81,10 +86,12 @@ operator dotenv files; explicit fixture dotenv files and opt-in live gates work.
   hosted runner setup are excluded. Full measurements are in the
   [Linux diagnosis](linux-ci-diagnosis.md). That published revision passed its then-required full local gate before publication.
 
-Hosted acceptance requires three successful runs on the final revision, including
-one cold-cache run, all inside the budget. The account owner topped up billing and
-[PR #309](https://github.com/davidbzyk/general-environments/pull/309) now starts
-hosted jobs. Local Linux results do not substitute for those hosted measurements.
+The original acceptance plan requested three hosted runs including a cold-cache
+run. After two successful runs of `5276f525` (first cold), the principal stopped
+repeat reruns because they reset the visible checks. The final reduction batch
+will receive one hosted run. Local Linux results do not substitute for hosted
+measurements; exact published timing is retained in
+[PR #309](https://github.com/davidbzyk/general-environments/pull/309).
 
 The first published revision also passed the full local pre-push gate: **6,354
 Python tests in 154.43s**, **1,377 Vitest tests in 23.75s**, all contracts and static
@@ -97,3 +104,28 @@ private evidence authority and pushed-tree isolation. A source-text assertion is
 not automatically a tautology, and mocks are not automatically redundant. The
 credential-renewal test that exposed the production hang is retained and repaired
 at the production process-lifecycle boundary rather than removed.
+
+## PR CI scope and deeper reduction follow-up
+
+PR CI reuses the local path-to-surface classifier and computes changes from the
+PR merge base through its head, including both sides of renames and deleted tests.
+It runs each touched Python owner suite (API retains two file shards) and Vitest
+only when web is touched. The tools job narrows to the selected packages instead
+of running all five tools roots. Python-only changes omit Node installation and
+web static checks; web-only changes omit Python static checks. OKF integrity,
+freshness and source-impact checks still run for every PR.
+
+Main and manual workflow dispatch run the complete matrix. Shared Python config
+selects all Python surfaces; unknown non-documentation paths fall back to the
+complete matrix and record the reason. Metadata-only PRs select no test jobs.
+The aggregate requires planning and lint success and accepts a skipped test job
+only when the plan explicitly deselected it. Missing selections, failed planning,
+failures and cancellations remain red. Test-only PR CI changes run the owner
+suite; local pre-push retains its finer exact-test-file selection.
+
+The principal stopped repeated acceptance reruns after observing the checks
+reset. The prior committed revision passed twice (the first with cold dependency
+caches); this follow-up is batched into one push and will receive one final hosted
+run. Earlier timings are evidence for those exact revisions, not a promise about
+an unrun revision. The deeper API and core/worker reduction ledgers distinguish
+removed definitions from retained behavioral scenarios and measured setup costs.

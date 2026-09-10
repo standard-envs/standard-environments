@@ -518,23 +518,9 @@ def test_receipt_accepts_every_approved_section_and_is_closed() -> None:
     assert receipt.version == "1.0"
     assert receipt.identity.expected_task_count == 1
     assert receipt.source_inventory.artifacts[0].tabular is not None
+    assert receipt.source_inventory.artifacts[0].identity_fields == ("task_id",)
     with pytest.raises(ValidationError, match="extra_forbidden"):
         _validate(extra)
-
-
-def test_source_inventory_declares_explicit_member_identity_fields() -> None:
-    receipt = _receipt()
-    source_inventory = receipt["source_inventory"]
-    assert isinstance(source_inventory, dict)
-    artifacts = source_inventory["artifacts"]
-    assert isinstance(artifacts, list)
-    artifact = artifacts[0]
-    assert isinstance(artifact, dict)
-    artifact["identity_fields"] = ["task_id"]
-
-    parsed = _validate(receipt)
-
-    assert parsed.source_inventory.artifacts[0].identity_fields == ("task_id",)
 
 
 def test_receipt_accepts_closed_opaque_source_member_mode() -> None:

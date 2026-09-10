@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -13,25 +14,31 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      python: ${{ steps.select.outputs.python }}
+      web: ${{ steps.select.outputs.web }}
+      lint_targets: ${{ steps.select.outputs.lint_targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select test surfaces from the complete PR diff
+        id: select
+        run: python3 -m scripts.ci_test_plan
+
   python-tests:
+    needs: plan
+    if: needs.plan.outputs.python == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 9
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - surface: api-1
-            paths: services/api
-            shard: 0
-          - surface: api-2
-            paths: services/api
-            shard: 1
-          - surface: worker
-            paths: services/worker
-          - surface: core
-            paths: packages/ge-core
-          - surface: tools
-            paths: packages/ge-criteria packages/ge-adapter-apex packages/ge-okf services/orchestrator cli
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       NO_COLOR: "1"
       GE_API_TEST_DATABASE_URL: postgresql+asyncpg://ge:ge@localhost:5432/ge_test_ci
@@ -119,6 +126,8 @@ jobs:
           retention-days: 14
 
   web-tests:
+    needs: plan
+    if: needs.plan.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
@@ -154,18 +163,33 @@ jobs:
 
   full-tests:
     if: always()
-    needs: [python-tests, web-tests]
+    needs: [plan, python-tests, web-tests, lint]
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:
       - name: Require all test jobs to succeed
         env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          PYTHON_SELECTED: ${{ needs.plan.outputs.python }}
+          WEB_SELECTED: ${{ needs.plan.outputs.web }}
           PYTHON_RESULT: ${{ needs.python-tests.result }}
           WEB_RESULT: ${{ needs.web-tests.result }}
         run: |
-          test "$PYTHON_RESULT" = success && test "$WEB_RESULT" = success
+          set -euo pipefail
+          test "$PLAN_RESULT" = success
+          test "$LINT_RESULT" = success
+          check_result() {
+            case "$1:$2" in
+              true:success|false:skipped) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          check_result "$PYTHON_SELECTED" "$PYTHON_RESULT"
+          check_result "$WEB_SELECTED" "$WEB_RESULT"
 
   lint:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
@@ -177,11 +201,13 @@ jobs:
         with:
           enable-cache: true
           version: "0.11.32"
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - if: needs.plan.outputs.web == 'true'
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
         with:
           version: "10.32.1"
           run_install: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - if: needs.plan.outputs.web == 'true'
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -210,13 +236,14 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - run: uv sync --locked --all-packages
-      - run: cd web && pnpm install --frozen-lockfile
+      - if: needs.plan.outputs.web == 'true'
+        run: cd web && pnpm install --frozen-lockfile
       - name: Validate deterministic OKF integrity
         run: |
           uv run ge-okf validate okf/ --profile ge-graph --strict --external-root .notes
       - name: Compare OKF freshness with the merge base
         env:
-          OKF_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          OKF_BASE: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
         run: |
           uv run ge-okf freshness okf/ --no-strict --external-root .notes \
             --base "$OKF_BASE" --json --summary-file "$GITHUB_STEP_SUMMARY" \
@@ -232,6 +259,11 @@ jobs:
       - name: Require OKF updates for governed source changes
         run: >-
           uv run ge-okf impact okf/ --policy okf/coverage-policy.json
-          --base "${{ github.event.pull_request.base.sha || github.event.before }}"
-      - name: Fast contracts and static checks
-        run: make contracts lint
+          --base "${{ github.event.pull_request.base.sha || github.event.before || github.sha }}"
+      - name: Static checks for selected surfaces
+        if: needs.plan.outputs.lint_targets != ''
+        env:
+          LINT_TARGETS: ${{ needs.plan.outputs.lint_targets }}
+        run: |
+          read -r -a targets <<< "$LINT_TARGETS"
+          make "${targets[@]}"

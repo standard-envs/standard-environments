@@ -259,19 +259,6 @@ def test_satisfies_the_port(tmp_path: Path) -> None:
     assert isinstance(LocalHarborRunner(tmp_path), JobRunner)
 
 
-async def test_harbor_resolution_is_deferred_until_first_submit(
-    tmp_path: Path,
-) -> None:
-    harbor = tmp_path / "installed-after-api-startup" / "harbor"
-    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
-    harbor.parent.mkdir()
-    _write_success_harbor(harbor)
-
-    handle = await _await_terminal(runner, await runner.submit(_spec()))
-
-    assert handle.status is RunStatus.SUCCEEDED
-
-
 async def test_failed_readiness_recovers_after_harbor_is_installed(
     tmp_path: Path,
 ) -> None:
@@ -1008,19 +995,9 @@ async def test_the_run_is_non_interactive(tmp_path: Path) -> None:
     handle = await _await_terminal(runner, await runner.submit(spec))
 
     assert handle.status is RunStatus.SUCCEEDED
-    assert "--yes" in recorder.read_text().splitlines()
-
-
-async def test_a_successful_run_reaches_succeeded(tmp_path: Path) -> None:
-    runner = LocalHarborRunner(
-        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
-    )
-
-    handle = await _await_terminal(runner, await runner.submit(_spec()))
-
-    assert handle.status is RunStatus.SUCCEEDED
     assert handle.finished_at is not None
     assert not (runner.job_dir(handle.job_id) / "runtime.json").exists()
+    assert "--yes" in recorder.read_text().splitlines()
 
 
 async def test_a_failing_run_reports_the_exit_code(tmp_path: Path) -> None:
@@ -1601,26 +1578,6 @@ def test_write_handle_retries_short_descriptor_writes_and_seals_private_mode(
     assert stat.S_IMODE(handle_path.stat().st_mode) == 0o600
     assert runner.read_handle(handle.job_id) == handle
     assert not list(handle_path.parent.glob(".handle.json.*.tmp"))
-
-
-def test_read_handle_tightens_a_legacy_owner_owned_regular_file(
-    tmp_path: Path,
-) -> None:
-    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
-    handle = RunHandle(
-        job_id=uuid4(),
-        status=RunStatus.RUNNING,
-        external_ref="4242",
-    )
-    runner.job_dir(handle.job_id).mkdir(parents=True)
-    runner._write_handle(handle)
-    handle_path = runner.job_dir(handle.job_id) / "handle.json"
-    handle_path.chmod(0o644)
-
-    recovered = runner.read_handle(handle.job_id)
-
-    assert recovered == handle
-    assert stat.S_IMODE(handle_path.stat().st_mode) == 0o600
 
 
 def test_legacy_handle_upgrade_never_fsyncs_its_read_only_descriptor(
@@ -2810,34 +2767,6 @@ def test_role_unsets_override_contributed_verifier_auth_literals(
     assert all(config["verifier"]["env"].values())
 
 
-def test_a_platform_run_inherits_no_provider_credential(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The default case, and the one that was wide open.
-
-    A run with no BYO credential used to inherit whatever the worker's own
-    environment held. On a machine with `CODEX_FORCE_AUTH_JSON=1` — which is
-    how you configure Harbor to use a local `auth.json` — every job on that
-    host silently spent the operator's subscription while recording `platform`
-    or `unknown`, because nothing in our bookkeeping noticed.
-
-    Unsetting only what the *selected* credential names closes this for BYO
-    runs and leaves it open for every user who has stored nothing, which is
-    most of them. The inherited layer is now a positive runtime allowlist.
-    """
-    for name in PROVIDER_ENV_SURFACE:
-        monkeypatch.setenv(name, f"operator-value-for-{name}")
-    monkeypatch.setenv("PATH", "/usr/bin")
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
-
-    env = runner._child_env(_spec())
-
-    assert [name for name in PROVIDER_ENV_SURFACE if name in env] == []
-    # The one host value Harbor needs to resolve its own executable and helpers
-    # survives; every provider value is absent.
-    assert env["PATH"] == "/usr/bin"
-
-
 def test_host_secrets_are_not_inherited_by_harbor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2857,30 +2786,6 @@ def test_host_secrets_are_not_inherited_by_harbor(
     env = LocalHarborRunner(tmp_path, harbor_bin="true")._child_env(_spec())
 
     assert env == {"PATH": "/usr/bin:/bin"}
-
-
-def test_explicit_safe_job_env_still_reaches_harbor(tmp_path: Path) -> None:
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
-
-    env = runner._child_env(
-        _spec(
-            extra_env={
-                "REWARDKIT_JUDGE": "codex",
-                "REWARDKIT_MODEL": "gpt-5.2",
-            }
-        )
-    )
-
-    assert env["REWARDKIT_JUDGE"] == "codex"
-    assert env["REWARDKIT_MODEL"] == "gpt-5.2"
-
-
-def test_claude_selector_reaches_harbor_from_a_raw_jobspec(tmp_path: Path) -> None:
-    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
-
-    env = runner._child_env(_spec(extra_env={"REWARDKIT_JUDGE": "claude-code"}))
-
-    assert env["REWARDKIT_JUDGE"] == "claude-code"
 
 
 @pytest.mark.parametrize(
@@ -2922,6 +2827,8 @@ def test_allowed_model_selector_is_consumed_by_pinned_rewardkit(
         )
     )
 
+    assert child_env["REWARDKIT_JUDGE"] == "codex"
+    assert child_env["REWARDKIT_MODEL"] == "gpt-5.2"
     monkeypatch.setenv("REWARDKIT_JUDGE", child_env["REWARDKIT_JUDGE"])
     monkeypatch.setenv("REWARDKIT_MODEL", child_env["REWARDKIT_MODEL"])
     judge = _build_judge_from_toml(
@@ -3097,6 +3004,7 @@ def test_every_judge_backend_takes_its_reviewed_models(tmp_path: Path) -> None:
             }
         )
     )
+    assert env["REWARDKIT_JUDGE"] == "claude-code"
     assert env["REWARDKIT_MODEL"] == "claude-opus-4-6"
 
 

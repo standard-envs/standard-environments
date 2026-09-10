@@ -98,9 +98,11 @@ that public documentation or a hosted service rollout is complete.
 
 ## CI test audit (2026-09-10)
 
-Required CI now runs five complete, disjoint Python partitions, Vitest, and the
-existing contracts/static checks in parallel. The `full-tests` result aggregates
-all test partitions and refuses failure, cancellation or skipped dependencies.
+PR CI runs only touched owner suites using the complete PR diff; shared Python
+config selects all Python suites, while unmapped source paths select everything.
+Main and manual CI retain five complete, disjoint Python partitions and Vitest.
+The `full-tests` aggregate requires planning and static checks to pass and refuses
+failure, cancellation or an unexpected skip in selected test jobs.
 Nine-minute job limits and bounded test commands leave room for the aggregate
 within the principal's ten-minute gate target. Logs and JUnit reports are retained
 for fourteen days; timeouts remain failures, never successful truncation.
@@ -110,5 +112,6 @@ Playwright and its launch/build tooling are retired. `make check-full` aliases
 validation, merge-base freshness and impact policy remain in the static job.
 See `docs/testing/test-suite-audit.md` for the disposition inventory, measured
 validation and hosted acceptance evidence. Local pre-push checks use the complete
-PR diff and run the union of touched surfaces; CI owns downstream compatibility.
+PR diff and run the union of touched surfaces. Complete main/manual CI owns
+downstream compatibility.
 The full local contracts/check gate remains opt-in with `GE_PRE_PUSH_FULL=1`.

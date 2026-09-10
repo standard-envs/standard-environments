@@ -1215,52 +1215,6 @@ async def test_google_reservation_insert_is_exclusive_and_reports_in_use() -> No
     assert await client.in_use_count("ge-x-agent-res", zone="us-east1-c") == 1
 
 
-async def test_fake_batch_runs_only_a_job_bound_to_its_held_reservation() -> None:
-    reservations = FakeReservations({("us-east1-c", "e2-standard-4")})
-    batch = FakeBatch(reservations)
-    batch.simulate_placement = True
-    hold = await reservations.reserve(
-        "ge-x-agent-res", zone="us-east1-c", machine_type="e2-standard-4"
-    )
-    assert hold is not None
-    assert await reservations.in_use_count(hold.name, zone=hold.zone) == 0
-
-    bound = await batch.create_job(_bound_request())
-    assert batch.jobs[bound.name].state == RUNNING
-    assert await reservations.in_use_count(hold.name, zone=hold.zone) == 1
-
-    # Zone mismatch: pinned to b while the hold is in c stays SCHEDULED.
-    mismatch = await batch.create_job(
-        _bound_request(job_id="ge-y-agent", zone="us-east1-b")
-    )
-    assert batch.jobs[mismatch.name].state == "SCHEDULED"
-    # Zone pinning without the name never consumes.
-    unnamed = await batch.create_job(
-        _bound_request(job_id="ge-z-agent", reservation=None)
-    )
-    assert batch.jobs[unnamed.name].state == "SCHEDULED"
-    assert await reservations.in_use_count(hold.name, zone=hold.zone) == 1
-
-    batch.set_state(bound.name, SUCCEEDED)
-    assert await reservations.in_use_count(hold.name, zone=hold.zone) == 0
-    await reservations.release(hold.name, zone=hold.zone)
-    assert await reservations.in_use_count(hold.name, zone=hold.zone) == 0
-
-
-async def test_fake_in_use_count_tracks_manual_state_changes() -> None:
-    reservations = FakeReservations({("us-east1-c", "e2-standard-4")})
-    batch = FakeBatch(reservations)  # simulate_placement off: QUEUED at create
-    await reservations.reserve(
-        "ge-x-agent-res", zone="us-east1-c", machine_type="e2-standard-4"
-    )
-    view = await batch.create_job(_bound_request())
-    assert batch.jobs[view.name].state == QUEUED
-    batch.set_state(view.name, "SCHEDULED")
-    assert await reservations.in_use_count("ge-x-agent-res", zone="us-east1-c") == 0
-    batch.set_state(view.name, RUNNING)
-    assert await reservations.in_use_count("ge-x-agent-res", zone="us-east1-c") == 1
-
-
 async def test_dataset_selects_its_baked_boot_image_for_both_phases(
     tmp_path: Path,
 ) -> None:
@@ -1395,8 +1349,11 @@ def test_an_older_worker_reads_a_handle_with_newer_fields() -> None:
         agent=PhaseRecord(job_name="projects/p/locations/r/jobs/x"),
     ).model_dump()
     newer["future_field"] = {"added": "later"}
+    newer["agent"]["future_phase_field"] = 1
     handle = GcpBatchHandle.model_validate(newer)
     assert handle.project == "p" and not hasattr(handle, "future_field")
+    assert handle.agent.job_name == "projects/p/locations/r/jobs/x"
+    assert not hasattr(handle.agent, "future_phase_field")
 
 
 async def test_a_failed_fallback_cancel_is_retried_on_a_later_poll(
@@ -1999,15 +1956,6 @@ async def test_a_crash_left_reservation_keeps_computes_own_creation_time(
     assert typed.agent.capacity_acquired_at == actually_acquired
 
 
-async def test_spot_phases_do_not_hold_on_demand_reservations(tmp_path: Path) -> None:
-    h = _reserving(tmp_path, {("us-east1-b", "e2-standard-4")})
-    await h.launch(h.spec(provisioning_model="SPOT"))
-    [request] = h.batch.requests
-    assert request.provisioning_model == "SPOT" and request.zone is None
-    assert h.reservations.held == {}  # type: ignore[attr-defined]
-    assert h.reservations.attempts == []  # type: ignore[attr-defined]
-
-
 async def test_provider_metadata_reports_the_machine_type_each_phase_ran_on(
     tmp_path: Path,
 ) -> None:
@@ -2039,15 +1987,6 @@ async def test_the_grader_retries_the_preferred_machine_type_after_an_agent_fall
     typed = _typed(handle)
     assert typed.agent.machine_type == "c2d-standard-4"
     assert typed.grader is not None and typed.grader.machine_type == "e2-standard-4"
-
-
-def test_an_older_phase_record_schema_ignores_newer_fields() -> None:
-    from ge_core.gcp_batch.handle import PhaseRecord
-
-    record = PhaseRecord.model_validate(
-        {"job_name": "projects/p/locations/r/jobs/x", "future_phase_field": 1}
-    )
-    assert record.job_name.endswith("/x") and not hasattr(record, "future_phase_field")
 
 
 async def test_a_grader_can_advance_even_after_the_agent_did(tmp_path: Path) -> None:
@@ -2367,25 +2306,6 @@ async def test_a_newer_handle_schema_is_refused_and_never_replaced(
     h.runner._handle_path(spec.job_id).write_text("not json")
     with pytest.raises(GcpBatchRefused, match="not a gcpbatch handle"):
         h.runner.read_typed_handle(spec.job_id)
-
-
-def test_a_deciding_handle_exists_before_any_batch_job() -> None:
-    from ge_core.gcp_batch.handle import AdvanceTarget, GcpBatchHandle, PhaseRecord
-
-    deciding = GcpBatchHandle(
-        job_id=uuid4(),
-        project="p",
-        region="r",
-        bucket="b",
-        agent=PhaseRecord(),
-        advance_pending=AdvanceTarget(
-            candidate_index=1, region="us-central1", zone=None, machine_type="e2"
-        ),
-    )
-    assert deciding.agent.job_name is None and deciding.schema_version == 2
-    again = GcpBatchHandle.model_validate_json(deciding.model_dump_json())
-    assert again.advance_pending is not None
-    assert again.advance_pending.candidate_index == 1
 
 
 def test_preflight_accepts_any_declared_candidate_region() -> None:
@@ -4587,18 +4507,6 @@ async def test_a_tagged_runner_image_is_resolved_to_its_digest_at_launch(
     assert h.images.asked and set(h.images.asked) == {tag}
 
 
-async def test_a_matching_manifest_schema_label_proceeds(tmp_path: Path) -> None:
-    """187: the common case -- a freshly built runner image -- launches clean."""
-    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
-    h.images = FakeImages("sha256:" + "e" * 64, schema_hash=manifest_schema_hash())
-
-    handle = await h.launch(h.spec())
-
-    assert handle.status is RunStatus.RUNNING
-    assert len(h.batch.requests) == 1
-
-
 async def test_an_absent_manifest_schema_label_proceeds_with_a_warning(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -4646,6 +4554,8 @@ async def test_a_stale_manifest_schema_label_fails_the_grader_phase(
     h.images = FakeImages("sha256:" + "e" * 64, schema_hash=manifest_schema_hash())
     spec = h.spec()
     handle = await h.launch(spec)
+    assert handle.status is RunStatus.RUNNING
+    assert len(h.batch.requests) == 1
     agent = h.job_name(spec.job_id, BatchPhase.AGENT)
     h.batch.set_state(agent, SUCCEEDED)
     await h.ship_done(spec.job_id, BatchPhase.AGENT)
@@ -5031,27 +4941,6 @@ async def test_an_unresolved_sidecar_tag_refuses_the_submit(tmp_path: Path) -> N
     assert h.batch.requests == []
 
 
-async def test_a_tag_the_registry_will_not_resolve_still_launches_by_tag(
-    tmp_path: Path,
-) -> None:
-    """A 403 on the manifest lookup (worker role, 2026-09-03) degrades to the
-    tag Batch can pull itself; it never blocks the launch."""
-    from ge_core.gcp_batch.registry import ImageResolveError
-
-    class Refusing:
-        async def digest_for(self, reference: str) -> str:
-            raise ImageResolveError(f"{reference}: registry answered 403")
-
-    tag = "us-east1-docker.pkg.dev/proj/ge/batch-runner:main"
-    h = Harness(tmp_path, settings=_settings(runner_image=tag))
-    h.images = Refusing()  # type: ignore[assignment]
-    handle = await h.launch(h.spec())
-
-    assert handle.status is RunStatus.RUNNING
-    [request] = h.batch.requests
-    assert request.image == tag
-
-
 async def test_a_bare_valueerror_from_split_reference_still_launches_by_tag(
     tmp_path: Path,
 ) -> None:
@@ -5157,7 +5046,8 @@ async def test_an_unresolved_tag_skips_the_schema_check_and_launches_the_tag(
     spec = h.spec()
     handle = await h.launch(spec)
     assert handle.status is RunStatus.RUNNING
-    assert h.batch.requests[0].image == tag
+    [request] = h.batch.requests
+    assert request.image == tag
 
 
 async def test_a_digest_pinned_runner_image_hint_says_to_repoint_the_setting(

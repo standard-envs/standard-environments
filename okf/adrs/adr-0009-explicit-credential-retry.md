@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-09-10T13:55:14Z"
+timestamp: "2026-09-10T15:59:52Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -17,8 +17,8 @@ sources:
   - "services/api/tests/test_run_groups_api.py"
 verified:
   by: "controller"
-  at: "2026-09-10T13:55:14Z"
-  method: "Reviewed test_run_groups_api.py diff: three AWS readiness/ceiling tests now set explicit AWS models instead of inheriting operator dotenv payloads; assertions and credential retry behavior are unchanged. All three failures reproduced in isolation before repair; 8 focused AWS/readiness tests pass afterward. Prior evidence: Re-attested after 233c-2b launch-path hook and admission gate; then as before: Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
+  at: "2026-09-10T15:59:52Z"
+  method: "Test audit re-attestation: all 16 HTTP credential recovery scenarios retained across four budget/stage cases with per-scenario rollback and restored-state checks; focused recovery family passed. Prior evidence: Reviewed test_run_groups_api.py diff: three AWS readiness/ceiling tests now set explicit AWS models instead of inheriting operator dotenv payloads; assertions and credential retry behavior are unchanged. All three failures reproduced in isolation before repair; 8 focused AWS/readiness tests pass afterward. Prior evidence: Re-attested after 233c-2b launch-path hook and admission gate; then as before: Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
@@ -117,3 +117,14 @@ reason codes, expired original judges with a different default, unused revoked
 agent credentials, and same-credential recovery/idempotent replay.
 No claim is made that the full auth/BYOK rollout or its lifecycle review gates are
 complete.
+
+## Test consolidation (2026-09-10)
+
+The HTTP recovery matrix still exercises all sixteen budget, execution-stage,
+principal, and reason-selection combinations. Four collected budget/stage cases
+share their expensive benchmark setup, then isolate each principal/reason scenario
+in a rollback savepoint and verify the original database state is restored.
+Credential refusal, redaction, same-binding recovery, and idempotent replay
+assertions remain. This changes test setup cost and reporting count, not retry
+authority or the accepted scenarios; detailed evidence is in
+`docs/testing/python-audit.md` (PY-R8).

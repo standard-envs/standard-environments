@@ -17,7 +17,8 @@
    branch's merge base. API, worker, core, web and other packages run their own
    suites; mixed changes run their union, without downstream-suite fanout. Test-only
    changes run the exact tests; shared Python configuration/dependencies affect all
-   Python surfaces. CI owns complete Python and Vitest coverage on every PR.
+   Python surfaces. PR CI likewise runs only touched suites; main and manual CI
+   runs cover the complete suite. Unmapped source changes trigger full CI coverage.
    Use `GE_PRE_PUSH_FULL=1 git push` to opt into `make contracts check`, or run
    `make check` / `make check-full` manually; these include the production Next build.
    Playwright is retired; browser-only

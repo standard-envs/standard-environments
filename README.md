@@ -36,11 +36,14 @@ GE_PRE_PUSH_FULL=1 git push        # full contracts/check gate before this push
 `make check-full` aliases `make check`. Python gates are serialized and use a
 unique PostgreSQL test database per worktree. Vitest runs without a browser server.
 
-GitHub CI runs the complete retained suites on every PR: five Python partitions
-(two API shards, worker, core, and tools), Vitest, and contracts/static checks in
-parallel. Required repository checks have a
+GitHub PR CI selects only the touched surfaces across the full PR diff. An API
+change runs the two API shards; a web change runs Vitest; mixed changes run their
+union. Static checks follow those surfaces, and OKF integrity checks always run.
+Main pushes and manually dispatched CI runs cover all five Python partitions
+and Vitest. Unmapped source paths fall back to full coverage. Required repository checks have a
 ten-minute budget from runner startup, excluding queue time and external review
-bots. Failed or timed-out tests stay red, with logs retained as artifacts.
+bots. Selected tests that fail, time out, or unexpectedly skip keep the aggregate red,
+with logs retained as artifacts.
 Playwright is retired; see [the audit](docs/testing/test-suite-audit.md) for
 coverage decisions and measured results. Docker/cloud/live acceptance suites remain
 explicit opt-in commands and are outside the required CI budget.
