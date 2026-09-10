@@ -779,6 +779,7 @@ async def ingest_job_result(
             candidate.result
             for candidate in trial_candidates
             if isinstance(candidate.result, dict)
+            and _uuid(candidate.result.get("id")) is not None
         ],
         scrub=scrub,
     )
