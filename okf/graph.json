@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T01:10:00.487174+00:00",
+    "extracted_at": "2026-09-10T01:11:32.815929+00:00",
     "root_path": ".",
     "node_count": 324,
     "edge_count": 807,
@@ -157,12 +157,12 @@
       ],
       "description": "Architectural Decision Record mandating separate agent and grader virtual machines for secure, untrusted benchmark evaluation on GCP Batch.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-09T22:54:37Z",
+      "timestamp": "2026-09-10T00:17:12Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a3c0e7e52625ebf73286fd77d5b4de6c9ccb358c7f08277d33b3e6303ff6ed7f",
+        "sha256": "f5c47ca9813ac50a8492f9b9573640d95f96db552bf955058b4f3a3c953eedae",
         "word_count": 389,
         "verified_count": 1
       }
@@ -489,17 +489,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-09T21:38:57Z",
+      "timestamp": "2026-09-10T00:17:12Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3238f8a8618b71b0df697888893f58d3e9326dadad7a8d58081d3a065dd99e98",
+        "sha256": "f7536a199a0ec2b0c4fe771ac0963d72f7731e2b65c70d7a49bdcbe46eefebc5",
         "word_count": 3777,
         "verified_count": 1,
         "generated": {
-          "by": "claude/lane-233a-provenance",
-          "at": "2026-09-09T21:38:57Z",
+          "by": "controller",
+          "at": "2026-09-10T00:17:12Z",
           "tool": null,
           "metadata": {}
         }

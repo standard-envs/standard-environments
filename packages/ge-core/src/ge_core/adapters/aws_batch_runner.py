@@ -7,6 +7,7 @@ import copy
 import json
 import logging
 import shutil
+import time
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -22,7 +23,10 @@ from ge_core.adapters.s3_storage import S3Storage, copy_bundle
 from ge_core.aws_batch.capacity import AllocationJournal, CapacityAcquirer
 from ge_core.aws_batch.client import AwsClients, AwsFleetClient, regional_capacity
 from ge_core.aws_batch.handle import AwsBatchHandle, AwsPhaseRecord
-from ge_core.aws_batch.image_schema import check_manifest_schema
+from ge_core.aws_batch.image_schema import (
+    check_manifest_schema,
+    read_runner_image_labels,
+)
 from ge_core.aws_batch.journal import S3AllocationJournal
 from ge_core.aws_batch.models import (
     MANUAL_RETRY_REASONS,
@@ -59,8 +63,18 @@ from ge_core.models.sandbox_images import require_registry_digest
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
 from ge_core.ports.storage import ObjectStorage
+from ge_core.runner_contract import (
+    READINESS_CACHE_TTL_SECONDS,
+    RUNNER_CONTRACT_LABEL,
+    contract_mismatch_reason,
+    contract_unknown_side,
+    worker_runner_contract_digest,
+)
 
 _TERMINAL = {"SUCCEEDED", "FAILED", "STOPPED"}
+#: 233c review round 1: a module attribute, not `time.monotonic` inline, so
+#: tests can monkeypatch the readiness-cache clock without touching real time.
+_monotonic = time.monotonic
 
 
 @dataclass
@@ -73,6 +87,11 @@ class ReconcileReport:
 
 
 logger = logging.getLogger(__name__)
+#: Where a region\'s digest-pinned runner image is configured (233c-1 review #5).
+_AWS_RUNNER_IMAGE_SETTING = (
+    "the region's runner_image in GE_AWSBATCH (regenerate with "
+    "`scripts/aws_batch_estate.py outputs`)"
+)
 
 
 def _digest_of(image: str) -> str:
@@ -125,6 +144,13 @@ class AwsBatchRunner:
         #: 233a review round 3 #2: digests whose malformed-label WARNING
         #: has already been logged.
         self._provenance_invalid_logged: set[str] = set()
+        #: 233c: digests whose "contract side unknown" INFO line has
+        #: already been logged.
+        self._contract_unknown_logged: set[str] = set()
+        #: 233c review round 1: (expiry, reasons) for `contract_reasons()`'s
+        #: own read-only probe -- a readiness poll must not add a per-request
+        #: registry round trip.
+        self._contract_reasons_cache: tuple[float, list[str]] | None = None
         self.registry_credentials = (
             RegistryCredentials(
                 self.clients,
@@ -259,17 +285,22 @@ class AwsBatchRunner:
         """233a: one entry per enabled region, keyed by digest; `by_digest` holds the
         schema check's labels (None = failed read sentinel) so nothing is read twice."""
         info: dict[str, dict[str, str | None]] = {}
+        #: 233c: hashed once for the whole call, not once per region; kept
+        #: off the event loop like the other git probes here (#5).
+        worker_contract = await asyncio.to_thread(worker_runner_contract_digest)
         for region_name, config in self.regions.items():
             image = config.runner_image
             digest = _digest_of(image)
             labels = by_digest[digest]
             if labels is None:
                 continue
-            info[region_name] = await self._provenance_entry(image, labels)
+            info[region_name] = await self._provenance_entry(
+                image, labels, worker_contract
+            )
         self.runner_image_info = info
 
     async def _provenance_entry(
-        self, image: str, labels: dict[str, str]
+        self, image: str, labels: dict[str, str], worker_contract: str | None
     ) -> dict[str, str | None]:
         """Log the INFO/WARNING lines at most once per digest (review #3),
         not per reference -- regions sharing a digest must not double-log.
@@ -306,12 +337,90 @@ class AwsBatchRunner:
         if warning is not None and digest not in self._provenance_warned:
             self._provenance_warned.add(digest)
             logger.warning("%s: %s", image, warning)
+        image_contract = labels.get(RUNNER_CONTRACT_LABEL)
+        side = contract_unknown_side(
+            image_contract=image_contract, worker_contract=worker_contract
+        )
+        if side is not None and digest not in self._contract_unknown_logged:
+            self._contract_unknown_logged.add(digest)
+            logger.info("runner contract not compared for %s: %s unknown", image, side)
         return {
             "digest": image,
             "source_commit": image_commit,
             "source_branch": labels.get(SOURCE_BRANCH_LABEL),
             "built_at": built_at,
+            "contract_mismatch": contract_mismatch_reason(
+                image_digest=image,
+                image_contract=image_contract,
+                worker_contract=worker_contract,
+                source_commit=image_commit,
+                built_at=built_at,
+                configured_reference=image,
+                reference_setting=_AWS_RUNNER_IMAGE_SETTING,
+            ),
         }
+
+    async def contract_reasons(self) -> list[str]:
+        """The API never calls `ensure_ready()`, so readiness runs its own
+        read-only probe, cached `READINESS_CACHE_TTL_SECONDS` (round 1 #1)."""
+        now = _monotonic()
+        cached = self._contract_reasons_cache
+        if cached is not None and cached[0] > now:
+            return cached[1]
+        reasons = await self._probe_contract_reasons()
+        self._contract_reasons_cache = (now + READINESS_CACHE_TTL_SECONDS, reasons)
+        return reasons
+
+    async def _probe_contract_reasons(self) -> list[str]:
+        """One label read per distinct digest via the Artifact Registry
+        resolver; fail-open on any setup or transport error (round 1 #2)."""
+        if self.settings.registry is None:
+            return []
+        try:
+            source = WorkerTokenSource(self.settings.registry.puller_service_account)
+
+            async def token() -> str:
+                return (await source()).value
+
+            images = RegistryImageResolver(token=token)
+            worker_contract = await asyncio.to_thread(worker_runner_contract_digest)
+            reasons: list[str] = []
+            for _, runner_image, digest in _unique_runner_images(self.regions):
+                labels = await read_runner_image_labels(images, runner_image)
+                if labels is None:
+                    continue
+                image_contract = labels.get(RUNNER_CONTRACT_LABEL)
+                side = contract_unknown_side(
+                    image_contract=image_contract, worker_contract=worker_contract
+                )
+                if side is not None:
+                    if digest not in self._contract_unknown_logged:
+                        self._contract_unknown_logged.add(digest)
+                        logger.info(
+                            "runner contract not compared for %s: %s unknown",
+                            runner_image,
+                            side,
+                        )
+                    continue
+                reason = contract_mismatch_reason(
+                    image_digest=runner_image,
+                    image_contract=image_contract,
+                    worker_contract=worker_contract,
+                    source_commit=build_info.validate_commit(
+                        labels.get(SOURCE_COMMIT_LABEL)
+                    ),
+                    built_at=labels.get(BUILT_AT_LABEL),
+                    configured_reference=runner_image,
+                    reference_setting=_AWS_RUNNER_IMAGE_SETTING,
+                )
+                if reason is not None:
+                    reasons.append(reason)
+            return reasons
+        except Exception as exc:  # Codex review round 1 #2: never 500 readiness
+            logger.warning(
+                "awsbatch contract probe failed: %s: %s", type(exc).__name__, exc
+            )
+            return [f"awsbatch_probe_failed: {type(exc).__name__}: {exc}"]
 
     async def admit(
         self,
