@@ -472,7 +472,14 @@ async def probe_endpoint(
                         probe.kind, (), False, CatalogUnavailableReason.INVALID_RESPONSE
                     )
                 models = probe.parse(listed.body)
-            if probe.kind is ServerKind.OPENAI_COMPATIBLE and len(models) == 1:
+            if (
+                probe.kind
+                in {
+                    ServerKind.OPENAI_COMPATIBLE,
+                    ServerKind.VLLM,
+                }
+                and models
+            ):
                 try:
                     props = await call("GET", "/props")
                     if props.status_code == 200:

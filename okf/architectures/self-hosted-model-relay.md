@@ -113,8 +113,9 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
   `disappeared_at`, `gateway_detached_at`. `gateway_detached_at` is null
   until the gateway confirmed the deployment is gone; a null on a
   disappeared or revoked row means the delete is retried.
-- `job_gateway_routes.judge_model` — the certified judge alias a job's
-  virtual key is also scoped to.
+- `job_gateway_routes` freezes `model_quantization` and
+  `judge_model_quantization` beside the aliases. A retry is refused when the
+  live alias now points at a different quantization.
 - The `job_submissions` env CHECK admits `REWARDKIT_JUDGE = openai/sh-…`
   alongside the OpenRouter shape (`ge_api/db/job_env_sql.py`).
 
@@ -141,11 +142,14 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
    which drops the endpoint off the run surface rather than certifying a
    model list nobody observed. A probe whose connector was replaced while it
    ran is discarded the same way, with reason `connector_replaced`.
-   A generic llama.cpp server with one loaded model is enriched from `/props`:
-   only safe derived fields such as `GGUF` and `UD-IQ1_M` are stored; its local
-   filesystem path is discarded. `/props` also supplies chat-template
-   capabilities, parallel slots, and the llama.cpp build; `/slots` reports
-   whether speculative decoding is active.
+   A llama.cpp server is enriched from `/props`, including when Unsloth Studio
+   identifies as vLLM and advertises multiple cached models. `model_alias`
+   selects the loaded row; only safe derived fields such as `GGUF` and
+   `UD-IQ1_M` are stored, and the local filesystem path is discarded. `/props`
+   also supplies chat-template capabilities, parallel slots, and the llama.cpp
+   build; `/slots` reports whether speculative decoding is active. A GGUF row
+   without an exact quantization remains visible in settings but is excluded
+   from run catalogs and rejected by submission.
 4. **Certify judge** — mint a key scoped to the alias, send the
    RewardKit-shaped request (strict `{verdict, reason}` schema,
    `reasoning_effort: "medium"`, no `max_tokens`), revoke the key, record

@@ -1039,6 +1039,8 @@ class JobSubmissionRead(BaseModel):
     #: Worker-published references exist before Harbor assigns durable UUIDs.
     live_trial_ids: list[str] = Field(default_factory=list)
     submitted_by: str | None = None
+    model_quantization: str | None = None
+    judge_model_quantization: str | None = None
     env: JobEnvSelectors = Field(default_factory=JobEnvSelectors)
     #: Historical/raw-insert rows may predate the exact selector registry.
     #: Values remain hidden because this channel may have been abused to store

@@ -10,6 +10,21 @@ depends_on = None
 
 
 def upgrade() -> None:
+    op.add_column("job_gateway_routes", sa.Column("model_quantization", sa.Text()))
+    op.add_column(
+        "job_gateway_routes", sa.Column("judge_model_quantization", sa.Text())
+    )
+    op.create_check_constraint(
+        op.f("ck_job_gateway_routes_model_quantization_bounded"),
+        "job_gateway_routes",
+        "model_quantization IS NULL OR length(model_quantization) BETWEEN 1 AND 100",
+    )
+    op.create_check_constraint(
+        op.f("ck_job_gateway_routes_judge_model_quantization_bounded"),
+        "job_gateway_routes",
+        "judge_model_quantization IS NULL OR "
+        "length(judge_model_quantization) BETWEEN 1 AND 100",
+    )
     op.add_column("endpoint_models", sa.Column("model_format", sa.Text()))
     op.add_column("endpoint_models", sa.Column("quantization", sa.Text()))
     op.add_column("endpoint_models", sa.Column("training_context_length", sa.Integer()))
@@ -41,6 +56,18 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_constraint(
+        op.f("ck_job_gateway_routes_judge_model_quantization_bounded"),
+        "job_gateway_routes",
+        type_="check",
+    )
+    op.drop_constraint(
+        op.f("ck_job_gateway_routes_model_quantization_bounded"),
+        "job_gateway_routes",
+        type_="check",
+    )
+    op.drop_column("job_gateway_routes", "judge_model_quantization")
+    op.drop_column("job_gateway_routes", "model_quantization")
     op.drop_constraint(
         op.f("ck_endpoint_models_parallel_slots_positive"),
         "endpoint_models",

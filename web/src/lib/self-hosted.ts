@@ -126,6 +126,8 @@ export function capabilityChips(model: EndpointModel): readonly CapabilityChip[]
   }
   if (model.quantization) {
     chips.push({ label: model.quantization, tone: "model" });
+  } else if (model.modelFormat === "gguf" || model.modelId.toLowerCase().includes("gguf")) {
+    chips.push({ label: "quantization required to run", tone: "warn" });
   }
   if (model.parameterCount) {
     chips.push({ label: `${formatCompact(model.parameterCount)} params`, tone: "neutral" });

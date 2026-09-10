@@ -208,6 +208,38 @@ async def test_llama_cpp_records_loaded_gguf_build_metadata() -> None:
     assert all("home/example" not in repr(value) for value in model.__dict__.values())
 
 
+async def test_unsloth_vllm_enriches_loaded_model_in_cached_catalog() -> None:
+    catalog = json.loads(json.dumps(LLAMA_CPP_MODELS))
+    catalog["data"].append(
+        {
+            "id": "unsloth/Other-Cached-GGUF",
+            "object": "model",
+            "meta": {"ftype": "Q4_K_M - 4.8 bpw"},
+        }
+    )
+    server = FakeServer(
+        {
+            ("GET", "/version"): (200, {"version": "0.9"}),
+            ("GET", "/v1/models"): (200, catalog),
+            ("GET", "/props"): (200, LLAMA_CPP_PROPS),
+            ("GET", "/slots"): (200, LLAMA_CPP_SLOTS),
+        }
+    )
+
+    result = await probe_endpoint(TARGET, server)
+
+    assert result.server_kind is ServerKind.VLLM
+    by_id = {model.model_id: model for model in result.models}
+    loaded = by_id["unsloth/Qwen3.8-Flash-Next-GGUF"]
+    cached = by_id["unsloth/Other-Cached-GGUF"]
+    assert loaded.quantization == "UD-IQ1_M"
+    assert loaded.loaded is True
+    assert loaded.parallel_slots == 4
+    assert cached.quantization == "Q4_K_M"
+    assert cached.loaded is None
+    assert cached.parallel_slots is None
+
+
 async def test_llama_cpp_rejects_path_names_and_values_that_cannot_be_stored() -> None:
     models = json.loads(json.dumps(LLAMA_CPP_MODELS))
     models["data"][0]["name"] = "/home/example/secret/model.gguf"

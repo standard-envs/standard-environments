@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T20:00:27.433539+00:00",
+    "extracted_at": "2026-09-10T21:10:50.737539+00:00",
     "root_path": ".",
     "node_count": 326,
     "edge_count": 813,
@@ -659,13 +659,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-10T20:05:00Z",
+      "timestamp": "2026-09-10T19:24:43Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5a9765ce55ef33458d89a9aad9ad59848d3d30421fc46ac7cded0623942f090f",
-        "word_count": 2374,
+        "sha256": "f4c49b1002318ea567a7b97bd44baa405129ff5e67fcb82f5c69574dcf433152",
+        "word_count": 2479,
         "verified_count": 1
       }
     },
@@ -752,8 +752,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "699bea9c057ae1605a1db4d3ce3a716ffab4c38e7001bacb9676056e87aa27fb",
-        "word_count": 2315,
+        "sha256": "89f28ee5ec61665da95a722b1cc3e739b200de511a53e8d8458e6ea062dee360",
+        "word_count": 2357,
         "verified_count": 1
       }
     },
@@ -1031,8 +1031,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "661830da05748fb29b5e8bddb117f8c51b6b165636e7272c03bfbee45ef4c5cf",
-        "word_count": 1154,
+        "sha256": "66dff7ac2602e1441fce799bec95f2495e7aecbd694ec763eb952a9c7c30c6ff",
+        "word_count": 1194,
         "verified_count": 1
       }
     },
@@ -1418,8 +1418,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1903753f4ec54be95d0efeb6a203d2518537546d4dd5d8018d42baae97f4c41b",
-        "word_count": 929,
+        "sha256": "a0c6b760c8c17cb58898f7f25c87cb03de34ffdae15da27349f66daf4d3ad7f1",
+        "word_count": 976,
         "verified_count": 1
       }
     },
@@ -12202,7 +12202,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "harness registry contract",
-        "line_number": 272,
+        "line_number": 276,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -12216,7 +12216,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 272,
+        "line_number": 276,
         "raw_target": "security-threat-model.md"
       }
     },

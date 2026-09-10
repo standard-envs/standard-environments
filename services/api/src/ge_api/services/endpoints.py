@@ -829,6 +829,16 @@ class SelfHostedAliasFacts:
     alias: str
     endpoint_id: UUID
     judge_certified: bool
+    quantization: str | None
+    requires_quantization: bool
+
+
+def model_reproducibility_refusal(model: EndpointModel) -> str | None:
+    """Require exact quantization for GGUF models before execution."""
+    is_gguf = model.model_format == "gguf" or "gguf" in model.model_id.casefold()
+    if is_gguf and not model.quantization:
+        return "GGUF model quantization is unknown; refresh the endpoint before running"
+    return None
 
 
 async def owned_alias_facts(
@@ -855,6 +865,8 @@ async def owned_alias_facts(
             alias=model.gateway_alias,
             endpoint_id=endpoint.endpoint_id,
             judge_certified=model.judge_certified_at is not None,
+            quantization=model.quantization,
+            requires_quantization=model_reproducibility_refusal(model) is not None,
         )
         for model, endpoint in rows.all()
         if endpoint_is_live(endpoint, now)
@@ -862,7 +874,14 @@ async def owned_alias_facts(
 
 
 async def self_hosted_route_refusal(
-    session: AsyncSession, *, user_id: str, model: str, judge_model: str | None
+    session: AsyncSession,
+    *,
+    user_id: str,
+    model: str,
+    judge_model: str | None,
+    model_quantization: str | None = None,
+    judge_model_quantization: str | None = None,
+    require_snapshot_match: bool = False,
 ) -> str | None:
     """Why a frozen route's self-hosted aliases may not run now; None when they may."""
     aliases = {
@@ -875,17 +894,36 @@ async def self_hosted_route_refusal(
         return (
             "self-hosted model is no longer served by one of your connected endpoints"
         )
+    if is_self_hosted_alias(model) and facts[model].requires_quantization:
+        return "self-hosted GGUF model quantization is unknown; refresh the endpoint"
     if judge_model and is_self_hosted_alias(judge_model):
         if judge_model not in facts:
             return (
                 "self-hosted judge is no longer served by one of your connected "
                 "endpoints"
             )
+        if facts[judge_model].requires_quantization:
+            return (
+                "self-hosted GGUF judge quantization is unknown; refresh the endpoint"
+            )
         if not facts[judge_model].judge_certified:
             return (
                 "self-hosted judge model is no longer certified; "
                 "run certify-judge first"
             )
+    if require_snapshot_match:
+        for alias, expected in (
+            (model, model_quantization),
+            (judge_model, judge_model_quantization),
+        ):
+            if (
+                alias
+                and is_self_hosted_alias(alias)
+                and facts[alias].quantization != expected
+            ):
+                return (
+                    f"self-hosted model {alias} quantization changed; submit a new run"
+                )
     return None
 
 
@@ -905,13 +943,23 @@ async def endpoint_catalog(
         for model in endpoint.models:
             if model.disappeared_at is not None:
                 continue
+            if model_reproducibility_refusal(model) is not None:
+                continue
             if judge_only and model.judge_certified_at is None:
                 continue
             models.append(
                 CatalogModel(
                     provider_model_id=model.gateway_alias,
                     harbor_model_name=f"openai/{model.gateway_alias}",
-                    display_name=f"{model.display_name} · {endpoint.label}",
+                    display_name=" · ".join(
+                        part
+                        for part in (
+                            model.display_name,
+                            model.quantization,
+                            endpoint.label,
+                        )
+                        if part
+                    ),
                     context_length=model.context_length,
                     supported_parameters=tuple(
                         name

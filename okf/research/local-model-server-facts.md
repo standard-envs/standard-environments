@@ -71,7 +71,10 @@ The observed model was served as
 `UD-IQ1_M`. The quantization is a server-selected build property and is not a
 suffix on the OpenAI model id. The probe may use the safe parent component of
 the llama.cpp model path to recover that exact quantization, but it discards
-the complete local path.
+the complete local path. Unsloth Studio may identify as vLLM and return several
+cached models; `/props.model_alias` still identifies the loaded row. GGUF runs
+are admitted only after that row has an exact quantization, and the selected
+quantization is frozen on the job gateway route.
 
 ## LM Studio
 

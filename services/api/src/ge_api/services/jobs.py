@@ -165,10 +165,18 @@ class PlatformGatewayIntent:
     plan: GatewayRoutePlan
     #: A self-hosted judge alias the run's key must also reach (ticket 144).
     judge_model: str | None = None
+    model_quantization: str | None = None
+    judge_model_quantization: str | None = None
 
     @property
-    def identity(self) -> tuple[str, str, str | None]:
-        return (self.lifecycle.gateway_id, self.plan.gateway_model, self.judge_model)
+    def identity(self) -> tuple[str, str, str | None, str | None, str | None]:
+        return (
+            self.lifecycle.gateway_id,
+            self.plan.gateway_model,
+            self.judge_model,
+            self.model_quantization,
+            self.judge_model_quantization,
+        )
 
     def route_row(self, *, job_id: UUID, max_budget_usd: float) -> JobGatewayRoute:
         if not math.isfinite(max_budget_usd):
@@ -182,6 +190,8 @@ class PlatformGatewayIntent:
             key_alias=f"ge-job-{job_id}",
             model=self.plan.gateway_model,
             judge_model=self.judge_model,
+            model_quantization=self.model_quantization,
+            judge_model_quantization=self.judge_model_quantization,
             protocol=self.plan.protocol.value,
             max_budget_usd=max_budget_usd,
             secret_ref=self.lifecycle.secret_ref(job_id),
@@ -241,12 +251,19 @@ def _platform_gateway_intent(
             "zero-cost harnesses do not use the platform model gateway"
         )
     facts = self_hosted or {}
+    model_quantization: str | None = None
     try:
         if is_self_hosted_alias(model):
             if model not in facts:
                 raise JobSubmissionRefused(
                     "self-hosted model is not served by one of your connected endpoints"
                 )
+            if facts[model].requires_quantization:
+                raise JobSubmissionRefused(
+                    "self-hosted GGUF model quantization is unknown; "
+                    "refresh the endpoint"
+                )
+            model_quantization = facts[model].quantization
             plan = registry.self_hosted_plan(harnesses, model)
         else:
             if not is_openrouter_judge_route(model):
@@ -258,6 +275,7 @@ def _platform_gateway_intent(
     except ValueError as exc:
         raise JobSubmissionRefused(str(exc)) from exc
     judge_model: str | None = None
+    judge_model_quantization: str | None = None
     if judge_selector is not None and is_self_hosted_judge_route(judge_selector):
         if judge_credential_id is not None:
             # The credential would replace the gateway verifier channel.
@@ -276,8 +294,13 @@ def _platform_gateway_intent(
                 "self-hosted judge model is not certified; run certify-judge first"
             )
         judge_model = alias
+        judge_model_quantization = judge_facts.quantization
     return PlatformGatewayIntent(
-        lifecycle=lifecycle, plan=plan, judge_model=judge_model
+        lifecycle=lifecycle,
+        plan=plan,
+        judge_model=judge_model,
+        model_quantization=model_quantization,
+        judge_model_quantization=judge_model_quantization,
     )
 
 
@@ -363,7 +386,13 @@ async def _readmit_self_hosted_route(
     """A frozen self-hosted alias is retried only while it is still served
     by the submitter's live endpoint and, as a judge, still certified."""
     reason = await self_hosted_route_refusal(
-        session, user_id=user_id, model=source.model, judge_model=source.judge_model
+        session,
+        user_id=user_id,
+        model=source.model,
+        judge_model=source.judge_model,
+        model_quantization=source.model_quantization,
+        judge_model_quantization=source.judge_model_quantization,
+        require_snapshot_match=True,
     )
     if reason is not None:
         raise JobSubmissionRefused(reason)
@@ -393,6 +422,8 @@ async def _retry_gateway_route(
         key_alias=f"ge-job-{replacement_job_id}",
         model=source.model,
         judge_model=source.judge_model,
+        model_quantization=source.model_quantization,
+        judge_model_quantization=source.judge_model_quantization,
         protocol=source.protocol,
         max_budget_usd=source.max_budget_usd,
         token_id=None,
@@ -1252,7 +1283,8 @@ def _incompatible_active_fields(
     bindings: dict[CredentialRole, UUID],
     env_rows: list[Any],
     model_route: ModelRoute | None,
-    gateway_route_identity: tuple[str, str, str | None] | None = None,
+    gateway_route_identity: tuple[str, str, str | None, str | None, str | None]
+    | None = None,
     environment_kwargs: dict[str, Any] | None = None,
 ) -> list[str]:
     fields: list[str] = []
@@ -1275,6 +1307,8 @@ def _incompatible_active_fields(
             active.gateway_route.gateway_id,
             active.gateway_route.model,
             active.gateway_route.judge_model,
+            active.gateway_route.model_quantization,
+            active.gateway_route.judge_model_quantization,
         )
         if active.gateway_route is not None
         else None

@@ -6073,6 +6073,17 @@
             "title": "Job Id",
             "type": "string"
           },
+          "judge_model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Model Quantization"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -6094,6 +6105,17 @@
             },
             "title": "Live Trial Ids",
             "type": "array"
+          },
+          "model_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Quantization"
           },
           "refused_env_count": {
             "default": 0,

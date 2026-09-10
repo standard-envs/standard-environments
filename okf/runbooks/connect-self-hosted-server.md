@@ -115,6 +115,10 @@ or restart the tunnel before refreshing the endpoint.
    from `/v1/models`, `/props`, and `/slots`. When advertised, the row also
    shows tool and reasoning support, parallel slots, speculative decoding,
    and the llama.cpp build. The local model path is never retained.
+   A GGUF model whose exact quantization is still unknown remains visible here
+   with a warning but is unavailable in run selectors. Refresh after loading
+   the intended build. Each accepted run records the selected quantization;
+   retries refuse to proceed if the same alias now resolves to another build.
 
 ## Option B: public HTTPS URL
 

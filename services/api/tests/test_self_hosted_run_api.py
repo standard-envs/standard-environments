@@ -14,6 +14,7 @@ import pytest
 import sqlalchemy as sa
 
 from ge_api.db.tables import (
+    EndpointModel,
     Job,
     JobGatewayRoute,
     JobSubmission,
@@ -298,6 +299,12 @@ async def test_submission_routes_a_self_hosted_alias_through_the_gateway(
         m["gateway_alias"] for m in endpoint["models"] if m["model_id"] == "gemma-4-2b"
     )
     headers = as_user("dev-contributor")
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(model_format="gguf", quantization="UD-IQ1_M")
+    )
+    await session.commit()
 
     unproven = await client.post(
         "/jobs",
@@ -391,7 +398,10 @@ async def test_submission_routes_a_self_hosted_alias_through_the_gateway(
     assert route is not None
     assert route.model == alias
     assert route.judge_model == judge_alias
+    assert route.model_quantization == "UD-IQ1_M"
+    assert route.judge_model_quantization is None
     assert route.protocol == "openai_compatible"
+    assert accepted.json()["model_quantization"] == "UD-IQ1_M"
     assert wired.prepared == []
     config = (
         await session.execute(
@@ -412,6 +422,8 @@ def test_replacement_routes_keep_the_judge_alias() -> None:
         key_alias="ge-job-x",
         model="sh-1a2b3c4d-qwen",
         judge_model="sh-1a2b3c4d-gemma",
+        model_quantization="UD-IQ1_M",
+        judge_model_quantization="Q4_K_M",
         protocol="openai_compatible",
         max_budget_usd=Decimal("1.0"),
         token_id=None,
@@ -421,6 +433,48 @@ def test_replacement_routes_keep_the_judge_alias() -> None:
     assert clone is not None
     assert clone.judge_model == "sh-1a2b3c4d-gemma"
     assert clone.model == source.model
+    assert clone.model_quantization == "UD-IQ1_M"
+    assert clone.judge_model_quantization == "Q4_K_M"
+
+
+async def test_unknown_gguf_quantization_is_visible_but_cannot_run(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    model = endpoint["models"][0]
+    alias = model["gateway_alias"]
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(model_format="gguf", quantization=None)
+    )
+    await session.commit()
+
+    settings = await client.get(
+        "/settings/endpoints", headers=as_user("dev-contributor")
+    )
+    stored = next(
+        item
+        for endpoint_row in settings.json()
+        for item in endpoint_row["models"]
+        if item["gateway_alias"] == alias
+    )
+    assert stored["model_format"] == "gguf" and stored["quantization"] is None
+
+    roster = await client.get("/agents", headers=as_user("dev-contributor"))
+    goose = next(row for row in roster.json()["items"] if row["name"] == "goose")
+    assert alias not in (goose["self_hosted_models"] or {}).get("choices", [])
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": alias}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "quantization is unknown" in refused.text
 
 
 async def test_a_silent_connector_takes_its_models_off_the_run_surface(
@@ -477,6 +531,34 @@ async def _failed_self_hosted_job(
     source.finished_at = datetime.now(UTC)
     await session.commit()
     return source
+
+
+async def test_retry_refuses_when_alias_now_serves_another_quantization(
+    client: httpx.AsyncClient, session, task, api_app
+) -> None:
+    endpoint = await _connected_endpoint(client, api_app)
+    alias = endpoint["models"][0]["gateway_alias"]
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(model_format="gguf", quantization="UD-IQ1_M")
+    )
+    await session.commit()
+    source = await _failed_self_hosted_job(client, session, task, alias)
+    assert source.gateway_route.model_quantization == "UD-IQ1_M"
+
+    await session.execute(
+        sa.update(EndpointModel)
+        .where(EndpointModel.gateway_alias == alias)
+        .values(quantization="UD-Q4_K_XL")
+    )
+    await session.commit()
+    refused = await client.post(
+        f"/jobs/{source.job_id}/retry-agent",
+        headers=as_user("dev-contributor"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "quantization changed" in refused.text
 
 
 async def test_agent_retry_readmits_the_frozen_self_hosted_alias(

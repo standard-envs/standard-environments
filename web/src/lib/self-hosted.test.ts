@@ -93,6 +93,16 @@ describe("capabilityChips", () => {
       "loaded",
     ]);
   });
+
+  it("warns when a GGUF model has no exact quantization", () => {
+    const chips = capabilityChips(
+      model({ modelId: "unsloth/Qwen-GGUF", modelFormat: "gguf" }),
+    );
+    expect(chips).toContainEqual({
+      label: "quantization required to run",
+      tone: "warn",
+    });
+  });
 });
 
 describe("presentation tables", () => {

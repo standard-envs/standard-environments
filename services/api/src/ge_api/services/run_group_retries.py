@@ -723,6 +723,8 @@ def _clone_gateway_route(
         key_alias=f"ge-job-{replacement_job_id}",
         model=source.model,
         judge_model=source.judge_model,
+        model_quantization=source.model_quantization,
+        judge_model_quantization=source.judge_model_quantization,
         protocol=source.protocol,
         max_budget_usd=slot_estimate or source.max_budget_usd,
         token_id=None,
@@ -1064,6 +1066,9 @@ async def _create_run_group_attempt_replacement(
             user_id=source.submitted_by or "",
             model=source.gateway_route.model,
             judge_model=source.gateway_route.judge_model,
+            model_quantization=source.gateway_route.model_quantization,
+            judge_model_quantization=(source.gateway_route.judge_model_quantization),
+            require_snapshot_match=True,
         )
         if reason is not None:
             raise RunGroupRefused(reason)
