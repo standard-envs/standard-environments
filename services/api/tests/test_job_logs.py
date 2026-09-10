@@ -15,6 +15,15 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.scrubber import scrub
 
 
+@pytest.fixture(autouse=True)
+def isolated_log_admission(monkeypatch):
+    from ge_api.routers import jobs
+    from ge_api.services import job_logs
+
+    monkeypatch.setattr(jobs, "LOG_READS", job_logs.LogReadAdmission())
+    job_logs._LOG_CACHE.clear()
+
+
 @pytest.mark.anyio
 async def test_retained_pretrial_log_is_bounded_and_scrubbed(tmp_path):
     storage = LocalFileStorage(tmp_path / "cas")
@@ -75,6 +84,10 @@ async def test_log_route_owner_or_admin_without_trials(tmp_path, admin, owner, s
         transport=httpx.ASGITransport(app), base_url="http://test"
     ) as client:
         response = await client.get(f"/jobs/{job_id}/logs")
+        if status == 200:
+            throttled = await client.get(f"/jobs/{job_id}/logs")
+            assert throttled.status_code == 429
+            assert throttled.headers["Retry-After"] == "2"
     assert response.status_code == status
     if status == 200:
         assert response.json()[0]["content"] == "AGY_MODEL_EFFORT is missing"
@@ -367,3 +380,106 @@ async def test_remote_log_uses_registered_opaque_scrubber(tmp_path):
     assert log.status == "available"
     assert "remote failure:" in log.content
     assert opaque not in log.content
+
+
+@pytest.mark.anyio
+async def test_log_admission_rejects_parallel_reads_and_retains_cancelled_slot():
+    import asyncio
+
+    from ge_api.services.job_logs import LogReadAdmission, LogReadBusy
+
+    gate = LogReadAdmission()
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def heavy():
+        entered.set()
+        await release.wait()
+
+    first = asyncio.create_task(gate.run("owner", heavy))
+    await entered.wait()
+    with pytest.raises(LogReadBusy):
+        await gate.run("owner", heavy)
+    second = asyncio.create_task(gate.run("admin", heavy))
+    await asyncio.sleep(0)
+    with pytest.raises(LogReadBusy):
+        await gate.run("third", heavy)
+    first.cancel()
+    await asyncio.sleep(0)
+    assert "owner" in gate.active
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    await second
+    assert not gate.active
+    with pytest.raises(LogReadBusy):
+        await gate.run("owner", heavy)
+
+
+@pytest.mark.anyio
+async def test_log_admission_principal_history_is_bounded():
+    from ge_api.services.job_logs import LogReadAdmission
+
+    gate = LogReadAdmission()
+    for index in range(1025):
+        await gate.run(str(index), AsyncMock())
+    assert len(gate.started) == 1024
+    assert "0" not in gate.started
+
+
+@pytest.mark.anyio
+async def test_remote_cache_reuses_digest_and_invalidates_credentials_and_estate(
+    tmp_path, monkeypatch
+):
+    import json
+
+    from ge_api.services import job_logs
+    from ge_core.scrubber import Scrubber
+
+    source = LocalFileStorage(tmp_path / "cas")
+    output = tmp_path / "output"
+    output.mkdir()
+    opaque = "vendoropaque-7xZ9N2pQ6rT4uV8wA1bC5dE3fG0hJ2kL9mN7"
+    (output / "harbor.log").write_text(opaque)
+    stored = await source.put_dir_layered(output)
+    factory = AsyncMock(
+        return_value=SimpleNamespace(get_prefix=source.get_prefix, close=AsyncMock())
+    )
+    monkeypatch.setattr(job_logs, "phase_storage", factory)
+    settings = SimpleNamespace(
+        gcpbatch=SimpleNamespace(model_dump_json=lambda: "estate-a")
+    )
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        environment="gcpbatch",
+        external_ref=json.dumps({"agent": {"output_digest": stored.digest}}),
+    )
+
+    async def read(scope, masker):
+        return await job_logs.read_job_logs(job, [], settings, None, masker, scope)
+
+    await read(("owner", "before-registration"), scrub)
+    job.external_ref = json.dumps(
+        {"agent": {"output_digest": stored.digest}, "grader": {"status": "running"}}
+    )
+    await read(("owner", "before-registration"), scrub)
+    assert factory.await_count == 1
+    masked = await read(("owner", "after-registration"), Scrubber([opaque]))
+    assert opaque not in masked[0].content
+    assert factory.await_count == 2
+    await read(("admin", "after-registration"), Scrubber([opaque]))
+    assert factory.await_count == 3
+    settings.gcpbatch.model_dump_json = lambda: "estate-b"
+    await read(("admin", "after-registration"), Scrubber([opaque]))
+    assert factory.await_count == 4
+
+
+def test_sanitized_log_cache_evicts_old_entries():
+    from ge_api.services import job_logs
+
+    for index in range(17):
+        job_logs.cache_log(
+            (str(index),),
+            job_logs.JobLogRead(phase="agent", status="available", content="safe"),
+        )
+    assert len(job_logs._LOG_CACHE) == 16
+    assert ("0",) not in job_logs._LOG_CACHE

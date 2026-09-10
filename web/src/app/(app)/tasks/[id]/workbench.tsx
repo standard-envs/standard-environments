@@ -9,7 +9,7 @@
  * could be swapped by editing `workbenchLayout` — no bespoke view code.
  */
 
-import { JobLogs } from "./job-logs";
+import { JobLogs, JobLogsDisclosure } from "./job-logs";
 
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -367,12 +367,7 @@ export function Workbench({
             />
           )}
           {run.job && !(initialJobId && !activeTrial && !configuring) ? (
-            <details className="shrink-0 border-t border-border p-3">
-              <summary className="cursor-pointer text-xs">Execution logs</summary>
-              <div className="max-h-96 overflow-y-auto">
-                <JobLogs jobId={run.job.id} terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)} />
-              </div>
-            </details>
+            <JobLogsDisclosure jobId={run.job.id} terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)} />
           ) : null}
         </section>
       </div>

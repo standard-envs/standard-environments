@@ -5,15 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable
+import time
+from collections import OrderedDict
+from collections.abc import Callable, Coroutine
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobProviderPhase, JobSubmission, UserCredential
 from ge_api.services.credentials import live_secrets
+from ge_api.services.task_workspace import _await_without_cancelling
 from ge_core.adapters.factory import load_gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
 from ge_core.adapters.s3_storage import S3Storage
@@ -39,16 +42,57 @@ class JobLogRead(BaseModel):
     truncated: bool = False
 
 
+class LogReadBusy(Exception):
+    pass
+
+
+class LogReadAdmission:
+    """Bound heavy requests and principal bookkeeping within this API process."""
+
+    def __init__(self) -> None:
+        self.active: set[str] = set()
+        self.started: OrderedDict[str, float] = OrderedDict()
+
+    async def run[T](
+        self, principal: str, read: Callable[[], Coroutine[Any, Any, T]]
+    ) -> T:
+        now = time.monotonic()
+        if len(self.active) >= 2 or principal in self.active:
+            raise LogReadBusy()
+        if now - self.started.get(principal, float("-inf")) < 2:
+            raise LogReadBusy()
+        self.started.pop(principal, None)
+        self.started[principal] = now
+        while len(self.started) > 1024:
+            self.started.popitem(last=False)
+        self.active.add(principal)
+        try:
+            return await _await_without_cancelling(asyncio.create_task(read()))
+        finally:
+            self.active.remove(principal)
+
+
+LOG_READS = LogReadAdmission()
+_LOG_CACHE: OrderedDict[tuple[str, ...], JobLogRead] = OrderedDict()
+
+
+def cache_log(key: tuple[str, ...], value: JobLogRead) -> None:
+    _LOG_CACHE.pop(key, None)
+    _LOG_CACHE[key] = value
+    while len(_LOG_CACHE) > 16:
+        _LOG_CACHE.popitem(last=False)
+
+
 async def credential_scrubber(
     session: AsyncSession, store: SecretStore, job: JobSubmission
-) -> Scrubber:
+) -> tuple[Scrubber, str]:
     ids = {
         bound_id for role in CredentialRole if (bound_id := job.credential_for(role))
     }
     if not job.submitted_by:
         if ids:
             raise ValueError("bound credentials have no owner")
-        return Scrubber()
+        return Scrubber(), digest_bytes(b"[]")
     materials = await live_secrets(
         session, store, user_id=job.submitted_by, include_revoked=True
     )
@@ -71,7 +115,8 @@ async def credential_scrubber(
                 pending.extend((key, item) for item in value)
             elif isinstance(value, str) and key and is_sensitive_key(key) and value:
                 scrubber.register(value)
-    return scrubber
+    fingerprint = digest_bytes(json.dumps(sorted(set(materials))).encode())
+    return scrubber, fingerprint
 
 
 async def retained_log(
@@ -184,6 +229,7 @@ async def read_job_logs(
     settings: Settings,
     secrets: SecretStore,
     scrub_log: Callable[[str], str],
+    cache_scope: tuple[str, str] | None = None,
 ) -> list[JobLogRead]:
     if job.environment not in {"gcpbatch", "awsbatch"}:
         try:
@@ -192,6 +238,7 @@ async def read_job_logs(
             logger.exception("Cannot read local job log job=%s", job.job_id)
             return [JobLogRead(phase="execution", status="unavailable")]
     digests = {phase.phase: phase.output_digest for phase in phases}
+    reference = {}
     try:
         reference = json.loads(job.external_ref or "{}")
         for name in ("agent", "grader"):
@@ -205,10 +252,38 @@ async def read_job_logs(
         if not digest:
             result.append(JobLogRead(phase=phase, status="missing"))
             continue
+        key = None
+        if cache_scope is not None and isinstance(reference, dict):
+            location = (
+                reference.get(phase) if job.environment == "awsbatch" else reference
+            )
+            location = location if isinstance(location, dict) else {}
+            storage_identity = json.dumps(
+                {name: location.get(name) for name in ("project", "region", "bucket")}
+            )
+            estate = digest_bytes(
+                getattr(settings, job.environment).model_dump_json().encode()
+            )
+            key = (
+                *cache_scope,
+                str(job.job_id),
+                phase,
+                digest,
+                estate,
+                digest_bytes(storage_identity.encode()),
+            )
+            cached = _LOG_CACHE.get(key)
+            if cached is not None:
+                _LOG_CACHE.move_to_end(key)
+                result.append(cached)
+                continue
         storage = None
         try:
             storage = await phase_storage(settings, secrets, job, phase)
-            result.append(await retained_log(storage, digest, phase, scrub_log))
+            log = await retained_log(storage, digest, phase, scrub_log)
+            if key is not None:
+                cache_log(key, log)
+            result.append(log)
         except Exception:
             logger.exception(
                 "Cannot read retained job log job=%s phase=%s", job.job_id, phase

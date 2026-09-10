@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import * as api from "@/data/client";
-import { JobLogs } from "./job-logs";
+import { JobLogs, JobLogsDisclosure } from "./job-logs";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -28,4 +28,17 @@ it("explains oversized preview refusal", async () => {
   }]);
   render(<QueryClientProvider client={new QueryClient()}><JobLogs jobId="job" terminal /></QueryClientProvider>);
   expect(await screen.findByText("This log exceeds the 32 MiB preview limit.")).toBeInTheDocument();
+});
+
+it("does not fetch collapsed logs and loads them when expanded", async () => {
+  const fetch = vi.spyOn(api, "fetchJobLogs").mockResolvedValue([]);
+  render(<QueryClientProvider client={new QueryClient()}><JobLogsDisclosure jobId="job" terminal={false} /></QueryClientProvider>);
+  expect(fetch).not.toHaveBeenCalled();
+  const disclosure = screen.getByText("Execution logs").closest("details")!;
+  disclosure.open = true;
+  fireEvent(disclosure, new Event("toggle"));
+  await waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+  disclosure.open = false;
+  fireEvent(disclosure, new Event("toggle"));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Refresh logs" })).not.toBeInTheDocument());
 });

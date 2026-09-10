@@ -270,6 +270,12 @@ truncation cannot expose credentials spanning the preview boundary and late
 errors remain visible. Larger sources return an explicit `too_large` state.
 Missing artifacts and retrieval failures remain distinct states.
 
+Per-process request admission bounds expensive reads globally and per principal.
+A bounded cache retains sanitized remote previews by immutable output digest,
+storage identity and credential fingerprint; credential availability is checked
+before reuse. Mutable local logs are read afresh. Cancellation does not release
+an admission slot while its background read or scrubbing work is still active.
+
 GCP reads honor the configured worker credential through the shared factory
 loader; AWS reads use the configured profile and phase-specific CAS prefix.
 Completed agent/grader digests can be read from the current durable handle while

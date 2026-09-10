@@ -364,7 +364,9 @@ Reload verifies the job belongs to the selected draft revision before showing it
 A New run action exits that exact-job view so a completed run does not permanently
 disable submission controls.
 
-The log panel polls while active and supports explicit refresh after termination.
+Optional log panels load only when expanded. The visible log panel polls while
+active and supports explicit refresh after termination; failed pretrial panels
+remain immediately visible.
 It distinguishes missing output, oversized sources and read failures, labels tail previews,
 and keeps agent/grader logs separate. The API authorizes submitter/admin access.
 Reading these logs does not synthesize trials, infer scores, or rewrite historical

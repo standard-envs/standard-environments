@@ -61,7 +61,13 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
-from ge_api.services.job_logs import JobLogRead, credential_scrubber, read_job_logs
+from ge_api.services.job_logs import (
+    LOG_READS,
+    JobLogRead,
+    LogReadBusy,
+    credential_scrubber,
+    read_job_logs,
+)
 from ge_api.services.jobs import (
     ActiveJobInvariantError,
     DraftRunSubject,
@@ -471,18 +477,36 @@ async def get_job_logs(
     job = await session.get(JobSubmission, job_id)
     if job is None or not (principal.is_admin or job.submitted_by == principal.user_id):
         raise HTTPException(status_code=404, detail=f"no job {job_id}")
-    phases = list(
-        await session.scalars(
-            sa.select(JobProviderPhase).where(JobProviderPhase.job_id == job_id)
+
+    async def read() -> list[JobLogRead]:
+        phases = list(
+            await session.scalars(
+                sa.select(JobProviderPhase).where(JobProviderPhase.job_id == job_id)
+            )
         )
-    )
+        try:
+            scrub_log, fingerprint = await credential_scrubber(
+                session, services.secrets, job
+            )
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "Job log credentials unavailable job=%s", job_id
+            )
+            return [JobLogRead(phase="execution", status="unavailable")]
+        return await read_job_logs(
+            job,
+            phases,
+            services.settings,
+            services.secrets,
+            scrub_log,
+            cache_scope=(principal.user_id, fingerprint),
+        )
+
     try:
-        scrub_log = await credential_scrubber(session, services.secrets, job)
-    except Exception:
-        logging.getLogger(__name__).warning(
-            "Job log credentials unavailable job=%s", job_id
-        )
-        return [JobLogRead(phase="execution", status="unavailable")]
-    return await read_job_logs(
-        job, phases, services.settings, services.secrets, scrub_log
-    )
+        return await LOG_READS.run(principal.user_id, read)
+    except LogReadBusy as exc:
+        raise HTTPException(
+            status_code=429,
+            detail="Log reads are busy; retry shortly",
+            headers={"Retry-After": "2"},
+        ) from exc

@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchJobLogs } from "@/data/client";
 import { useIdentity } from "@/lib/identity";
@@ -33,5 +34,15 @@ export function JobLogs({ jobId, terminal }: { jobId: string; terminal: boolean 
       <button type="button" className="mt-3 text-xs underline"
         onClick={() => void logs.refetch()} disabled={logs.isFetching}>Refresh logs</button>
     </section>
+  );
+}
+
+export function JobLogsDisclosure(props: { jobId: string; terminal: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="shrink-0 border-t border-border p-3" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-xs">Execution logs</summary>
+      {open ? <div className="max-h-96 overflow-y-auto"><JobLogs {...props} /></div> : null}
+    </details>
   );
 }
