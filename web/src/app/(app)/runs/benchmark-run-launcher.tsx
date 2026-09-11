@@ -131,9 +131,7 @@ function BenchmarkRunLauncherIntent({
     targets,
   );
   const credentialSnapshot =
-    judge.judgeCredentialsLoading ||
-    judge.judgeCredentialsError ||
-    judge.judgeChoices.length === 0
+    judge.judgeCredentialsLoading || judge.judgeCredentialsError
       ? undefined
       : judge.judgeChoices;
   const refusal =

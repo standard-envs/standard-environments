@@ -347,6 +347,33 @@ describe("runTargetRefusal with a picked vault credential (PR 346)", () => {
       [],
     );
   });
+
+  it("refuses a selected credential missing from a successful vault snapshot", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/one", credentialId: "cred-2" },
+    ];
+    const unrelated: readonly Credential[] = [
+      {
+        id: "openai-1",
+        provider: "openai",
+        kind: "api_key",
+        label: "OpenAI",
+        fingerprint: "fp-openai",
+        hint: "sk-proj-…live",
+        credentialSource: "byo_api_key",
+        health: "valid",
+        usable: true,
+        isDefault: true,
+        createdAt: "2026-09-11T16:25:35Z",
+      },
+    ];
+
+    expect(runTargetRefusal(roster, chosen, new Set(), unrelated)).toBe(
+      "The selected credential is no longer available.",
+    );
+    expect(resolveRunTargets(roster, chosen, new Set(), [])).toEqual([]);
+  });
 });
 
 describe("useDelistedTargetConfirmation", () => {

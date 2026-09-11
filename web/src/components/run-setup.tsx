@@ -157,14 +157,7 @@ function nativeCredentialRefusal(
     (credential) => credential.id === target.credentialId,
   );
   if (!selected) {
-    const hasAuthoritativeProviderRows = vaultCredentials.some(
-      (credential) =>
-        credential.provider === agent.credentialProvider &&
-        agent.credentialKinds.includes(credential.kind),
-    );
-    return hasAuthoritativeProviderRows
-      ? "The selected credential is no longer available."
-      : null;
+    return "The selected credential is no longer available.";
   }
   if (!selected.usable) {
     return selected.unusableReason ?? "The selected credential is no longer usable.";
@@ -436,7 +429,7 @@ export function useRunSetupController(
     judgeCatalogRefusal,
   } = judge;
   const credentialSnapshot =
-    judgeCredentialsLoading || judgeCredentialsError || judgeChoices.length === 0
+    judgeCredentialsLoading || judgeCredentialsError
       ? undefined
       : judgeChoices;
   const run = usePlatformRun(subject, devUserId, initialJobId);
