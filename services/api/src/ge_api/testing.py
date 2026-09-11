@@ -460,7 +460,38 @@ class InertOpenRouterGateway:
 
 
 @pytest.fixture
-def api_app(session: AsyncSession, bundle_storage):
+async def published_corpus_images(session: AsyncSession) -> None:
+    """The suite's bundle images, published to the central registry.
+
+    Production runs only images `ge-ingest dataset-images publish` recorded with
+    a registry digest (PR 345). The shared corpus bundle names `python:3.12-slim`
+    and every scaffolded draft names the default agent and verifier images, so
+    each API-app test starts with those rows present."""
+    from ge_api.db.tables.catalog import EnvironmentImage
+    from ge_core.harbor.scaffold import DEFAULT_AGENT_IMAGE, DEFAULT_VERIFIER_IMAGE
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+    from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
+
+    for index, reference in enumerate(
+        ("python:3.12-slim", DEFAULT_AGENT_IMAGE, DEFAULT_VERIFIER_IMAGE)
+    ):
+        name, tag = reference.rsplit(":", 1)
+        session.add(
+            EnvironmentImage(
+                reference=reference,
+                repository=f"{CENTRAL_REPOSITORY}/{name.rsplit('/', 1)[-1]}",
+                tag=tag,
+                registry_host=CENTRAL_REPOSITORY.split("/", 1)[0],
+                resolved_digest="sha256:" + str(5 + index) * 64,
+                digest_source=ImageDigestSource.REGISTRY_DIGEST,
+                image_origin=ImageOrigin.PLATFORM,
+            )
+        )
+    await session.flush()
+
+
+@pytest.fixture
+def api_app(session: AsyncSession, bundle_storage, published_corpus_images):
     """The FastAPI app, wired to the test session and temp storage.
 
     `get_session` is overridden with one that does *not* commit. The real

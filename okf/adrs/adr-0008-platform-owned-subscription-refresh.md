@@ -11,7 +11,7 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-09-11T19:02:59Z"
+timestamp: "2026-09-11T19:59:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
@@ -21,8 +21,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-11T19:02:59Z"
-  method: "Re-attested for CheaperInference user BYOK: credentials.py adds live API-key validation and gateway resolution without changing OAuth refresh, sweep, preflight, or same-identity retry behavior; focused credential and job tests plus the affected Python gate passed. Prior controller attestations remain applicable."
+  at: "2026-09-11T19:59:00Z"
+  method: "Combined PR345 Docker image staging with PR348 CheaperInference API-key validation and gateway resolution. OAuth refresh, sweep, preflight, and same-identity retry behavior remain unchanged; focused and touched-surface gates passed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"

@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-11T19:47:00Z"
+timestamp: "2026-09-11T19:59:00Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-11T19:47:00Z"
-  method: "Re-attested after the shared web hook separated stored-credential authority from optional provider discovery. Run and trial outcome queries are unchanged; the PR348 touched-surface gate passed 6,393 Python and 1,416 web tests."
+  at: "2026-09-11T19:59:00Z"
+  method: "Combined PR345 Docker image staging with PR348 credential-discovery isolation. Run and trial outcome authority remains unchanged; focused and complete touched-surface suites passed."
   status: pass
 stale_after: "2027-09-04"
 related:

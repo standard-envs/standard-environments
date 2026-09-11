@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-11T19:42:00Z"
+timestamp: "2026-09-11T19:59:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-11T19:42:00Z"
-  method: "PR348 review follow-up: 47 focused core gateway/catalog tests passed, including the shared 24-hour price age and five-minute future-skew bounds. Static typing and lint passed. No deployment or live execution-lane acceptance is claimed."
+  at: "2026-09-11T19:59:00Z"
+  method: "Combined PR345 Docker central-registry staging with PR348 CheaperInference BYOK routing. Price freshness, active replay, image staging, static checks, and touched-surface suites passed; no deployment or live execution-lane acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:

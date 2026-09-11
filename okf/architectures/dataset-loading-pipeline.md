@@ -36,11 +36,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-11T19:10:00Z"
+  at: "2026-09-11T19:59:00Z"
 verified:
-  by: "codex/ge-265-gcp-auth-host"
-  at: "2026-09-11T19:10:00Z"
-  method: "Re-attested after adding gateway credential provenance to JobSpec: worker launch and dataset publication behavior are unchanged, while user-funded LiteLLM jobs retain their BYOK source without exposing provider material. Runner, API, and affected Python gates passed; no new cloud acceptance is claimed."
+  by: "codex/pr348-currency"
+  at: "2026-09-11T19:59:00Z"
+  method: "Combined PR345 Docker central-registry staging with PR348 gateway credential provenance. Dataset publication behavior is unchanged; focused and touched-surface gates passed, with no new cloud acceptance claimed."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -57,7 +57,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-10T13:47:30Z"
+timestamp: "2026-09-11T17:38:18Z"
 ---
 
 # Dataset Loading Pipeline Architecture

@@ -23,7 +23,7 @@ from ge_api.db.tables.catalog import EnvironmentImage, TaskEnvironmentImage
 from ge_api.schemas import SandboxSelection
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.regrade import task_regrade_reasons
-from ge_api.services.task_runtime import inspect_image_references
+from ge_api.services.task_runtime import COMPOSE_FILES, inspect_image_references
 from ge_api.services.task_runtime_backfill import runtime_from_storage
 from ge_core.adapters.gcp_batch_runner import preflight_reasons
 from ge_core.aws_batch.resources import task_resources
@@ -40,6 +40,7 @@ from ge_core.harbor.source_approval import approved_mirrors, approved_source_ima
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
+from ge_core.models.sandbox_images import CENTRAL_REPOSITORY, require_registry_digest
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -144,8 +145,19 @@ async def registry_image_map(
     session: AsyncSession, references: list[str], *, task_id: UUID | None = None
 ) -> tuple[dict[str, str], list[str]]:
     """`(local ref -> registry@digest, unmapped refs)` from `environment_images`."""
+    mapping, missing, _ambiguous = await registry_image_bindings(
+        session, references, task_id=task_id
+    )
+    return mapping, missing
+
+
+async def registry_image_bindings(
+    session: AsyncSession, references: list[str], *, task_id: UUID | None = None
+) -> tuple[dict[str, str], list[str], set[str]]:
+    """`registry_image_map` plus the refs a task binds to more than one digest,
+    which stay unmapped and must never fall back to a global lookup."""
     if not references:
-        return {}, []
+        return {}, [], set()
     query = sa.select(EnvironmentImage)
     if task_id is not None:
         query = query.where(
@@ -179,7 +191,7 @@ async def registry_image_map(
         mapping.setdefault(row.reference, target)
     for reference in ambiguous:
         mapping.pop(reference, None)
-    return mapping, [r for r in references if r not in mapping]
+    return mapping, [r for r in references if r not in mapping], ambiguous
 
 
 def gateway_reach_reasons(meter: MeterSettings, environment: str) -> list[str]:
@@ -207,9 +219,18 @@ async def resolve_sandbox(
 ) -> tuple[str, dict[str, Any]]:
     """The `(environment, environment_kwargs)` pair a job row records."""
     if selection is None:
-        return settings.runner.environment.value, {}
+        # A request that names no sandbox runs on the configured runner; when
+        # that runner is Docker it freezes exactly like an explicit selection.
+        environment = settings.runner.environment.value
+        if environment != RunnerEnvironment.DOCKER.value:
+            return environment, {}
+        return environment, await _docker_frozen_images(
+            task, storage=storage, bundle_root=bundle_root, session=session
+        )
     if selection.provider == "docker":
-        return RunnerEnvironment.DOCKER.value, {}
+        return RunnerEnvironment.DOCKER.value, await _docker_frozen_images(
+            task, storage=storage, bundle_root=bundle_root, session=session
+        )
     if selection.provider == "awsbatch":
         return await resolve_aws_sandbox(
             settings=settings,
@@ -305,6 +326,158 @@ async def _index_runtime_now(
     return requirements.verifier_environment_mode, requirements.has_explicit_steps, refs
 
 
+#: Compose pull policies that keep a staged image; anything else re-pulls.
+_FROZEN_PULL_POLICIES = frozenset({"missing", "if_not_present", "never"})
+
+
+def _compose_pull_policies(root: Path) -> dict[str, str]:
+    """`service -> pull_policy` for every compose service that would re-pull."""
+    import yaml
+
+    offending: dict[str, str] = {}
+    for name in COMPOSE_FILES:
+        path = root / name
+        if not path.is_file():
+            continue
+        try:
+            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except yaml.YAMLError:
+            continue
+        services = document.get("services") if isinstance(document, dict) else None
+        if not isinstance(services, dict):
+            continue
+        for service, body in services.items():
+            policy = body.get("pull_policy") if isinstance(body, dict) else None
+            if isinstance(policy, str) and policy not in _FROZEN_PULL_POLICIES:
+                offending[str(service)] = policy
+    return offending
+
+
+async def bound_references(
+    session: AsyncSession, references: list[str], *, task_id: UUID
+) -> set[str]:
+    """Refs this task version is linked to at all, resolved or not; ingest
+    persists unresolved links too (`_link_images`), and those never fall back."""
+    if not references:
+        return set()
+    rows = await session.scalars(
+        sa.select(EnvironmentImage.reference)
+        .join(
+            TaskEnvironmentImage,
+            TaskEnvironmentImage.image_id == EnvironmentImage.image_id,
+        )
+        .where(
+            TaskEnvironmentImage.task_id == task_id,
+            EnvironmentImage.reference.in_(references),
+        )
+    )
+    return set(rows)
+
+
+async def _docker_frozen_images(
+    task: StoredRunSubject,
+    *,
+    storage: ObjectStorage | None,
+    bundle_root: Path | None,
+    session: AsyncSession | None,
+) -> dict[str, Any]:
+    """Bare `docker_image` tags -> pinned central-registry references, so the
+    Docker lane stages them instead of letting Docker fall back to Docker Hub."""
+    if storage is None or task.archive_digest is None:
+        return {}
+    if session is None:
+        raise JobSubmissionRefused(
+            "docker refused at submit: image freezing requires the catalog session"
+        )
+    try:
+        root = await materialise_bundle(
+            storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
+        )
+    except FileNotFoundError as exc:
+        # No such object: the worker cannot materialise it either, so Harbor
+        # never sees a bare tag. Anything else is transient and must not admit
+        # a job the worker could later run unfrozen (Codex security, PR 345).
+        logger.warning("docker image freeze skipped for %s: %s", task.org, exc)
+        return {}
+    except Exception as exc:  # noqa: BLE001 -- refused, never admitted unfrozen
+        raise JobSubmissionRefused(
+            "docker refused at submit: task bundle unreadable while freezing "
+            f"images ({type(exc).__name__}); retry the submission"
+        ) from exc
+    policies = _compose_pull_policies(root)
+    if policies:
+        raise JobSubmissionRefused(
+            "docker refused at submit: "
+            + "; ".join(
+                f"compose service {service!r} sets pull_policy {policy!r}, which "
+                "re-pulls a frozen image from its registry at run time"
+                for service, policy in sorted(policies.items())
+            )
+        )
+    sources = _admission_sources(root, "docker")
+    if sources is not None:
+        # The local lane has no source builder (build_job_runner): Harbor builds
+        # the Dockerfile itself, so its approved bases are staged like any image,
+        # which means each approval must already be a central-registry digest.
+        approved = _approved_sources(root, sources, task, "docker")
+        for base, target in sorted(approved.items()):
+            try:
+                require_registry_digest(target, CENTRAL_REPOSITORY)
+            except ValueError as exc:
+                raise JobSubmissionRefused(
+                    f"docker refused at submit: approved source for {base!r} is "
+                    f"not stageable on this lane: {exc}; mirror it into the "
+                    "central registry and re-approve"
+                ) from exc
+        return {"images": approved}
+    refs = local_image_references(root)
+    images, missing, ambiguous = await registry_image_bindings(
+        session, refs, task_id=task.task_id
+    )
+    for pinned in inspect_image_references(root, include_pinned=True):
+        if pinned in refs:
+            continue
+        try:  # already a digest: admitted as itself, central registry only
+            require_registry_digest(pinned, CENTRAL_REPOSITORY)
+        except ValueError as exc:
+            raise JobSubmissionRefused(f"docker refused at submit: {exc}") from exc
+        images[pinned] = pinned
+    if ambiguous:
+        raise JobSubmissionRefused(
+            "docker refused at submit: "
+            + "; ".join(
+                f"image {ref!r} is bound to more than one central registry digest "
+                "for this task version"
+                for ref in sorted(ambiguous)
+            )
+        )
+    if missing and task.task_id is not None:
+        # Only refs this version never bound fall back to the newest published
+        # digest; a bound-but-unresolved link stays this version's, unfrozen.
+        bound = await bound_references(session, missing, task_id=task.task_id)
+        if bound:
+            raise JobSubmissionRefused(
+                "docker refused at submit: "
+                + "; ".join(
+                    f"image {ref!r} is bound to this task version without a "
+                    "central registry digest; publish and re-review the version"
+                    for ref in sorted(bound)
+                )
+            )
+        fallback, missing = await registry_image_map(session, missing)
+        images.update(fallback)
+    if missing:
+        raise JobSubmissionRefused(
+            "docker refused at submit: "
+            + "; ".join(
+                f"image {ref!r} has no recorded central registry digest; "
+                "publish it with `ge-ingest dataset-images publish`"
+                for ref in missing
+            )
+        )
+    return {"images": images} if images else {}
+
+
 async def resolve_run_group_sandboxes(
     selection: SandboxSelection,
     *,
@@ -320,7 +493,15 @@ async def resolve_run_group_sandboxes(
     """Resolve a group from indexed facts; a task never indexed is indexed now
     from its stored bundle when `storage` is given, never admitted blind (166)."""
     if selection.provider == "docker":
-        return [(RunnerEnvironment.DOCKER.value, {}) for _task in tasks]
+        return [
+            (
+                RunnerEnvironment.DOCKER.value,
+                await _docker_frozen_images(
+                    task, storage=storage, bundle_root=bundle_root, session=session
+                ),
+            )
+            for task in tasks
+        ]
     if selection.provider == "awsbatch":
         if storage is None or bundle_root is None:
             raise JobSubmissionRefused("awsbatch requires stored task bundles")

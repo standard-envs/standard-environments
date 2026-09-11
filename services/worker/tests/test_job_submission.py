@@ -3219,6 +3219,50 @@ async def test_a_suspension_committed_after_claim_and_before_submit_is_refused(
     assert runner.submissions == []
 
 
+async def test_a_regrade_whose_image_cannot_be_staged_fails_at_the_grader_stage(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Codex/CodeRabbit (PR 345): a Docker regrade that cannot stage its frozen
+    image is classified at the grader stage and leaves no regrade wrapper."""
+    from ge_core.harbor.local_image_staging import LocalImageUnavailable
+    from ge_worker import service as service_module
+
+    class StagingFailsRunner(FakeRunner):
+        async def submit(self, spec: JobSpec) -> RunHandle:
+            raise LocalImageUnavailable("apex-agents-grader:0.2.0: pull failed")
+
+    runner = StagingFailsRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "regrade-unstaged", storage=bundle_storage
+    )
+    job = await _harbor_job_with_trials(
+        session, ingested_task, service, [JUDGE_FAILURE]
+    )
+    job.retry_of_trial_id = await session.scalar(
+        sa.select(Trial.trial_id).where(Trial.job_id == job.job_id)
+    )
+    await session.commit()
+    wrapper = (
+        service._services.settings.bundle_root.parent
+        / "regrade-sources"
+        / str(job.job_id)
+    )
+
+    async def exposed_source(_session, _job, *, bundle_root) -> None:
+        wrapper.mkdir(parents=True, exist_ok=True)  # what the real one leaves behind
+
+    monkeypatch.setattr(service_module, "prepare_grading_retry", exposed_source)
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "environment_image_unavailable"
+    assert job.failure_retryable is False
+    assert job.failure_stage == "grader"
+    assert not wrapper.exists()
+
+
 async def test_a_suspended_regrade_job_is_failed_at_the_grader_stage(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T19:48:00.558610+00:00",
+    "extracted_at": "2026-09-11T19:57:54.373955+00:00",
     "root_path": ".",
     "node_count": 347,
     "edge_count": 856,
@@ -245,12 +245,12 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-11T19:42:00Z",
+      "timestamp": "2026-09-11T19:59:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a7942295b914b5ed234ecb9743894b5bf49589bcdabba0db5bc855ac9d57e3d8",
+        "sha256": "c1e17eb03959a73639e7c5b74d0d43dc750db124f3d40b971a3b5d91e7dc5b41",
         "word_count": 1205,
         "verified_count": 1
       }
@@ -274,12 +274,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-11T19:02:59Z",
+      "timestamp": "2026-09-11T19:59:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4fbd3a3841ab35e1ee2444314af0793a7bb005d7a435dae0fc32cbd4ba299146",
+        "sha256": "aa270f3c4c6e19ff0a62040fbbc9b61758b6c6306912d849e160046c17be03fa",
         "word_count": 690,
         "verified_count": 1
       }
@@ -390,12 +390,12 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-10T03:42:14Z",
+      "timestamp": "2026-09-11T17:38:18Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "173a14e723a6aa95e16b0f09bd658232e99992cf11fbe5904a24bffeab8c70c9",
+        "sha256": "1273313792f58e2c1a9fc280d69bd61b58be5b032ee8ab173cb26c86127ffcec",
         "word_count": 4890,
         "verified_count": 1
       }
@@ -416,12 +416,12 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-10T03:42:14Z",
+      "timestamp": "2026-09-11T16:46:47Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c518308843e03410647468ba8f1e84e4f903eecaa3b4e377104ae7f70e24f5e2",
+        "sha256": "a3247b7a016993ccdae56b080e13b7c0143e94ec9eabe65c397293da7cc24dc3",
         "word_count": 762,
         "verified_count": 1
       }
@@ -442,12 +442,12 @@
       ],
       "description": "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation.",
       "resource": null,
-      "timestamp": "2026-09-10T03:42:14Z",
+      "timestamp": "2026-09-11T16:46:47Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7bcd4b87d7662100a769886803fb8c742afec0141068f8b75031913eff9df31a",
+        "sha256": "3c974dbce9e81c032d8c2df6f2cacd66fab31ecaa57513ba9eb5c369ccd4780d",
         "word_count": 1851,
         "verified_count": 1
       }
@@ -469,12 +469,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-11T00:52:00Z",
+      "timestamp": "2026-09-11T17:38:18Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4d6cb8f2dd9e3209cab4efa6a80201c7051a361d4a8790004af42a41ec60ff5c",
+        "sha256": "582d8f71b1b963ffe7b5d95418798533e2ff75ac62b72f7dfb6fc8c53c777ce4",
         "word_count": 2297,
         "verified_count": 1
       }
@@ -554,17 +554,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-11T19:10:00Z",
+      "timestamp": "2026-09-11T19:59:00Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a27784cfa31882a4586aa98001964bfc6f50931fba14b20b2f8aa0866a53823d",
+        "sha256": "34fd27be8eb0804d9634d5d926149cfb9c8429fb79228e551de748bad3394482",
         "word_count": 3806,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-11T19:10:00Z",
+          "at": "2026-09-11T19:59:00Z",
           "tool": null,
           "metadata": {}
         }
@@ -698,12 +698,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-11T19:42:00Z",
+      "timestamp": "2026-09-11T19:59:00Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "9412d72bc238456122330a0d24420390c2eaf15321576b7b46ff5cd029ce6c61",
+        "sha256": "fdca0be0c58d2203b8366155d9bc94e668474976cb743ab3f4cf4bea0abec333",
         "word_count": 1927,
         "verified_count": 1
       }
@@ -725,12 +725,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-11T19:47:00Z",
+      "timestamp": "2026-09-11T19:59:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7973e93e4c3b2e91ec08112de62cbdb7139c3da8809239ed62171a752db52076",
+        "sha256": "8d84cf76b9a8a66bc25db8abcc45096f8d62ac24a6cbbfa2374acdff886f62fb",
         "word_count": 3105,
         "verified_count": 1
       }
@@ -750,12 +750,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-11T19:42:00Z",
+      "timestamp": "2026-09-11T19:59:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1c533b44ad410ddc826357a8a6c0c12563e8a5d387c7552fc2b4bacec348880e",
+        "sha256": "e92ec5b9f9fb51f5728d62c4ec493d454d3d0e2090f911b5f8d587e3e60f555b",
         "word_count": 2301,
         "verified_count": 1
       }
@@ -869,12 +869,12 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-10T13:47:30Z",
+      "timestamp": "2026-09-11T17:38:19Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2e410cf25f614ec4e9b45553c34fa8428776799f8b4daa9042b3aa6caa200a73",
+        "sha256": "c33bb9fc45339e0c2da075c4c412a06455f136ffdd524bf90b725a25f3ac8211",
         "word_count": 1781,
         "verified_count": 1
       }
@@ -1535,12 +1535,12 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-10T01:18:39Z",
+      "timestamp": "2026-09-11T17:38:19Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fdfec9fdfe8011e261e91bbc1e020be953d31fb59d080acb0d4910891201d17c",
+        "sha256": "d4814f6e8a589d0bca6708be73afbb26dbbf5fd254d893675b7e0ef9770132bc",
         "word_count": 1332,
         "verified_count": 1
       }
@@ -1648,12 +1648,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-10T21:37:24Z",
+      "timestamp": "2026-09-11T17:38:19Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2537783de6365c61c2767dd441aeb1fb5ea41c12bee742547e4536ffd990612e",
+        "sha256": "f1e70264344f5163846a0ead416c4254629f3411732ca4fc6b9e347ca0bf8e0b",
         "word_count": 2340,
         "verified_count": 1
       }

@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-11T19:42:00Z"
+timestamp: "2026-09-11T19:59:00Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-11T19:42:00Z"
-  method: "PR348 review follow-up: active CheaperInference replay and provider price-timestamp regressions were added; 47 focused core tests, static typing, and lint passed. API integration execution awaits CI because the isolated local database contains an obsolete migration revision. No deployment acceptance is claimed."
+  at: "2026-09-11T19:59:00Z"
+  method: "Combined PR345 Docker image staging with PR348 active CheaperInference replay and price-timestamp admission. Focused regressions and the complete touched-surface gates passed; no deployment acceptance is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
