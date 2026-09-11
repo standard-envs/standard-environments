@@ -1110,6 +1110,74 @@ async def test_cli_completed_grades_match_benchmark_counts_and_pagination(
         assert analysis["status"] == "succeeded"
 
 
+async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls(
+    session, users, tmp_path: Path
+) -> None:
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    first = inventory.trials[0]
+    failed_payload = {
+        **first.trial_candidate.result,
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-08-25T22:03:16Z"},
+    }
+    initially_misclassified = replace(
+        inventory,
+        trials=(
+            replace(
+                first,
+                trial_candidate=replace(
+                    first.trial_candidate,
+                    result=failed_payload,
+                    evidence=_TrialEvidence(agent_final_message="real answer"),
+                ),
+            ),
+            *inventory.trials[1:],
+        ),
+    )
+    await _apply(session, initially_misclassified, tmp_path)
+    reward = await session.scalar(
+        sa.select(TrialReward).where(
+            TrialReward.trial_id == first.source_trial_id,
+            TrialReward.dimension == "reward",
+        )
+    )
+    assert reward is not None and reward.status == "errored"
+
+    repaired_first = replace(
+        initially_misclassified.trials[0],
+        trial_candidate=replace(
+            initially_misclassified.trials[0].trial_candidate,
+            evidence=_TrialEvidence(
+                agent_final_message="real answer", agent_model_calls=3
+            ),
+        ),
+    )
+    replay = await _apply(
+        session,
+        replace(
+            initially_misclassified,
+            trials=(repaired_first, *initially_misclassified.trials[1:]),
+        ),
+        tmp_path,
+    )
+
+    trial = await session.get(Trial, first.source_trial_id)
+    reward = await session.scalar(
+        sa.select(TrialReward).where(
+            TrialReward.trial_id == first.source_trial_id,
+            TrialReward.dimension == "reward",
+        )
+    )
+    assert replay.created_runs == 0
+    assert trial is not None and "_ge_attempt_outcome" not in trial.harbor_payload
+    assert reward is not None and reward.status == "scored" and reward.value == 1.0
+
+
 @pytest.mark.parametrize(
     "case",
     [

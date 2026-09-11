@@ -61,9 +61,12 @@ def classify_agent_phase(
     *,
     final_message: str | None = None,
     gateway_requests: int | None = None,
+    trajectory_model_calls: int | None = None,
 ) -> AttemptFailure | None:
-    """Prefer known gateway request counts; otherwise require all-zero Harbor usage.
-    Unknown usage cannot establish an agent failure."""
+    """Prefer gateway counts, then typed ATIF calls, over Harbor usage totals.
+
+    Unknown usage cannot establish an agent failure.
+    """
     if trial_result.get("exception_info"):
         return None
     agent_result = trial_result.get("agent_result")
@@ -76,6 +79,8 @@ def classify_agent_phase(
         if gateway_requests > 0:
             return None
         return AttemptFailure("agent", AGENT_NO_MODEL_CALLS, final_message, True)
+    if trajectory_model_calls is not None and trajectory_model_calls > 0:
+        return None
     counts = [agent_result.get(field) for field in USAGE_FIELDS]
     if any(
         count is None or isinstance(count, bool) or not isinstance(count, (int, float))
@@ -226,6 +231,21 @@ def trajectory_final_message(document: Mapping[str, Any]) -> str | None:
     return None
 
 
+def trajectory_model_calls(document: Mapping[str, Any]) -> int | None:
+    """Count typed ATIF agent steps that name their resolved model."""
+    steps = document.get("steps")
+    if not isinstance(steps, list):
+        return None
+    return sum(
+        1
+        for step in steps
+        if isinstance(step, Mapping)
+        and step.get("source") == "agent"
+        and isinstance(step.get("model_name"), str)
+        and bool(step["model_name"].strip())
+    )
+
+
 def collect_agent_final_message(trial_dir: Path) -> str | None:
     """Read `agent/trajectory.json` under a trial directory; absent is None."""
     path = trial_dir / "agent" / "trajectory.json"
@@ -238,6 +258,20 @@ def collect_agent_final_message(trial_dir: Path) -> str | None:
     if not isinstance(document, Mapping):
         return None
     return trajectory_final_message(document)
+
+
+def collect_agent_model_calls(trial_dir: Path) -> int | None:
+    """Read typed model-call evidence from a bounded ATIF trajectory."""
+    path = trial_dir / "agent" / "trajectory.json"
+    try:
+        if not path.is_file() or path.stat().st_size > _MAX_TRAJECTORY_BYTES:
+            return None
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, RecursionError, UnicodeDecodeError):
+        return None
+    if not isinstance(document, Mapping):
+        return None
+    return trajectory_model_calls(document)
 
 
 def classify_score_reason(reward_details: Mapping[str, Any] | None) -> str | None:

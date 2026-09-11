@@ -12,7 +12,9 @@ from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
     classify_agent_phase,
     collect_agent_final_message,
+    collect_agent_model_calls,
     trajectory_final_message,
+    trajectory_model_calls,
 )
 
 FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
@@ -50,6 +52,31 @@ def test_zero_usage_on_a_finished_agent_phase_is_a_failed_attempt() -> None:
 def test_any_model_call_is_not_a_failure_whatever_the_reward_says() -> None:
     assert classify_agent_phase(_result(n_output_tokens=1)) is None
     assert classify_agent_phase(_result(n_input_tokens=12)) is None
+
+
+def test_trajectory_model_call_outranks_unreported_zero_usage() -> None:
+    """Subscription CLIs can emit real ATIF model steps without usage totals."""
+    assert classify_agent_phase(_result(), trajectory_model_calls=3) is None
+    failure = classify_agent_phase(
+        _result(), gateway_requests=0, trajectory_model_calls=3
+    )
+    assert failure is not None and failure.code == AGENT_NO_MODEL_CALLS
+
+
+def test_atif_model_call_evidence_is_typed_and_bounded(tmp_path: Path) -> None:
+    document = {
+        "steps": [
+            {"source": "user", "message": "question"},
+            {"source": "agent", "model_name": "google/gemini-flash"},
+            {"source": "agent", "model_name": "google/gemini-flash"},
+            {"source": "agent", "model_name": ""},
+        ]
+    }
+    assert trajectory_model_calls(document) == 2
+    path = tmp_path / "agent" / "trajectory.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(document))
+    assert collect_agent_model_calls(tmp_path) == 2
 
 
 def test_unknown_usage_proves_nothing() -> None:

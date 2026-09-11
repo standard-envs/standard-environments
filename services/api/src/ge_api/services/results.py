@@ -85,6 +85,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_score_reason,
     classify_verifier_phase,
     collect_agent_final_message,
+    collect_agent_model_calls,
     collect_verifier_stdout,
 )
 from ge_core.harbor.batch_evidence import (
@@ -222,6 +223,8 @@ class _TrialEvidence:
     resolved_model_name: str | None = None
     #: Last trajectory step text, bounded; detail for a failed attempt (166).
     agent_final_message: str | None = None
+    #: Typed ATIF agent steps that prove a subscription CLI called its model.
+    agent_model_calls: int | None = None
     #: Tail of the verifier's stdout; names a judge that could not grade (166).
     verifier_stdout: str | None = None
     #: The agent VM's own trial record when this is a regrade trial (166).
@@ -382,6 +385,7 @@ def _read_trial_results(
         atif_final_metrics = None
         resolved_model_name = None
         agent_final_message = None
+        agent_model_calls = None
         verifier_stdout = None
         agent_record = agent_phase_result(result_path.parent) if batch_tree else None
         if evidence.sidecars_allowed:
@@ -397,6 +401,7 @@ def _read_trial_results(
             atif_final_metrics = collect_atif_final_metrics(result_path.parent)
             resolved_model_name = collect_resolved_model_name(result_path.parent)
             agent_final_message = collect_agent_final_message(result_path.parent)
+            agent_model_calls = collect_agent_model_calls(result_path.parent)
             verifier_stdout = collect_verifier_stdout(result_path.parent)
         candidates.append(
             _TrialCandidate(
@@ -410,6 +415,7 @@ def _read_trial_results(
                     atif_final_metrics=atif_final_metrics,
                     resolved_model_name=resolved_model_name,
                     agent_final_message=agent_final_message,
+                    agent_model_calls=agent_model_calls,
                     verifier_stdout=verifier_stdout,
                     agent_record=agent_record,
                     receipt_digest=evidence.receipt_digest,
@@ -1019,6 +1025,9 @@ async def ingest_trial_result(
                 else None
             ),
             gateway_requests=_successful_gateway_requests(_gateway_usage),
+            trajectory_model_calls=(
+                evidence.agent_model_calls if evidence.agent_record is None else None
+            ),
         )
         or classify_verifier_phase(
             scrubbed_trial,
