@@ -2733,7 +2733,7 @@ class JobService:
                 return
         if job.retry_of_trial_id is not None:
             source = await session.get(Trial, job.retry_of_trial_id)
-            if source is None:
+            if source is None or source.job_id is None:
                 return
             inherited = await load_job_log_redaction_materials(
                 session, self._services.secrets, source.job_id
