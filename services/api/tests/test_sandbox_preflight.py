@@ -593,25 +593,43 @@ async def test_docker_lane_freezes_the_bundle_platform_image_from_the_registry(
     ]
 
 
-async def test_docker_lane_leaves_a_source_built_task_unfrozen(
+async def test_docker_lane_stages_the_approved_bases_of_a_source_built_task(
     monkeypatch, tmp_path: Path
 ) -> None:
+    """Codex/Copilot (PR 345): the local lane has no source builder, so an
+    on_demand task's approved bases are frozen for staging like any image."""
+    from uuid import uuid4
+
     from ge_api.schemas import SandboxSelection
     from ge_api.services.sandbox import resolve_run_group_sandboxes
     from ge_core.config import Settings
+    from ge_core.models.review import ReviewState
 
+    pinned = (
+        "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/base@sha256:" + "a" * 64
+    )
     root = tmp_path / "bundle"
-    (root / "environment").mkdir(parents=True)
-    (root / "environment" / "Dockerfile").write_text("FROM python:3.12-slim\n")
+    root.mkdir()
     (root / "task.toml").write_text(
         BASE + '[verifier]\nenvironment_mode = "separate"\n'
+        '\n[metadata.ge]\nimage_policy="on_demand"\n'
+        '[metadata.ge.build_network]\nmode="none"\n'
+        f'\n[metadata.ge.source_images]\n"large-base:1"="{pinned}"\n'
     )
+    for role in ("environment", "tests"):
+        (root / role).mkdir()
+        (root / role / "Dockerfile").write_text("FROM large-base:1\n")
 
     async def materialised(_storage, _digest, _root):
         return root
 
     monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
-    task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        archive_digest="sha256:archive",
+        org="example",
+        state=ReviewState.ACCEPTED,
+    )
 
     resolved = await resolve_run_group_sandboxes(
         SandboxSelection(provider="docker"),
@@ -622,7 +640,136 @@ async def test_docker_lane_leaves_a_source_built_task_unfrozen(
         bundle_root=tmp_path,
     )
 
-    assert resolved == [("docker", {})]
+    assert resolved == [("docker", {"images": {"large-base:1": pinned}})]
+
+
+async def test_docker_lane_refuses_an_image_with_no_registry_digest(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """Codex/CodeRabbit (PR 345): an unresolved bare tag is refused at submit
+    rather than handed to Harbor, where it would be the Docker Hub fallback."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    root = tmp_path / "bundle"
+    (root / "environment" / "filesystem").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        BASE + '[environment]\ndocker_image = "never-published:1.0"\n'
+        '[verifier]\nenvironment_mode = "separate"\n'
+    )
+
+    async def materialised(_storage, _digest, _root):
+        return root
+
+    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
+
+    with pytest.raises(JobSubmissionRefused, match="'never-published:1.0' has no"):
+        await resolve_run_group_sandboxes(
+            SandboxSelection(provider="docker"),
+            settings=Settings(),
+            tasks=[task],
+            session=session,
+            storage=object(),
+            bundle_root=tmp_path,
+        )
+
+
+async def test_docker_lane_refuses_a_task_bound_to_two_digests_of_one_tag(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Codex (PR 345): ambiguity in the task binding is an error; the newest
+    global publication is consulted only for refs the task never bound."""
+    from uuid import uuid4
+
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services import sandbox as module
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_core.config import Settings
+
+    async def two_bindings(_session, refs, *, task_id=None):
+        assert task_id is not None
+        return {}, list(refs), set(refs)
+
+    async def never_global(*_a, **_k):
+        raise AssertionError("an ambiguous binding must not fall back globally")
+
+    monkeypatch.setattr(module, "registry_image_bindings", two_bindings)
+    monkeypatch.setattr(module, "registry_image_map", never_global)
+    root = tmp_path / "bundle"
+    (root / "environment" / "filesystem").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        BASE + '[environment]\ndocker_image = "apex-agents-env:0.2.0"\n'
+        '[verifier]\nenvironment_mode = "separate"\n'
+    )
+
+    async def materialised(_storage, _digest, _root):
+        return root
+
+    monkeypatch.setattr(module, "materialise_bundle", materialised)
+    task = SimpleNamespace(task_id=uuid4(), archive_digest="sha256:archive", org="ex")
+
+    with pytest.raises(JobSubmissionRefused, match="more than one central registry"):
+        await module.resolve_run_group_sandboxes(
+            SandboxSelection(provider="docker"),
+            settings=Settings(),
+            tasks=[task],
+            session=AsyncMock(),
+            storage=object(),
+            bundle_root=tmp_path,
+        )
+
+
+async def test_single_job_docker_submission_freezes_its_images_too(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """Codex (PR 345): `/jobs` and the CLI go through `resolve_sandbox`; the
+    Docker branch freezes exactly like the run-group path."""
+    from ge_api.db.tables.catalog import EnvironmentImage
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_sandbox
+    from ge_core.config import Settings
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    digest = "sha256:" + "c" * 64
+    session.add(
+        EnvironmentImage(
+            reference="apex-agents-env:0.2.0",
+            repository="us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/apex-agents-env",
+            tag="0.2.0",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest=digest,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    await session.flush()
+    root = tmp_path / "bundle"
+    (root / "environment" / "filesystem").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        BASE + '[environment]\ndocker_image = "apex-agents-env:0.2.0"\n'
+        '[verifier]\nenvironment_mode = "separate"\n'
+    )
+
+    async def materialised(_storage, _digest, _root):
+        return root
+
+    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
+
+    environment, kwargs = await resolve_sandbox(
+        SandboxSelection(provider="docker"),
+        settings=Settings(),
+        storage=object(),
+        task=task,
+        bundle_root=tmp_path,
+        session=session,
+    )
+
+    assert environment == "docker"
+    assert kwargs["images"]["apex-agents-env:0.2.0"].endswith(f"@{digest}")
 
 
 async def test_docker_lane_leaves_a_task_without_a_stored_bundle_unfrozen(

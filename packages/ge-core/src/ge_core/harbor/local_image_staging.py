@@ -22,27 +22,72 @@ class LocalImageUnavailable(RuntimeError):
     """The daemon lacks a frozen image and it could not be staged from the registry."""
 
 
+def _verb(argv: Sequence[str]) -> str:
+    rest = [a for a in argv[1:] if a != "--config"]
+    return rest[1] if argv[1] == "--config" and len(rest) > 1 else rest[0]
+
+
 def _run(
-    argv: Sequence[str], *, run: Runner, timeout: float
+    argv: Sequence[str], *, run: Runner, timeout: float, input: str | None = None
 ) -> subprocess.CompletedProcess[str]:
-    return run(list(argv), capture_output=True, text=True, timeout=timeout, check=False)
+    """Every Docker failure mode is one worker-classified `LocalImageUnavailable`,
+    so a stalled pull or a missing binary never nacks as retryable transport."""
+    try:
+        return run(
+            list(argv),
+            input=input,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise LocalImageUnavailable(
+            f"docker {_verb(argv)} timed out after {timeout:g}s: {argv[-1]}"
+        ) from exc
+    except OSError as exc:
+        raise LocalImageUnavailable(
+            f"docker {_verb(argv)} could not run: {exc}"
+        ) from exc
 
 
 def _login(docker: list[str], *, host: str, token_path: Path, run: Runner) -> None:
     """Worker-owned registry login into a private config dir; tasks never see it."""
-    token = token_path.read_text().strip()
-    result = run(
+    try:
+        token = token_path.read_text().strip()
+    except OSError as exc:
+        raise LocalImageUnavailable(f"registry token unreadable: {exc}") from exc
+    result = _run(
         [*docker, "login", "--username", "oauth2accesstoken", "--password-stdin", host],
-        input=token,
-        capture_output=True,
-        text=True,
+        run=run,
         timeout=60,
-        check=False,
+        input=token,
     )
     if result.returncode != 0:
         raise LocalImageUnavailable(
             f"registry login to {host} failed: {result.stderr.strip()}"
         )
+
+
+def _present(local: str, digest: str, *, run: Runner) -> bool:
+    """The local tag already is the frozen digest, built for the runner platform."""
+    inspected = _run(
+        [
+            "docker",
+            "image",
+            "inspect",
+            local,
+            "--format",
+            "{{.Os}}/{{.Architecture}} {{json .RepoDigests}}",
+        ],
+        run=run,
+        timeout=60,
+    )
+    return (
+        inspected.returncode == 0
+        and inspected.stdout.startswith(CENTRAL_REGISTRY_PLATFORM)
+        and digest in inspected.stdout
+    )
 
 
 def stage_local_images(
@@ -59,6 +104,13 @@ def stage_local_images(
             require_registry_digest(remote, repository)
         except ValueError as exc:
             raise LocalImageUnavailable(str(exc)) from exc
+    wanted = [
+        (local, remote)
+        for local, remote in sorted(images.items())
+        if not _present(local, remote.rsplit("@", 1)[1], run=run)
+    ]
+    if not wanted:
+        return []
     staged: list[str] = []
     with tempfile.TemporaryDirectory(prefix="ge-local-registry-") as config_dir:
         docker = ["docker"]
@@ -66,22 +118,7 @@ def stage_local_images(
         if registry_host and token is not None and token.is_file():
             docker = ["docker", "--config", config_dir]
             _login(docker, host=registry_host, token_path=token, run=run)
-        for local, remote in sorted(images.items()):
-            digest = remote.rsplit("@", 1)[1]
-            present = _run(
-                [
-                    *docker,
-                    "image",
-                    "inspect",
-                    local,
-                    "--format",
-                    "{{json .RepoDigests}}",
-                ],
-                run=run,
-                timeout=60,
-            )
-            if present.returncode == 0 and digest in present.stdout:
-                continue
+        for local, remote in wanted:
             pulled = _run(
                 [
                     *docker,

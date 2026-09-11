@@ -1489,12 +1489,14 @@ class JobService:
             )
             return job
         except LocalImageUnavailable as exc:
+            await self._discard_grading_retry_wrapper(job)
             await store.fail_unstarted_launch(
                 session,
                 job,
                 error=str(exc),
                 failure_reason="environment_image_unavailable",
                 failure_retryable=False,
+                failure_stage=_retry_failure_stage(job),
             )
             return job
         except EvidenceCleanupIncomplete as exc:

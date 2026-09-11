@@ -144,8 +144,19 @@ async def registry_image_map(
     session: AsyncSession, references: list[str], *, task_id: UUID | None = None
 ) -> tuple[dict[str, str], list[str]]:
     """`(local ref -> registry@digest, unmapped refs)` from `environment_images`."""
+    mapping, missing, _ambiguous = await registry_image_bindings(
+        session, references, task_id=task_id
+    )
+    return mapping, missing
+
+
+async def registry_image_bindings(
+    session: AsyncSession, references: list[str], *, task_id: UUID | None = None
+) -> tuple[dict[str, str], list[str], set[str]]:
+    """`registry_image_map` plus the refs a task binds to more than one digest,
+    which stay unmapped and must never fall back to a global lookup."""
     if not references:
-        return {}, []
+        return {}, [], set()
     query = sa.select(EnvironmentImage)
     if task_id is not None:
         query = query.where(
@@ -179,7 +190,7 @@ async def registry_image_map(
         mapping.setdefault(row.reference, target)
     for reference in ambiguous:
         mapping.pop(reference, None)
-    return mapping, [r for r in references if r not in mapping]
+    return mapping, [r for r in references if r not in mapping], ambiguous
 
 
 def gateway_reach_reasons(meter: MeterSettings, environment: str) -> list[str]:
@@ -209,7 +220,9 @@ async def resolve_sandbox(
     if selection is None:
         return settings.runner.environment.value, {}
     if selection.provider == "docker":
-        return RunnerEnvironment.DOCKER.value, {}
+        return RunnerEnvironment.DOCKER.value, await _docker_frozen_images(
+            task, storage=storage, bundle_root=bundle_root, session=session
+        )
     if selection.provider == "awsbatch":
         return await resolve_aws_sandbox(
             settings=settings,
@@ -310,12 +323,16 @@ async def _docker_frozen_images(
     *,
     storage: ObjectStorage | None,
     bundle_root: Path | None,
-    session: AsyncSession,
+    session: AsyncSession | None,
 ) -> dict[str, Any]:
     """Bare `docker_image` tags -> pinned central-registry references, so the
     Docker lane stages them instead of letting Docker fall back to Docker Hub."""
     if storage is None or task.archive_digest is None:
         return {}
+    if session is None:
+        raise JobSubmissionRefused(
+            "docker refused at submit: image freezing requires the catalog session"
+        )
     try:
         root = await materialise_bundle(
             storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
@@ -325,13 +342,38 @@ async def _docker_frozen_images(
             "docker image freeze skipped for %s: %s", task.org, type(exc).__name__
         )
         return {}
-    if _admission_sources(root, "docker") is not None:
-        return {}  # source-built images stage themselves (SourceDockerEnvironment)
+    sources = _admission_sources(root, "docker")
+    if sources is not None:
+        # The local lane has no source builder (build_job_runner): Harbor builds
+        # the Dockerfile itself, so its approved bases are staged like any image.
+        return {"images": _approved_sources(root, sources, task, "docker")}
     refs = local_image_references(root)
-    images, missing = await registry_image_map(session, refs, task_id=task.task_id)
-    if missing:  # a bundle not yet bound to a task version: newest published digest
-        fallback, _still_missing = await registry_image_map(session, missing)
+    images, missing, ambiguous = await registry_image_bindings(
+        session, refs, task_id=task.task_id
+    )
+    if ambiguous:
+        raise JobSubmissionRefused(
+            "docker refused at submit: "
+            + "; ".join(
+                f"image {ref!r} is bound to more than one central registry digest "
+                "for this task version"
+                for ref in sorted(ambiguous)
+            )
+        )
+    if missing and task.task_id is not None:
+        # Unbound refs only (images published after the version was ingested):
+        # the newest published digest, mirroring the pre-binding catalog lookup.
+        fallback, missing = await registry_image_map(session, missing)
         images.update(fallback)
+    if missing:
+        raise JobSubmissionRefused(
+            "docker refused at submit: "
+            + "; ".join(
+                f"image {ref!r} has no recorded central registry digest; "
+                "publish it with `ge-ingest dataset-images publish`"
+                for ref in missing
+            )
+        )
     return {"images": images} if images else {}
 
 
