@@ -114,6 +114,24 @@ function judgeCredential(id: string, label: string): Credential {
   };
 }
 
+function runCredential(
+  provider: Credential["provider"] = "openrouter",
+): Credential {
+  return {
+    id: CREDENTIAL_ID,
+    provider,
+    kind: "api_key",
+    label: "run credential",
+    fingerprint: `sha256:${CREDENTIAL_ID}`,
+    hint: "sk-or-…live",
+    credentialSource: "byo_api_key",
+    health: "valid",
+    usable: true,
+    isDefault: true,
+    createdAt: "2026-08-31T12:00:00Z",
+  };
+}
+
 function task(index: number): CorpusTask {
   return {
     id: `${String(index).padStart(8, "0")}-ccea-4887-b7f7-d8e53cd0d2f3`,
@@ -233,6 +251,7 @@ beforeEach(() => {
   );
   vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue(JUDGE_SOURCES);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([
+    runCredential(),
     judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
     judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
   ]);
@@ -880,6 +899,7 @@ describe("BenchmarkRunLauncher", () => {
     vi.mocked(api.fetchCredentials)
       .mockRejectedValueOnce(new Error("credential service unavailable"))
       .mockResolvedValue([
+        runCredential(),
         judgeCredential(JUDGE_CREDENTIAL_ID, "recovered judge credential"),
       ]);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
@@ -934,8 +954,8 @@ describe("BenchmarkRunLauncher", () => {
   });
 
   it("refuses an incomplete selected judge configuration", async () => {
-    vi.mocked(api.fetchJudgeCatalog).mockResolvedValue(OPENROUTER_JUDGE_SOURCES);
-    vi.mocked(api.fetchCredentials).mockResolvedValue([]);
+    vi.mocked(api.fetchJudgeCatalog).mockResolvedValue(JUDGE_SOURCES);
+    vi.mocked(api.fetchCredentials).mockResolvedValue([runCredential()]);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -959,19 +979,12 @@ describe("BenchmarkRunLauncher", () => {
     );
     await user.selectOptions(
       screen.getByRole("combobox", { name: "judge" }),
-      "openrouter",
+      "codex",
     );
 
     expect(
-      screen.getByText(/no openrouter credential in the vault/),
+      screen.getByText(/no openai credential in the vault/),
     ).toBeVisible();
-    expect(screen.getByText("Choose a judge model.")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
-
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "judge model" }),
-      "openai/gpt-5",
-    );
     expect(screen.getByText("Choose a judge credential.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
     expect(submit).not.toHaveBeenCalled();
@@ -1043,6 +1056,7 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
 
     finishCredentials([
+      runCredential(),
       judgeCredential(JUDGE_CREDENTIAL_ID, "late judge credential"),
     ]);
 
@@ -1064,10 +1078,11 @@ describe("BenchmarkRunLauncher", () => {
     };
     vi.mocked(api.fetchCredentials)
       .mockResolvedValueOnce([
+        runCredential(),
         judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
         judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
       ])
-      .mockResolvedValue([expiredCredential]);
+      .mockResolvedValue([runCredential(), expiredCredential]);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],
       total: 1,
@@ -1122,10 +1137,12 @@ describe("BenchmarkRunLauncher", () => {
     const remainingCredentialId = "f170263d-a7da-4471-9eb4-97d1972ba455";
     vi.mocked(api.fetchCredentials)
       .mockResolvedValueOnce([
+        runCredential(),
         judgeCredential(remainingCredentialId, "remaining judge"),
         judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
       ])
       .mockResolvedValue([
+        runCredential(),
         judgeCredential(remainingCredentialId, "remaining judge"),
       ]);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
@@ -1206,6 +1223,7 @@ describe("BenchmarkRunLauncher", () => {
         }),
       )
       .mockResolvedValue([
+        runCredential("anthropic"),
         expiredCredential,
         judgeCredential(usableCredentialId, "usable judge credential"),
       ]);
@@ -1216,7 +1234,13 @@ describe("BenchmarkRunLauncher", () => {
       offset: 0,
     });
     vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
-      items: [rosterEntry()],
+      items: [
+        {
+          ...rosterEntry(),
+          credentialProvider: "anthropic",
+          credentialKinds: ["api_key"],
+        },
+      ],
       total: 1,
       limit: 100,
       offset: 0,
@@ -1239,7 +1263,7 @@ describe("BenchmarkRunLauncher", () => {
     );
 
     await act(async () => {
-      finishCredentials([expiredCredential]);
+      finishCredentials([runCredential("anthropic"), expiredCredential]);
     });
 
     const credential = await screen.findByRole("option", {

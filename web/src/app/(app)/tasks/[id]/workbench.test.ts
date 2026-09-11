@@ -192,7 +192,7 @@ describe("shared run setup judge gating", () => {
     vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(
       new Promise(() => undefined),
     );
-    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([runCredential()]);
     const start = vi.spyOn(api, "startRun");
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -228,16 +228,16 @@ describe("shared run setup judge gating", () => {
     });
     vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([
       {
-        id: "openrouter",
+        id: "codex",
         state: "static",
         models: [{ slug: "judge/model", efforts: [] }],
-        label: "OpenRouter",
-        credentialProvider: "openrouter",
+        label: "Codex",
+        credentialProvider: "openai",
         judgeSelector: "provider_route",
         credentialRequired: true,
       },
     ]);
-    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([runCredential()]);
     const start = vi.spyOn(api, "startRun");
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -252,7 +252,7 @@ describe("shared run setup judge gating", () => {
     await waitFor(() => expect(result.current.roster).toHaveLength(1));
     act(() => {
       result.current.pickAgent("aider", agent.modelCatalog.choices[0]);
-      result.current.pickJudgeBackend("openrouter");
+      result.current.pickJudgeBackend("codex");
       result.current.pickJudgeModel("judge/model");
     });
 
@@ -292,6 +292,23 @@ describe("credential defaults", () => {
 });
 
 const CREDENTIAL_ID = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+
+function runCredential(): Credential {
+  return {
+    id: CREDENTIAL_ID,
+    provider: "openrouter",
+    kind: "api_key",
+    label: "run credential",
+    fingerprint: CREDENTIAL_ID,
+    hint: "sk-or-…live",
+    credentialSource: "byo_api_key",
+    health: "valid",
+    usable: true,
+    isDefault: true,
+    createdAt: "2026-08-27T12:00:00Z",
+  };
+}
+
 const SHARED_ROUTING = {
   classification: "shared-routing" as const,
   acceptedProviders: ["openrouter"],
