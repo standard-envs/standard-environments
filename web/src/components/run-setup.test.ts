@@ -1,7 +1,7 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry } from "@/contracts";
+import type { AgentRosterEntry, Credential } from "@/contracts";
 import * as client from "@/data/client";
 
 import {
@@ -283,6 +283,96 @@ describe("runTargetRefusal", () => {
     ];
 
     expect(runTargetRefusal(roster, chosen, new Set())).toBeNull();
+  });
+});
+
+describe("runTargetRefusal with a picked vault credential (PR 346)", () => {
+  it("accepts a native target carrying a credential other than the roster's preferred one", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/one", credentialId: "cred-2" },
+    ];
+
+    expect(runTargetRefusal(roster, chosen)).toBeNull();
+  });
+
+  it("still refuses a native target that names no credential at all", () => {
+    const roster = [agent()];
+    const chosen = [{ harness: "aider", providerModelId: "acme/one" }];
+
+    expect(runTargetRefusal(roster, chosen)).toBe(
+      "All ordered targets must use one credential.",
+    );
+  });
+
+  it("refuses a selected credential after the current vault marks it revoked", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/one", credentialId: "cred-2" },
+    ];
+    const credentials: readonly Credential[] = [
+      {
+        id: "cred-1",
+        provider: "openrouter",
+        kind: "api_key",
+        label: "Current",
+        fingerprint: "fp-current",
+        hint: "sk-or-…live",
+        credentialSource: "byo_api_key",
+        health: "valid",
+        usable: true,
+        isDefault: true,
+        createdAt: "2026-09-11T16:25:35Z",
+      },
+      {
+        id: "cred-2",
+        provider: "openrouter",
+        kind: "api_key",
+        label: "Old",
+        fingerprint: "fp-old",
+        hint: "sk-or-…old",
+        credentialSource: "byo_api_key",
+        health: "revoked",
+        usable: false,
+        isDefault: false,
+        unusableReason: "revoked",
+        createdAt: "2026-09-10T16:25:35Z",
+      },
+    ];
+
+    expect(runTargetRefusal(roster, chosen, new Set(), credentials)).toBe(
+      "revoked",
+    );
+    expect(resolveRunTargets(roster, chosen, new Set(), credentials)).toEqual(
+      [],
+    );
+  });
+
+  it("refuses a selected credential missing from a successful vault snapshot", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/one", credentialId: "cred-2" },
+    ];
+    const unrelated: readonly Credential[] = [
+      {
+        id: "openai-1",
+        provider: "openai",
+        kind: "api_key",
+        label: "OpenAI",
+        fingerprint: "fp-openai",
+        hint: "sk-proj-…live",
+        credentialSource: "byo_api_key",
+        health: "valid",
+        usable: true,
+        isDefault: true,
+        createdAt: "2026-09-11T16:25:35Z",
+      },
+    ];
+
+    expect(runTargetRefusal(roster, chosen, new Set(), unrelated)).toBe(
+      "The selected credential is no longer available.",
+    );
+    expect(resolveRunTargets(roster, chosen, new Set(), [])).toEqual([]);
   });
 });
 

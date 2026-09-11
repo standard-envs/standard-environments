@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-11T18:41:00.978769Z"
+timestamp: "2026-09-11T19:49:00Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-11T19:33:12.213389Z"
-  method: "PR347 refresh admission follow-up: eight focused credential tests passed, including zero nested checkouts for busy contenders, unaffected non-due credentials, and durable rotations after later refusal and caller rollback. Ruff and mypy passed. Prior 3afc4ccb passed 4180 tests and static checks. The merged PR345 source retains its Docker registry staging and linux/amd64 checks; conflicting verification metadata keeps this later attestation. No live migration or deployment claimed."
+  at: "2026-09-11T19:49:00Z"
+  method: "PR345 verified Docker submission image resolution and staging across preflight, run groups, local runner, and worker tests. PR346 then verified vault-derived native credential selection, ordered route conversion/refusal, deleted-credential repair, cached-snapshot validation, and launch propagation with focused web tests. Prior retained-log and self-hosted submission evidence remains unchanged; no live deployment acceptance is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -107,6 +107,14 @@ roster refresh, deduped, and never blocking on a failed lookup. Once that
 lookup comes back with no match, the pick is refused with `"no longer
 offered"` instead of staying silently current until the provider itself
 rejects it at execution time.
+
+## Native credential choice at launch (PR 346)
+
+`benchmark-run-launcher.tsx` hands `AgentSelector` the vault credentials the
+judge picker already fetches; the agent's route select lists every usable one
+matching the roster's provider and kinds, and the pick's `credential_id` and
+source ride the launch request unchanged. Without a list the select shows the
+server-preferred credential alone, as before.
 
 ## Retry-policy registry (ticket 182)
 

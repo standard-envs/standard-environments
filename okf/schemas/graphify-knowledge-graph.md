@@ -16,11 +16,11 @@ sources:
   - resource: "packages/ge-okf/src/ge_okf/graph.py"
 generated:
   by: "process:okf-protocol-sync"
-  at: "2026-09-04T12:57:00-04:00"
+  at: "2026-09-11T15:26:20-04:00"
 verified:
   by: "ge-okf/0.1.0"
-  at: "2026-08-29T12:00:00Z"
-  method: "automated-schema-check"
+  at: "2026-09-11T15:26:20-04:00"
+  method: "PR346 nested-worktree path-normalization regression plus deterministic graph regeneration and strict validation"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:

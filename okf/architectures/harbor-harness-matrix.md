@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-11T19:00:00Z"
+timestamp: "2026-09-11T19:35:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "codex/harbor-agents-16-registry"
-  at: "2026-09-11T19:00:00Z"
-  method: "Registered twelve direct policies from maintained bindings; verified source-bound admission, routing-symbol rederivation, credential selection, retained proof hashes, complete runner-contract closure, and API roster/catalog behavior with focused tests."
+  by: "controller"
+  at: "2026-09-11T19:35:00Z"
+  method: "PR330 registered twelve direct policies from maintained bindings and verified source-bound admission, routing-symbol rederivation, credential selection, retained proof hashes, runner-contract closure, and API roster/catalog behavior. PR346 then verified vault-derived native credential selection, ordered-route refusal, deleted-credential repair, cached-snapshot validation, and launch propagation with focused web tests."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -86,6 +86,11 @@ The Harbor roster adapter derives native definitions and credential/provider
 compatibility from the pinned runtime. The frontend `harness-routing.ts` helper
 uses the served roster and catalog freshness to determine offered models and
 native, platform-gateway, or self-hosted route selection.
+When the vault holds more than one usable credential for the agent's provider
+and kinds, the launch form's route select lists each one (the same
+`GET /credentials` rows the judge picker reads) and the chosen `credential_id`
+travels on the launch; with no list it falls back to the server's preferred
+credential (PR 346).
 
 The API `model_catalogs.py` service supplies both agent and judge catalogs. It
 selects runnable credentials by provider and skips live CLI enumeration when the
