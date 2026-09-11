@@ -19,6 +19,7 @@ from harbor.agents.base import BaseAgent
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from harbor.models.task.config import MCPServerConfig
+from litellm.exceptions import Timeout as LiteLLMTimeout
 
 from ge_core.benchmark_agents.artifacts import write_port_artifacts
 from ge_core.benchmark_agents.enterpriseops_tools import clean_schema
@@ -29,7 +30,7 @@ from ge_core.benchmark_agents.model import (
     completion_options,
     scoped_model_kwargs,
 )
-from ge_core.benchmark_agents.task_tools import HarborTaskTools
+from ge_core.benchmark_agents.task_tools import HarborTaskTools, TaskToolError
 from ge_core.harbor.source_identity import (
     DirectPortSourceError,
     begin_direct_port_source,
@@ -37,6 +38,8 @@ from ge_core.harbor.source_identity import (
 )
 
 UPSTREAM_REVISION = "271f2c357f763376997dfd16807fcde2474ae41b"
+MAX_TOOL_RESULT_BYTES = 64 * 1024
+MAX_RETAINED_TOOL_RESULT_BYTES = 256 * 1024
 
 
 @dataclass
@@ -45,6 +48,10 @@ class EnterpriseExecutionAudit:
 
     decision_count: int = 0
     tool_results: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _reject_nonfinite_json_number(value: str) -> None:
+    raise ValueError(f"non-finite JSON number: {value}")
 
 
 def response_text(response: dict[str, Any]) -> str:
@@ -205,8 +212,8 @@ class EnterpriseOpsReActAgent(BaseAgent):
         request_messages = deepcopy(messages)
         request_tools = self._model_tools(tools)
         model_kwargs = scoped_model_kwargs(self.model_name, self.extra_env)
+        usage.begin_call()
         for attempt in range(3):
-            usage.begin_call()
             try:
                 response = await litellm.acompletion(
                     model=self.model_name,
@@ -226,7 +233,7 @@ class EnterpriseOpsReActAgent(BaseAgent):
             if not isinstance(choices, list) or not choices:
                 raise RuntimeError("EnterpriseOps ReAct model response has no choices")
             message = _dictionary(_field(choices[0], "message"))
-            message.setdefault("role", "assistant")
+            message["role"] = "assistant"
             additional = message.get("additional_kwargs")
             if isinstance(additional, dict):
                 for name in ("reasoning_details", "reasoning_content"):
@@ -260,6 +267,7 @@ class EnterpriseOpsReActAgent(BaseAgent):
         usage = Usage()
         session = uuid4().hex
         catalog: list[dict[str, Any]] | None = None
+        model_catalog: list[dict[str, Any]] | None = None
         status = "failed"
         primary: BaseException | None = None
         capture = None
@@ -285,6 +293,7 @@ class EnterpriseOpsReActAgent(BaseAgent):
                             raise RuntimeError(
                                 "EnterpriseOps ReAct received an empty MCP catalog"
                             )
+                        model_catalog = self._model_tools(catalog)
                         messages = await self._initial_messages(
                             instruction, catalog, usage, transcript
                         )
@@ -296,7 +305,7 @@ class EnterpriseOpsReActAgent(BaseAgent):
             status = "cancelled"
             primary = error
             raise
-        except TimeoutError as error:
+        except (TimeoutError, LiteLLMTimeout) as error:
             status = "error"
             primary = error
             raise
@@ -317,24 +326,19 @@ class EnterpriseOpsReActAgent(BaseAgent):
                     status=value,
                     usage=usage.as_dict(),
                     extra_env=self.extra_env,
-                    tool_definitions=catalog,
+                    tool_definitions=model_catalog,
                 )
 
             if primary is not None:
                 finish_direct_port_source(capture, context, primary_error=primary)
-            try:
-                persist_status(status)
-            except Exception as artifact_error:
-                if primary is not None:
+                try:
+                    persist_status(status)
+                except Exception as artifact_error:
                     primary.add_note(
                         f"Artifact persistence also failed: {artifact_error!r}"
                     )
                     raise primary from artifact_error
-                finish_direct_port_source(
-                    capture, context, primary_error=artifact_error
-                )
-                raise
-            if primary is None:
+            else:
                 try:
                     finish_direct_port_source(capture, context)
                 except DirectPortSourceError as source_error:
@@ -346,6 +350,7 @@ class EnterpriseOpsReActAgent(BaseAgent):
                         )
                         raise source_error from artifact_error
                     raise
+                persist_status(status)
 
     async def _run_policy(
         self,
@@ -377,6 +382,8 @@ class EnterpriseOpsReActAgent(BaseAgent):
     ) -> str:
         """Execute one EnterpriseOps history and return its terminal text."""
         names = {tool["function"]["name"] for tool in tools}
+        tool_call_count = 0
+        retained_tool_result_bytes = 0
         for _ in range(self.max_iterations):
             if audit is not None:
                 audit.decision_count += 1
@@ -393,10 +400,21 @@ class EnterpriseOpsReActAgent(BaseAgent):
                 return summary
             if not isinstance(calls, list):
                 raise RuntimeError("EnterpriseOps ReAct tool_calls must be a list")
+            if len(calls) > self.max_iterations - tool_call_count:
+                raise RuntimeError("EnterpriseOps ReAct exceeded its tool-call limit")
+            tool_call_count += len(calls)
             for call in calls:
-                observation = await self._tool_observation(
-                    client, call, names, audit=audit
+                observation, retained_bytes = await self._tool_observation(
+                    client,
+                    call,
+                    names,
+                    max_result_bytes=min(
+                        MAX_TOOL_RESULT_BYTES,
+                        MAX_RETAINED_TOOL_RESULT_BYTES - retained_tool_result_bytes,
+                    ),
+                    audit=audit,
                 )
+                retained_tool_result_bytes += retained_bytes
                 messages.append(observation)
                 self._record_message(transcript, observation, phase=phase)
         raise RuntimeError("EnterpriseOps ReAct exhausted its iteration limit")
@@ -407,8 +425,9 @@ class EnterpriseOpsReActAgent(BaseAgent):
         call: Any,
         names: set[str],
         *,
+        max_result_bytes: int,
         audit: EnterpriseExecutionAudit | None = None,
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], int]:
         if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
             raise RuntimeError("EnterpriseOps ReAct tool call must be an object")
         call_id = call.get("id")
@@ -417,22 +436,94 @@ class EnterpriseOpsReActAgent(BaseAgent):
         function = call["function"]
         name = function.get("name")
         if not isinstance(name, str) or name not in names:
-            return self._bounded_observation(call_id, f"Unsupported tool: {name!r}")
+            return self._bounded_observation(call_id, f"Unsupported tool: {name!r}"), 0
         arguments = function.get("arguments")
         try:
-            parsed = json.loads(arguments) if isinstance(arguments, str) else arguments
-        except json.JSONDecodeError:
-            parsed = None
-        if not isinstance(parsed, dict):
-            return self._bounded_observation(
-                call_id, "Tool arguments must be a valid JSON object"
+            parsed = (
+                json.loads(
+                    arguments,
+                    parse_constant=_reject_nonfinite_json_number,
+                )
+                if isinstance(arguments, str)
+                else arguments
             )
-        result = await client.call_tool(name, parsed)
+        except (json.JSONDecodeError, ValueError):
+            parsed = None
+        if not isinstance(parsed, dict) or self._contains_nonfinite_number(parsed):
+            return (
+                self._bounded_observation(
+                    call_id, "Tool arguments must be a valid JSON object"
+                ),
+                0,
+            )
+        if max_result_bytes <= 0:
+            return (
+                self._bounded_observation(
+                    call_id, "Tool result byte budget is exhausted"
+                ),
+                0,
+            )
+        try:
+            result = await client.call_tool(name, parsed)
+        except TaskToolError as tool_error:
+            return (
+                self._bounded_observation(
+                    call_id, f"Tool execution failed: {tool_error}"
+                ),
+                0,
+            )
+        try:
+            serialized_result = json.dumps(result, allow_nan=False)
+        except (TypeError, ValueError):
+            error_message = "Tool result must be valid JSON"
+            bounded_result: dict[str, Any] = {
+                "type": "tool_error",
+                "error": error_message,
+            }
+            if audit is not None:
+                audit.tool_results.append(
+                    deepcopy(
+                        {"name": name, "arguments": parsed, "result": bounded_result}
+                    )
+                )
+            return self._bounded_observation(call_id, error_message), 0
+        result_bytes = len(serialized_result.encode("utf-8"))
+        if result_bytes > max_result_bytes:
+            error_message = f"Tool result exceeded the {max_result_bytes}-byte limit"
+            bounded_result = {
+                "type": "tool_error",
+                "error": error_message,
+                "result_bytes": result_bytes,
+            }
+            if audit is not None:
+                audit.tool_results.append(
+                    deepcopy(
+                        {"name": name, "arguments": parsed, "result": bounded_result}
+                    )
+                )
+            return self._bounded_observation(call_id, error_message), 0
         if audit is not None:
             audit.tool_results.append(
                 deepcopy({"name": name, "arguments": parsed, "result": result})
             )
-        return {"role": "tool", "tool_call_id": call_id, "content": json.dumps(result)}
+        return (
+            {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "content": serialized_result,
+            },
+            result_bytes,
+        )
+
+    @classmethod
+    def _contains_nonfinite_number(cls, value: Any) -> bool:
+        if isinstance(value, float):
+            return not math.isfinite(value)
+        if isinstance(value, dict):
+            return any(cls._contains_nonfinite_number(item) for item in value.values())
+        if isinstance(value, list):
+            return any(cls._contains_nonfinite_number(item) for item in value)
+        return False
 
     @staticmethod
     def _bounded_observation(call_id: str, error: str) -> dict[str, Any]:
