@@ -38,13 +38,16 @@ def _binding(
     revision: str,
     helpers: tuple[str, ...],
     operation: ModelAPIOperation = "chat_completions",
+    *,
+    extra_source_paths: tuple[str, ...] = (),
 ) -> CustomAgentBinding:
     return CustomAgentBinding(
         name=name,
         import_path=f"ge_core.benchmark_agents.{module}:{class_name}",
         upstream_revision=revision,
-        direct_source_paths=tuple(
-            f"benchmark_agents/{item}.py" for item in (module, *helpers)
+        direct_source_paths=(
+            *(f"benchmark_agents/{item}.py" for item in (module, *helpers)),
+            *extra_source_paths,
         ),
         model_api_operation=operation,
         gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
@@ -108,6 +111,7 @@ CUSTOM_AGENT_BINDINGS: tuple[CustomAgentBinding, ...] = (
         "AtlasLHAWAgent",
         "5e39dbe398fefccd1590e4f8b2c71a47bca11ec1",
         _MCP_MESSAGES,
+        extra_source_paths=("models/model_shapes.py",),
     ),
     _binding(
         "enterpriseops-react",
