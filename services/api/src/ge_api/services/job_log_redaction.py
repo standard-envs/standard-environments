@@ -38,7 +38,18 @@ def _encode_materials(materials: Sequence[str]) -> str:
         isinstance(item, str) for item in materials
     ):
         raise ValueError("redaction materials must be a sequence of strings")
-    payload = json.dumps(sorted(set(materials)), ensure_ascii=True)
+    unique: set[str] = set()
+    minimum_bytes = 2
+    for material in materials:
+        if len(material) > MAX_CONTEXT_BYTES:
+            return json.dumps(_UNAVAILABLE_CONTEXT)
+        if material in unique:
+            continue
+        minimum_bytes += len(material) + 2 + (2 if unique else 0)
+        if minimum_bytes > MAX_CONTEXT_BYTES:
+            return json.dumps(_UNAVAILABLE_CONTEXT)
+        unique.add(material)
+    payload = json.dumps(sorted(unique), ensure_ascii=True)
     if len(payload.encode()) > MAX_CONTEXT_BYTES:
         return json.dumps(_UNAVAILABLE_CONTEXT)
     return payload

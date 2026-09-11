@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-11T18:34:13.296294Z"
+timestamp: "2026-09-11T18:41:00.978769Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-11T18:34:13.296294Z"
-  method: "PR347 lifecycle follow-up: 49 focused lifecycle tests passed, covering batch refresh lock freedom, stale refresh refusal, expiry backfill, account erasure, bounded fair purge and inherited captures. All 47 log-reader tests passed including root-log fallback above the companion cap. Prior f596d054 passed 4135 Python tests and static checks. Main merge conflicts were generated OKF only and regenerated. No live migration or deployment claimed."
+  at: "2026-09-11T18:41:00.978769Z"
+  method: "PR347 lifecycle gate passed 4175 Python tests and static checks. The duplicate expiry-backfill test was removed in favor of existing coverage. Capture prechecks passed the existing 14 context tests; a 32 MiB input produced the unavailable marker with 954 bytes of traced capture allocation. The unrelated reconciliation barrier test failed in a later gate and passed isolated before retry. No live migration or deployment claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -299,7 +299,9 @@ for the existing serialized secret garbage collector. A capture exceeding the
 an otherwise valid execution. Readers cap captures at 128 and aggregate context
 at 16 MiB; uncertified diagnostic states propagate through retries and regrades.
 Missing/corrupt secret material still refuses capture. These limits never permit
-partial masking against only an older subset of inputs.
+partial masking against only an older subset of inputs. Incremental length checks
+bound the unique input set before JSON serialization; the final encoded-size check
+still enforces the exact stored-byte limit.
 
 The first claim commits an empty (or inherited regrade) baseline before prelaunch
 preparation. A transient gateway failure can then retry and record the first real

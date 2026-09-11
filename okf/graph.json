@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T18:34:23.461722+00:00",
+    "extracted_at": "2026-09-11T18:41:01.442490+00:00",
     "root_path": ".",
     "node_count": 336,
     "edge_count": 832,
@@ -687,13 +687,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-11T18:34:13.296294Z",
+      "timestamp": "2026-09-11T18:41:00.978769Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "890ca7ff607716ddd3d04ebf3204909af0bad7a1154ecab8963539bce7a19efe",
-        "word_count": 2468,
+        "sha256": "8e367bad714d420cbd8a9f91c939f7488463dd1b62a4db637504533be6d8f6f4",
+        "word_count": 2489,
         "verified_count": 1
       }
     },
