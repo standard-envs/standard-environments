@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-11T00:45:00Z"
+timestamp: "2026-09-11T16:46:45Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-11T00:45:00Z"
-  method: "PR342 regression tests cover subscription-CLI trajectories with unreported usage, explicit gateway-zero precedence, and idempotent replay of an existing CLI import. A transactionally rolled-back replay of the retained APEX Agents v1.1 source job projected three completed scored runs without persisting live changes."
+  at: "2026-09-11T16:46:45Z"
+  method: "Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: PR342 regression tests cover subscription-CLI trajectories with unreported usage, explicit gateway-zero precedence, and idempotent replay of an existing CLI import. A transactionally rolled-back replay of the retained APEX Agents v1.1 source job projected three completed scored runs without persisting live changes."
   status: pass
 stale_after: "2027-09-04"
 related:

@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-11T00:04:00Z"
+timestamp: "2026-09-11T16:46:45Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-11T00:04:00Z"
-  method: "Registered CheaperInference as a provider-qualified route, synchronized 60 rows, and completed a paid canary. Added the scheduled catalog job with an 8-add-only apply; direct and Scheduler OAuth executions passed. Security-hardened image ffead06c then passed execution dfwwb with 60 upserts and 0 retirements. No Harbor task or execution-lane acceptance is claimed."
+  at: "2026-09-11T16:46:45Z"
+  method: "Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Registered CheaperInference as a provider-qualified route, synchronized 60 rows, and completed a paid canary. Added the scheduled catalog job with an 8-add-only apply; direct and Scheduler OAuth executions passed. Security-hardened image ffead06c then passed execution dfwwb with 60 upserts and 0 retirements. No Harbor task or execution-lane acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
