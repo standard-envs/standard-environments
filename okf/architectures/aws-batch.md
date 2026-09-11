@@ -4,7 +4,7 @@ title: "AWS Batch Resilience Lane"
 description: "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery."
 resource: "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py"
 tags: [aws, batch, resiliency, execution, capacity]
-timestamp: "2026-09-10T13:47:30Z"
+timestamp: "2026-09-11T00:52:00Z"
 status: stable
 sources:
   - resource: "docs/implementation/aws-batch.md"
@@ -12,7 +12,7 @@ sources:
   - resource: "infra/awsbatch/region/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-10T13:47:30Z"
+  at: "2026-09-11T00:52:00Z"
   method: "AWS schema-isolation boundary verified with 113 focused tests, including 12 failing-before isolation cases, API lifespan/health, readiness and submit refusal before I/O, worker lane exclusion, valid settings and strict direct models; Ruff and targeted source mypy passed. Malformed JSON source parsing remains outside the boundary. No deployment or live acceptance claimed. Prior evidence: Re-attested after 233c-2b launch-path hook and admission gate; then as before: Re-attested after merging main (PR 290, 307) into 233c-2a; then as before: Final retirement integration with merged PR303/main fac45202: 196 focused source bootstrap/client/token, estate, Compose and AWS admission tests passed; one Docker test deselected. Preserved configured GCP credential origin and both execution-role identities; removed ECR grants and regional maps while retaining approved central source digests. Prior exact retirement head 9ca0d063 passed 6311 Python tests and 1381 web tests, two mocked Terraform cases, both module validations and targeted mypy. Regenerated OKF from repository sources. No live cloud run, IAM deployment or ECR deletion."
   status: pass
 stale_after: "2027-03-08"
@@ -120,6 +120,13 @@ which the runtime polls; the phase roles therefore need `s3:ListBucket` over the
 object with 403 rather than 404. Agent and grader run on separate fresh hosts;
 S3 carries hash-checked bundles and phase evidence; image aliases resolve to
 immutable central Artifact Registry digests recorded by ingest.
+
+For a split regrade, the grader trial's lock identifies the source agent trial.
+Outcome ingestion reads usage and exception state from that source result and
+reads typed ATIF model-call evidence from the same source trial directory. The
+grader trajectory cannot prove that the agent called a model. Both phase trees
+must already satisfy the Batch attestation digest conjunction before either
+sidecar is eligible.
 
 ## Refusal, cancellation and recovery
 

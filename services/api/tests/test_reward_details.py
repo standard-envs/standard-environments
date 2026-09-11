@@ -12,12 +12,14 @@ import sqlalchemy as sa
 
 import ge_api.db.tables as db_tables
 from ge_api.db.tables import Base, GtGrade, Trial, TrialReward
+from ge_api.services import results
 from ge_api.services.results import (
     _read_trial_results,
     _TrialCandidate,
     ingest_trial_result,
 )
 from ge_api.testing import as_user
+from ge_core.harbor.evidence import FilesystemEvidence
 from ge_core.models.trial import RewardStatus
 from ge_core.scrubber import Scrubber
 
@@ -128,6 +130,71 @@ def _terminal_candidate(root: Path) -> _TrialCandidate:
     [candidate] = _read_trial_results(root).candidates
     assert isinstance(candidate.result, dict)
     return candidate
+
+
+def test_trial_reader_wires_typed_trajectory_calls_into_evidence(
+    tmp_path: Path,
+) -> None:
+    payload = _trial_payload(reward=1.0)
+    payload["agent_result"] = {
+        "n_input_tokens": 0,
+        "n_cache_tokens": 0,
+        "n_output_tokens": 0,
+    }
+    payload["agent_execution"] = {
+        "started_at": "2026-09-03T17:32:58Z",
+        "finished_at": "2026-09-03T17:33:38Z",
+    }
+    _write_terminal_trial(tmp_path, payload, details={})
+    trajectory = tmp_path / str(payload["trial_name"]) / "agent/trajectory.json"
+    trajectory.parent.mkdir()
+    trajectory.write_text(
+        json.dumps({"steps": [{"source": "agent", "model_name": "openai/gpt-oss"}]})
+    )
+
+    candidate = _terminal_candidate(tmp_path)
+
+    assert candidate.evidence.agent_model_calls == 1
+    assert candidate.evidence.agent_model_calls_trusted is False
+
+
+def test_batch_trial_reader_uses_source_agent_trajectory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grader = tmp_path / "grader"
+    payload = _trial_payload(reward=1.0)
+    _write_terminal_trial(grader, payload, details={})
+    source = tmp_path / "source-agent-trial"
+    trajectory = source / "agent/trajectory.json"
+    trajectory.parent.mkdir(parents=True)
+    trajectory.write_text(
+        json.dumps({"steps": [{"source": "agent", "model_name": "openai/gpt-oss"}]})
+    )
+    agent_record = {
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-09-03T17:33:38Z"},
+    }
+    monkeypatch.setattr(results, "batch_job_dir", lambda _: tmp_path)
+    monkeypatch.setattr(results, "agent_phase_window", lambda _: None)
+    monkeypatch.setattr(results, "agent_phase_result", lambda _: agent_record)
+    monkeypatch.setattr(results, "agent_phase_trial_dir", lambda _: source)
+    monkeypatch.setattr(
+        results,
+        "inspect_batch_runs",
+        lambda *args, **kwargs: {
+            TRIAL_ID: FilesystemEvidence("batch_attested", None, True)
+        },
+    )
+
+    candidate = _terminal_candidate(grader)
+
+    assert candidate.evidence.agent_record == agent_record
+    assert candidate.evidence.agent_model_calls == 1
+    assert candidate.evidence.agent_model_calls_trusted is True
 
 
 async def _ingest_candidate(session, candidate: _TrialCandidate) -> None:

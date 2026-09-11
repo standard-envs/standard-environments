@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-10T21:17:33.415462Z"
+timestamp: "2026-09-11T00:45:00Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-10T21:17:33.415462Z"
-  method: "PR334 retained job logs: commit f8ad1b2e passed 5235 Python tests (one skipped), 1387 web tests and shared static checks. A read-only GCP probe for job d9d7825c-bfd4-4cdc-939b-639199138597 retrieved its pretrial Harbor error directly from the retained phase manifest. No API/web deployment or live AWS validation claimed."
+  at: "2026-09-11T00:45:00Z"
+  method: "PR342 regression tests cover subscription-CLI trajectories with unreported usage, explicit gateway-zero precedence, and idempotent replay of an existing CLI import. A transactionally rolled-back replay of the retained APEX Agents v1.1 source job projected three completed scored runs without persisting live changes."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -89,6 +89,17 @@ Rules that keep it honest:
   only when every counter is present and zero, or when the gateway's own
   count of *answered* requests for the job is zero. A request the provider
   refused (`failed_requests`) reached no model and is not evidence.
+- **Typed subscription-CLI model steps can prove execution.** Some subscription
+  harnesses retain zero usage counters even after real model work. When no
+  gateway count or separate batch agent record is authoritative, a retained
+  ATIF step with `source = agent` and a nonempty `model_name` proves a model
+  call. Free-form text and tool steps do not. An explicit gateway count of zero
+  remains stronger evidence and still classifies the agent phase as failed.
+  The reader uses the platform's 64 MiB ATIF bound. For split Batch regrades it
+  reads the attested source agent trial's trajectory, never the grader trial's
+  model activity. Ordinary filesystem ingestion may retain a trajectory count
+  for diagnostics but cannot use it for classification: the Batch phase-tree
+  digest or an explicit admin CLI import must authorize that evidence.
 - **Gateway evidence is job-scoped; gateway cost is owned by one trial.** The
   gateway meters a job key. Every trial of the job reads the job's request
   count as evidence that a model was reached (so a multi-round job with
@@ -153,6 +164,17 @@ source trials reverse those identities, while lock-table use stays bounded. The
 normal per-trial upserts stay
 inside each trial savepoint, so malformed trials retain quarantine behavior without
 leaving orphan identity rows.
+
+CLI-run apply is also a convergence operation for an exact existing import.
+Planning still requires the same source job, trial, canonical task, digest,
+provenance, and attribution. Once those immutable identities match, apply
+re-ingests the retained source and updates its projection in place. This lets a
+classifier repair correct historical rows idempotently without deleting or
+recreating their provenance records. Replay retains the original submission
+principal, cost ownership, and terminal analysis timestamp even when another
+administrator invokes it later. The admin-only CLI apply is also the explicit
+operator trust boundary for historical subscription trajectories; it creates
+or verifies the durable `CliJobImport` provenance in the same transaction.
 
 ## Backfill
 

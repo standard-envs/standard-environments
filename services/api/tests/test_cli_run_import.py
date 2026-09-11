@@ -1110,6 +1110,117 @@ async def test_cli_completed_grades_match_benchmark_counts_and_pagination(
         assert analysis["status"] == "succeeded"
 
 
+async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls(
+    session, users, tmp_path: Path
+) -> None:
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    first = inventory.trials[0]
+    failed_payload = {
+        **first.trial_candidate.result,
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-08-25T22:03:16Z"},
+    }
+    initially_misclassified = replace(
+        inventory,
+        trials=(
+            replace(
+                first,
+                trial_candidate=replace(
+                    first.trial_candidate,
+                    result=failed_payload,
+                    evidence=_TrialEvidence(agent_final_message="real answer"),
+                ),
+            ),
+            *inventory.trials[1:],
+        ),
+    )
+    await _apply(session, initially_misclassified, tmp_path)
+    reward = await session.scalar(
+        sa.select(TrialReward).where(
+            TrialReward.trial_id == first.source_trial_id,
+            TrialReward.dimension == "reward",
+        )
+    )
+    assert reward is not None and reward.status == "errored"
+
+    repaired_first = replace(
+        initially_misclassified.trials[0],
+        trial_candidate=replace(
+            initially_misclassified.trials[0].trial_candidate,
+            evidence=_TrialEvidence(
+                agent_final_message="real answer", agent_model_calls=3
+            ),
+        ),
+    )
+    replay = await _apply(
+        session,
+        replace(
+            initially_misclassified,
+            trials=(repaired_first, *initially_misclassified.trials[1:]),
+        ),
+        tmp_path,
+    )
+
+    trial = await session.get(Trial, first.source_trial_id)
+    reward = await session.scalar(
+        sa.select(TrialReward).where(
+            TrialReward.trial_id == first.source_trial_id,
+            TrialReward.dimension == "reward",
+        )
+    )
+    assert replay.created_runs == 0
+    assert trial is not None and "_ge_attempt_outcome" not in trial.harbor_payload
+    assert reward is not None and reward.status == "scored" and reward.value == 1.0
+
+
+async def test_replay_preserves_projection_owner_and_analysis_timestamp(
+    session, users, tmp_path: Path
+) -> None:
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
+    first = inventory.trials[0]
+    run_job_id = cli_run_import.projected_job_id(
+        CLI_TASK_RUN, first.source_harbor_job_id, first.source_trial_id
+    )
+    analysis_job_id = cli_run_import.projected_job_id(
+        CLI_TRIAL_ANALYSIS,
+        first.analysis.source_harbor_job_id,
+        first.analysis.source_analysis_trial_id,
+    )
+    analysis = await session.get(TrialAnalysis, analysis_job_id)
+    assert analysis is not None and analysis.result_recorded_at is not None
+    recorded_at = analysis.result_recorded_at
+
+    replay_principal = Principal(user_id="dev-contributor", role=Role.ADMIN)
+    await apply_cli_run_import(
+        session,
+        inventory,
+        replay_principal,
+        storage=LocalFileStorage(tmp_path / "objects"),
+        artifact_cache_root=tmp_path / "artifact-cache",
+    )
+
+    run_submission = await session.get(JobSubmission, run_job_id)
+    run_trial = await session.get(Trial, first.source_trial_id)
+    analysis_submission = await session.get(JobSubmission, analysis_job_id)
+    analysis_trial = await session.get(Trial, first.analysis.source_analysis_trial_id)
+    analysis = await session.get(TrialAnalysis, analysis_job_id)
+    assert run_submission is not None and run_trial is not None
+    assert analysis_submission is not None and analysis_trial is not None
+    assert analysis is not None
+    assert run_submission.submitted_by == run_trial.submitted_by == ADMIN.user_id
+    assert (
+        analysis_submission.submitted_by == analysis_trial.submitted_by == ADMIN.user_id
+    )
+    assert analysis.result_recorded_at == recorded_at
+
+
 @pytest.mark.parametrize(
     "case",
     [

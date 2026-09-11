@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tarfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -523,14 +523,41 @@ async def _create_run(
         )
     )
     await session.flush()
+    await _ingest_run(session, item)
+    session.add(
+        CliJobImport(
+            job_id=item.run_job_id, **_expected_run_record(artifact, item.target)
+        )
+    )
+    await session.flush()
+
+
+async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
+    artifact = item.artifact
+    payload = _candidate_payload(artifact)
+    status = _status(payload)
+    submission = await session.get(JobSubmission, item.run_job_id)
+    if submission is None:
+        raise CliRunImportConflict("run submission is missing")
+    # This admin-only import has already matched the immutable source job,
+    # trial, task digest, publication, and durable CliJobImport provenance.
+    # That explicit operator boundary is what authorizes historical
+    # subscription-CLI trajectory evidence; ordinary filesystem ingest does not.
+    candidate = replace(
+        artifact.trial_candidate,
+        evidence=replace(
+            artifact.trial_candidate.evidence,
+            agent_model_calls_trusted=True,
+        ),
+    )
     summary = await ingest_job_result(
         session,
         item.run_job_id,
         _one_trial_job_payload(artifact.job_payload, status=status),
-        submitted_by=principal.user_id,
+        submitted_by=submission.submitted_by,
         credential_source=CredentialSource.UNKNOWN,
         resolve_task_by_digest=False,
-        _trial_candidates=[artifact.trial_candidate],
+        _trial_candidates=[candidate],
         _record_harbor_job_id=False,
         _task_id_overrides={artifact.source_trial_id: item.target.task.task_id},
     )
@@ -539,12 +566,6 @@ async def _create_run(
     await _set_one_trial_stats(
         session, item.run_job_id, status, artifact.source_trial_id
     )
-    session.add(
-        CliJobImport(
-            job_id=item.run_job_id, **_expected_run_record(artifact, item.target)
-        )
-    )
-    await session.flush()
 
 
 async def _create_analysis(
@@ -574,11 +595,32 @@ async def _create_analysis(
     )
     session.add(analysis)
     await session.flush()
+    await _ingest_analysis(session, item)
+    session.add(
+        CliJobImport(
+            job_id=item.analysis_job_id,
+            **_expected_analysis_record(artifact, item.target),
+        )
+    )
+    await session.flush()
+
+
+async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
+    artifact = item.artifact.analysis
+    payload = _candidate_payload(artifact)
+    status = _status(payload)
+    if status is not RunStatus.SUCCEEDED:
+        raise CliRunImportConflict("selected analyzer trial did not succeed")
+    submission = await session.get(JobSubmission, item.analysis_job_id)
+    analysis = await session.get(TrialAnalysis, item.analysis_job_id)
+    if submission is None or analysis is None:
+        raise CliRunImportConflict("analysis projection is missing")
+    recorded_at = analysis.result_recorded_at
     summary = await ingest_job_result(
         session,
         item.analysis_job_id,
         _one_trial_job_payload(artifact.job_payload, status=status),
-        submitted_by=principal.user_id,
+        submitted_by=submission.submitted_by,
         credential_source=CredentialSource.UNKNOWN,
         resolve_task_by_digest=False,
         _trial_candidates=[artifact.trial_candidate],
@@ -594,16 +636,9 @@ async def _create_analysis(
     )
     analysis.analysis_trial_id = artifact.source_analysis_trial_id
     analysis.report = _scrubbed_report(artifact.report)
-    analysis.result_recorded_at = _timestamp(
-        payload.get("finished_at")
-    ) or datetime.now(UTC)
-    session.add(
-        CliJobImport(
-            job_id=item.analysis_job_id,
-            **_expected_analysis_record(artifact, item.target),
-        )
+    analysis.result_recorded_at = (
+        recorded_at or _timestamp(payload.get("finished_at")) or datetime.now(UTC)
     )
-    await session.flush()
 
 
 def attach_stored_cli_artifacts(
@@ -768,6 +803,8 @@ async def apply_cli_run_import(
             if not item.run_exists:
                 await _create_run(session, item, principal)
                 created_runs += 1
+            else:
+                await _ingest_run(session, item)
             artifact_snapshots_attached += int(
                 await _preserve_artifacts(
                     session,
@@ -783,6 +820,8 @@ async def apply_cli_run_import(
             if not item.analysis_exists:
                 await _create_analysis(session, item, principal)
                 created_analyses += 1
+            else:
+                await _ingest_analysis(session, item)
             artifact_snapshots_attached += int(
                 await _preserve_artifacts(
                     session,
