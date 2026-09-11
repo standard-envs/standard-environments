@@ -42,6 +42,7 @@ from ge_api.adapters.harbor_roster import (
 from ge_api.db.tables import (
     JobGatewayRoute,
     JobLogRedactionContext,
+    JobLogRedactionCredential,
     ModelEndpoint,
     UserCredential,
 )
@@ -316,6 +317,7 @@ async def refresh_subscription_credential(
     now: datetime | None = None,
 ) -> UserCredential:
     """Rotate a Codex `auth.json` in the vault; the old material is replaced."""
+    await lock_secret_registry(session)
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
         {"k": f"ge:credential-refresh:{credential_id}"},
@@ -323,6 +325,7 @@ async def refresh_subscription_credential(
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
+    await session.refresh(credential)
     if (credential.provider, credential.kind) not in REFRESHABLE:
         raise CredentialUnusable(
             f"{credential.provider.value}/{credential.kind.value} cannot be refreshed"
@@ -377,6 +380,7 @@ async def refresh_expiring_subscription_credentials(
 ) -> RefreshSweep:
     """One bounded pass over the refreshable credentials due inside `within`.
     Only due rows are locked (skip-locked): a refresh token is single-use."""
+    await lock_secret_registry(session)
     moment = now or datetime.now(UTC)
     query = (
         sa.select(UserCredential)
@@ -1054,15 +1058,25 @@ async def revoke_credential(
     caller retrying after a timeout must not get an error for the state they
     asked for.
     """
+    await lock_secret_registry(session)
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
-    if credential.revoked_at is not None:
-        return credential
-
+    await session.refresh(credential)
+    contexts = list(
+        await session.scalars(
+            sa.select(JobLogRedactionContext)
+            .join(JobLogRedactionCredential)
+            .where(JobLogRedactionCredential.credential_id == credential_id)
+        )
+    )
+    moment = datetime.now(UTC)
+    for context in contexts:
+        await store.delete(context.secret_ref)
+        context.invalidated_at = context.invalidated_at or moment
     await store.delete(credential.secret_ref)
     credential.is_default = False
-    credential.revoked_at = datetime.now(UTC)
+    credential.revoked_at = credential.revoked_at or moment
     await session.flush()
     return credential
 

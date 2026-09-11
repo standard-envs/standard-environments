@@ -99,6 +99,25 @@ class JobLogRedactionContext(Base):
     )
     secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = created_at()
+    invalidated_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+
+
+class JobLogRedactionCredential(Base):
+    """Credential identities remain attached to every inherited material copy."""
+
+    __tablename__ = "job_log_redaction_credentials"
+
+    context_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_log_redaction_contexts.context_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    credential_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="RESTRICT"),
+        primary_key=True,
+        index=True,
+    )
 
 
 class JobCredential(Base):

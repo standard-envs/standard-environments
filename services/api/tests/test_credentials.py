@@ -3472,3 +3472,62 @@ async def test_refresh_now_reports_only_providers_that_had_a_cache(
     assert named.status_code == 409, named.text
     assert everything.status_code == 200, everything.text
     assert everything.json() == {"cleared": ["claude-code"]}
+
+
+async def test_rotation_preserves_log_context_but_revocation_prevents_refresh(
+    session, secret_store, users
+) -> None:
+    from ge_api.services.credentials import (
+        refresh_subscription_credential,
+        revoke_credential,
+    )
+    from ge_api.services.job_log_redaction import (
+        JobLogRedactionUncertified,
+        load_job_log_redaction_materials,
+        record_job_log_redaction_context,
+    )
+
+    now = int(datetime.now(UTC).timestamp())
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 900
+    )
+    original = await secret_store.get(credential.secret_ref)
+    job = JobSubmission(
+        job_id=uuid4(), submitted_by=users["contributor"], harbor_job_config={}
+    )
+    session.add(job)
+    await session.flush()
+    await record_job_log_redaction_context(
+        session,
+        secret_store,
+        job.job_id,
+        [original],
+        credential_ids=[credential.credential_id],
+    )
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        await refresh_subscription_credential(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            http=http,
+        )
+        assert await load_job_log_redaction_materials(
+            session, secret_store, job.job_id
+        ) == [original]
+        await revoke_credential(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+        )
+        with pytest.raises(CredentialUnusable):
+            await refresh_subscription_credential(
+                session,
+                secret_store,
+                credential_id=credential.credential_id,
+                user_id=users["contributor"],
+                http=http,
+            )
+    with pytest.raises(JobLogRedactionUncertified):
+        await load_job_log_redaction_materials(session, secret_store, job.job_id)

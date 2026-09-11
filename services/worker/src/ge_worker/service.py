@@ -49,6 +49,7 @@ from ge_api.db.tables import (
     DraftQualityCheckRun,
     DraftRevisionRun,
     Job,
+    JobCredential,
     JobGatewayRoute,
     JobProviderPhase,
     JobSubmission,
@@ -64,6 +65,7 @@ from ge_api.services.credentials import (
     CredentialRolesConflict,
     CredentialUnusable,
     live_secrets,
+    lock_secret_registry,
     refresh_expiring_subscription_credentials,
     resolve_job_credentials,
 )
@@ -75,6 +77,7 @@ from ge_api.services.gate import (
 )
 from ge_api.services.job_log_redaction import (
     JobLogRedactionUncertified,
+    load_job_log_redaction_credential_ids,
     load_job_log_redaction_materials,
     record_job_log_redaction_context,
 )
@@ -2772,7 +2775,9 @@ class JobService:
         self, session: AsyncSession, job: JobSubmission, spec: JobSpec
     ) -> None:
         """Retain the exact injected masking values before any runner can launch."""
+        await lock_secret_registry(session)
         materials: list[str] = []
+        credential_ids: set[UUID] = set()
         diagnostics_unavailable = False
         if job.attempts > 1:
             try:
@@ -2801,8 +2806,23 @@ class JobService:
                         diagnostics_unavailable = True
                     else:
                         materials.extend(inherited)
-        for credential in (spec.credential, spec.judge_credential):
+                        credential_ids.update(
+                            await load_job_log_redaction_credential_ids(
+                                session, source_job_id
+                            )
+                        )
+        for role, credential in (
+            (CredentialRole.AGENT, spec.credential),
+            (CredentialRole.JUDGE, spec.judge_credential),
+        ):
             if credential is not None:
+                credential_id = await session.scalar(
+                    sa.select(JobCredential.credential_id).where(
+                        JobCredential.job_id == job.job_id, JobCredential.role == role
+                    )
+                )
+                if credential_id is not None:
+                    credential_ids.add(credential_id)
                 materials.extend(
                     value
                     for value in credential.env.values()
@@ -2818,6 +2838,7 @@ class JobService:
             job.job_id,
             materials,
             diagnostics_unavailable=diagnostics_unavailable,
+            credential_ids=tuple(credential_ids),
         )
 
     async def _live_preview_scrubber(

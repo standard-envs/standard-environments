@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-11T17:29:06.746331Z"
+timestamp: "2026-09-11T18:06:40.255830Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-11T17:29:06.746331Z"
-  method: "PR347 review regressions: 45 reader tests passed, 20 selected capture/worker cases passed, and the 10-test context suite passed with aggregate-limit coverage. FIFO replacement, prelaunch gateway retry, oversized accepted credentials, retry/regrade limit propagation and missing-secret refusal are covered. Automatic regrade lineage and uncertified historical retries passed 25 focused cases. Prior head 856cd210 passed 4127 Python tests with 2 skipped and shared static checks. No live migration or cloud acceptance claimed."
+  at: "2026-09-11T18:06:40.255830Z"
+  method: "PR347 revocation follow-up: 29 focused capture and lineage tests plus 21 existing refresh/revoke/sweep tests passed. Explicit revocation erases associated masking copies, inherited identities survive source-evidence deletion, and serialized capture cannot recreate revoked material. Rotation preserves logs; invalidated source diagnostics do not block judge-only execution. Prior b4021b8b passed 4131 Python tests and shared static checks. No live migration or deployment claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -285,7 +285,9 @@ containing the exact injected agent, judge and gateway masking inputs. SecretSto
 holds the values; `job_log_redaction_contexts` contains only opaque references.
 Readers union all attempts, extracting sensitive JSON leaves as well as masking
 recognizable token formats. Original credential rotation or gateway-key deletion
-therefore does not remove those masking inputs. Missing or corrupt recorded
+therefore does not remove those masking inputs. Explicit credential revocation
+erases its associated copies, including inherited regrade copies, and preserves
+an invalidated context so reads cannot fall back to incomplete masking. Missing or corrupt recorded
 contexts refuse access before cache reuse. Job deletion releases the references
 for the existing serialized secret garbage collector. A capture exceeding the
 1 MiB diagnostic limit persists an explicit unavailable marker instead of failing

@@ -209,3 +209,168 @@ async def test_aggregate_capture_size_is_a_diagnostic_limit(
         await load_job_log_redaction_materials(
             session, context_store, context_job.job_id
         )
+
+
+async def test_revocation_purges_associated_copies_but_preserves_unrelated_context(
+    session, context_job, context_store, users
+):
+    from ge_api.services.credentials import register_credential, revoke_credential
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    first = await register_credential(
+        session,
+        context_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="revoked",
+        secret="sk-revoked-context-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="test",
+    )
+    other = await register_credential(
+        session,
+        context_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="kept",
+        secret="sk-unrelated-context-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="test",
+    )
+    purged = await record_job_log_redaction_context(
+        session,
+        context_store,
+        context_job.job_id,
+        [await context_store.get(first.secret_ref)],
+        credential_ids=[first.credential_id],
+    )
+    kept = await record_job_log_redaction_context(
+        session,
+        context_store,
+        context_job.job_id,
+        [await context_store.get(other.secret_ref)],
+        credential_ids=[other.credential_id],
+    )
+
+    await revoke_credential(
+        session,
+        context_store,
+        credential_id=first.credential_id,
+        user_id=users["contributor"],
+    )
+
+    with pytest.raises(SecretNotFound):
+        await context_store.get(purged.secret_ref)
+    assert await context_store.get(kept.secret_ref)
+    assert purged.invalidated_at is not None
+    with pytest.raises(JobLogRedactionUncertified):
+        await load_job_log_redaction_materials(
+            session, context_store, context_job.job_id
+        )
+    with pytest.raises(JobLogRedactionUnavailable):
+        await record_job_log_redaction_context(
+            session,
+            context_store,
+            context_job.job_id,
+            ["stale-material"],
+            credential_ids=[first.credential_id],
+        )
+
+
+async def test_capture_and_revocation_serialize_without_resurrecting_material(
+    isolated_engine, tmp_path
+):
+    import asyncio
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import User
+    from ge_api.services.credentials import register_credential, revoke_credential
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.models.user import Role
+
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    revoking = asyncio.Event()
+
+    class BlockingStore(LocalFileSecretStore):
+        block = False
+
+        async def put(self, secret):
+            if self.block:
+                entered.set()
+                await release.wait()
+            return await super().put(secret)
+
+    secrets = BlockingStore(tmp_path / "serialized-secrets")
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    user_id = "context-race-owner"
+    material = "sk-race-context-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.flush()
+        credential = await register_credential(
+            setup,
+            secrets,
+            user_id=user_id,
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.API_KEY,
+            label="race",
+            secret=material,
+            salt="race",
+        )
+        job = JobSubmission(job_id=uuid4(), submitted_by=user_id, harbor_job_config={})
+        setup.add(job)
+        await setup.commit()
+    secrets.block = True
+
+    async def capture():
+        async with factory() as writer:
+            context = await record_job_log_redaction_context(
+                writer,
+                secrets,
+                job.job_id,
+                [material],
+                credential_ids=[credential.credential_id],
+            )
+            await writer.commit()
+            return context.secret_ref
+
+    async def revoke():
+        async with factory() as writer:
+            revoking.set()
+            await revoke_credential(
+                writer, secrets, credential_id=credential.credential_id, user_id=user_id
+            )
+            await writer.commit()
+
+    capture_task = asyncio.create_task(capture())
+    revoke_task = None
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        revoke_task = asyncio.create_task(revoke())
+        await asyncio.wait_for(revoking.wait(), timeout=5)
+        assert not revoke_task.done()
+        release.set()
+        ref = await asyncio.wait_for(capture_task, timeout=5)
+        await asyncio.wait_for(revoke_task, timeout=5)
+    finally:
+        release.set()
+        await asyncio.gather(
+            capture_task,
+            *([revoke_task] if revoke_task else []),
+            return_exceptions=True,
+        )
+    with pytest.raises(SecretNotFound):
+        await secrets.get(ref)
+    async with factory() as reader:
+        with pytest.raises(JobLogRedactionUncertified):
+            await load_job_log_redaction_materials(reader, secrets, job.job_id)
+        with pytest.raises(JobLogRedactionUnavailable):
+            await record_job_log_redaction_context(
+                reader,
+                secrets,
+                job.job_id,
+                [material],
+                credential_ids=[credential.credential_id],
+            )

@@ -20,6 +20,7 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("secret_ref", sa.Text(), nullable=False),
+        sa.Column("invalidated_at", sa.DateTime(timezone=True)),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -31,6 +32,28 @@ def upgrade() -> None:
         "ix_job_log_redaction_contexts_job_id", "job_log_redaction_contexts", ["job_id"]
     )
 
+    op.create_table(
+        "job_log_redaction_credentials",
+        sa.Column(
+            "context_id",
+            sa.Uuid(),
+            sa.ForeignKey("job_log_redaction_contexts.context_id", ondelete="CASCADE"),
+            primary_key=True,
+        ),
+        sa.Column(
+            "credential_id",
+            sa.Uuid(),
+            sa.ForeignKey("user_credentials.credential_id", ondelete="RESTRICT"),
+            primary_key=True,
+        ),
+    )
+    op.create_index(
+        "ix_job_log_redaction_credentials_credential_id",
+        "job_log_redaction_credentials",
+        ["credential_id"],
+    )
+
 
 def downgrade() -> None:
+    op.drop_table("job_log_redaction_credentials")
     op.drop_table("job_log_redaction_contexts")

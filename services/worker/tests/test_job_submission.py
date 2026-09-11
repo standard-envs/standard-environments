@@ -2689,6 +2689,7 @@ async def test_log_redaction_context_is_committed_before_runner_submit(
         from ge_api.services.job_log_redaction import (
             MAX_CONTEXT_BYTES,
             JobLogRedactionUnavailable,
+            load_job_log_redaction_credential_ids,
             load_job_log_redaction_materials,
         )
 
@@ -2702,6 +2703,9 @@ async def test_log_redaction_context_is_committed_before_runner_submit(
                 assert spec.judge_credential is not None
                 assert injected in spec.judge_credential.env.values()
                 async with async_sessionmaker(isolated_engine)() as reader:
+                    assert await load_job_log_redaction_credential_ids(
+                        reader, spec.job_id
+                    ) == {credential.credential_id}
                     if oversized:
                         with pytest.raises(JobLogRedactionUnavailable):
                             await load_job_log_redaction_materials(
@@ -2904,3 +2908,85 @@ async def test_limited_log_context_propagates_without_hiding_missing_secrets(
             await load_job_log_redaction_materials(
                 session, service._services.secrets, job.job_id
             )
+
+
+async def test_inherited_context_revocation_survives_deleted_source_evidence(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_api.db.tables import Job
+    from ge_api.services.credentials import revoke_credential
+    from ge_api.services.job_log_redaction import (
+        JobLogRedactionUncertified,
+        load_job_log_redaction_credential_ids,
+        load_job_log_redaction_materials,
+        record_job_log_redaction_context,
+    )
+    from ge_core.ports.secrets import SecretNotFound
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "purged-inheritance",
+        storage=bundle_storage,
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="original agent",
+        secret="sk-inherited-agent-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="inherit",
+    )
+    source = await _harbor_job_with_trials(
+        session, ingested_task, service, [JUDGE_FAILURE]
+    )
+    first = await record_job_log_redaction_context(
+        session,
+        service._services.secrets,
+        source.job_id,
+        [await service._services.secrets.get(credential.secret_ref)],
+        credential_ids=[credential.credential_id],
+    )
+    trial_id = await session.scalar(
+        sa.select(Trial.trial_id).where(Trial.job_id == source.job_id)
+    )
+    target = JobSubmission(
+        job_id=uuid4(),
+        submitted_by="dev-contributor",
+        harbor_job_config={},
+        retry_of_trial_id=trial_id,
+    )
+    session.add(target)
+    await session.flush()
+    spec = JobSpec(job_id=target.job_id, harbor_job_config={})
+    await service._capture_log_redaction_context(session, target, spec)
+    assert await load_job_log_redaction_credential_ids(session, target.job_id) == {
+        credential.credential_id
+    }
+    await session.execute(sa.delete(Job).where(Job.job_id == source.job_id))
+    assert (
+        await session.scalar(sa.select(Trial.job_id).where(Trial.trial_id == trial_id))
+        is None
+    )
+
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+
+    with pytest.raises(SecretNotFound):
+        await service._services.secrets.get(first.secret_ref)
+    with pytest.raises(JobLogRedactionUncertified):
+        await load_job_log_redaction_materials(
+            session, service._services.secrets, target.job_id
+        )
+    target.attempts = 2
+    await service._capture_log_redaction_context(session, target, spec)
+    with pytest.raises(JobLogRedactionUncertified):
+        await load_job_log_redaction_materials(
+            session, service._services.secrets, target.job_id
+        )

@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-09-11T17:16:19.871883Z"
+timestamp: "2026-09-11T18:06:40.255830Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -17,8 +17,8 @@ sources:
   - "services/api/tests/test_run_groups_api.py"
 verified:
   by: "controller"
-  at: "2026-09-11T17:16:19.871883Z"
-  method: "PR347 adds job-log masking references to the existing serialized secret GC registry. Credential refresh and retry binding remain unchanged. Head 659b27fb passed 4115 Python tests with 2 skipped, including credential, run-group, log-context, migration and worker suites; shared static checks passed. No live deployment claimed."
+  at: "2026-09-11T18:06:40.255830Z"
+  method: "PR347 revocation follow-up: 29 focused capture and lineage tests plus 21 existing refresh/revoke/sweep tests passed. Explicit revocation erases associated masking copies, inherited identities survive source-evidence deletion, and serialized capture cannot recreate revoked material. Rotation preserves logs; invalidated source diagnostics do not block judge-only execution. Prior b4021b8b passed 4131 Python tests and shared static checks. No live migration or deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
@@ -133,10 +133,11 @@ authority or the accepted scenarios; detailed evidence is in
 ## Diagnostic masking retention (2026-09-11)
 
 PR347 copies injected masking inputs into SecretStore before job launch and adds
-only opaque job-log references to the existing GC registry. These copies follow
-job lifetime so credential rotation or original-secret deletion cannot erase the
-inputs needed to mask retained diagnostics. They never supply execution or retry
-credentials; the original binding, revocation and refresh rules still apply.
+only opaque job-log references to the existing GC registry. These copies survive
+normal rotation, but explicit credential revocation erases associated copies,
+including inherited regrade copies. Durable invalidation prevents partial masking
+or legacy fallback after erasure. The copies never supply execution or retry
+credentials; the original binding and retry authorization rules still apply.
 Job deletion releases the references for serialized garbage collection. Missing
 or corrupt copies refuse the diagnostic read. This is read-time masking, not
 capture-time sanitization of raw artifacts. See the retained-job-log section in

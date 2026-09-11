@@ -9,7 +9,11 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobLogRedactionContext
+from ge_api.db.tables import (
+    JobLogRedactionContext,
+    JobLogRedactionCredential,
+    UserCredential,
+)
 from ge_api.services.credentials import lock_secret_registry
 from ge_core.ports.secrets import SecretStore
 
@@ -45,6 +49,7 @@ async def record_job_log_redaction_context(
     materials: Sequence[str],
     *,
     diagnostics_unavailable: bool = False,
+    credential_ids: Sequence[UUID] = (),
 ) -> JobLogRedactionContext:
     """Append a capture before launch; the caller commits before starting execution."""
     payload = (
@@ -53,6 +58,17 @@ async def record_job_log_redaction_context(
         else _encode_materials(materials)
     )
     await lock_secret_registry(session)
+    ids = set(credential_ids)
+    usable_ids = set(
+        await session.scalars(
+            sa.select(UserCredential.credential_id).where(
+                UserCredential.credential_id.in_(ids),
+                UserCredential.revoked_at.is_(None),
+            )
+        )
+    )
+    if usable_ids != ids:
+        raise JobLogRedactionUnavailable("injected credential is no longer available")
     count = await session.scalar(
         sa.select(sa.func.count())
         .select_from(JobLogRedactionContext)
@@ -74,6 +90,13 @@ async def record_job_log_redaction_context(
     context = JobLogRedactionContext(context_id=uuid4(), job_id=job_id, secret_ref=ref)
     session.add(context)
     await session.flush()
+    session.add_all(
+        JobLogRedactionCredential(
+            context_id=context.context_id, credential_id=credential_id
+        )
+        for credential_id in ids
+    )
+    await session.flush()
     return context
 
 
@@ -81,21 +104,25 @@ async def load_job_log_redaction_materials(
     session: AsyncSession, secret_store: SecretStore, job_id: UUID
 ) -> list[str] | None:
     """Return every recorded capture, or None when this job has no capture context."""
-    refs = list(
-        await session.scalars(
-            sa.select(JobLogRedactionContext.secret_ref)
+    records = list(
+        await session.execute(
+            sa.select(
+                JobLogRedactionContext.secret_ref, JobLogRedactionContext.invalidated_at
+            )
             .where(JobLogRedactionContext.job_id == job_id)
             .order_by(JobLogRedactionContext.context_id)
             .limit(MAX_CONTEXTS + 1)
         )
     )
-    if not refs:
+    if not records:
         return None
-    if len(refs) > MAX_CONTEXTS:
+    if any(invalidated_at is not None for _, invalidated_at in records):
+        raise JobLogRedactionUncertified("capture material was revoked")
+    if len(records) > MAX_CONTEXTS:
         raise JobLogRedactionUncertified("job redaction context count exceeds limit")
     materials: set[str] = set()
     total_bytes = 0
-    for ref in refs:
+    for ref, _ in records:
         try:
             payload = await secret_store.get(ref)
             size = len(payload.encode())
@@ -123,3 +150,16 @@ async def load_job_log_redaction_materials(
             ) from None
         materials.update(values)
     return sorted(materials)
+
+
+async def load_job_log_redaction_credential_ids(
+    session: AsyncSession, job_id: UUID
+) -> set[UUID]:
+    """Carry source identities with inherited material under the registry lock."""
+    return set(
+        await session.scalars(
+            sa.select(JobLogRedactionCredential.credential_id)
+            .join(JobLogRedactionContext)
+            .where(JobLogRedactionContext.job_id == job_id)
+        )
+    )
