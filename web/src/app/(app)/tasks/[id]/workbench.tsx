@@ -9,7 +9,7 @@
  * could be swapped by editing `workbenchLayout` — no bespoke view code.
  */
 
-import { JobLogs, JobLogsDisclosure } from "./job-logs";
+import { JobLogs } from "@/components/job-logs";
 
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -289,14 +289,6 @@ export function Workbench({
         <div className="hidden bg-border lg:block" />
 
         <section className="flex min-h-0 flex-col overflow-hidden border-t border-border lg:border-t-0">
-          {run.job && !(initialJobId && !activeTrial && !configuring) ? (
-            <JobLogsDisclosure
-              key={`${run.job.id}:${runHasError}`}
-              jobId={run.job.id}
-              terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)}
-              initiallyOpen={runHasError}
-            />
-          ) : null}
           {initialJobId && !activeTrial && !configuring ? (
             <ExactRunPending
               lanes={lanes}
@@ -307,9 +299,17 @@ export function Workbench({
             />
           ) : activeTrial && !configuring ? (
             <ModuleHost
+              key={`${run.job?.id}:${runHasError}`}
+              initialTabId={runHasError ? "wb-logs" : undefined}
               layout={workbenchLayout}
               slot="run"
               resources={resources}
+              additionalTabs={run.job ? [{
+                id: "wb-logs",
+                title: "Logs",
+                content: <div className="p-3"><JobLogs jobId={run.job.id}
+                  terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)} /></div>,
+              }] : []}
               actions={actions}
               capabilities={capabilities}
               className="min-h-0 flex-1"

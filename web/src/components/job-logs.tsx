@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchJobLogs } from "@/data/client";
 import { useIdentity } from "@/lib/identity";
@@ -17,8 +16,8 @@ export function JobLogs({ jobId, terminal }: { jobId: string; terminal: boolean 
       <h2 className="text-sm font-medium">Execution logs</h2>
       {logs.isPending ? <p>Loading retained logs…</p> : null}
       {logs.isError ? <p role="alert">Could not load execution logs.</p> : null}
-      {logs.data?.length === 0 ? <p>No retained logs are available yet.</p> : null}
-      {logs.data?.map((log) => (
+      {!logs.isError && logs.data?.length === 0 ? <p>No retained logs are available yet.</p> : null}
+      {!logs.isError && logs.data?.map((log) => (
         <div key={log.phase} className="mt-3">
           <h3 className="text-xs text-muted">{log.phase} / {log.path}</h3>
           {log.status === "available" ? (
@@ -37,12 +36,3 @@ export function JobLogs({ jobId, terminal }: { jobId: string; terminal: boolean 
   );
 }
 
-export function JobLogsDisclosure(props: { jobId: string; terminal: boolean; initiallyOpen?: boolean }) {
-  const [open, setOpen] = useState(props.initiallyOpen ?? false);
-  return (
-    <details open={open} className="shrink-0 border-b border-border p-3" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-xs">Execution logs</summary>
-      {open ? <div className="max-h-96 overflow-y-auto"><JobLogs {...props} /></div> : null}
-    </details>
-  );
-}

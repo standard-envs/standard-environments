@@ -31,6 +31,8 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "web/src/components/job-logs.tsx"
+  - "web/src/modules/host.tsx"
   - "web/src/app/(app)/tasks/[[]id]/job-logs.tsx"
   - "services/api/src/ge_api/cli.py"
   - "web/src/modules/verifier-panel/module.tsx"
@@ -68,10 +70,11 @@ as "the agent answered and the grader judged it". Ticket 166 introduced one
 classification, decided once at ingest and read everywhere else, so the run
 list, the run-group panel, the trial page and the persisted rows all agree.
 
-The task workbench puts Execution logs above the transcript and opens them
-when either the job failed or the transcript reports an error. This also
-exposes a retained log's withholding or availability explanation when no agent
-trajectory exists; credential-redaction protections still apply.
+The task workbench has a Logs tab alongside Transcript and Grades. It selects
+Logs when either the job failed or the transcript reports an error, showing
+retained stdout/stderr or its availability explanation without needing an agent
+trajectory. Readers mount only while the tab is selected; credential-redaction
+protections still apply.
 
 The published task file preview is catalog inspection only. Reading a bundle
 file creates no execution, trial evidence, grading event, or outcome projection.
