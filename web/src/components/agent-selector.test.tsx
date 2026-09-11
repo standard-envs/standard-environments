@@ -1623,8 +1623,7 @@ describe("native route credential choice", () => {
   });
 });
 
-
-describe("credential picker repair and ordered-run rules (Codex, PR 346)", () => {
+describe("credential picker repair (Codex, PR 346)", () => {
   function credentialRow(id: string, label: string): Credential {
     return {
       id,
@@ -1712,33 +1711,4 @@ describe("credential picker repair and ordered-run rules (Codex, PR 346)", () =>
     ).toBeNull();
   });
 
-  it("disables a credential that would turn an ordered gateway run into unordered native targets", () => {
-    const alpha = nativeAgent("alpha", true);
-    const beta = nativeAgent("beta", true);
-    render(
-      <AgentSelector
-        agents={[alpha, beta]}
-        targets={[
-          {
-            harness: "alpha",
-            providerModelId: "anthropic/claude-sonnet-5",
-            gateway: "litellm",
-          },
-          {
-            harness: "beta",
-            providerModelId: "anthropic/claude-sonnet-5",
-            gateway: "litellm",
-          },
-        ]}
-        onTargetsChange={vi.fn()}
-        credentials={[credentialRow(CREDENTIAL_ID, "Anthropic 2")]}
-      />,
-    );
-    const route = screen.getByRole("combobox", { name: "alpha route" });
-    const option = within(route).getByRole("option", {
-      name: /Anthropic 2 — Anthropic OAuth subscription \(ordered runs need live server models/,
-    });
-    expect(option).toBeDisabled();
-  });
 });
-

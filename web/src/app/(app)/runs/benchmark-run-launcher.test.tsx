@@ -1133,6 +1133,50 @@ describe("BenchmarkRunLauncher", () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it("keeps a cached missing run credential authoritative after a refetch error", async () => {
+    vi.mocked(api.fetchCredentials)
+      .mockResolvedValueOnce([
+        judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+      ])
+      .mockRejectedValue(new Error("credential service unavailable"));
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [task(1)],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [rosterEntry()],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    const user = userEvent.setup();
+    const view = await renderLauncher();
+
+    await screen.findByRole("option", { name: /aider/ });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "aider",
+    );
+    expect(
+      await screen.findByText("The selected credential is no longer available."),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+
+    await act(async () => {
+      await view.client.invalidateQueries({
+        queryKey: ["credentials", "dev-contributor"],
+      });
+    });
+
+    await waitFor(() => expect(api.fetchCredentials).toHaveBeenCalledTimes(2));
+    expect(
+      screen.getByText("The selected credential is no longer available."),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
+  });
+
   it("lets the contributor select the sole usable credential left after refresh", async () => {
     const remainingCredentialId = "f170263d-a7da-4471-9eb4-97d1972ba455";
     vi.mocked(api.fetchCredentials)

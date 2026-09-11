@@ -350,10 +350,11 @@ function credentialRouteRefusal(
       const targetAgent = agents.find(
         (candidate) => candidate.name === target.harness,
       );
-      return !agentUsesOrderedRoute(targetAgent, {
-        harness: target.harness,
-        providerModelId: target.providerModelId,
-      });
+      if (!targetAgent) return true;
+      return !agentUsesOrderedRoute(
+        targetAgent,
+        targetForCredential(targetAgent, target, credential),
+      );
     });
     if (unordered) {
       return `ordered runs need live server models (${unordered.harness})`;
