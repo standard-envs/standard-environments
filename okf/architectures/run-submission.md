@@ -16,6 +16,7 @@ covers:
   - "services/api/src/ge_api/services/job_log_redaction.py"
   - "services/api/src/ge_api/services/credentials.py"
   - "services/api/src/ge_api/db/tables/__init__.py"
+  - "services/api/src/ge_api/db/schema_revision.py"
   - "services/api/migrations/versions/20260911_job_log_redaction_contexts.py"
   - "services/worker/src/ge_worker/service.py"
   - "services/api/src/ge_api/services/review.py"

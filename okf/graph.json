@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T16:59:25.726794+00:00",
+    "extracted_at": "2026-09-11T17:08:50.208661+00:00",
     "root_path": ".",
     "node_count": 336,
     "edge_count": 830,
@@ -692,7 +692,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1967b451fdede2a5c4adea262feeb239a78007b2fb313f71a214189279f0bb96",
+        "sha256": "bb495145a2269cda9eea7e5965e876cd12c6f3a731b20a42b7c0829e47a3fdf7",
         "word_count": 2220,
         "verified_count": 1
       }
@@ -11769,7 +11769,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 143,
+        "line_number": 144,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -11783,7 +11783,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 144,
+        "line_number": 145,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -11798,7 +11798,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 145,
+        "line_number": 146,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -11812,7 +11812,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 145,
+        "line_number": 146,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -11826,7 +11826,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 155,
+        "line_number": 156,
         "raw_target": "aws-batch.md"
       }
     },
@@ -11840,7 +11840,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 217,
+        "line_number": 218,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

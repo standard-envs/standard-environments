@@ -269,8 +269,26 @@ class _LadderRunner:
 
 
 class _Secrets:
-    async def get(self, _ref: str) -> str:
-        return QUALITY_SECRET
+    def __init__(self) -> None:
+        self._materials: dict[str, str | None] = {}
+
+    async def get(self, ref: str) -> str:
+        from ge_core.ports.secrets import SecretNotFound
+
+        if ref not in self._materials and ref.startswith(("test:check-", "file:")):
+            return QUALITY_SECRET
+        material = self._materials.get(ref)
+        if material is None:
+            raise SecretNotFound(ref)
+        return material
+
+    async def put(self, secret: str) -> str:
+        ref = f"test:stored-{uuid4()}"
+        self._materials[ref] = secret
+        return ref
+
+    async def delete(self, ref: str) -> None:
+        self._materials[ref] = None
 
 
 class _NonClosingSession:
