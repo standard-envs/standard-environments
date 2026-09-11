@@ -291,18 +291,21 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
         if not isinstance(tool_calls, list):
             continue
         for call in tool_calls:
-            if (
-                not isinstance(call, Mapping)
-                or call.get("function_name") != "write_to_file"
-            ):
+            if not isinstance(call, Mapping):
                 continue
             arguments = call.get("arguments")
-            if (
-                not isinstance(arguments, Mapping)
-                or arguments.get("TargetFile") != "/app/analysis.json"
-            ):
+            if not isinstance(arguments, Mapping):
                 continue
-            content = arguments.get("CodeContent")
+            if call.get("function_name") == "write_to_file":
+                target = arguments.get("TargetFile")
+                content = arguments.get("CodeContent")
+            elif call.get("function_name") == "Write":
+                target = arguments.get("file_path")
+                content = arguments.get("content")
+            else:
+                continue
+            if target != "/app/analysis.json":
+                continue
             if not isinstance(content, str):
                 continue
             try:

@@ -187,6 +187,25 @@ def _legacy_analysis_write(report: dict[str, object]) -> dict[str, object]:
     }
 
 
+def _legacy_claude_analysis_write(report: dict[str, object]) -> dict[str, object]:
+    return {
+        "steps": [
+            {
+                "source": "agent",
+                "tool_calls": [
+                    {
+                        "function_name": "Write",
+                        "arguments": {
+                            "file_path": "/app/analysis.json",
+                            "content": json.dumps(report),
+                        },
+                    }
+                ],
+            }
+        ]
+    }
+
+
 def _accepted_evidence(root: Path) -> tuple[Path, Path, list[UUID], str]:
     catalog_root = _catalog(root)
     jobs_root = root / "jobs"
@@ -358,6 +377,30 @@ def test_inventory_links_legacy_aggregate_to_exact_analyzer_trajectory(
         "analysis-1",
         "analysis-2",
     ]
+    assert inventory.issues == ()
+
+
+def test_inventory_links_claude_legacy_write_to_exact_analyzer_trajectory(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(
+        json.dumps(
+            _legacy_claude_analysis_write(
+                {key: value for key, value in report.items() if key != "trial_name"}
+            )
+        )
+    )
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert len(dataset.trials) == 3
     assert inventory.issues == ()
 
 
