@@ -1027,6 +1027,39 @@ def test_publication_aliases_cannot_select_two_versions_of_one_catalog_entry(
         )
 
 
+def test_publication_target_rejects_an_unmatched_run_selector(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+
+    with pytest.raises(ValueError, match="run selector does not match"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            run_ids={"another-dataset": "accepted-run"},
+            publication_targets=(
+                DatasetPublicationTarget("example/benchmark", uuid4()),
+            ),
+        )
+
+
+def test_run_selector_aliases_cannot_select_two_runs_of_one_catalog_entry(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+
+    with pytest.raises(ValueError, match="multiple run selectors"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            run_ids={
+                "example": "accepted-run",
+                "example/benchmark": "another-run",
+            },
+            publication_targets=(
+                DatasetPublicationTarget("example/benchmark", uuid4()),
+            ),
+        )
+
+
 def test_two_exact_runs_require_explicit_run_selection(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, source_ref = _accepted_evidence(tmp_path)
     path = catalog_root / "example/verification.json"

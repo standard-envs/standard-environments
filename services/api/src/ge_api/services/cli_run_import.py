@@ -106,6 +106,21 @@ async def resolve_canonical_target(
         artifact.catalog_dataset_id,
         publication_dataset_id=publication_dataset_id,
     )
+    if artifact.source_task_id_hint is not None:
+        named_source_ids = set(
+            (
+                await session.scalars(
+                    sa.select(CanonicalDatasetTask.source_task_id).where(
+                        CanonicalDatasetTask.dataset_id == publication.dataset_id,
+                        CanonicalDatasetTask.harbor_name == artifact.task_name,
+                    )
+                )
+            ).all()
+        )
+        if named_source_ids and named_source_ids != {artifact.source_task_id_hint}:
+            raise CliRunImportConflict(
+                "verification task id disagrees with canonical membership"
+            )
     task_identity = CanonicalDatasetTask.harbor_name == artifact.task_name
     if artifact.source_task_id_hint is not None:
         task_identity = sa.or_(

@@ -746,6 +746,7 @@ def inventory_cli_runs(
     datasets: list[DatasetRunInventory] = []
     issues: list[InventoryIssue] = []
     seen_selectors: set[str] = set()
+    seen_run_selectors: set[str] = set()
     for entry in snapshot.entries:
         dataset_id = entry.definition.catalog_dataset_id
         dataset_root = entry.definition.dataset_root.as_posix()
@@ -754,6 +755,15 @@ def inventory_cli_runs(
         if requested and not matched:
             continue
         seen_selectors.update(matched)
+        matching_run_selectors = selectors & set(run_ids or {})
+        seen_run_selectors.update(matching_run_selectors)
+        selected_run_ids = {
+            (run_ids or {})[selector] for selector in matching_run_selectors
+        }
+        if len(selected_run_ids) > 1:
+            raise ValueError(
+                f"multiple run selectors select catalog entry {dataset_id}"
+            )
         blockers = maintenance_blockers(entry)
         if blockers:
             issues.append(
@@ -783,8 +793,7 @@ def inventory_cli_runs(
                 catalog_root,
                 jobs_root,
                 entry,
-                selected_run_id=(run_ids or {}).get(dataset_id)
-                or (run_ids or {}).get(dataset_root),
+                selected_run_id=next(iter(selected_run_ids), None),
                 publication_dataset_id=publication_dataset_id,
             )
             issues.extend(dataset_issues)
@@ -796,6 +805,13 @@ def inventory_cli_runs(
                 missing, "dataset_not_found", "dataset is absent from catalog"
             )
         )
+    if publication_targets:
+        unused_run_selectors = set(run_ids or {}) - seen_run_selectors
+        if unused_run_selectors:
+            unused = ", ".join(sorted(unused_run_selectors))
+            raise ValueError(
+                f"run selector does not match a selected publication target: {unused}"
+            )
     return CliRunInventory(tuple(datasets), tuple(issues))
 
 

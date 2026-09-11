@@ -1122,6 +1122,28 @@ async def test_source_task_hint_must_agree_when_harbor_name_matches(
     )
 
 
+async def test_source_task_hint_cannot_override_another_canonical_harbor_name(
+    session, users, tmp_path: Path
+) -> None:
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    first, second, third = inventory.trials
+    conflicting = replace(
+        inventory,
+        trials=(replace(first, task_name=second.task_name), second, third),
+    )
+
+    with pytest.raises(
+        CliRunImportConflict,
+        match="verification task id disagrees with canonical membership",
+    ):
+        await _apply(session, conflicting, tmp_path)
+
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
 async def test_cli_completed_grades_match_benchmark_counts_and_pagination(
     client, session, users, tmp_path
 ):
