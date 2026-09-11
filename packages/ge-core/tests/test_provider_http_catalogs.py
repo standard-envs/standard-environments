@@ -779,9 +779,7 @@ async def test_cheaperinference_admission_refreshes_an_expired_cached_price() ->
         )
         return httpx.Response(
             200,
-            content=_cheaperinference_body(
-                ["model-a"], pricing_checked_at=observed_at
-            ),
+            content=_cheaperinference_body(["model-a"], pricing_checked_at=observed_at),
         )
 
     catalog = CheaperInferenceModelsCatalog(
@@ -797,9 +795,7 @@ async def test_cheaperinference_admission_refreshes_an_expired_cached_price() ->
     admitted = await catalog.list_models(
         credential, FreshnessRequirement.ADMISSION_FRESH
     )
-    cached = await catalog.list_models(
-        credential, FreshnessRequirement.ADMISSION_FRESH
-    )
+    cached = await catalog.list_models(credential, FreshnessRequirement.ADMISSION_FRESH)
 
     assert calls == 2
     assert displayed.models[0].price is not None

@@ -40,11 +40,12 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import yaml
@@ -226,6 +227,34 @@ class EvidenceCleanupIncomplete(RuntimeError):
         self.cleanup = cleanup
 
 
+async def _run_daemon_call[T](call: Callable[[], T], *, name: str) -> T:
+    """Await synchronous work without enrolling it in loop executor shutdown."""
+    loop = asyncio.get_running_loop()
+    completion: asyncio.Future[T] = loop.create_future()
+
+    def finish(result: T | None, error: BaseException | None) -> None:
+        if completion.done():
+            return
+        if error is not None:
+            completion.set_exception(error)
+        else:
+            completion.set_result(cast(T, result))
+
+    def run() -> None:
+        result: T | None = None
+        error: BaseException | None = None
+        try:
+            result = call()
+        except BaseException as exc:
+            error = exc
+        # The operator loop may already have closed after rollback.
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(finish, result, error)
+
+    threading.Thread(target=run, name=name, daemon=True).start()
+    return await completion
+
+
 class _HandleReplaced(ValueError):
     """The durable handle was atomically replaced between stat and read."""
 
@@ -268,6 +297,12 @@ class LocalHarborRunner:
         self._source_build_registry_token_path = source_build_registry_token_path
         self._bootstrap_env: dict[str, str] | None = None
         self._runtime_lock = threading.Lock()
+        # ``asyncio.to_thread`` cannot stop ``_submit_sync`` when its awaiting
+        # task is cancelled.  Serialize the final launch boundary with
+        # ``rollback_submission`` so callers can prove that a timed-out submit
+        # either published a handle or can no longer start a process.
+        self._submission_gate = threading.Lock()
+        self._rolled_back_submissions: set[UUID] = set()
         self._environment = environment
         self._n_concurrent_trials = n_concurrent_trials
         self._launch_intent_timeout_seconds = launch_intent_timeout_seconds
@@ -1128,25 +1163,28 @@ class LocalHarborRunner:
                 command.extend(("--agent-channel", str(agent_channel)))
             if verifier_channel is not None:
                 command.extend(("--verifier-channel", str(verifier_channel)))
-            process = subprocess.Popen(
-                command,
-                cwd=job_dir,
-                env=self._child_env(spec, job_dir, plugin_root=plugin_root),
-                # Own session: the job outlives the API process that started it.
-                start_new_session=True,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            with self._submission_gate:
+                if spec.job_id in self._rolled_back_submissions:
+                    raise RuntimeError("submission was rolled back before launch")
+                process = subprocess.Popen(
+                    command,
+                    cwd=job_dir,
+                    env=self._child_env(spec, job_dir, plugin_root=plugin_root),
+                    # Own session: the job outlives the API process that started it.
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
 
-            handle = RunHandle(
-                job_id=spec.job_id,
-                status=RunStatus.RUNNING,
-                external_ref=str(process.pid),
-                output_dir=self._harbor_output_dir(spec.job_id),
-                started_at=datetime.now(UTC),
-            )
-            self._write_handle(handle)
+                handle = RunHandle(
+                    job_id=spec.job_id,
+                    status=RunStatus.RUNNING,
+                    external_ref=str(process.pid),
+                    output_dir=self._harbor_output_dir(spec.job_id),
+                    started_at=datetime.now(UTC),
+                )
+                self._write_handle(handle)
             return handle
         except BaseException:
             # No durable handle means the worker will retry. Do not leave a
@@ -1178,6 +1216,32 @@ class LocalHarborRunner:
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         return await asyncio.to_thread(self._submit_sync, spec)
+
+    async def submit_abandonable(self, spec: JobSpec) -> RunHandle:
+        """Submit on a daemon thread that does not delay event-loop shutdown.
+
+        Callers must invoke ``rollback_submission`` before abandoning this
+        awaitable. The rollback gate ensures the worker can no longer launch a
+        process; making the worker a daemon then lets a short-lived operator CLI
+        exit even if earlier synchronous preparation remains blocked.
+        """
+        return await _run_daemon_call(
+            lambda: self._submit_sync(spec),
+            name=f"harbor-submit-{spec.job_id}",
+        )
+
+    def _rollback_submission_sync(self, job_id: UUID) -> RunHandle | None:
+        """Fence a pending launch, returning the handle if launch won the race."""
+        with self._submission_gate:
+            self._rolled_back_submissions.add(job_id)
+            return self.read_handle(job_id)
+
+    async def rollback_submission(self, job_id: UUID) -> RunHandle | None:
+        """Ensure a cancelled submission cannot later launch without a handle."""
+        return await _run_daemon_call(
+            lambda: self._rollback_submission_sync(job_id),
+            name=f"harbor-rollback-{job_id}",
+        )
 
     # -- status ----------------------------------------------------------
 

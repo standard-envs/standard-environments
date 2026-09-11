@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T20:58:32.960670+00:00",
+    "extracted_at": "2026-09-11T20:59:14.392997+00:00",
     "root_path": ".",
     "node_count": 344,
     "edge_count": 858,
@@ -360,8 +360,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "9d1a011e9c59ac2bdc50c73aa524f3f5328cb42b03e87bf7127d39afe854d10d",
-        "word_count": 700,
+        "sha256": "2790edc4e179ee543c0529e028f922dd884172a3611eaa745b1c6c486c7b53b8",
+        "word_count": 817,
         "verified_count": 0,
         "generated": {
           "by": "process:direct-harbor-functional-runs",
@@ -1652,8 +1652,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f1e70264344f5163846a0ead416c4254629f3411732ca4fc6b9e347ca0bf8e0b",
-        "word_count": 2340,
+        "sha256": "246ea83522c6e0429b58c1db2f7a3aacbb3827937c4ba7a1ce27a5f4421a1f63",
+        "word_count": 2436,
         "verified_count": 1
       }
     },
@@ -16912,7 +16912,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "direct harness qualification record",
-        "line_number": 69,
+        "line_number": 79,
         "raw_target": "../agents/qualification-2026-09-10.md"
       }
     },
@@ -16926,7 +16926,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 88,
+        "line_number": 98,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -16940,7 +16940,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 178,
+        "line_number": 188,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -16954,7 +16954,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 241,
+        "line_number": 251,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

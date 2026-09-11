@@ -66,6 +66,16 @@ materializes the phase manifest and task inputs, builds the credential/model
 route specification, and invokes the same local Harbor adapter. It removes role
 secrets before publishing output artifacts and a phase completion record.
 
+Cancellation at the local submission boundary uses a runner rollback handshake.
+The final process launch and rollback share one lock: rollback either fences a
+pending launch before `Popen`, or returns the durable handle when launch already
+won the race so the caller can terminate it. Short-lived operator commands use
+the runner's daemon-backed submission awaitable because cancelling an
+`asyncio.to_thread` await neither stops its worker nor lets `asyncio.run` finish
+shutting down its default executor. Their rollback await is separately bounded;
+the daemon reconciliation can finish after the operator event loop closes if
+the launch boundary itself is blocked.
+
 The [direct harness qualification record](../agents/qualification-2026-09-10.md)
 records bounded local runs and distinguishes completed execution from passing
 the task verifier. The registry binds all twelve reviewed benchmark-native names

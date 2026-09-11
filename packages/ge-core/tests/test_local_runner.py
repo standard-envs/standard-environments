@@ -338,6 +338,87 @@ async def test_submit_writes_a_config_harbor_can_read(tmp_path: Path) -> None:
     assert handle.status is RunStatus.RUNNING
 
 
+async def test_rollback_submission_fences_a_later_process_launch(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(
+        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
+    )
+    spec = _spec()
+
+    assert await runner.rollback_submission(spec.job_id) is None
+
+    with pytest.raises(RuntimeError, match="rolled back before launch"):
+        await runner.submit(spec)
+
+    assert runner.read_handle(spec.job_id) is None
+
+
+def test_abandonable_submission_does_not_delay_asyncio_run_shutdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def blocked_submit(spec: JobSpec) -> RunHandle:
+        started.set()
+        release.wait()
+        finished.set()
+        raise RuntimeError("submission fenced")
+
+    monkeypatch.setattr(runner, "_submit_sync", blocked_submit)
+
+    async def cancel_after_start() -> None:
+        operation = asyncio.create_task(runner.submit_abandonable(_spec()))
+        while not started.is_set():
+            await asyncio.sleep(0)
+        operation.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await operation
+
+    asyncio.run(cancel_after_start())
+
+    assert finished.is_set() is False
+    release.set()
+    assert finished.wait(timeout=2)
+
+
+def test_stalled_rollback_does_not_delay_asyncio_run_shutdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    spec = _spec()
+    started = threading.Event()
+    finished = threading.Event()
+    original_rollback = runner._rollback_submission_sync
+
+    def observed_rollback(job_id: UUID) -> RunHandle | None:
+        started.set()
+        result = original_rollback(job_id)
+        finished.set()
+        return result
+
+    monkeypatch.setattr(runner, "_rollback_submission_sync", observed_rollback)
+    runner._submission_gate.acquire()
+
+    async def cancel_after_start() -> None:
+        operation = asyncio.create_task(runner.rollback_submission(spec.job_id))
+        while not started.is_set():
+            await asyncio.sleep(0)
+        operation.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await operation
+
+    try:
+        asyncio.run(cancel_after_start())
+        assert finished.is_set() is False
+    finally:
+        runner._submission_gate.release()
+    assert finished.wait(timeout=2)
+
+
 async def test_submit_makes_the_platform_job_directory_owner_only(
     tmp_path: Path,
 ) -> None:
