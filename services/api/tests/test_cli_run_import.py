@@ -952,13 +952,14 @@ async def test_plan_forwards_the_pinned_publication_identity(
 
     monkeypatch.setattr(cli_run_import, "resolve_canonical_target", resolve)
 
-    planned, already_present = await cli_run_import._plan(  # type: ignore[attr-defined]
+    planned, already_present, resolved_publication_id = await cli_run_import._plan(  # type: ignore[attr-defined]
         Session(),
         inventory,  # type: ignore[arg-type]
     )
 
     assert len(planned) == 3
     assert already_present == 0
+    assert resolved_publication_id == publication_dataset_id
     assert selected == [publication_dataset_id] * 3
 
 
@@ -974,6 +975,26 @@ async def test_empty_inventory_still_validates_the_pinned_publication(
 
     with pytest.raises(CliRunImportConflict, match="canonical publication is missing"):
         await plan_cli_run_import(session, inventory, ADMIN)
+
+
+async def test_empty_inventory_counts_existing_runs_for_the_pinned_publication(
+    session, users, tmp_path: Path
+) -> None:
+    dataset_id, _ = await _publication(session)
+    inventory = replace(
+        _inventory(tmp_path),
+        publication_dataset_id=dataset_id,
+    )
+    await _apply(session, inventory, tmp_path)
+
+    report = await plan_cli_run_import(
+        session,
+        replace(inventory, trials=()),
+        ADMIN,
+    )
+
+    assert report.candidate_runs == 0
+    assert report.observed_task_run_count == 3
 
 
 async def test_changed_bytes_under_same_source_identity_are_a_conflict(

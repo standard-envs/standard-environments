@@ -349,7 +349,7 @@ async def _existing_projection(
 
 async def _plan(
     session: AsyncSession, inventory: DatasetRunInventory
-) -> tuple[list[_PlannedTrial], int]:
+) -> tuple[list[_PlannedTrial], int, UUID | None]:
     source_ids = [artifact.source_trial_id for artifact in inventory.trials]
     analysis_ids = [
         artifact.analysis.source_analysis_trial_id for artifact in inventory.trials
@@ -360,12 +360,14 @@ async def _plan(
         raise CliRunImportConflict("inventory contains duplicate source identities")
     if set(source_ids) & set(analysis_ids):
         raise CliRunImportConflict("run and analyzer source identities overlap")
+    publication_dataset_id: UUID | None = None
     if not inventory.trials and inventory.publication_dataset_id is not None:
-        await _resolve_canonical_publication(
+        publication = await _resolve_canonical_publication(
             session,
             inventory.catalog_dataset_id,
             publication_dataset_id=inventory.publication_dataset_id,
         )
+        publication_dataset_id = publication.dataset_id
 
     targets = [
         await resolve_canonical_target(
@@ -423,7 +425,9 @@ async def _plan(
                 analysis_exists,
             )
         )
-    return planned, already_present
+    if planned:
+        publication_dataset_id = planned[0].target.publication.dataset_id
+    return planned, already_present, publication_dataset_id
 
 
 async def _observed_count(session: AsyncSession, dataset_id: UUID) -> int:
@@ -480,9 +484,12 @@ async def plan_cli_run_import(
     del (
         principal
     )  # authorization happens at the CLI/API boundary; planning is read-only.
-    planned, already_present = await _plan(session, inventory)
-    dataset_id = planned[0].target.publication.dataset_id if planned else None
-    observed = await _observed_count(session, dataset_id) if dataset_id else 0
+    planned, already_present, publication_dataset_id = await _plan(session, inventory)
+    observed = (
+        await _observed_count(session, publication_dataset_id)
+        if publication_dataset_id
+        else 0
+    )
     return _report(
         inventory,
         dry_run=True,
@@ -827,7 +834,7 @@ async def apply_cli_run_import(
     artifact_cache_root: Path,
 ) -> CliRunImportReport:
     """Apply one dataset atomically inside a caller-owned transaction."""
-    planned, already_present = await _plan(session, inventory)
+    planned, already_present, publication_dataset_id = await _plan(session, inventory)
     created_runs = 0
     created_analyses = 0
     artifact_snapshots_attached = 0
@@ -880,8 +887,11 @@ async def apply_cli_run_import(
                     artifact_cache_root=artifact_cache_root,
                 )
             )
-    dataset_id = planned[0].target.publication.dataset_id if planned else None
-    observed = await _observed_count(session, dataset_id) if dataset_id else 0
+    observed = (
+        await _observed_count(session, publication_dataset_id)
+        if publication_dataset_id
+        else 0
+    )
     return _report(
         inventory,
         dry_run=False,

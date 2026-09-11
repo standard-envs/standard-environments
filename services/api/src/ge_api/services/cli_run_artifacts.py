@@ -756,6 +756,22 @@ def inventory_cli_runs(
         if requested and not matched:
             continue
         seen_selectors.update(matched)
+        matching_publications = tuple(
+            target
+            for target in publication_targets
+            if target.catalog_dataset_id in selectors
+        )
+        for target in matching_publications:
+            publication_match_counts[target] += 1
+            if publication_match_counts[target] > 1:
+                raise ValueError(
+                    "publication target selects multiple catalog entries: "
+                    f"{target.catalog_dataset_id}"
+                )
+        if len(matching_publications) > 1:
+            raise ValueError(
+                f"multiple publication targets select catalog entry {dataset_id}"
+            )
         matching_run_selectors = selectors & set(run_ids or {})
         seen_run_selectors.update(matching_run_selectors)
         selected_run_ids = {
@@ -775,22 +791,6 @@ def inventory_cli_runs(
                 )
             )
             continue
-        matching_publications = tuple(
-            target
-            for target in publication_targets
-            if target.catalog_dataset_id in selectors
-        )
-        for target in matching_publications:
-            publication_match_counts[target] += 1
-            if publication_match_counts[target] > 1:
-                raise ValueError(
-                    "publication target selects multiple catalog entries: "
-                    f"{target.catalog_dataset_id}"
-                )
-        if len(matching_publications) > 1:
-            raise ValueError(
-                f"multiple publication targets select catalog entry {dataset_id}"
-            )
         selected_publications: tuple[UUID | None, ...] = (
             tuple(target.publication_dataset_id for target in matching_publications)
             if publication_targets

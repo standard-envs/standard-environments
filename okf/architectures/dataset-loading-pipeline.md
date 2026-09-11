@@ -40,8 +40,8 @@ generated:
   at: "2026-09-11T17:38:18Z"
 verified:
   by: "codex/cli-publication-selector"
-  at: "2026-09-11T22:34:30Z"
-  method: "PR349 main reconciliation preserves both exact publication selection/source-task identity fallback for retained CLI imports and main's Docker image staging contract. Canonical-name/source-ID disagreements, non-unique publication selectors, and conflicting run selectors fail before planning; Docker admission still requires resolved linux/amd64 images. Prior focused CLI evidence tests and current main CI passed; no new live deployment acceptance is claimed."
+  at: "2026-09-11T22:37:18Z"
+  method: "PR349 review closure after main reconciliation: publication uniqueness counts blocked and runnable catalog matches before eligibility filtering, and empty retained inventories preserve the pinned publication for observed-run counts. Exact publication/source-task attribution and main's Docker image staging contract remain intact; 75 focused tests and static checks passed. No new live deployment acceptance is claimed."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -58,7 +58,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-11T22:34:30Z"
+timestamp: "2026-09-11T22:37:18Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -227,9 +227,12 @@ matches are reported as missing attribution; multiple matches are reported as
 non-unique attribution.
 Each publication selector must identify exactly one catalog entry, including
 when catalog IDs and dataset-root aliases overlap across accepted entries.
+Blocked entries count toward selector uniqueness before eligibility filtering.
 Both conditions fail closed before any run, analysis, or artifact snapshot is
 written. Apply mode stores only exact projections and content-addressed evidence;
-replaying the same import reports those rows as already present.
+replaying the same import reports those rows as already present. An empty
+selected inventory retains its pinned publication identity so the dry-run and
+apply reports still count already-observed task runs for that publication.
 
 ## Configuration Reference
 

@@ -1053,6 +1053,36 @@ def test_publication_target_cannot_match_two_catalog_entries(tmp_path: Path) -> 
         )
 
 
+def test_blocked_catalog_entry_still_makes_publication_selector_ambiguous(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    path = catalog_root / "catalog.json"
+    catalog = json.loads(path.read_text())
+    blocked = dict(catalog["datasets"][0])
+    blocked.update(
+        {
+            "id": "blocked/benchmark",
+            "path": "example/benchmark",
+            "readiness": "blocked",
+            "manifest_path": "example/benchmark/tasks/dataset.toml",
+            "task_index": "example/benchmark/task-index.json",
+            "tasks_path": "example/benchmark/tasks",
+        }
+    )
+    catalog["datasets"].append(blocked)
+    path.write_text(json.dumps(catalog))
+
+    with pytest.raises(ValueError, match="selects multiple catalog entries"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            publication_targets=(
+                DatasetPublicationTarget("example/benchmark", uuid4()),
+            ),
+        )
+
+
 def test_publication_target_must_match_one_catalog_entry(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
 
