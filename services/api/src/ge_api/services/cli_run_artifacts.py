@@ -764,12 +764,17 @@ def inventory_cli_runs(
                 )
             )
             continue
-        selected_publications: tuple[UUID | None, ...] = (
-            tuple(
-                target.publication_dataset_id
-                for target in publication_targets
-                if target.catalog_dataset_id in selectors
+        matching_publications = tuple(
+            target
+            for target in publication_targets
+            if target.catalog_dataset_id in selectors
+        )
+        if len(matching_publications) > 1:
+            raise ValueError(
+                f"multiple publication targets select catalog entry {dataset_id}"
             )
+        selected_publications: tuple[UUID | None, ...] = (
+            tuple(target.publication_dataset_id for target in matching_publications)
             if publication_targets
             else (None,)
         )

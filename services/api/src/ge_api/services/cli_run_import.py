@@ -101,21 +101,11 @@ async def resolve_canonical_target(
     *,
     publication_dataset_id: UUID | None = None,
 ) -> CanonicalTarget:
-    statement = sa.select(CanonicalDatasetPublication).where(
-        CanonicalDatasetPublication.name == artifact.catalog_dataset_id
+    publication = await _resolve_canonical_publication(
+        session,
+        artifact.catalog_dataset_id,
+        publication_dataset_id=publication_dataset_id,
     )
-    if publication_dataset_id is None:
-        statement = statement.order_by(
-            CanonicalDatasetPublication.created_at.desc(),
-            CanonicalDatasetPublication.dataset_id.desc(),
-        ).limit(1)
-    else:
-        statement = statement.where(
-            CanonicalDatasetPublication.dataset_id == publication_dataset_id
-        )
-    publication = await session.scalar(statement)
-    if publication is None:
-        raise CliRunImportConflict("canonical publication is missing")
     task_identity = CanonicalDatasetTask.harbor_name == artifact.task_name
     if artifact.source_task_id_hint is not None:
         task_identity = sa.or_(
@@ -154,6 +144,30 @@ async def resolve_canonical_target(
             "verification task id disagrees with canonical membership"
         )
     return CanonicalTarget(publication, membership, task)
+
+
+async def _resolve_canonical_publication(
+    session: AsyncSession,
+    catalog_dataset_id: str,
+    *,
+    publication_dataset_id: UUID | None = None,
+) -> CanonicalDatasetPublication:
+    statement = sa.select(CanonicalDatasetPublication).where(
+        CanonicalDatasetPublication.name == catalog_dataset_id
+    )
+    if publication_dataset_id is None:
+        statement = statement.order_by(
+            CanonicalDatasetPublication.created_at.desc(),
+            CanonicalDatasetPublication.dataset_id.desc(),
+        ).limit(1)
+    else:
+        statement = statement.where(
+            CanonicalDatasetPublication.dataset_id == publication_dataset_id
+        )
+    publication = await session.scalar(statement)
+    if publication is None:
+        raise CliRunImportConflict("canonical publication is missing")
+    return publication
 
 
 def _candidate_payload(artifact: CliTrialArtifact | CliAnalysisArtifact) -> dict:
@@ -331,6 +345,12 @@ async def _plan(
         raise CliRunImportConflict("inventory contains duplicate source identities")
     if set(source_ids) & set(analysis_ids):
         raise CliRunImportConflict("run and analyzer source identities overlap")
+    if not inventory.trials and inventory.publication_dataset_id is not None:
+        await _resolve_canonical_publication(
+            session,
+            inventory.catalog_dataset_id,
+            publication_dataset_id=inventory.publication_dataset_id,
+        )
 
     targets = [
         await resolve_canonical_target(

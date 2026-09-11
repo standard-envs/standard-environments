@@ -1011,6 +1011,22 @@ def test_inventory_preserves_the_exact_selected_publication_target(
     assert inventory.issues == ()
 
 
+def test_publication_aliases_cannot_select_two_versions_of_one_catalog_entry(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+
+    with pytest.raises(ValueError, match="multiple publication targets"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            publication_targets=(
+                DatasetPublicationTarget("example", uuid4()),
+                DatasetPublicationTarget("example/benchmark", uuid4()),
+            ),
+        )
+
+
 def test_two_exact_runs_require_explicit_run_selection(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, source_ref = _accepted_evidence(tmp_path)
     path = catalog_root / "example/verification.json"

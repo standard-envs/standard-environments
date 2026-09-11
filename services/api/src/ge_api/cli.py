@@ -1864,6 +1864,12 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    if args.dataset and args.publication_id:
+        print(
+            "error: --dataset cannot be combined with --publication-id",
+            file=sys.stderr,
+        )
+        return 2
 
     follow_up_candidates: tuple[DatasetPublicationTarget, ...] = ()
     try:
@@ -2011,6 +2017,13 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                 "publication_dataset_id": str(candidate.publication_dataset_id),
             }
             for candidate in follow_up_candidates
+        ],
+        "publication_targets": [
+            {
+                "catalog_dataset_id": candidate.catalog_dataset_id,
+                "publication_dataset_id": str(candidate.publication_dataset_id),
+            }
+            for candidate in (follow_up_candidates or publication_targets)
         ],
         "datasets": [asdict(report) for report in reports],
         "inventory_issues": [asdict(issue) for issue in inventory.issues],

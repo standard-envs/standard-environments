@@ -962,6 +962,20 @@ async def test_plan_forwards_the_pinned_publication_identity(
     assert selected == [publication_dataset_id] * 3
 
 
+async def test_empty_inventory_still_validates_the_pinned_publication(
+    session, users, tmp_path: Path
+) -> None:
+    await _publication(session)
+    inventory = replace(
+        _inventory(tmp_path),
+        publication_dataset_id=uuid4(),
+        trials=(),
+    )
+
+    with pytest.raises(CliRunImportConflict, match="canonical publication is missing"):
+        await plan_cli_run_import(session, inventory, ADMIN)
+
+
 async def test_changed_bytes_under_same_source_identity_are_a_conflict(
     session, users, tmp_path: Path
 ) -> None:

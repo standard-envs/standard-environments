@@ -115,6 +115,13 @@ async def test_explicit_publication_selection_pins_manual_inventory(
     assert reached["publication_targets"] == (
         DatasetPublicationTarget("example/benchmark", publication_id),
     )
+    document = json.loads((tmp_path / "report.json").read_text())
+    assert document["publication_targets"] == [
+        {
+            "catalog_dataset_id": "example/benchmark",
+            "publication_dataset_id": str(publication_id),
+        }
+    ]
 
 
 async def test_follow_up_with_no_candidates_does_not_scan_the_whole_catalog(
@@ -562,6 +569,32 @@ async def test_malformed_run_selection_is_usage_error(
             str(tmp_path / "jobs"),
             "--run-id",
             "missing-separator",
+            "--report",
+            str(tmp_path / "report.json"),
+        ]
+    )
+
+    assert await cli._run_cli_runs(args) == 2
+
+
+async def test_dataset_and_publication_selection_are_mutually_exclusive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        cli,
+        "inventory_cli_runs",
+        lambda *args, **kwargs: pytest.fail("invalid arguments reached inventory"),
+    )
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--dataset",
+            "example/benchmark",
+            "--publication-id",
+            "example/benchmark=11111111-1111-4111-8111-111111111111",
             "--report",
             str(tmp_path / "report.json"),
         ]
