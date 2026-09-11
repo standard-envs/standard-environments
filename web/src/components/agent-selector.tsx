@@ -580,6 +580,21 @@ export function AgentSelector({
             agent,
             target.providerModelId,
           );
+          const gatewayIncompatible =
+            !selfHostedTarget && gatewayModel && targets.length > 1
+              ? targets.find((item) => {
+                  const itemAgent = agents.find(
+                    (candidate) => candidate.name === item.harness,
+                  );
+                  return (
+                    !itemAgent ||
+                    !agentUsesGatewayRoute(itemAgent, gatewayModel, "litellm")
+                  );
+                })
+              : undefined;
+          const gatewayRouteRefusal = gatewayIncompatible
+            ? `cannot run ${gatewayIncompatible.harness}`
+            : undefined;
           const unavailableReason = selfHostedTarget
             ? undefined
             : selectedModel && !selectedModel.available
@@ -818,6 +833,12 @@ export function AgentSelector({
                           (c) => c.id === event.target.value,
                         );
                         if (
+                          event.target.value === "litellm" &&
+                          gatewayRouteRefusal
+                        ) {
+                          return;
+                        }
+                        if (
                           chosen &&
                           credentialRouteRefusal(chosen, targets, agents)
                         ) {
@@ -825,6 +846,21 @@ export function AgentSelector({
                         }
                         onTargetsChange(
                           targets.map((item, itemIndex) => {
+                            if (event.target.value === "litellm") {
+                              if (selfHostedTarget && itemIndex !== index) {
+                                return item;
+                              }
+                              const platformModel = selfHostedTarget
+                                ? item.providerModelId
+                                : gatewayModel;
+                              return {
+                                harness: item.harness,
+                                ...(platformModel
+                                  ? { providerModelId: platformModel }
+                                  : {}),
+                                gateway: "litellm" as const,
+                              };
+                            }
                             if (itemIndex !== index) {
                               // One credential per run (runTargetRefusal):
                               // the pick moves every target to its native route.
@@ -834,18 +870,6 @@ export function AgentSelector({
                               return chosen && itemAgent
                                 ? targetForCredential(itemAgent, item, chosen)
                                 : item;
-                            }
-                            if (event.target.value === "litellm") {
-                              const platformModel = selfHostedTarget
-                                ? item.providerModelId
-                                : gatewayModel;
-                              return {
-                                harness: agent.name,
-                                ...(platformModel
-                                  ? { providerModelId: platformModel }
-                                  : {}),
-                                gateway: "litellm" as const,
-                              };
                             }
                             if (chosen) {
                               return targetForCredential(agent, item, chosen);
@@ -877,10 +901,16 @@ export function AgentSelector({
                         <option value="credential">{nativeRouteLabel(agent)}</option>
                       )}
                       {gatewayModel || selfHostedTarget ? (
-                        <option value="litellm">
+                        <option
+                          value="litellm"
+                          disabled={Boolean(gatewayRouteRefusal)}
+                        >
                           {selfHostedTarget
                             ? "Self-hosted via Platform LiteLLM"
                             : "Platform LiteLLM"}
+                          {gatewayRouteRefusal
+                            ? ` (${gatewayRouteRefusal})`
+                            : ""}
                         </option>
                       ) : null}
                     </select>

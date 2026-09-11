@@ -1226,6 +1226,111 @@ describe("native route credential choice", () => {
     ]);
   });
 
+  it("moves every ordered native target to a compatible platform route (Codex, PR 346)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const gatewayModel = "vendor/free";
+    const first = {
+      ...openRouterAgent("aider"),
+      routing: {
+        ...openRouterAgent("aider").routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${gatewayModel}`,
+      },
+    } satisfies AgentRosterEntry;
+    const second = {
+      ...openRouterAgent("goose"),
+      routing: {
+        ...openRouterAgent("goose").routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${gatewayModel}`,
+      },
+    } satisfies AgentRosterEntry;
+    const openRouterCredentials = two.map((item) => ({
+      ...item,
+      provider: "openrouter" as const,
+      kind: "api_key" as const,
+      credentialSource: "byo_api_key" as const,
+    }));
+    render(
+      <Stateful
+        credentials={openRouterCredentials}
+        agents={[first, second]}
+        initial={[
+          {
+            harness: "aider",
+            providerModelId: gatewayModel,
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_api_key",
+          },
+          {
+            harness: "goose",
+            providerModelId: gatewayModel,
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_api_key",
+          },
+        ]}
+        onChange={onChange}
+      />,
+    );
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "aider route" }),
+      "litellm",
+    );
+    expect(onChange).toHaveBeenLastCalledWith([
+      { harness: "aider", providerModelId: gatewayModel, gateway: "litellm" },
+      { harness: "goose", providerModelId: gatewayModel, gateway: "litellm" },
+    ]);
+  });
+
+  it("disables a platform route that another ordered target cannot use (Codex, PR 346)", () => {
+    const gatewayModel = "vendor/free";
+    const first = {
+      ...openRouterAgent("aider"),
+      routing: {
+        ...openRouterAgent("aider").routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${gatewayModel}`,
+      },
+    } satisfies AgentRosterEntry;
+    const second = openRouterAgent("goose");
+    const openRouterCredentials = two.map((item) => ({
+      ...item,
+      provider: "openrouter" as const,
+      kind: "api_key" as const,
+      credentialSource: "byo_api_key" as const,
+    }));
+    render(
+      <Stateful
+        credentials={openRouterCredentials}
+        agents={[first, second]}
+        initial={[
+          {
+            harness: "aider",
+            providerModelId: gatewayModel,
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_api_key",
+          },
+          {
+            harness: "goose",
+            providerModelId: gatewayModel,
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_api_key",
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      within(
+        screen.getByRole("combobox", { name: "aider route" }),
+      ).getByRole("option", {
+        name: "Platform LiteLLM (cannot run goose)",
+      }),
+    ).toBeDisabled();
+  });
+
   it("labels each option and the model price from that credential's kind, not the default's (Codex, PR 346)", async () => {
     const user = userEvent.setup();
     const priced: AgentRosterEntry = {
