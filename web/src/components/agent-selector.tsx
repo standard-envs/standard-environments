@@ -884,19 +884,26 @@ export function AgentSelector({
                       }}
                     >
                       {routeChoices.length > 0 ? (
-                        routeChoices.map((credential) => {
-                          const refusal = routeRefusals.get(credential.id);
-                          return (
-                          <option
-                            key={credential.id}
-                            value={credential.id}
-                            disabled={Boolean(refusal)}
-                          >
-                            {credentialRouteLabel(credential)}
-                            {refusal ? ` (${refusal})` : ""}
-                          </option>
-                          );
-                        })
+                        <>
+                          {currentCredentialGone ? (
+                            <option value="credential" disabled>
+                              choose a credential…
+                            </option>
+                          ) : null}
+                          {routeChoices.map((credential) => {
+                            const refusal = routeRefusals.get(credential.id);
+                            return (
+                              <option
+                                key={credential.id}
+                                value={credential.id}
+                                disabled={Boolean(refusal)}
+                              >
+                                {credentialRouteLabel(credential)}
+                                {refusal ? ` (${refusal})` : ""}
+                              </option>
+                            );
+                          })}
+                        </>
                       ) : (
                         <option value="credential">{nativeRouteLabel(agent)}</option>
                       )}

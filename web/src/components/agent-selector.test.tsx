@@ -1769,8 +1769,10 @@ describe("credential picker repair (Codex, PR 346)", () => {
     };
   }
 
-  it("shows the route picker when the current credential is gone and one replacement remains", () => {
+  it("lets the user replace a deleted credential when only one choice remains", async () => {
+    const user = userEvent.setup();
     const agent = nativeAgent("claude-code", false);
+    const onTargetsChange = vi.fn();
     render(
       <AgentSelector
         agents={[agent]}
@@ -1782,16 +1784,28 @@ describe("credential picker repair (Codex, PR 346)", () => {
             credentialSource: "byo_oauth",
           },
         ]}
-        onTargetsChange={vi.fn()}
+        onTargetsChange={onTargetsChange}
         credentials={[credentialRow(OTHER_CREDENTIAL_ID, "Main")]}
       />,
     );
     const route = screen.getByRole("combobox", { name: "claude-code route" });
+    expect(route).toHaveValue("credential");
+    expect(
+      within(route).getByRole("option", { name: "choose a credential…" }),
+    ).toBeDisabled();
     expect(
       within(route).getByRole("option", {
         name: "Main — Anthropic OAuth subscription",
       }),
     ).toBeVisible();
+    await user.selectOptions(route, OTHER_CREDENTIAL_ID);
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      {
+        harness: "claude-code",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_oauth",
+      },
+    ]);
   });
 
   it("keeps the picker hidden for a single, still-valid credential with no gateway route", () => {
