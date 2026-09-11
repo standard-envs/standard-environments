@@ -1,9 +1,14 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { selectAvailableTargets } from "@/components/run-setup";
-import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+import type {
+  AgentRosterEntry,
+  Credential,
+  RunTargetSelection,
+} from "@/contracts";
 
 import { AgentSelector } from "./agent-selector";
 
@@ -1053,4 +1058,776 @@ describe("unpriced models (191)", () => {
       ),
     ).toBeInTheDocument();
   });
+});
+
+
+describe("native route credential choice", () => {
+  const claude: AgentRosterEntry = {
+    name: "claude-code",
+    state: "available",
+    credentialProvider: "anthropic",
+    credentialKinds: ["oauth_subscription", "api_key"],
+    satisfyingCredentialId: CREDENTIAL_ID,
+    satisfyingCredentialSource: "byo_oauth",
+    routing: {
+      classification: "subscription-cli",
+      routingMechanism: "external_cli",
+      acceptedProviders: ["anthropic"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      sourceSha256: "claude-proof",
+      gatewaySmokeProven: true,
+      gatewaySmokeModel: "openrouter/anthropic/claude-sonnet-5",
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: {
+      state: "credential_derived",
+      choices: ["claude-sonnet-5", "claude-opus-5"],
+    },
+  };
+  // Shape of `GET /credentials` rows after `credentialFromWire` (client.ts).
+  function credential(
+    id: string,
+    label: string,
+    overrides: Partial<Credential> = {},
+  ): Credential {
+    return {
+      id,
+      provider: "anthropic",
+      kind: "oauth_subscription",
+      label,
+      fingerprint: `fp-${id.slice(0, 8)}`,
+      hint: "sk-ant-…4wAA",
+      credentialSource: "byo_oauth",
+      health: "valid",
+      usable: true,
+      isDefault: false,
+      createdAt: "2026-09-11T16:25:35Z",
+      ...overrides,
+    };
+  }
+  const target: RunTargetSelection = {
+    harness: claude.name,
+    providerModelId: "claude-sonnet-5",
+    credentialId: CREDENTIAL_ID,
+    credentialSource: "byo_oauth",
+  };
+  const API_KEY_ID = "33333333-3333-4333-8333-333333333333";
+  const two = [
+    credential(CREDENTIAL_ID, "Anthropic 2", { isDefault: true }),
+    credential(OTHER_CREDENTIAL_ID, "Main"),
+  ];
+
+  /** The selector is controlled; this wrapper keeps the targets it hands back. */
+  function Stateful({
+    credentials,
+    initial = [target],
+    agents = [claude],
+    onChange,
+  }: {
+    credentials: readonly Credential[];
+    initial?: readonly RunTargetSelection[];
+    agents?: readonly AgentRosterEntry[];
+    onChange?: (targets: readonly RunTargetSelection[]) => void;
+  }) {
+    const [targets, setTargets] = useState<readonly RunTargetSelection[]>(initial);
+    return (
+      <AgentSelector
+        agents={agents}
+        targets={targets}
+        onTargetsChange={(next) => {
+          onChange?.(next);
+          setTargets(next);
+        }}
+        credentials={credentials}
+      />
+    );
+  }
+
+  const route = () =>
+    screen.getByRole("combobox", { name: "claude-code route" });
+
+  it("offers one option per vault credential plus the platform gateway", () => {
+    render(<Stateful credentials={two} />);
+    expect(
+      within(route()).getByRole("option", {
+        name: "Anthropic 2 — Anthropic OAuth subscription",
+      }),
+    ).toBeVisible();
+    expect(
+      within(route()).getByRole("option", {
+        name: "Main — Anthropic OAuth subscription",
+      }),
+    ).toBeVisible();
+    expect(
+      within(route()).getByRole("option", { name: "Platform LiteLLM" }),
+    ).toBeVisible();
+    expect(route()).toHaveValue(CREDENTIAL_ID);
+  });
+
+  it("puts the picked credential on the target and names it in the caption", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Stateful credentials={two} onChange={onChange} />);
+    await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        harness: "claude-code",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_oauth",
+      },
+    ]);
+    expect(route()).toHaveValue(OTHER_CREDENTIAL_ID);
+    expect(screen.getByText(/Main · byo_oauth credential/)).toBeVisible();
+  });
+
+  it("keeps the picked credential when the model changes (Copilot/Codex, PR 346)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Stateful credentials={two} onChange={onChange} />);
+    await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "claude-code model" }),
+      "claude-opus-5",
+    );
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        providerModelId: "claude-opus-5",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_oauth",
+      }),
+    ]);
+  });
+
+  it("carries the pick to every native target because a run has one credential (Copilot, PR 346)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const codexLike: AgentRosterEntry = {
+      ...claude,
+      name: "claude-cli-2",
+      modelCatalog: { state: "credential_derived", choices: ["claude-sonnet-5"] },
+    };
+    render(
+      <Stateful
+        credentials={two}
+        agents={[claude, codexLike]}
+        initial={[
+          target,
+          { ...target, harness: "claude-cli-2" },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
+    const [next] = onChange.mock.lastCall as [readonly RunTargetSelection[]];
+    expect(next.map((item) => item.credentialId)).toEqual([
+      OTHER_CREDENTIAL_ID,
+      OTHER_CREDENTIAL_ID,
+    ]);
+  });
+
+  it("moves every ordered native target to a compatible platform route (Codex, PR 346)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const gatewayModel = "vendor/free";
+    const first = {
+      ...openRouterAgent("aider"),
+      routing: {
+        ...openRouterAgent("aider").routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${gatewayModel}`,
+      },
+    } satisfies AgentRosterEntry;
+    const second = {
+      ...openRouterAgent("goose"),
+      routing: {
+        ...openRouterAgent("goose").routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${gatewayModel}`,
+      },
+    } satisfies AgentRosterEntry;
+    const openRouterCredentials = two.map((item) => ({
+      ...item,
+      provider: "openrouter" as const,
+      kind: "api_key" as const,
+      credentialSource: "byo_api_key" as const,
+    }));
+    render(
+      <Stateful
+        credentials={openRouterCredentials}
+        agents={[first, second]}
+        initial={[
+          {
+            harness: "aider",
+            providerModelId: gatewayModel,
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_api_key",
+          },
+          {
+            harness: "goose",
+            providerModelId: gatewayModel,
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_api_key",
+          },
+        ]}
+        onChange={onChange}
+      />,
+    );
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "aider route" }),
+      "litellm",
+    );
+    expect(onChange).toHaveBeenLastCalledWith([
+      { harness: "aider", providerModelId: gatewayModel, gateway: "litellm" },
+      { harness: "goose", providerModelId: gatewayModel, gateway: "litellm" },
+    ]);
+  });
+
+  it("disables a platform route that another ordered target cannot use (Codex, PR 346)", () => {
+    const gatewayModel = "vendor/free";
+    const first = {
+      ...openRouterAgent("aider"),
+      routing: {
+        ...openRouterAgent("aider").routing,
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: `openrouter/${gatewayModel}`,
+      },
+    } satisfies AgentRosterEntry;
+    const second = openRouterAgent("goose");
+    const openRouterCredentials = two.map((item) => ({
+      ...item,
+      provider: "openrouter" as const,
+      kind: "api_key" as const,
+      credentialSource: "byo_api_key" as const,
+    }));
+    render(
+      <Stateful
+        credentials={openRouterCredentials}
+        agents={[first, second]}
+        initial={[
+          {
+            harness: "aider",
+            providerModelId: gatewayModel,
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_api_key",
+          },
+          {
+            harness: "goose",
+            providerModelId: gatewayModel,
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_api_key",
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      within(
+        screen.getByRole("combobox", { name: "aider route" }),
+      ).getByRole("option", {
+        name: "Platform LiteLLM (cannot run goose)",
+      }),
+    ).toBeDisabled();
+  });
+
+  it("labels each option and the model price from that credential's kind, not the default's (Codex, PR 346)", async () => {
+    const user = userEvent.setup();
+    const priced: AgentRosterEntry = {
+      ...claude,
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["claude-sonnet-5"],
+        models: [
+          {
+            providerModelId: "claude-sonnet-5",
+            harborModelName: "anthropic/claude-sonnet-5",
+            displayName: "claude-sonnet-5",
+            contextLength: 200_000,
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: false,
+            available: true,
+          },
+        ],
+      },
+    };
+    render(
+      <Stateful
+        agents={[priced]}
+        credentials={[
+          ...two,
+          credential(API_KEY_ID, "Anthropic key", {
+            kind: "api_key",
+            credentialSource: "byo_api_key",
+          }),
+        ]}
+      />,
+    );
+    expect(
+      within(route()).getByRole("option", {
+        name: "Anthropic key — Anthropic API key",
+      }),
+    ).toBeVisible();
+    await user.selectOptions(route(), API_KEY_ID);
+    const model = screen.getByRole("combobox", { name: "claude-code model" });
+    expect(
+      within(model).getByRole("option", { name: /metered by the provider/ }),
+    ).toBeVisible();
+    expect(
+      within(model).queryByRole("option", { name: /subscription$/ }),
+    ).toBeNull();
+  });
+
+  it("lists an unusable credential disabled with its reason (SPEC §8.4a)", () => {
+    render(
+      <Stateful
+        credentials={[
+          ...two,
+          credential("11111111-1111-4111-8111-111111111111", "Old", {
+            usable: false,
+            health: "revoked",
+            unusableReason: "revoked",
+          }),
+          credential("22222222-2222-4222-8222-222222222222", "OpenAI", {
+            provider: "openai",
+          }),
+        ]}
+      />,
+    );
+    const revoked = within(route()).getByRole("option", {
+      name: "Old — Anthropic OAuth subscription (revoked)",
+    });
+    expect(revoked).toBeDisabled();
+    expect(within(route()).getAllByRole("option")).toHaveLength(4);
+  });
+
+  it("reuses the picked run credential when a compatible harness joins (Codex, PR 346)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const first = openRouterAgent("aider", [model("vendor/free")]);
+    const second = openRouterAgent(
+      "goose",
+      [model("vendor/free")],
+      CREDENTIAL_ID,
+    );
+    const openRouterCredentials = two.map((item) => ({
+      ...item,
+      provider: "openrouter" as const,
+      kind: "api_key" as const,
+      credentialSource: "byo_api_key" as const,
+    }));
+    render(
+      <Stateful
+        credentials={openRouterCredentials}
+        agents={[first, second]}
+        initial={[
+          {
+            harness: "aider",
+            providerModelId: "vendor/free",
+            credentialId: OTHER_CREDENTIAL_ID,
+            credentialSource: "byo_api_key",
+          },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    const harness = screen.getByRole("combobox", { name: "Harness" });
+    const option = within(harness).getByRole("option", {
+      name: /goose/,
+    });
+    expect(option).not.toBeDisabled();
+    await user.selectOptions(harness, "goose");
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        harness: "aider",
+        credentialId: OTHER_CREDENTIAL_ID,
+      }),
+      expect.objectContaining({
+        harness: "goose",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+      }),
+    ]);
+  });
+
+  it("disables a credential that cannot run every selected native harness (Codex, PR 346)", () => {
+    const apiKey = credential(API_KEY_ID, "Anthropic key", {
+      kind: "api_key",
+      credentialSource: "byo_api_key",
+    });
+    const apiOnly: AgentRosterEntry = {
+      ...claude,
+      name: "api-key-only",
+      credentialKinds: ["api_key"],
+      satisfyingCredentialId: API_KEY_ID,
+      satisfyingCredentialSource: "byo_api_key",
+    };
+    render(
+      <Stateful
+        credentials={[...two, apiKey]}
+        agents={[claude, apiOnly]}
+        initial={[
+          {
+            ...target,
+            credentialId: API_KEY_ID,
+            credentialSource: "byo_api_key",
+          },
+          {
+            ...target,
+            harness: "api-key-only",
+            credentialId: API_KEY_ID,
+            credentialSource: "byo_api_key",
+          },
+        ]}
+      />,
+    );
+
+    expect(
+      within(route()).getByRole("option", {
+        name: "Anthropic 2 — Anthropic OAuth subscription (cannot run api-key-only)",
+      }),
+    ).toBeDisabled();
+  });
+
+  it("keeps a live-searched model when only the native credential changes (Codex, PR 346)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const openRouter = openRouterAgent("aider");
+    const openRouterCredentials = two.map((item) => ({
+      ...item,
+      provider: "openrouter" as const,
+      kind: "api_key" as const,
+      credentialSource: "byo_api_key" as const,
+    }));
+    render(
+      <Stateful
+        agents={[openRouter]}
+        credentials={openRouterCredentials}
+        initial={[
+          {
+            harness: "aider",
+            providerModelId: "vendor/page-absent-live-model",
+            modelFreshness: "fresh",
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_api_key",
+          },
+        ]}
+        onChange={onChange}
+      />,
+    );
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "aider route" }),
+      OTHER_CREDENTIAL_ID,
+    );
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        providerModelId: "vendor/page-absent-live-model",
+        modelFreshness: "fresh",
+        credentialId: OTHER_CREDENTIAL_ID,
+      }),
+    ]);
+  });
+
+  it("clears an account-scoped model when the subscription account changes (Codex, PR 346)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Stateful credentials={two} onChange={onChange} />);
+
+    await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        harness: "claude-code",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_oauth",
+      },
+    ]);
+    expect(
+      screen.getByRole("option", { name: "choose a model…" }),
+    ).toBeDisabled();
+  });
+
+  it("keeps a confirmed model when returning to the preferred account (Codex, PR 346)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <Stateful
+        credentials={two}
+        initial={[
+          {
+            harness: "claude-code",
+            providerModelId: "claude-opus-5",
+            credentialId: OTHER_CREDENTIAL_ID,
+            credentialSource: "byo_oauth",
+          },
+        ]}
+        onChange={onChange}
+      />,
+    );
+
+    await user.selectOptions(route(), CREDENTIAL_ID);
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        harness: "claude-code",
+        providerModelId: "claude-opus-5",
+        credentialId: CREDENTIAL_ID,
+        credentialSource: "byo_oauth",
+      },
+    ]);
+  });
+
+  it("shows the active self-hosted platform route without ordinary gateway smoke (Codex, PR 346)", () => {
+    const alias = "sh-0123abcd-qwen";
+    const goose: AgentRosterEntry = {
+      ...claude,
+      name: "goose",
+      routing: {
+        ...claude.routing,
+        gatewaySmokeProven: false,
+        gatewaySmokeModel: undefined,
+        selfHostedSmokeProven: true,
+        selfHostedSmokeModel: alias,
+      },
+      selfHostedModels: {
+        state: "gateway_proven",
+        freshness: "fresh",
+        choices: [alias],
+        models: [
+          {
+            ...model(alias, { free: true }),
+            harborModelName: `openai/${alias}`,
+          },
+        ],
+      },
+    };
+    render(
+      <Stateful
+        credentials={two}
+        agents={[goose]}
+        initial={[
+          {
+            harness: "goose",
+            providerModelId: alias,
+            gateway: "litellm",
+          },
+        ]}
+      />,
+    );
+
+    const selfHostedRoute = screen.getByRole("combobox", {
+      name: "goose route",
+    });
+    expect(selfHostedRoute).toHaveValue("litellm");
+    expect(
+      within(selfHostedRoute).getByRole("option", {
+        name: "Self-hosted via Platform LiteLLM",
+      }),
+    ).toBeVisible();
+  });
+
+  it("replaces a self-hosted model when the run moves to a native credential (Codex, PR 346)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const alias = "sh-0123abcd-qwen";
+    const goose: AgentRosterEntry = {
+      ...claude,
+      name: "goose",
+      routing: {
+        ...claude.routing,
+        gatewaySmokeProven: false,
+        gatewaySmokeModel: undefined,
+        selfHostedSmokeProven: true,
+        selfHostedSmokeModel: alias,
+      },
+      selfHostedModels: {
+        state: "gateway_proven",
+        freshness: "fresh",
+        choices: [alias],
+        models: [
+          {
+            ...model(alias, { free: true }),
+            harborModelName: `openai/${alias}`,
+          },
+        ],
+      },
+    };
+    render(
+      <Stateful
+        credentials={two}
+        agents={[goose]}
+        initial={[
+          {
+            harness: "goose",
+            providerModelId: alias,
+            gateway: "litellm",
+          },
+        ]}
+        onChange={onChange}
+      />,
+    );
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "goose route" }),
+      CREDENTIAL_ID,
+    );
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        harness: "goose",
+        providerModelId: "claude-sonnet-5",
+        credentialId: CREDENTIAL_ID,
+        credentialSource: "byo_oauth",
+      },
+    ]);
+  });
+
+  it("refuses a credential that would turn an ordered gateway run into unordered native targets (Codex, PR 346)", () => {
+    const second: AgentRosterEntry = {
+      ...claude,
+      name: "claude-cli-2",
+    };
+    render(
+      <Stateful
+        credentials={two}
+        agents={[claude, second]}
+        initial={[
+          {
+            harness: "claude-code",
+            providerModelId: "openrouter/anthropic/claude-sonnet-5",
+            gateway: "litellm",
+          },
+          {
+            harness: "claude-cli-2",
+            providerModelId: "openrouter/anthropic/claude-sonnet-5",
+            gateway: "litellm",
+          },
+        ]}
+      />,
+    );
+
+    // Converting both to native would immediately fail runTargetRefusal's
+    // "Ordered multi-harness runs require live server models", so the
+    // option says so instead of offering a selection that cannot launch.
+    const option = within(route()).getByRole("option", {
+      name: /Anthropic 2 — Anthropic OAuth subscription \(ordered runs need live server models/,
+    });
+    expect(option).toBeDisabled();
+  });
+
+  it("falls back to the server's satisfying credential while the vault loads", () => {
+    render(<Stateful credentials={[]} />);
+    expect(
+      within(route()).getByRole("option", {
+        name: "Anthropic OAuth subscription",
+      }),
+    ).toBeVisible();
+    expect(route()).toHaveValue("credential");
+  });
+});
+
+describe("credential picker repair (Codex, PR 346)", () => {
+  function credentialRow(id: string, label: string): Credential {
+    return {
+      id,
+      provider: "anthropic",
+      kind: "oauth_subscription",
+      label,
+      fingerprint: `fp-${id.slice(0, 8)}`,
+      hint: "sk-ant-…4wAA",
+      credentialSource: "byo_oauth",
+      health: "valid",
+      usable: true,
+      isDefault: false,
+      createdAt: "2026-09-11T16:25:35Z",
+    };
+  }
+  function nativeAgent(name: string, gatewaySmokeProven: boolean): AgentRosterEntry {
+    return {
+      name,
+      state: "available",
+      credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription", "api_key"],
+      satisfyingCredentialId: CREDENTIAL_ID,
+      satisfyingCredentialSource: "byo_oauth",
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["anthropic"],
+        modelNameSeparator: "/",
+        credentialChannel: "model_connection",
+        sourceSha256: `${name}-proof`,
+        gatewaySmokeProven,
+        ...(gatewaySmokeProven
+          ? { gatewaySmokeModel: "openrouter/anthropic/claude-sonnet-5" }
+          : {}),
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "credential_derived", choices: ["claude-sonnet-5"] },
+    };
+  }
+
+  it("lets the user replace a deleted credential when only one choice remains", async () => {
+    const user = userEvent.setup();
+    const agent = nativeAgent("claude-code", false);
+    const onTargetsChange = vi.fn();
+    render(
+      <AgentSelector
+        agents={[agent]}
+        targets={[
+          {
+            harness: agent.name,
+            providerModelId: "claude-sonnet-5",
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_oauth",
+          },
+        ]}
+        onTargetsChange={onTargetsChange}
+        credentials={[credentialRow(OTHER_CREDENTIAL_ID, "Main")]}
+      />,
+    );
+    const route = screen.getByRole("combobox", { name: "claude-code route" });
+    expect(route).toHaveValue("credential");
+    expect(
+      within(route).getByRole("option", { name: "choose a credential…" }),
+    ).toBeDisabled();
+    expect(
+      within(route).getByRole("option", {
+        name: "Main — Anthropic OAuth subscription",
+      }),
+    ).toBeVisible();
+    await user.selectOptions(route, OTHER_CREDENTIAL_ID);
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      {
+        harness: "claude-code",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_oauth",
+      },
+    ]);
+  });
+
+  it("keeps the picker hidden for a single, still-valid credential with no gateway route", () => {
+    const agent = nativeAgent("claude-code", false);
+    render(
+      <AgentSelector
+        agents={[agent]}
+        targets={[
+          {
+            harness: agent.name,
+            providerModelId: "claude-sonnet-5",
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_oauth",
+          },
+        ]}
+        onTargetsChange={vi.fn()}
+        credentials={[credentialRow(CREDENTIAL_ID, "Anthropic 2")]}
+      />,
+    );
+    expect(
+      screen.queryByRole("combobox", { name: "claude-code route" }),
+    ).toBeNull();
+  });
+
 });

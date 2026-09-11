@@ -88,6 +88,7 @@ function targetIsCurrent(
   roster: readonly AgentRosterEntry[],
   target: RunTargetSelection,
   confirmedDelisted: ReadonlySet<string> = NO_CONFIRMED_DELISTED,
+  vaultCredentials?: readonly Credential[],
 ): boolean {
   const agent = roster.find((candidate) => candidate.name === target.harness);
   if (!agent || agent.state !== "available") return false;
@@ -99,7 +100,7 @@ function targetIsCurrent(
   if (
     gatewayRouted
       ? target.credentialId !== undefined
-      : agent.satisfyingCredentialId !== target.credentialId
+      : nativeCredentialRefusal(agent, target, vaultCredentials) !== null
   ) {
     return false;
   }
@@ -138,10 +139,43 @@ function targetIsCurrent(
     : agent.modelCatalog.choices.length === 0;
 }
 
+/** A native target names a credential whenever the roster has one; the vault
+ *  picker may have chosen a non-default row (PR 346), so equality with the
+ *  server's preferred id is not required. */
+function nativeCredentialRefusal(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+  vaultCredentials?: readonly Credential[],
+): string | null {
+  if (!target.credentialId) {
+    return agent.satisfyingCredentialId
+      ? "All ordered targets must use one credential."
+      : null;
+  }
+  if (vaultCredentials === undefined) return null;
+  const selected = vaultCredentials.find(
+    (credential) => credential.id === target.credentialId,
+  );
+  if (!selected) {
+    return "The selected credential is no longer available.";
+  }
+  if (!selected.usable) {
+    return selected.unusableReason ?? "The selected credential is no longer usable.";
+  }
+  if (
+    selected.provider !== agent.credentialProvider ||
+    !agent.credentialKinds.includes(selected.kind)
+  ) {
+    return `The selected credential cannot run ${agent.name}.`;
+  }
+  return null;
+}
+
 export function selectAvailableTargets(
   roster: readonly AgentRosterEntry[],
   chosenTargets: readonly RunTargetSelection[],
   confirmedDelisted: ReadonlySet<string> = NO_CONFIRMED_DELISTED,
+  vaultCredentials?: readonly Credential[],
 ): readonly RunTargetSelection[] {
   if (chosenTargets.length === 0) {
     let fallback: RunTargetSelection | null = null;
@@ -170,7 +204,7 @@ export function selectAvailableTargets(
     return [];
   }
   return chosenTargets.every((target) =>
-    targetIsCurrent(roster, target, confirmedDelisted),
+    targetIsCurrent(roster, target, confirmedDelisted, vaultCredentials),
   )
     ? chosenTargets
     : [];
@@ -180,25 +214,38 @@ export function resolveRunTargets(
   roster: readonly AgentRosterEntry[],
   chosenTargets: readonly RunTargetSelection[] | null,
   confirmedDelisted: ReadonlySet<string> = NO_CONFIRMED_DELISTED,
+  vaultCredentials?: readonly Credential[],
 ): readonly RunTargetSelection[] {
   if (chosenTargets === null || chosenTargets.length === 0) return [];
-  return selectAvailableTargets(roster, chosenTargets, confirmedDelisted);
+  return selectAvailableTargets(
+    roster,
+    chosenTargets,
+    confirmedDelisted,
+    vaultCredentials,
+  );
 }
 
 export function resolveRunTargetRefusal(
   roster: readonly AgentRosterEntry[],
   chosenTargets: readonly RunTargetSelection[] | null,
   confirmedDelisted: ReadonlySet<string> = NO_CONFIRMED_DELISTED,
+  vaultCredentials?: readonly Credential[],
 ): string | null {
   if (chosenTargets === null) return null;
   if (chosenTargets.length === 0) return NO_TARGET_REFUSAL;
-  return runTargetRefusal(roster, chosenTargets, confirmedDelisted);
+  return runTargetRefusal(
+    roster,
+    chosenTargets,
+    confirmedDelisted,
+    vaultCredentials,
+  );
 }
 
 export function runTargetRefusal(
   roster: readonly AgentRosterEntry[],
   chosenTargets: readonly RunTargetSelection[],
   confirmedDelisted: ReadonlySet<string> = NO_CONFIRMED_DELISTED,
+  vaultCredentials?: readonly Credential[],
 ): string | null {
   if (chosenTargets.length === 0) return null;
   const credentials = new Set(
@@ -243,12 +290,13 @@ export function runTargetRefusal(
       target.providerModelId,
       target.gateway,
     );
-    if (
-      gatewayRouted
-        ? target.credentialId !== undefined
-        : agent.satisfyingCredentialId !== target.credentialId
-    ) {
-      return "All ordered targets must use one credential.";
+    const credentialRefusal = gatewayRouted
+      ? target.credentialId !== undefined
+        ? "All ordered targets must use one credential."
+        : null
+      : nativeCredentialRefusal(agent, target, vaultCredentials);
+    if (credentialRefusal) {
+      return credentialRefusal;
     }
     if (agentOffersSelfHostedModel(agent, target.providerModelId)) continue;
     if (gatewayRouted) continue;
@@ -371,12 +419,18 @@ export function useRunSetupController(
   const judge = useJudgeSetup(devUserId);
   const {
     judgeSources,
+    vaultCredentials,
     judgeBackend,
     judgeModel,
     judgeEffort,
     judgeCredentialId,
     judgeCatalogRefusal,
   } = judge;
+  // Undefined until GET /credentials has answered: an unloaded vault must
+  // never read as an empty one, which would refuse every native credential.
+  // Cached rows survive a later refetch error; only a vault that never
+  // answered is no snapshot (Codex, PR 346).
+  const credentialSnapshot = vaultCredentials;
   const run = usePlatformRun(subject, devUserId, initialJobId);
   const agents = useAgentRoster(devUserId);
   const roster = useMemo(() => agents.data ?? [], [agents.data]);
@@ -386,12 +440,23 @@ export function useRunSetupController(
     chosenTargets ?? NO_CHOSEN_TARGETS,
   );
   const selectedTargets = useMemo(
-    () => resolveRunTargets(roster, chosenTargets, confirmedDelisted),
-    [chosenTargets, roster, confirmedDelisted],
+    () =>
+      resolveRunTargets(
+        roster,
+        chosenTargets,
+        confirmedDelisted,
+        credentialSnapshot,
+      ),
+    [chosenTargets, roster, confirmedDelisted, credentialSnapshot],
   );
   const targetRefusal = useMemo(
     () =>
-      resolveRunTargetRefusal(roster, chosenTargets, confirmedDelisted) ??
+      resolveRunTargetRefusal(
+        roster,
+        chosenTargets,
+        confirmedDelisted,
+        credentialSnapshot,
+      ) ??
       judgeCatalogRefusal ??
       judgeConfigurationRefusal(
         judgeSources,
@@ -404,6 +469,7 @@ export function useRunSetupController(
     [
       chosenTargets,
       confirmedDelisted,
+      credentialSnapshot,
       selectedTargets,
       judgeBackend,
       judgeCatalogRefusal,
@@ -456,16 +522,16 @@ export function useRunSetupController(
             providerModelId,
             gateway,
           );
+          const credentialId =
+            target.credentialId ?? agent.satisfyingCredentialId;
+          const credentialSource =
+            target.credentialSource ?? agent.satisfyingCredentialSource;
           return {
             harness: target.harness,
             providerModelId,
             ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
-            ...(!gatewayRouted && agent.satisfyingCredentialId
-              ? { credentialId: agent.satisfyingCredentialId }
-              : {}),
-            ...(!gatewayRouted && agent.satisfyingCredentialSource
-              ? { credentialSource: agent.satisfyingCredentialSource }
-              : {}),
+            ...(!gatewayRouted && credentialId ? { credentialId } : {}),
+            ...(!gatewayRouted && credentialSource ? { credentialSource } : {}),
           };
         }),
       ),
@@ -601,6 +667,7 @@ export function useJudgeSetup(devUserId: string) {
 
   return {
     judgeChoices,
+    vaultCredentials: vault.resources.credentials,
     judgeSources,
     judgeCatalogLoading,
     judgeCatalogError,

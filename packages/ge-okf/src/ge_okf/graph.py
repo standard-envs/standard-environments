@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import xml.etree.ElementTree as ET
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -325,33 +326,41 @@ class KnowledgeGraphBuilder:
 
         ws = self.workspace_root or Path.cwd().resolve()
 
-        def graph_path(path: Path) -> str:
-            resolved = path.resolve()
-            if resolved.is_dir():
+        def graph_path(path: Path, *, preserve_logical_path: bool = False) -> str:
+            normalized = (
+                Path(os.path.abspath(path)) if preserve_logical_path else path.resolve()
+            )
+            if normalized.is_dir():
                 index = next(
                     (
                         child
-                        for child in resolved.iterdir()
+                        for child in normalized.iterdir()
                         if child.is_file() and child.name.lower() == "index.md"
                     ),
                     None,
                 )
                 if index is not None:
-                    resolved = index
-            return self._to_rel_path(resolved)
+                    normalized = index
+            return self._to_rel_path(normalized)
 
         if clean_target.startswith("/"):
             bundle_root = Path(self.okf_root_param)
             if not bundle_root.is_absolute():
                 bundle_root = ws / bundle_root
             return graph_path(bundle_root / clean_target.lstrip("/"))
-        if (ws / clean_target).exists():
-            candidate = ws / clean_target
-            return graph_path(candidate) if candidate.is_dir() else clean_target
-
         source_dir = source_doc.path.parent
         if (source_dir / clean_target).exists():
-            return graph_path(source_dir / clean_target)
+            # Normalize `..` without dereferencing repository symlinks such as
+            # `.notes`; graph IDs describe the checkout path, not its target.
+            return graph_path(
+                source_dir / clean_target,
+                preserve_logical_path=True,
+            )
+        if (ws / clean_target).exists():
+            # Prefer a link resolved from its document above. In a managed
+            # worktree, resolving ../../packages/... from the workspace root
+            # can accidentally escape into the canonical checkout.
+            return graph_path(ws / clean_target, preserve_logical_path=True)
 
         if any(
             clean_target.startswith(prefix)
