@@ -40,6 +40,7 @@ import subprocess
 import sys
 import threading
 import time
+from copy import deepcopy
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
@@ -420,7 +421,12 @@ class LocalHarborRunner:
     # -- submit ----------------------------------------------------------
 
     def _render_config(self, spec: JobSpec) -> dict[str, Any]:
-        config = dict(spec.harbor_job_config)
+        from ge_core.harbor.custom_agents import (
+            custom_agent_binding,
+            load_custom_agent_class,
+        )
+
+        config = deepcopy(spec.harbor_job_config)
         if spec.model_route is not None:
             expected_agents = [
                 {"name": target.harness, "model_name": target.harbor_model_name}
@@ -430,6 +436,18 @@ class LocalHarborRunner:
                 raise UnsafeModelRoute(
                     "Harbor config does not match the immutable admitted model route"
                 )
+        agents = config.get("agents", [])
+        if not isinstance(agents, list):
+            raise UnsafeModelRoute("Harbor agents must be a list")
+        for agent in agents:
+            if not isinstance(agent, dict) or not isinstance(agent.get("name"), str):
+                raise UnsafeModelRoute("Harbor agent entry must name a harness")
+            if ":" in agent["name"] or agent.get("import_path") is not None:
+                raise UnsafeModelRoute("User-supplied agent imports are not permitted")
+            binding = custom_agent_binding(agent["name"])
+            if binding is not None:
+                load_custom_agent_class(binding)
+                agent["import_path"] = binding.import_path
         config["job_name"] = str(spec.job_id)
         config["jobs_dir"] = _JOBS_SUBDIR
         environment = dict(config.get("environment") or {})

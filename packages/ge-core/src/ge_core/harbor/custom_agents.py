@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from importlib import import_module
 from typing import TYPE_CHECKING, Literal, cast
 
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.source_identity import custom_agent_source_sha256
 from ge_core.ports.gateway_route import (
     GatewayChannel,
@@ -29,6 +30,7 @@ class CustomAgentBinding:
     gateway_protocol: GatewayProtocol
     gateway_channel: GatewayChannel
     admission_blocker: str | None
+    routing_symbol: str
 
 
 def _binding(
@@ -53,6 +55,7 @@ def _binding(
         gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
         gateway_channel=gateway_protocol_definition(GatewayProtocol.OPENAI_COMPATIBLE),
         admission_blocker=None,
+        routing_symbol="scoped_model_kwargs",
     )
 
 
@@ -171,23 +174,24 @@ def load_custom_agent_class(binding: CustomAgentBinding) -> type[BaseAgent]:
     ):
         raise ValueError(_INVALID_BINDING)
 
-    from harbor.agents.base import BaseAgent
+    with local_litellm_model_cost_map():
+        from harbor.agents.base import BaseAgent
 
-    from ge_core.benchmark_agents.model import DIRECT_MODEL_CONNECTION
+        from ge_core.benchmark_agents.model import DIRECT_MODEL_CONNECTION
 
-    try:
-        candidate = getattr(import_module(module_name), class_name)
-        if not isinstance(candidate, type) or not issubclass(candidate, BaseAgent):
-            raise ValueError(_INVALID_BINDING)
-        agent_class = cast("type[BaseAgent]", candidate)
-        valid = (
-            agent_class.name() == binding.name
-            and agent_class.import_path() == binding.import_path
-            and getattr(agent_class, "MODEL_CONNECTION", None)
-            is DIRECT_MODEL_CONNECTION
-        )
-    except Exception as exc:
-        raise ValueError(_INVALID_BINDING) from exc
+        try:
+            candidate = getattr(import_module(module_name), class_name)
+            if not isinstance(candidate, type) or not issubclass(candidate, BaseAgent):
+                raise ValueError(_INVALID_BINDING)
+            agent_class = cast("type[BaseAgent]", candidate)
+            valid = (
+                agent_class.name() == binding.name
+                and agent_class.import_path() == binding.import_path
+                and getattr(agent_class, "MODEL_CONNECTION", None)
+                is DIRECT_MODEL_CONNECTION
+            )
+        except Exception as exc:
+            raise ValueError(_INVALID_BINDING) from exc
     if not valid:
         raise ValueError(_INVALID_BINDING)
     return agent_class

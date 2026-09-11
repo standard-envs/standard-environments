@@ -5,10 +5,21 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import inspect
+import textwrap
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
+from typing import cast
 
+from ge_core.harbor.custom_agents import (
+    CUSTOM_AGENT_BINDINGS,
+    CustomAgentBinding,
+    custom_agent_binding,
+    custom_agent_source_sha256,
+    load_custom_agent_class,
+)
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
 from ge_core.ports.gateway_route import (
     GatewayChannel,
@@ -211,6 +222,20 @@ def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
     """
     rederived: dict[str, HarnessProviderSupport] = {}
     for harness, row in PINNED_HARNESS_PROVIDER_SUPPORT.items():
+        binding = custom_agent_binding(harness)
+        if binding is not None:
+            agent_class = load_custom_agent_class(binding)
+            support = _custom_provider_support(binding)
+            if not _custom_routing_symbol_is_called(binding, agent_class=agent_class):
+                support = replace(
+                    support,
+                    accepted_providers=frozenset(),
+                    key_resolution=KeyResolution.UNDETERMINED,
+                    gateway_protocol=GatewayProtocol.UNPROVEN,
+                    gateway_channel=None,
+                )
+            rederived[harness] = support
+            continue
         source = _module_source(row.module)
         rederived[harness] = replace(
             row,
@@ -221,6 +246,86 @@ def rederive_harness_provider_support() -> dict[str, HarnessProviderSupport]:
             source_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
         )
     return rederived
+
+
+def _custom_provider_support(binding: CustomAgentBinding) -> HarnessProviderSupport:
+    return HarnessProviderSupport(
+        harness=binding.name,
+        module=binding.import_path.partition(":")[0],
+        gate_kind=GateKind.EXPLICIT_OPENAI_HANDOFF,
+        gate_symbol="DIRECT_MODEL_CONNECTION",
+        accepted_providers=frozenset({"openai", "openrouter"}),
+        branch_providers=frozenset(),
+        evidence=(),
+        model_name_separator=HARBOR_MODEL_NAME_SEPARATOR,
+        source_sha256=custom_agent_source_sha256(binding),
+        note="Direct BaseAgent uses the shared scoped LiteLLM model connection.",
+        key_symbol="scoped_model_kwargs",
+        key_resolution=KeyResolution.MODEL_CONNECTION,
+        routing_class=HarnessRoutingClass.SHARED_ROUTING,
+        routing_mechanism=HarnessRoutingMechanism.RESOLVED_MODEL_CONNECTION,
+        gateway_protocol=binding.gateway_protocol,
+        gateway_channel=binding.gateway_channel,
+        gateway_blocker=binding.admission_blocker,
+    )
+
+
+def _custom_routing_symbol_is_called(
+    binding: CustomAgentBinding,
+    *,
+    agent_class: type[object] | None = None,
+    source_root: Path | None = None,
+) -> bool:
+    """Confirm ``run`` reaches the declared model-routing seam."""
+    root = source_root or Path(__file__).resolve().parents[1]
+    # Validate the complete closure before inspecting the loaded entry point.
+    custom_agent_source_sha256(binding, source_root=root)
+    loaded = agent_class or load_custom_agent_class(binding)
+    methods: dict[str, Callable[..., object]] = {}
+    for owner in loaded.__mro__:
+        for name, descriptor in owner.__dict__.items():
+            if name in methods:
+                continue
+            candidate = (
+                descriptor.__func__
+                if isinstance(descriptor, (classmethod, staticmethod))
+                else descriptor
+            )
+            if inspect.isfunction(candidate):
+                methods[name] = cast("Callable[..., object]", candidate)
+
+    pending = ["run"]
+    visited: set[str] = set()
+    while pending:
+        method_name = pending.pop()
+        if method_name in visited:
+            continue
+        visited.add(method_name)
+        method = methods.get(method_name)
+        if method is None:
+            continue
+        try:
+            tree = ast.parse(textwrap.dedent(inspect.getsource(method)))
+        except (OSError, TypeError, IndentationError, SyntaxError):
+            return False
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            function = node.func
+            if (
+                isinstance(function, ast.Name) and function.id == binding.routing_symbol
+            ) or (
+                isinstance(function, ast.Attribute)
+                and function.attr == binding.routing_symbol
+            ):
+                return True
+            if (
+                isinstance(function, ast.Attribute)
+                and isinstance(function.value, ast.Name)
+                and function.value.id in {"self", "cls"}
+            ):
+                pending.append(function.attr)
+    return False
 
 
 # --- derivation ------------------------------------------------------------
@@ -1618,3 +1723,7 @@ PINNED_HARNESS_PROVIDER_SUPPORT: dict[str, HarnessProviderSupport] = {
         ),
     )
 }
+PINNED_HARNESS_PROVIDER_SUPPORT.update(
+    (binding.name, _custom_provider_support(binding))
+    for binding in CUSTOM_AGENT_BINDINGS
+)
