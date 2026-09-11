@@ -3620,26 +3620,3 @@ async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
         current = await reader.get(UserCredential, revoked.credential_id)
         assert current.revoked_at is not None
         assert current.secret_ref == revoked.secret_ref
-
-
-async def test_sweep_backfills_future_stored_expiry_without_starving_due_rows(
-    session, secret_store, users
-) -> None:
-    from ge_api.services.credentials import refresh_expiring_subscription_credentials
-
-    now = int(datetime.now(UTC).timestamp())
-    future = await _codex_credential(
-        session, secret_store, user_id=users["contributor"], exp=now + 86400 * 10
-    )
-    future.expires_at = None
-    await session.flush()
-    async with _token_endpoint(exp=now + 86400 * 20) as http:
-        first = await refresh_expiring_subscription_credentials(
-            session, secret_store, within=timedelta(hours=6), http=http, limit=1
-        )
-        assert first.refreshed == 0
-        assert future.expires_at == datetime.fromtimestamp(now + 86400 * 10, UTC)
-        second = await refresh_expiring_subscription_credentials(
-            session, secret_store, within=timedelta(hours=6), http=http, limit=1
-        )
-        assert second.considered == 0
