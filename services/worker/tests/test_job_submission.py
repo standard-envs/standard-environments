@@ -529,6 +529,12 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
     assert lifecycle.prepared == []
 
     service._services.settings.cheaperinference_byok_enabled = True
+    job.gateway_route.catalog_observed_at = datetime.now(UTC) - timedelta(days=2)
+    with pytest.raises(CredentialUnusable, match="price expired"):
+        await service._gateway_runtime(session, job)
+    assert lifecycle.prepared == []
+
+    job.gateway_route.catalog_observed_at = datetime.now(UTC)
     runtime = await service._gateway_runtime(session, job)
 
     assert runtime is not None and runtime.key == "sk-runtime-only"

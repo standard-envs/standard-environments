@@ -11,7 +11,7 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-09-11T20:35:00Z"
+timestamp: "2026-09-11T20:37:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
@@ -21,7 +21,7 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-11T20:35:00Z"
+  at: "2026-09-11T20:37:00Z"
   method: "Combined PR347 refresh admission and PR348 CheaperInference cache-price routing. Refresh locking, durable rotations, vault-only gateway activation, and focused credential/core/API/worker checks passed. No live migration or deployment claimed."
   status: pass
 related:

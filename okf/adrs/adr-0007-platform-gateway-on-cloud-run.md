@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-11T20:25:00Z"
+timestamp: "2026-09-11T20:37:00Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-11T20:25:00Z"
-  method: "PR348 late-review re-attestation: cache prices now reach transient LiteLLM registrations, and focused core/API/worker plus migration checks passed. Gateway deployment behavior is unchanged; no new live acceptance is claimed."
+  at: "2026-09-11T20:37:00Z"
+  method: "PR348 late security review: cache prices reach transient LiteLLM registrations and stale queued prices are refused before activation. Focused core/API/worker plus migration checks passed; no new live acceptance is claimed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"

@@ -94,6 +94,7 @@ from ge_api.services.trial_analysis import (
     record_trial_analysis,
 )
 from ge_api.settings import get_api_settings
+from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.factory import Services
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyContractError,
@@ -588,6 +589,13 @@ class JobService:
                 if not self._services.settings.cheaperinference_byok_enabled:
                     raise CredentialUnusable(
                         "CheaperInference user-funded routing is not enabled"
+                    )
+                if (
+                    row.catalog_observed_at is None
+                    or not cheaperinference_price_is_fresh(row.catalog_observed_at)
+                ):
+                    raise CredentialUnusable(
+                        "CheaperInference price expired before gateway activation"
                     )
                 upstream_api_key = await resolve_gateway_api_key(
                     session,

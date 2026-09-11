@@ -3,12 +3,12 @@ type: architecture
 title: "Draft User Flows: Sign-in, Credentials, and Runs"
 description: "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation."
 status: draft
-timestamp: "2026-09-11T20:25:00Z"
+timestamp: "2026-09-11T20:37:00Z"
 tags: [user-flows, security, byok, identity]
 verified:
   by: "controller"
-  at: "2026-09-11T20:25:00Z"
-  method: "PR348 late-review dependency re-attestation: cache pricing and canonical result identity changed behind the existing credential and run flows. No proposed UX below changed."
+  at: "2026-09-11T20:37:00Z"
+  method: "PR348 late security review dependency re-attestation: cache pricing, stale activation refusal, and canonical result identity changed behind existing flows. No proposed UX below changed."
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"

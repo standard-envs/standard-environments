@@ -496,7 +496,7 @@ async def _cheaperinference_byok_intent(
             else None
         ),
         catalog_endpoint=catalog.endpoint,
-        catalog_observed_at=catalog.observed_at,
+        catalog_observed_at=match.price.observed_at,
     )
 
 

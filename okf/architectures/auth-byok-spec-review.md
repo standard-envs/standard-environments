@@ -3,12 +3,12 @@ type: research
 title: "Identity and BYOK Specification Review Ledger"
 description: "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification."
 status: draft
-timestamp: "2026-09-11T20:25:00Z"
+timestamp: "2026-09-11T20:37:00Z"
 tags: [security, byok, specification, review]
 verified:
   by: "controller"
-  at: "2026-09-11T20:25:00Z"
-  method: "PR348 late-review dependency re-attestation: the reviewed BYOK boundary now preserves optional cache prices without widening plaintext key custody. No open decision or review round below changed."
+  at: "2026-09-11T20:37:00Z"
+  method: "PR348 late security review dependency re-attestation: the BYOK boundary preserves optional cache prices and refuses stale queued snapshots without widening plaintext custody. No open decision below changed."
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"

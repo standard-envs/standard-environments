@@ -3,7 +3,7 @@ type: architecture
 title: "Draft Specification: Identity, BYOK, and Run Credential Security"
 description: "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation."
 status: draft
-timestamp: "2026-09-11T20:25:00Z"
+timestamp: "2026-09-11T20:37:00Z"
 tags:
   - specification
   - security
@@ -13,8 +13,8 @@ tags:
   - consent
 verified:
   by: "controller"
-  at: "2026-09-11T20:25:00Z"
-  method: "PR348 late-review re-attestation: optional cache prices remain durable while plaintext key custody stays confined to the vault-to-LiteLLM activation boundary. Focused core/API/worker checks passed."
+  at: "2026-09-11T20:37:00Z"
+  method: "PR348 late security review: optional cache prices remain durable, stale queued prices are refused, and plaintext custody stays confined to vault-to-LiteLLM activation. Focused core/API/worker checks passed."
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
