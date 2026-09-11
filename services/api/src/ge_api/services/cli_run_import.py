@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import tarfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -539,6 +539,17 @@ async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
     submission = await session.get(JobSubmission, item.run_job_id)
     if submission is None:
         raise CliRunImportConflict("run submission is missing")
+    # This admin-only import has already matched the immutable source job,
+    # trial, task digest, publication, and durable CliJobImport provenance.
+    # That explicit operator boundary is what authorizes historical
+    # subscription-CLI trajectory evidence; ordinary filesystem ingest does not.
+    candidate = replace(
+        artifact.trial_candidate,
+        evidence=replace(
+            artifact.trial_candidate.evidence,
+            agent_model_calls_trusted=True,
+        ),
+    )
     summary = await ingest_job_result(
         session,
         item.run_job_id,
@@ -546,7 +557,7 @@ async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
         submitted_by=submission.submitted_by,
         credential_source=CredentialSource.UNKNOWN,
         resolve_task_by_digest=False,
-        _trial_candidates=[artifact.trial_candidate],
+        _trial_candidates=[candidate],
         _record_harbor_job_id=False,
         _task_id_overrides={artifact.source_trial_id: item.target.task.task_id},
     )

@@ -155,6 +155,7 @@ def test_trial_reader_wires_typed_trajectory_calls_into_evidence(
     candidate = _terminal_candidate(tmp_path)
 
     assert candidate.evidence.agent_model_calls == 1
+    assert candidate.evidence.agent_model_calls_trusted is False
 
 
 def test_batch_trial_reader_uses_source_agent_trajectory(
@@ -193,6 +194,7 @@ def test_batch_trial_reader_uses_source_agent_trajectory(
 
     assert candidate.evidence.agent_record == agent_record
     assert candidate.evidence.agent_model_calls == 1
+    assert candidate.evidence.agent_model_calls_trusted is True
 
 
 async def _ingest_candidate(session, candidate: _TrialCandidate) -> None:

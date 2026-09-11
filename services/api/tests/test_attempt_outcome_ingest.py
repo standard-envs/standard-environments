@@ -101,6 +101,27 @@ async def test_a_real_zero_from_an_agent_that_called_the_model_stays_scored(
     assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
 
 
+async def test_untrusted_trajectory_steps_cannot_clear_no_model_call_failure(
+    session, users
+) -> None:
+    from ge_api.services.results import _TrialEvidence
+
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=0, rewards={"reward": 1.0}),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(agent_model_calls=3),
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
+    assert await _rows(session, trial_id) == [
+        ("reward", None, "errored", "agent_failed")
+    ]
+
+
 async def test_a_raw_attempt_outcome_in_the_harbor_document_is_not_authority(
     session, users
 ) -> None:

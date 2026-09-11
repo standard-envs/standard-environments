@@ -97,7 +97,9 @@ Rules that keep it honest:
   remains stronger evidence and still classifies the agent phase as failed.
   The reader uses the platform's 64 MiB ATIF bound. For split Batch regrades it
   reads the attested source agent trial's trajectory, never the grader trial's
-  model activity.
+  model activity. Ordinary filesystem ingestion may retain a trajectory count
+  for diagnostics but cannot use it for classification: the Batch phase-tree
+  digest or an explicit admin CLI import must authorize that evidence.
 - **Gateway evidence is job-scoped; gateway cost is owned by one trial.** The
   gateway meters a job key. Every trial of the job reads the job's request
   count as evidence that a model was reached (so a multi-round job with
@@ -170,7 +172,9 @@ re-ingests the retained source and updates its projection in place. This lets a
 classifier repair correct historical rows idempotently without deleting or
 recreating their provenance records. Replay retains the original submission
 principal, cost ownership, and terminal analysis timestamp even when another
-administrator invokes it later.
+administrator invokes it later. The admin-only CLI apply is also the explicit
+operator trust boundary for historical subscription trajectories; it creates
+or verifies the durable `CliJobImport` provenance in the same transaction.
 
 ## Backfill
 

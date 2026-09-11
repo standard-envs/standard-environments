@@ -226,6 +226,8 @@ class _TrialEvidence:
     agent_final_message: str | None = None
     #: Typed ATIF agent steps that prove a subscription CLI called its model.
     agent_model_calls: int | None = None
+    #: Whether the phase tree or an explicit admin CLI import vouches for them.
+    agent_model_calls_trusted: bool = False
     #: Tail of the verifier's stdout; names a judge that could not grade (166).
     verifier_stdout: str | None = None
     #: The agent VM's own trial record when this is a regrade trial (166).
@@ -423,6 +425,7 @@ def _read_trial_results(
                     resolved_model_name=resolved_model_name,
                     agent_final_message=agent_final_message,
                     agent_model_calls=agent_model_calls,
+                    agent_model_calls_trusted=(evidence.authority == "batch_attested"),
                     verifier_stdout=verifier_stdout,
                     agent_record=agent_record,
                     receipt_digest=evidence.receipt_digest,
@@ -1032,7 +1035,11 @@ async def ingest_trial_result(
                 else None
             ),
             gateway_requests=_successful_gateway_requests(_gateway_usage),
-            trajectory_model_calls=evidence.agent_model_calls,
+            trajectory_model_calls=(
+                evidence.agent_model_calls
+                if evidence.agent_model_calls_trusted
+                else None
+            ),
         )
         or classify_verifier_phase(
             scrubbed_trial,
