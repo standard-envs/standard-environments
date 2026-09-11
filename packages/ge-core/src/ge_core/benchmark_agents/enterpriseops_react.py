@@ -206,23 +206,27 @@ class EnterpriseOpsReActAgent(BaseAgent):
     async def _complete(
         self,
         messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
         usage: Usage,
     ) -> dict[str, Any]:
         request_messages = deepcopy(messages)
-        request_tools = self._model_tools(tools)
+        request_tools = self._model_tools(tools) if tools else []
         model_kwargs = scoped_model_kwargs(self.model_name, self.extra_env)
         usage.begin_call()
         for attempt in range(3):
             try:
-                response = await litellm.acompletion(
-                    model=self.model_name,
-                    messages=deepcopy(request_messages),
-                    tools=deepcopy(request_tools),
-                    timeout=self.llm_response_timeout,
-                    num_retries=0,
+                request: dict[str, Any] = {
+                    "model": self.model_name,
+                    "messages": deepcopy(request_messages),
+                    "timeout": self.llm_response_timeout,
+                    "num_retries": 0,
                     **model_kwargs,
                     **self.orchestrator_extra_args,
+                }
+                if request_tools:
+                    request["tools"] = deepcopy(request_tools)
+                response = await litellm.acompletion(
+                    **request,
                 )
             except Exception:
                 if attempt == 2:
@@ -400,6 +404,7 @@ class EnterpriseOpsReActAgent(BaseAgent):
                 return summary
             if not isinstance(calls, list):
                 raise RuntimeError("EnterpriseOps ReAct tool_calls must be a list")
+            self._validate_tool_call_batch(calls)
             if len(calls) > self.max_iterations - tool_call_count:
                 raise RuntimeError("EnterpriseOps ReAct exceeded its tool-call limit")
             tool_call_count += len(calls)
@@ -418,6 +423,19 @@ class EnterpriseOpsReActAgent(BaseAgent):
                 messages.append(observation)
                 self._record_message(transcript, observation, phase=phase)
         raise RuntimeError("EnterpriseOps ReAct exhausted its iteration limit")
+
+    @staticmethod
+    def _validate_tool_call_batch(calls: list[Any]) -> None:
+        call_ids: set[str] = set()
+        for call in calls:
+            if not isinstance(call, dict) or not isinstance(call.get("function"), dict):
+                raise RuntimeError("EnterpriseOps ReAct tool call must be an object")
+            call_id = call.get("id")
+            if not isinstance(call_id, str) or not call_id:
+                raise RuntimeError("EnterpriseOps ReAct tool call requires an ID")
+            if call_id in call_ids:
+                raise RuntimeError("EnterpriseOps ReAct tool call IDs must be unique")
+            call_ids.add(call_id)
 
     async def _tool_observation(
         self,

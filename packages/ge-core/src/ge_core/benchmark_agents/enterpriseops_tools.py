@@ -35,6 +35,14 @@ def clean_schema(schema: dict[str, Any]) -> dict[str, Any]:
     return _clean_schema(schema, default_object=True)
 
 
+def _constrains_object_scope(schema: dict[str, Any]) -> bool:
+    for keyword in ("additionalProperties", "unevaluatedProperties"):
+        value = schema.get(keyword, True)
+        if value is False or isinstance(value, dict) and bool(value):
+            return True
+    return False
+
+
 def _constrains_additional_properties(schema: dict[str, Any]) -> bool:
     value = schema.get("additionalProperties", True)
     return value is False or isinstance(value, dict) and bool(value)
@@ -98,8 +106,8 @@ def _clean_schema(schema: dict[str, Any], *, default_object: bool) -> dict[str, 
                 and "properties" in member
             )
         ]
-        has_closed_scope = _constrains_additional_properties(current) or any(
-            _constrains_additional_properties(member) for member in object_members
+        has_closed_scope = _constrains_object_scope(current) or any(
+            _constrains_object_scope(member) for member in object_members
         )
         if len(object_members) == len(members):
             if has_closed_scope:
@@ -193,7 +201,7 @@ def _merge_selected_object(
     if (
         not _has_only_object_type(siblings)
         or _constrains_additional_properties(siblings)
-        or _constrains_additional_properties(selected)
+        or _constrains_object_scope(selected)
     ):
         sibling_branch = _clean_schema(siblings, default_object=False)
         sibling_branch.setdefault("type", "object")
@@ -221,8 +229,8 @@ def _merge_property_schema(left: Any, right: Any) -> Any:
         return {"allOf": [deepcopy(left), deepcopy(right)]}
     scope_sensitive = {"if", "then", "else", "unevaluatedProperties"}
     if left != right and (
-        _constrains_additional_properties(left)
-        or _constrains_additional_properties(right)
+        _constrains_object_scope(left)
+        or _constrains_object_scope(right)
         or scope_sensitive.intersection(left)
         or scope_sensitive.intersection(right)
     ):
