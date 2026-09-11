@@ -251,6 +251,10 @@ async def test_canonical_target_resolution_pins_the_selected_publication() -> No
         def all(self):
             return [(membership, task)]
 
+    class _ScalarResult:
+        def all(self):
+            return [membership.source_task_id]
+
     class _Session:
         statement: Any = None
         membership_statement: Any = None
@@ -258,6 +262,9 @@ async def test_canonical_target_resolution_pins_the_selected_publication() -> No
         async def scalar(self, statement):
             self.statement = statement
             return publication
+
+        async def scalars(self, _statement):
+            return _ScalarResult()
 
         async def execute(self, statement):
             self.membership_statement = statement
