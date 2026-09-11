@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-11T20:56:00Z"
+timestamp: "2026-09-11T21:25:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-11T20:56:00Z"
-  method: "PR348 late security review: durable CheaperInference intents preserve cache prices, paid admission refreshes an expired cached price, and worker activation refuses stale price timestamps. Focused core/API/worker and migration checks passed; no new live acceptance is claimed."
+  at: "2026-09-11T21:25:00Z"
+  method: "PR348 late review: every runnable CheaperInference credential is selectable, paid admission refreshes expired prices and budgets the highest input or cache rate, failed preparation attempts both remote cleanups, and cancellation is rechecked before submit. Focused core/API/worker and migration checks passed; no new live acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -175,11 +175,14 @@ and one job-budgeted virtual key, and gives Harbor only that virtual key, gatewa
 URL, and opaque alias. Terminal ingest maps the alias back to
 `cheaperinference/<model>` and exact-scrubs both provider and virtual keys before
 retaining evidence. Cleanup revokes the key, deletes the transient model and GE
-secret, and remains sweepable after partial failure.
+secret, and remains sweepable after partial failure. Failed preparation attempts
+virtual-key and model cleanup independently so one unavailable LiteLLM cleanup
+endpoint cannot suppress the other.
 
 The transient model registration carries every available cache-read and
-cache-creation token rate. Admission budgets the conservative input-plus-output
-rate; cache prices remain optional because not every provider model publishes them.
+cache-creation token rate. Admission budgets the conservative highest applicable
+normal/cache input rate plus the output rate; cache prices remain optional because
+not every provider model publishes them.
 Paid admission bypasses the normal seven-day display cache once any retained
 CheaperInference price exceeds its 24-hour proof window and refreshes the
 credential-scoped catalog before deciding whether to accept the job.
@@ -187,7 +190,9 @@ Queued jobs recheck the retained price timestamp immediately before resolving th
 upstream key; an expired snapshot is refused before any LiteLLM model is registered.
 
 Platform and BYOK rows are separate funding choices even when their canonical
-model matches. A user-funded route is offered only to harnesses with retained
+model matches. Every runnable CheaperInference credential produces its own labeled
+route and credential-scoped catalog so the user can select any stored key, not only
+a designated default. A user-funded route is offered only to harnesses with retained
 LiteLLM delivery proof. Automatic replacement retries are refused because they
 would reuse a stale credential catalog and price snapshot; a new user submission
 performs fresh admission.
@@ -199,6 +204,11 @@ comparison. A temporary catalog outage therefore cannot hide the already-active
 job, while any changed request is still refused as incompatible. New work
 requires a credential-scoped price timestamp within the same 24-hour age and
 five-minute future-skew bounds used by the platform catalog.
+
+The worker rechecks durable cancellation immediately after the prepared route and
+log-redaction context are committed and before `runner.submit`. A request that
+lands in that window releases the virtual key and transient model and terminalizes
+the never-launched job instead of spending through the prepared runtime.
 
 `GE_CHEAPERINFERENCE_BYOK_ENABLED` is the shared API/worker containment switch
 and defaults off. Disabled means no credential option, new credential custody,

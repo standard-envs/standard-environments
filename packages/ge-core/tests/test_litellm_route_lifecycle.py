@@ -454,6 +454,48 @@ async def test_prepare_compensates_when_secret_storage_fails() -> None:
     assert calls == ["/key/delete", "/key/generate", "/key/delete"]
 
 
+async def test_byok_prepare_attempts_model_cleanup_when_key_cleanup_fails() -> None:
+    calls: list[str] = []
+    key_deletes = 0
+
+    class RefusingSecrets:
+        def reference_for(self, _scope: str) -> str:
+            return "file:" + "0" * 32
+
+        async def put_at(self, _ref: str, _secret: str) -> None:
+            raise OSError("disk full")
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal key_deletes
+        calls.append(request.url.path)
+        if request.url.path == "/model/update":
+            return httpx.Response(
+                404,
+                json={"error": {"message": "Authentication Error, model not found"}},
+            )
+        if request.url.path == "/key/generate":
+            return httpx.Response(
+                200, json={"key": "sk-run-secret", "token_id": "hashed-token-id"}
+            )
+        if request.url.path == "/key/delete":
+            key_deletes += 1
+            if key_deletes == 2:
+                return httpx.Response(503, json={"error": {"message": "unavailable"}})
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=RefusingSecrets(),
+        )
+        with pytest.raises(Exception, match="503"):
+            await lifecycle.prepare(_byok_request())
+
+    assert calls[-2:] == ["/key/delete", "/model/delete"]
+
+
 async def test_prepare_reuses_the_durable_job_scoped_secret_reference(
     tmp_path: Path,
 ) -> None:

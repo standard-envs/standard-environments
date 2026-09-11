@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from ge_api.adapters.harbor_roster import (
     resolves_openrouter_model,
     routes_openrouter_model,
 )
+from ge_api.db.tables import UserCredential
 from ge_api.schemas import (
     AgentCatalogModelRead,
     AgentModelCatalogRead,
@@ -25,7 +27,11 @@ from ge_api.services.credentials import (
     preferred_credential,
     unusable_reason,
 )
-from ge_api.services.model_catalogs import credential_scope, surface_catalogs
+from ge_api.services.model_catalogs import (
+    credential_ref,
+    credential_scope,
+    surface_catalogs,
+)
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
@@ -49,6 +55,7 @@ from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
     CatalogUnavailableReason,
+    FreshnessRequirement,
     ModelCatalog,
 )
 
@@ -283,6 +290,34 @@ async def list_agent_roster(
     # The platform's own public OpenRouter catalog (193): served regardless of
     # whether this caller holds a BYO credential, unlike `openrouter_catalog`.
     platform_openrouter_catalog: ModelCatalog | None = served.get(_OPENROUTER)
+    cheaperinference_catalogs: list[tuple[UserCredential, ModelCatalog]] = []
+    if cheaperinference_byok_enabled:
+        cheaperinference_credentials = [
+            credential
+            for credential in credentials
+            if credential.provider is CredentialProvider.CHEAPERINFERENCE
+            and credential.kind is CredentialKind.API_KEY
+            and credential_health(credential) in RUNNABLE_HEALTH
+        ]
+        credential_catalogs = await asyncio.gather(
+            *(
+                catalogs.catalog(
+                    "cheaperinference",
+                    credential=credential_ref(credential),
+                    freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
+                )
+                for credential in cheaperinference_credentials
+            )
+        )
+        for credential, cheaper_catalog in zip(
+            cheaperinference_credentials, credential_catalogs, strict=True
+        ):
+            await session.refresh(credential)
+            if (
+                credential_health(credential) in RUNNABLE_HEALTH
+                and cheaper_catalog.credential_id == credential.credential_id
+            ):
+                cheaperinference_catalogs.append((credential, cheaper_catalog))
 
     rows: list[AgentRosterRead] = []
     registry_rows = harness_registry.by_name()
@@ -379,18 +414,12 @@ async def list_agent_roster(
                         catalog=gateway_models,
                     )
                 )
-            cheaper = (
-                served.get("cheaperinference")
-                if cheaperinference_byok_enabled
-                else None
-            )
-            cheaper_credential = scope.held.get("cheaperinference")
-            if (
-                cheaper is not None
-                and cheaper_credential is not None
-                and cheaper.freshness is CatalogFreshness.FRESH
-                and cheaper.models
-            ):
+            for cheaper_credential, cheaper in cheaperinference_catalogs:
+                if (
+                    cheaper.freshness is not CatalogFreshness.FRESH
+                    or not cheaper.models
+                ):
+                    continue
                 model_routes.append(
                     AgentModelRouteRead(
                         funding_route="byo_api_key",

@@ -467,6 +467,53 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
     assert stored_trial.credential_source is CredentialSource.PLATFORM
 
 
+async def test_cancellation_after_gateway_preparation_prevents_runner_submit(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    from ge_core.ports.model_gateway import ModelTarget
+
+    runner = FakeRunner()
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "gateway-prelaunch-cancel",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    await session.commit()
+    capture = service._capture_log_redaction_context
+
+    async def cancel_after_gateway_preparation(session_arg, launched_job, spec):
+        await capture(session_arg, launched_job, spec)
+        if spec.gateway_runtime is not None:
+            launched_job.cancel_requested_at = datetime.now(UTC)
+
+    monkeypatch.setattr(
+        service, "_capture_log_redaction_context", cancel_after_gateway_preparation
+    )
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert len(lifecycle.prepared) == 1
+    assert len(lifecycle.released) == 1
+    assert runner.submissions == []
+    assert job.status is RunStatus.CANCELLED
+
+
 async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
     session, users, bundle_storage, tmp_path
 ) -> None:

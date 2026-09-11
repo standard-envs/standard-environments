@@ -1547,6 +1547,12 @@ class JobService:
                 return job
             await self._capture_log_redaction_context(session, job, spec)
             await session.commit()
+            await session.refresh(job, attribute_names=["cancel_requested_at"])
+            if job.cancel_requested_at is not None:
+                if cancellation_attempts is not None:
+                    cancellation_attempts.add(job.job_id)
+                await self._finish_cancellation(session, job)
+                return job
             handle = await self._with_observer(job, runner, runner.submit, spec)
         except PlacementDecisionUnresolvable as exc:
             await self._nack(

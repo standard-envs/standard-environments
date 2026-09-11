@@ -98,10 +98,12 @@ class LiteLlmRouteLifecycle:
             secret_ref = self.secret_ref(request.job_id)
             await self._secrets.put_at(secret_ref, grant.secret.get_secret_value())
         except BaseException:
-            if grant is not None:
-                await self._proxy.revoke_virtual_key(grant.token_id)
-            if request.deployment_alias is not None:
-                await self._proxy.delete_model(request.deployment_alias)
+            try:
+                if grant is not None:
+                    await self._proxy.revoke_virtual_key(grant.token_id)
+            finally:
+                if request.deployment_alias is not None:
+                    await self._proxy.delete_model(request.deployment_alias)
             raise
         return GatewayRoute(
             job_id=request.job_id,

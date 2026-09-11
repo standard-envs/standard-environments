@@ -774,13 +774,21 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
             update={"cheaperinference_byok_enabled": True}
         ),
     )
-    credential_id = await _register(
+    first_credential_id = await _register(
         client,
         users,
         provider="cheaperinference",
         kind="api_key",
         label="My CheaperInference",
         secret="ci-private-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
+    )
+    second_credential_id = await _register(
+        client,
+        users,
+        provider="cheaperinference",
+        kind="api_key",
+        label="Backup CheaperInference",
+        secret="ci-backup-key-B8y_Le4Rx9Fy3nRx9Fy3n",
     )
     api_app.dependency_overrides[get_harness_registry] = retained_registry
     api_app.dependency_overrides[get_model_catalogs] = lambda: (
@@ -810,13 +818,21 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
     assert [route["funding_route"] for route in routes] == [
         "platform",
         "byo_api_key",
+        "byo_api_key",
     ]
     assert "credential_id" not in routes[0]
-    assert routes[1]["credential_id"] == credential_id
-    assert routes[1]["credential_label"] == "My CheaperInference"
-    assert routes[1]["provider"] == "cheaperinference"
-    assert routes[1]["catalog"]["choices"] == ["cheaperinference/gpt-4.1-nano"]
-    assert "models" not in routes[1]["catalog"]
+    assert {
+        (route["credential_id"], route["credential_label"]) for route in routes[1:]
+    } == {
+        (first_credential_id, "My CheaperInference"),
+        (second_credential_id, "Backup CheaperInference"),
+    }
+    assert all(route["provider"] == "cheaperinference" for route in routes[1:])
+    assert all(
+        route["catalog"]["choices"] == ["cheaperinference/gpt-4.1-nano"]
+        for route in routes[1:]
+    )
+    assert all("models" not in route["catalog"] for route in routes[1:])
 
     assert dark.status_code == 200, dark.text
     dark_goose = next(row for row in dark.json()["items"] if row["name"] == "goose")

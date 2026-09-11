@@ -274,6 +274,7 @@ async def _with_cheaperinference_byok(
     price_age: timedelta = timedelta(0),
     catalog_calls: list[object] | None = None,
     fail_catalog_after: int | None = None,
+    cache_write_usd_per_token: str = "0.00000002",
 ) -> UserCredential:
     from decimal import Decimal
 
@@ -327,7 +328,9 @@ async def _with_cheaperinference_byok(
                             input_usd_per_token=Decimal("0.000000085"),
                             output_usd_per_token=Decimal("0.00000034"),
                             input_cache_read_usd_per_token=Decimal("0.00000001"),
-                            input_cache_write_usd_per_token=Decimal("0.00000002"),
+                            input_cache_write_usd_per_token=Decimal(
+                                cache_write_usd_per_token
+                            ),
                             observed_at=observed - price_age,
                         ),
                     ),
@@ -3290,10 +3293,15 @@ async def test_duplicate_cheaperinference_submission_reuses_active_gateway_inten
     )
 
 
-async def test_cheaperinference_budget_sums_input_and_output_rates(
+async def test_cheaperinference_budget_uses_the_highest_input_or_cache_rate(
     client, api_app, session, task, tmp_path
 ) -> None:
-    credential = await _with_cheaperinference_byok(api_app, session, tmp_path)
+    credential = await _with_cheaperinference_byok(
+        api_app,
+        session,
+        tmp_path,
+        cache_write_usd_per_token="0.0000005",
+    )
     api_settings = get_api_settings().model_copy(
         update={"job_blended_usd_per_million_tokens": 0.01}
     )
@@ -3319,7 +3327,7 @@ async def test_cheaperinference_budget_sums_input_and_output_rates(
         api_app.dependency_overrides.pop(get_api_settings)
 
     assert response.status_code == 202, response.text
-    assert response.json()["estimated_usd"] == pytest.approx(0.0425)
+    assert response.json()["estimated_usd"] == pytest.approx(0.084)
 
 
 @pytest.mark.parametrize("model", ["gpt-4.1-nano", "cheaperinference/"])

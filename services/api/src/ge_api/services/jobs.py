@@ -1914,9 +1914,12 @@ async def submit_task_job(
     # API/CLI/service entrypoint reached this function.
     estimated_usd = max(server_estimate, estimated_usd or 0.0)
     if gateway_intent is not None and gateway_intent.credential_id is not None:
-        per_token = (gateway_intent.input_cost_per_token or 0.0) + (
-            gateway_intent.output_cost_per_token or 0.0
+        input_per_token = max(
+            gateway_intent.input_cost_per_token or 0.0,
+            gateway_intent.cache_read_input_token_cost or 0.0,
+            gateway_intent.cache_creation_input_token_cost or 0.0,
         )
+        per_token = input_per_token + (gateway_intent.output_cost_per_token or 0.0)
         trial_count = n_attempts * (len(normalized_targets) or len(effective_agents))
         estimated_usd = max(
             estimated_usd,
