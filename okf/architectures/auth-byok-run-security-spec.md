@@ -3,7 +3,7 @@ type: architecture
 title: "Draft Specification: Identity, BYOK, and Run Credential Security"
 description: "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation."
 status: draft
-timestamp: "2026-09-11T16:46:47Z"
+timestamp: "2026-09-11T17:38:18Z"
 tags:
   - specification
   - security
@@ -13,8 +13,8 @@ tags:
   - consent
 verified:
   by: "controller"
-  at: "2026-09-11T16:46:47Z"
-  method: "Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Re-attested after 233c-2b launch-path hook and admission gate; then as before: Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: 229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: source-inspection; re-attested for ticket 402, which added an ApiKeyAuthenticator protocol to ports/identity.py for durable, hashed API-key auth (services/api/src/ge_api/services/api_keys.py) -- the rest of this draft spec's identity/BYOK/credential content is unchanged"
+  at: "2026-09-11T17:38:18Z"
+  method: "PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Re-attested after 233c-2b launch-path hook and admission gate; then as before: Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: 229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: source-inspection; re-attested for ticket 402, which added an ApiKeyAuthenticator protocol to ports/identity.py for durable, hashed API-key auth (services/api/src/ge_api/services/api_keys.py) -- the rest of this draft spec's identity/BYOK/credential content is unchanged"
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
