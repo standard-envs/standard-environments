@@ -9,10 +9,12 @@ tags:
   - cloud-sql
   - control-plane
   - database
-timestamp: "2026-09-04T00:00:00Z"
+timestamp: "2026-09-10T22:26:00Z"
 status: draft
 sources:
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
+  - resource: "infra/control-plane/dev/github_migrations.tf"
+  - resource: ".github/workflows/migrate-database.yml"
   - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
   - resource: "okf/runbooks/cloud-sql-database-cutover.md"
   - resource: ".notes/tickets/functional/173-host-the-control-plane-on-gcp.md"
@@ -20,7 +22,7 @@ covers:
   - "infra/control-plane/**"
 verified:
   by: "terraform/1.16.0"
-  at: "2026-09-04T18:20:00Z"
+  at: "2026-09-10T22:26:00Z"
   method: "provider-schema validation, mocked plan assertions, guard tests, and disposable PostgreSQL 18 transfer/rollback"
   status: pass
 stale_after: "2026-10-04T00:00:00Z"
@@ -29,6 +31,7 @@ related:
   - "okf/architectures/temporal-orchestration.md"
   - "okf/architectures/security-threat-model.md"
   - "okf/runbooks/cloud-sql-database-cutover.md"
+  - "okf/runbooks/approved-database-migrations.md"
 depends_on:
   - "okf/architectures/content-addressed-storage.md"
 implements: []
@@ -107,6 +110,14 @@ constraints, and indexes. After a target write, both databases remain frozen
 until that write is reconciled.
 LiteLLM's Prisma migrations are never run against GE, and GE Alembic is never
 run against LiteLLM.
+
+After the initial cutover, an owner-only workflow dispatch supplies the human
+approval boundary after successful `main` CI. GitHub OIDC is restricted to the
+immutable owner actor, repository, migration workflow on `main`, manual event,
+and migration environment; it may impersonate only the migrator service
+account. The workflow rechecks CI, refuses stale commits, serializes migration
+jobs, never cancels an in-progress migration, and verifies the exact repository
+head with zero pending migrations before reporting success.
 
 ## Later control-plane slices
 

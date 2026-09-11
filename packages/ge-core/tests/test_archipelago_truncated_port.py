@@ -104,8 +104,8 @@ async def test_mcp_text_is_truncated_per_block_but_images_and_assistant_are_unch
         {"type": "text", "text": "a\nb\n... (truncated 1 lines) ..."},
     ]
     assert observed[-1]["content"] == [
-        {"type": "text", "text": "abcdef"},
-        {"type": "text", "text": "a\nb\nc"},
+        {"type": "text", "text": "abcd\n... (truncated 2 chars) ..."},
+        {"type": "text", "text": "a\nb\n... (truncated 1 lines) ..."},
         {"type": "image_url", "image_url": {"url": "data:image/png;base64,YWJj"}},
     ]
     assert observed[-3]["content"] == "assistant-abcdef"

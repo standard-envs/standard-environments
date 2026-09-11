@@ -360,7 +360,7 @@ class ArchipelagoLoopAgent(BaseAgent):
             messages.extend(
                 self._transform_tool_message(message) for message in immediate
             )
-            return deferred
+            return [self._transform_tool_message(message) for message in deferred]
         if set(arguments) - {"command", "cwd"}:
             self._append_tool_error(call, messages, "Unsupported exec_command argument")
             return []
@@ -382,20 +382,18 @@ class ArchipelagoLoopAgent(BaseAgent):
             timeout_sec=self.tool_call_timeout,
         )
         messages.append(
-            self._transform_tool_message(
-                {
-                    "role": "tool",
-                    "tool_call_id": call.get("id"),
-                    "name": name,
-                    "content": json.dumps(
-                        {
-                            "stdout": result.stdout,
-                            "stderr": result.stderr,
-                            "return_code": result.return_code,
-                        }
-                    ),
-                }
-            )
+            {
+                "role": "tool",
+                "tool_call_id": call.get("id"),
+                "name": name,
+                "content": json.dumps(
+                    {
+                        "stdout": self._transform_tool_text(result.stdout),
+                        "stderr": self._transform_tool_text(result.stderr),
+                        "return_code": result.return_code,
+                    }
+                ),
+            }
         )
         return []
 
@@ -416,6 +414,9 @@ class ArchipelagoLoopAgent(BaseAgent):
 
     def _transform_tool_message(self, message: dict[str, Any]) -> dict[str, Any]:
         return message
+
+    def _transform_tool_text(self, text: str) -> str:
+        return text
 
     def _write_transcript(
         self,

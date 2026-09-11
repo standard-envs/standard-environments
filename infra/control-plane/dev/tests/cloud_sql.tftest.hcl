@@ -3,6 +3,14 @@ mock_provider "google" {}
 run "dev_database_contract" {
   command = plan
 
+  override_resource {
+    target          = google_iam_workload_identity_pool.github_migrations
+    override_during = plan
+    values = {
+      name = "projects/test/locations/global/workloadIdentityPools/ge-dev-github"
+    }
+  }
+
   assert {
     condition     = module.ge_database.database_version == "POSTGRES_18"
     error_message = "GE dev must stay on PostgreSQL 18."
@@ -31,5 +39,34 @@ run "dev_database_contract" {
   assert {
     condition     = module.ge_database.database_collation == "en_US.UTF8"
     error_message = "GE dev must use the libc collation compatible with the local GE source database."
+  }
+
+  assert {
+    condition = google_iam_workload_identity_pool_provider.github_migrations.attribute_condition == join(" && ", [
+      "assertion.repository == 'davidbzyk/general-environments'",
+      "assertion.repository_id == '1338716389'",
+      "assertion.repository_owner_id == '130847618'",
+      "assertion.actor_id == '130847618'",
+      "assertion.event_name == 'workflow_dispatch'",
+      "assertion.ref == 'refs/heads/main'",
+      "assertion.sub == 'repo:davidbzyk@130847618/general-environments@1338716389:environment:database-migration-dev'",
+      "assertion.workflow_ref == 'davidbzyk/general-environments/.github/workflows/migrate-database.yml@refs/heads/main'",
+    ])
+    error_message = "Migration OIDC must bind the immutable repository, protected environment, and main workflow."
+  }
+
+  assert {
+    condition     = google_iam_workload_identity_pool_provider.github_migrations.attribute_mapping["attribute.workflow_ref"] == "assertion.workflow_ref"
+    error_message = "Migration OIDC must map the claim emitted for a directly dispatched workflow."
+  }
+
+  assert {
+    condition     = google_service_account_iam_member.github_migrator.role == "roles/iam.workloadIdentityUser"
+    error_message = "GitHub must receive federation access only on the existing migrator service account."
+  }
+
+  assert {
+    condition     = google_service_account_iam_member.github_migrator.member == "principalSet://iam.googleapis.com/${google_iam_workload_identity_pool.github_migrations.name}/attribute.repository_id/${var.github_repository_id}"
+    error_message = "Migration federation must grant only the immutable repository-ID principal."
   }
 }
