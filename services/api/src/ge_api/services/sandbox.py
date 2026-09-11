@@ -23,7 +23,7 @@ from ge_api.db.tables.catalog import EnvironmentImage, TaskEnvironmentImage
 from ge_api.schemas import SandboxSelection
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.regrade import task_regrade_reasons
-from ge_api.services.task_runtime import inspect_image_references
+from ge_api.services.task_runtime import COMPOSE_FILES, inspect_image_references
 from ge_api.services.task_runtime_backfill import runtime_from_storage
 from ge_core.adapters.gcp_batch_runner import preflight_reasons
 from ge_core.aws_batch.resources import task_resources
@@ -40,6 +40,7 @@ from ge_core.harbor.source_approval import approved_mirrors, approved_source_ima
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.review import ReviewState
+from ge_core.models.sandbox_images import CENTRAL_REPOSITORY, require_registry_digest
 from ge_core.ports.storage import ObjectStorage
 
 logger = logging.getLogger(__name__)
@@ -218,7 +219,14 @@ async def resolve_sandbox(
 ) -> tuple[str, dict[str, Any]]:
     """The `(environment, environment_kwargs)` pair a job row records."""
     if selection is None:
-        return settings.runner.environment.value, {}
+        # A request that names no sandbox runs on the configured runner; when
+        # that runner is Docker it freezes exactly like an explicit selection.
+        environment = settings.runner.environment.value
+        if environment != RunnerEnvironment.DOCKER.value:
+            return environment, {}
+        return environment, await _docker_frozen_images(
+            task, storage=storage, bundle_root=bundle_root, session=session
+        )
     if selection.provider == "docker":
         return RunnerEnvironment.DOCKER.value, await _docker_frozen_images(
             task, storage=storage, bundle_root=bundle_root, session=session
@@ -318,6 +326,33 @@ async def _index_runtime_now(
     return requirements.verifier_environment_mode, requirements.has_explicit_steps, refs
 
 
+#: Compose pull policies that keep a staged image; anything else re-pulls.
+_FROZEN_PULL_POLICIES = frozenset({"missing", "if_not_present", "never"})
+
+
+def _compose_pull_policies(root: Path) -> dict[str, str]:
+    """`service -> pull_policy` for every compose service that would re-pull."""
+    import yaml
+
+    offending: dict[str, str] = {}
+    for name in COMPOSE_FILES:
+        path = root / name
+        if not path.is_file():
+            continue
+        try:
+            document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except yaml.YAMLError:
+            continue
+        services = document.get("services") if isinstance(document, dict) else None
+        if not isinstance(services, dict):
+            continue
+        for service, body in services.items():
+            policy = body.get("pull_policy") if isinstance(body, dict) else None
+            if isinstance(policy, str) and policy not in _FROZEN_PULL_POLICIES:
+                offending[str(service)] = policy
+    return offending
+
+
 async def _docker_frozen_images(
     task: StoredRunSubject,
     *,
@@ -337,11 +372,27 @@ async def _docker_frozen_images(
         root = await materialise_bundle(
             storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
         )
-    except Exception as exc:  # noqa: BLE001 -- unreadable bundle stays unfrozen
-        logger.warning(
-            "docker image freeze skipped for %s: %s", task.org, type(exc).__name__
-        )
+    except FileNotFoundError as exc:
+        # No such object: the worker cannot materialise it either, so Harbor
+        # never sees a bare tag. Anything else is transient and must not admit
+        # a job the worker could later run unfrozen (Codex security, PR 345).
+        logger.warning("docker image freeze skipped for %s: %s", task.org, exc)
         return {}
+    except Exception as exc:  # noqa: BLE001 -- refused, never admitted unfrozen
+        raise JobSubmissionRefused(
+            "docker refused at submit: task bundle unreadable while freezing "
+            f"images ({type(exc).__name__}); retry the submission"
+        ) from exc
+    policies = _compose_pull_policies(root)
+    if policies:
+        raise JobSubmissionRefused(
+            "docker refused at submit: "
+            + "; ".join(
+                f"compose service {service!r} sets pull_policy {policy!r}, which "
+                "re-pulls a frozen image from its registry at run time"
+                for service, policy in sorted(policies.items())
+            )
+        )
     sources = _admission_sources(root, "docker")
     if sources is not None:
         # The local lane has no source builder (build_job_runner): Harbor builds
@@ -351,6 +402,14 @@ async def _docker_frozen_images(
     images, missing, ambiguous = await registry_image_bindings(
         session, refs, task_id=task.task_id
     )
+    for pinned in inspect_image_references(root, include_pinned=True):
+        if pinned in refs:
+            continue
+        try:  # already a digest: admitted as itself, central registry only
+            require_registry_digest(pinned, CENTRAL_REPOSITORY)
+        except ValueError as exc:
+            raise JobSubmissionRefused(f"docker refused at submit: {exc}") from exc
+        images[pinned] = pinned
     if ambiguous:
         raise JobSubmissionRefused(
             "docker refused at submit: "
