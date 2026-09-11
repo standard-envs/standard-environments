@@ -66,6 +66,13 @@ materializes the phase manifest and task inputs, builds the credential/model
 route specification, and invokes the same local Harbor adapter. It removes role
 secrets before publishing output artifacts and a phase completion record.
 
+The [direct harness qualification record](../agents/qualification-2026-09-10.md)
+records bounded local runs and distinguishes completed execution from passing
+the task verifier. The catalog layer does not wire benchmark-native names into
+this adapter. Trusted import-path expansion and rejection of caller-supplied
+imports belong to the following registry layer; cloud and GUI acceptance remain
+separate gates.
+
 While a trial runs, `ge_worker.native_tail` publishes a live ATIF preview by
 tailing the agent's transcript. Which incremental projector folds that
 transcript into steps is a registry keyed by agent name

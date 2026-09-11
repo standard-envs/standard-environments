@@ -74,6 +74,11 @@ def _agent(tmp_path, **kwargs):
     return ArchipelagoSingleshotAgent(**values)
 
 
+def test_singleshot_rejects_trajectory_resume(tmp_path):
+    with pytest.raises(ValueError, match="does not support trajectory resume"):
+        _agent(tmp_path, load_trajectory="prior.json")
+
+
 def _chunk(*, content=None, reasoning=None, finish=None, usage=None, tool_calls=None):
     delta: dict[str, Any] = {}
     if content is not None:

@@ -91,6 +91,8 @@ class ArchipelagoLoopAgent(BaseAgent):
                 "Unsupported Archipelago Loop option(s): "
                 + ", ".join(unsupported_kwargs)
             )
+        if load_trajectory is not None:
+            raise ValueError("Archipelago Loop does not support trajectory resume")
         super().__init__(
             logs_dir,
             model_name,
@@ -98,7 +100,7 @@ class ArchipelagoLoopAgent(BaseAgent):
             mcp_servers,
             skills_dir,
             extra_env=extra_env,
-            load_trajectory=load_trajectory,
+            load_trajectory=None,
             environment_logs_dir=environment_logs_dir,
         )
         if not self.model_name:
