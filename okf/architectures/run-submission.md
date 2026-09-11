@@ -320,3 +320,8 @@ never the upstream key. The worker creates the transient LiteLLM deployment and
 virtual key immediately before launch. Harbor sees neither the CheaperInference
 key nor a provider-specific environment variable; retained results replace the
 opaque alias with the canonical model identity.
+
+The server switch `GE_CHEAPERINFERENCE_BYOK_ENABLED` defaults false. Disabled
+servers omit the BYOK route and refuse new credential custody, admission, and
+activation while leaving active-route cancellation and cleanup operable. It is
+enabled only after the LiteLLM GW-05 recovery gate passes.

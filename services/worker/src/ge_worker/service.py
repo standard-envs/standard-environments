@@ -569,6 +569,10 @@ class JobService:
                 raise RuntimeError("gateway route requires a submitter")
             upstream_api_key = None
             if row.credential_id is not None:
+                if not self._services.settings.cheaperinference_byok_enabled:
+                    raise CredentialUnusable(
+                        "CheaperInference user-funded routing is not enabled"
+                    )
                 upstream_api_key = await resolve_gateway_api_key(
                     session,
                     self._services.secrets,

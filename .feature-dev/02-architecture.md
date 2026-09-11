@@ -43,6 +43,11 @@ Add a provider row for CheaperInference with:
 - LiteLLM BYOK delivery;
 - canonical `cheaperinference/<model>` identities.
 
+`GE_CHEAPERINFERENCE_BYOK_ENABLED` defaults false. When false, the API hides
+the credential option and BYOK roster route, refuses new CheaperInference
+credential custody and admission, and the worker refuses new route activation.
+Already-active routes remain cleanup-capable.
+
 Extract the bounded catalog normalization shared by scheduled platform sync and
 BYOK discovery into one pure module. It owns response bounds, duplicate rejection,
 secret-reflection rejection, model-ID validation, text/chat capability filtering,
@@ -75,6 +80,10 @@ funding route, and credential ID. Platform and BYOK variants of the same canonic
 model stay distinct. A BYOK launch sends both `gateway: "litellm"` and the selected
 CheaperInference credential ID. Mixed providers, funding routes, credentials, or
 models in one physical job are refused.
+
+Because the current roster envelope repeats route data per harness, BYOK routes
+embed only the bounded canonical choice IDs, not the full price/capability objects.
+Admission still uses the full server-side credential catalog and immutable price.
 
 ## Admission and immutable route
 

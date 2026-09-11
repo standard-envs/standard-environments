@@ -89,6 +89,7 @@ async def list_agents(
         platform_gateway_available=services.gateway_route_lifecycle is not None,
         platform_gateway_models=tuple(platform_gateway_models),
         self_hosted_catalog=await endpoint_catalog(session, user_id=principal.user_id),
+        cheaperinference_byok_enabled=(services.settings.cheaperinference_byok_enabled),
     )
     return Page(
         items=roster[offset : offset + limit],

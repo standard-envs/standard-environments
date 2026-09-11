@@ -181,6 +181,7 @@ def make_service(
     meter=None,
     gateway_route_lifecycle=None,
     worker_settings: WorkerSettings | None = None,
+    cheaperinference_byok_enabled: bool = True,
 ) -> JobService:
     """A `JobService` whose settings point at the test's own directories.
 
@@ -191,7 +192,10 @@ def make_service(
     """
     from ge_core.adapters.factory import build_services
 
-    settings = Settings(data_dir=data_dir)
+    settings = Settings(
+        data_dir=data_dir,
+        cheaperinference_byok_enabled=cheaperinference_byok_enabled,
+    )
     real = build_services(settings)
     # `replace` rather than a field-by-field `Services(...)`: the container gains
     # ports over time, and a literal constructor here breaks every test in the
@@ -473,6 +477,7 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
         data_dir=tmp_path / "ci-byok-data",
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
+        cheaperinference_byok_enabled=False,
     )
     lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
         f"gateway-test:{job_id}"
@@ -517,6 +522,11 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
     session.add(job)
     await session.flush()
 
+    with pytest.raises(CredentialUnusable, match="not enabled"):
+        await service._gateway_runtime(session, job)
+    assert lifecycle.prepared == []
+
+    service._services.settings.cheaperinference_byok_enabled = True
     runtime = await service._gateway_runtime(session, job)
 
     assert runtime is not None and runtime.key == "sk-runtime-only"
@@ -672,6 +682,21 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
         {"cheaperinference": Catalog()},
         {"cheaperinference": MODEL_PROVIDERS["cheaperinference"]},
     )
+    with pytest.raises(JobSubmissionRefused, match="not enabled"):
+        await submit_task_job(
+            session,
+            ingested_task,
+            meter=service._services.meter,
+            bundle_root=service._services.settings.bundle_root,
+            model_catalogs=[],
+            agents=[],
+            targets=[ModelTarget("goose", "cheaperinference/gpt-4.1-nano")],
+            submitted_by="dev-contributor",
+            credential_id=credential.credential_id,
+            platform_gateway=lifecycle,
+            harness_registry=_smoke_proven_gateway_registry(),
+            catalogs=catalogs,
+        )
     job = await submit_task_job(
         session,
         ingested_task,
@@ -685,6 +710,7 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
         platform_gateway=lifecycle,
         harness_registry=_smoke_proven_gateway_registry(),
         catalogs=catalogs,
+        cheaperinference_byok_enabled=True,
     )
     await session.flush()
 
@@ -800,6 +826,7 @@ async def test_cheaperinference_admission_refuses_a_foreign_credential(
             platform_gateway=service._services.gateway_route_lifecycle,
             harness_registry=_smoke_proven_gateway_registry(),
             catalogs=object(),
+            cheaperinference_byok_enabled=True,
         )
 
 
@@ -842,6 +869,7 @@ async def test_cheaperinference_admission_refuses_a_revoked_credential(
             platform_gateway=service._services.gateway_route_lifecycle,
             harness_registry=_smoke_proven_gateway_registry(),
             catalogs=object(),
+            cheaperinference_byok_enabled=True,
         )
 
 
@@ -882,6 +910,7 @@ async def test_cheaperinference_admission_refuses_a_wrong_provider_credential(
             platform_gateway=service._services.gateway_route_lifecycle,
             harness_registry=_smoke_proven_gateway_registry(),
             catalogs=object(),
+            cheaperinference_byok_enabled=True,
         )
 
 

@@ -171,6 +171,13 @@ LiteLLM delivery proof. Automatic replacement retries are refused because they
 would reuse a stale credential catalog and price snapshot; a new user submission
 performs fresh admission.
 
+`GE_CHEAPERINFERENCE_BYOK_ENABLED` is the shared API/worker containment switch
+and defaults off. Disabled means no credential option, new credential custody,
+BYOK roster route, admission, or new worker activation; cleanup of existing
+routes remains available. The repeated per-harness BYOK route carries compact
+canonical choice IDs while the full credential-scoped price catalog stays on the
+server for admission.
+
 A digest-pinned `catalogsync` image runs the same operation as a Cloud Run Job
 every six hours. Its execution identity reads only the LiteLLM master key and
 CheaperInference key; a separate Scheduler identity has only `run.invoker` on

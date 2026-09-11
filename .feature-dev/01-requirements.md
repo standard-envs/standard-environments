@@ -8,7 +8,7 @@ own API key, or have that key fund model calls across the Harbor harness roster.
 
 ## Acceptance Criteria
 
-- [x] Stored Credentials offers CheaperInference API keys to every authenticated user.
+- [x] Stored Credentials offers CheaperInference API keys to every authenticated user when the server-side BYOK switch is enabled.
 - [x] Registration validates the key without exposing it and stores only an opaque secret reference.
 - [x] Model discovery is scoped to the selected user's runnable CheaperInference credential.
 - [x] A user can select a discovered `cheaperinference/<model>` for every model-using harness with a retained LiteLLM delivery proof.
@@ -42,6 +42,7 @@ own API key, or have that key fund model calls across the Harbor harness roster.
 - Route through a per-run virtual key and a per-run upstream model registration with deterministic cleanup.
 - Preserve the provider registry as the single source of truth rather than adding UI-only special cases.
 - Keep `main` read-only; implement in the managed worktree.
+- Default the server-side BYOK switch off until the LiteLLM GW-05 recovery gate is proven live.
 
 ## Dependencies
 

@@ -76,6 +76,11 @@ provider and the caller-owned credential UUID. Equal canonical models on
 Platform and BYOK routes remain separate choices; clients must preserve the
 route tuple instead of deduplicating by model string alone.
 
+CheaperInference BYOK routes are absent while the server kill switch is off.
+When present they carry compact canonical `choices`; the API intentionally omits
+the repeated full `models` metadata from each harness row. Price authority stays
+in the server-side admission catalog.
+
 ## Example Gateway-Proven Item
 
 ```json

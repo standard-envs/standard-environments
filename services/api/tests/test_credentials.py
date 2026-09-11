@@ -90,7 +90,12 @@ def secret_store(api_app, tmp_path):
     tree is a suite that has demonstrated the opposite of what it asserts.
     """
     store = LocalFileSecretStore(tmp_path / "secrets")
-    api_app.state.services = dataclasses.replace(api_app.state.services, secrets=store)
+    settings = api_app.state.services.settings.model_copy(
+        update={"cheaperinference_byok_enabled": True}
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, secrets=store, settings=settings
+    )
     return store
 
 
@@ -119,6 +124,45 @@ async def test_credential_options_are_server_authored_and_include_cheaperinferen
         "kinds": ["api_key"],
         "delivery": "litellm_byok",
     }
+
+
+async def test_cheaperinference_kill_switch_hides_and_refuses_new_custody(
+    client: httpx.AsyncClient,
+    api_app,
+    users: dict[str, str],
+) -> None:
+    enabled_services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        enabled_services,
+        settings=enabled_services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": False}
+        ),
+    )
+    try:
+        options = await client.get(
+            "/settings/credential-options", headers=as_user(users["contributor"])
+        )
+        refused = await client.post(
+            "/settings/credentials",
+            json=_body(
+                provider="cheaperinference",
+                kind="api_key",
+                secret="ci-private-key-disabled-A9x_Kd3Qw8Ex2m",
+            ),
+            headers=as_user(users["contributor"]),
+        )
+        credentials = await client.get(
+            "/settings/credentials", headers=as_user(users["contributor"])
+        )
+    finally:
+        api_app.state.services = enabled_services
+
+    assert options.status_code == 200
+    assert all(item["provider"] != "cheaperinference" for item in options.json())
+    assert refused.status_code == 409
+    assert "not enabled" in refused.json()["detail"]
+    assert credentials.status_code == 200
+    assert all(row["provider"] != "cheaperinference" for row in credentials.json())
 
 
 async def test_cheaperinference_registration_probes_before_storing(

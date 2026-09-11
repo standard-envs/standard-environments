@@ -55,6 +55,7 @@ from ge_api.services.credentials import (
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
+    CredentialProvider,
     CredentialShapeRejected,
     credential_source_for,
     provider_display_name,
@@ -70,10 +71,17 @@ router = APIRouter(prefix="/settings", tags=["settings"])
     response_model=list[CredentialOptionRead],
     summary="List credential paths supported by the server",
 )
-async def credential_options(_principal: CurrentUser) -> list[CredentialOptionRead]:
+async def credential_options(
+    _principal: CurrentUser, services: CoreServices
+) -> list[CredentialOptionRead]:
     by_provider: dict[str, CredentialOptionRead] = {}
     for provider in MODEL_PROVIDERS.values():
         if not provider.credential_kinds:
+            continue
+        if (
+            provider.credential_provider is CredentialProvider.CHEAPERINFERENCE
+            and not services.settings.cheaperinference_byok_enabled
+        ):
             continue
         current = by_provider.get(provider.credential_provider.value)
         kinds = list(
@@ -183,6 +191,14 @@ async def create_user_credential(
     and a contributor told "invalid credential" would reasonably retype the
     same thing.
     """
+    if (
+        body.provider is CredentialProvider.CHEAPERINFERENCE
+        and not services.settings.cheaperinference_byok_enabled
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="CheaperInference user-funded routing is not enabled",
+        )
     try:
         await validate_credential_material(
             body.provider, body.kind, body.secret, services.secrets

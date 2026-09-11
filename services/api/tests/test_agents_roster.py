@@ -767,6 +767,12 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
         return None
 
     monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+    )
     credential_id = await _register(
         client,
         users,
@@ -786,6 +792,13 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
     )
     try:
         response = await client.get("/agents", headers=as_user(users["contributor"]))
+        api_app.state.services = dataclasses.replace(
+            api_app.state.services,
+            settings=api_app.state.services.settings.model_copy(
+                update={"cheaperinference_byok_enabled": False}
+            ),
+        )
+        dark = await client.get("/agents", headers=as_user(users["contributor"]))
     finally:
         api_app.dependency_overrides.pop(get_harness_registry)
         api_app.dependency_overrides.pop(get_model_catalogs)
@@ -800,6 +813,14 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
     assert "credential_id" not in routes[0]
     assert routes[1]["credential_id"] == credential_id
     assert routes[1]["provider"] == "cheaperinference"
+    assert routes[1]["catalog"]["choices"] == ["cheaperinference/gpt-4.1-nano"]
+    assert "models" not in routes[1]["catalog"]
+
+    assert dark.status_code == 200, dark.text
+    dark_goose = next(row for row in dark.json()["items"] if row["name"] == "goose")
+    assert [route["funding_route"] for route in dark_goose["model_routes"]] == [
+        "platform"
+    ]
 
 
 async def test_retained_gateway_transport_surfaces_the_live_openrouter_catalog(

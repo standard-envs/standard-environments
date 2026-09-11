@@ -20,7 +20,7 @@
 ## Verification
 
 - Ruff passed on all touched Python surfaces.
-- Mypy passed across 305 source files.
+- Mypy passed across 313 source files after rebasing onto current `main`.
 - Independent focused core run: 61 passed.
 - Independent credential and worker submission run: 148 passed.
 - Independent CheaperInference sync/platform-provider run: 20 passed.
@@ -41,5 +41,9 @@
   retained Harbor payload.
 - Catalog concurrency is isolated per credential and the process cache is a
   bounded 256-entry LRU.
+- A shared default-off `GE_CHEAPERINFERENCE_BYOK_ENABLED` kill switch hides
+  discovery, refuses new custody/admission/activation, and preserves cleanup.
+- BYOK roster routes use compact canonical choices so full model metadata is not
+  repeated for every gateway-proven harness.
 - Paid two-user live acceptance and deployed cleanup evidence belong to the
   delivery phase after the OKF GW-05 recovery gate is satisfied.

@@ -102,22 +102,27 @@ def _live_catalog(
     models: list[CatalogModel],
     *,
     state: ModelCatalogState = ModelCatalogState.CREDENTIAL_DERIVED,
+    include_models: bool = True,
 ) -> AgentModelCatalogRead:
     """Bounds the embedded page; ``models`` is expected pre-sorted by id so
     the page is deterministic and the live search endpoint reaches the rest."""
     total = len(models)
     page = models[:_ROSTER_CATALOG_PAGE_SIZE]
-    return AgentModelCatalogRead(
+    result = AgentModelCatalogRead(
         state=state,
         choices=[model.harbor_model_name for model in page],
         freshness=catalog.freshness,
         reason=catalog.reason,
-        models=[_catalog_model(model) for model in page],
         observed_at=catalog.observed_at,
         fresh_until=catalog.fresh_until,
         stale_until=catalog.stale_until,
         provider_total=total,
         truncated=catalog.truncated or total > _ROSTER_CATALOG_PAGE_SIZE,
+    )
+    if not include_models:
+        return result
+    return result.model_copy(
+        update={"models": [_catalog_model(model) for model in page]}
     )
 
 
@@ -227,6 +232,7 @@ async def list_agent_roster(
     platform_gateway_available: bool = False,
     platform_gateway_models: Sequence[CatalogModel] = (),
     self_hosted_catalog: ModelCatalog | None = None,
+    cheaperinference_byok_enabled: bool = False,
 ) -> list[AgentRosterRead]:
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
@@ -243,7 +249,16 @@ async def list_agent_roster(
         if provider.harness is None
         for kind in provider.credential_kinds
     }
-    scope = credential_scope(catalogs.providers, credentials)
+    catalog_credentials = (
+        credentials
+        if cheaperinference_byok_enabled
+        else [
+            credential
+            for credential in credentials
+            if credential.provider is not CredentialProvider.CHEAPERINFERENCE
+        ]
+    )
+    scope = credential_scope(catalogs.providers, catalog_credentials)
     served, revoked = await surface_catalogs(
         session, catalogs, ModelSurface.RUN, scope=scope
     )
@@ -364,7 +379,11 @@ async def list_agent_roster(
                         catalog=gateway_models,
                     )
                 )
-            cheaper = served.get("cheaperinference")
+            cheaper = (
+                served.get("cheaperinference")
+                if cheaperinference_byok_enabled
+                else None
+            )
             cheaper_credential = scope.held.get("cheaperinference")
             if (
                 cheaper is not None
@@ -382,6 +401,11 @@ async def list_agent_roster(
                             cheaper,
                             list(cheaper.models),
                             state=ModelCatalogState.GATEWAY_PROVEN,
+                            # This account catalog repeats for every proven
+                            # harness in the legacy list envelope. Choices
+                            # preserve selection without multiplying full
+                            # price/capability objects across every row.
+                            include_models=False,
                         ),
                     )
                 )

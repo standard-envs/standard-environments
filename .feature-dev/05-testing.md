@@ -49,22 +49,23 @@ by the pre-existing LiteLLM recovery requirement in OKF GW-05.
   an isolated restore before public enablement. Do not introduce a random salt
   over existing rows.
 
-### Follow-up: roster payload normalization
+### Mitigated: roster payload multiplication
 
 - **Symptom:** the same catalog is repeated in each compatible harness route.
 - **Source:** the existing roster contract embeds catalogs per harness.
 - **Consequence:** a 200-model account can add several megabytes to the roster
   response across the full proven harness set.
-- **Remedy:** normalize shared catalogs at the response envelope and reference
-  them from harness routes before broad high-cardinality usage.
+- **Remedy:** BYOK routes now embed only bounded canonical choice IDs rather
+  than repeating full price/capability objects for every harness. A normalized
+  shared-catalog envelope remains a future API optimization.
 
 ## Verification evidence
 
-- Python affected suite: **332 passed**.
+- Python affected suite: **333 passed**.
 - Web complete gate: **83 files, 1,404 tests passed**.
 - Web TypeScript, ESLint, and production Next.js build: passed.
 - Ruff: passed.
-- Mypy: **305 source files passed**.
+- Mypy: **313 source files passed** after rebasing to current `main`.
 - Alembic migration round-trip, ORM schema comparison, and single-head checks:
   passed within the affected suite.
 - `git diff --check`: passed.
@@ -74,3 +75,6 @@ catalog isolation and single-flight behavior, registration 422/503 semantics,
 failed-validation non-persistence, lifecycle compensation, revocation refusal and
 cancellation, canonical model identity, opaque alias absence, and exact virtual
 key scrubbing.
+
+The default-off kill switch is also covered at credential visibility/custody,
+roster routing, admission, and worker activation boundaries.

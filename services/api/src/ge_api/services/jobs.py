@@ -1645,6 +1645,7 @@ async def submit_task_job(
     env: dict[str, str] | None = None,
     run_group_id: UUID | None = None,
     runner_contract_digest: str | None = None,
+    cheaperinference_byok_enabled: bool = False,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version."""
     normalized_targets = tuple(targets or ())
@@ -1694,8 +1695,17 @@ async def submit_task_job(
     )
     job_id = uuid4()
     gateway_intent = None
+    cheaperinference_byok_selected = credential_id is not None and any(
+        target.provider_model_id.startswith("cheaperinference/")
+        for target in normalized_targets
+    )
+    if cheaperinference_byok_selected and not cheaperinference_byok_enabled:
+        raise JobSubmissionRefused(
+            "CheaperInference user-funded routing is not enabled"
+        )
     if (
-        platform_gateway is not None
+        cheaperinference_byok_enabled
+        and platform_gateway is not None
         and harness_registry is not None
         and catalogs is not None
         and submitted_by is not None
