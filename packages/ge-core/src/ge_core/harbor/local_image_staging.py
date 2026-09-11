@@ -9,7 +9,11 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from ge_core.models.sandbox_images import CENTRAL_REPOSITORY, require_registry_digest
+from ge_core.models.sandbox_images import (
+    CENTRAL_REGISTRY_PLATFORM,
+    CENTRAL_REPOSITORY,
+    require_registry_digest,
+)
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -78,7 +82,18 @@ def stage_local_images(
             )
             if present.returncode == 0 and digest in present.stdout:
                 continue
-            pulled = _run([*docker, "pull", "--quiet", remote], run=run, timeout=1800)
+            pulled = _run(
+                [
+                    *docker,
+                    "pull",
+                    "--quiet",
+                    "--platform",
+                    CENTRAL_REGISTRY_PLATFORM,
+                    remote,
+                ],
+                run=run,
+                timeout=1800,
+            )
             if pulled.returncode != 0:
                 detail = (pulled.stderr or pulled.stdout).strip()
                 raise LocalImageUnavailable(

@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 
 CENTRAL_REPOSITORY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
+#: Workload images are published for the Batch VMs; arm64 dev hosts run them emulated.
+CENTRAL_REGISTRY_PLATFORM = "linux/amd64"
 
 
 @dataclass(frozen=True)

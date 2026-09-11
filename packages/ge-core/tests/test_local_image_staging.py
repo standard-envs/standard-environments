@@ -52,7 +52,14 @@ def test_a_present_image_at_the_frozen_digest_is_left_alone() -> None:
 def test_a_missing_image_is_pulled_by_registry_digest_and_tagged_locally() -> None:
     docker = _Docker(present=None)
     assert stage_local_images({LOCAL: REMOTE}, run=docker) == [LOCAL]
-    assert docker.calls[1] == ["docker", "pull", "--quiet", REMOTE]
+    assert docker.calls[1] == [
+        "docker",
+        "pull",
+        "--quiet",
+        "--platform",
+        "linux/amd64",
+        REMOTE,
+    ]
     assert docker.calls[2] == ["docker", "tag", REMOTE, LOCAL]
     # The bare tag is never pulled: that is the Docker Hub fallback this prevents.
     assert not any(c[1] == "pull" and c[-1] == LOCAL for c in docker.calls)
