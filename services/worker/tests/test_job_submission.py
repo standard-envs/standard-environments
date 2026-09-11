@@ -66,7 +66,7 @@ from ge_api.services.jobs import (
     task_job_config,
 )
 from ge_api.testing import write_bundle
-from ge_core.config import Settings
+from ge_core.config import RunnerEnvironment, Settings
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
 from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -602,6 +602,61 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
     assert virtual_key not in terminal_scrub(f"provider echoed {virtual_key}")
     assert preview_scrub is not None
     assert virtual_key not in preview_scrub(f"provider echoed {virtual_key}")
+
+
+async def test_prepared_cheaperinference_route_rechecks_launch_policy(
+    session, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "ci-prepared-route-policy-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+        cheaperinference_byok_enabled=False,
+    )
+    job_id = uuid4()
+    job = JobSubmission(
+        job_id=job_id,
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        environment=RunnerEnvironment.DOCKER.value,
+        harbor_job_config={"agents": [{"name": "goose"}]},
+        gateway_route=JobGatewayRoute(
+            job_id=job_id,
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job_id}",
+            model=f"ge-ci-{job_id.hex}",
+            max_budget_usd=1.0,
+            protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
+            token_id="retained-token-id",
+            secret_ref=lifecycle.secret_ref(job_id),
+            funding_route="byo_api_key",
+            credential_id=uuid4(),
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            upstream_model="openai/gpt-4.1-nano",
+            deployment_alias=f"ge-ci-{job_id.hex}",
+            input_cost_per_token=0.000000085,
+            output_cost_per_token=0.00000034,
+            catalog_endpoint="https://api.cheaperinference.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+        ),
+    )
+
+    with pytest.raises(CredentialUnusable, match="not enabled"):
+        await service._gateway_runtime(session, job)
+
+    service._services.settings.cheaperinference_byok_enabled = True
+    job.gateway_route.catalog_observed_at = datetime.now(UTC) - timedelta(days=2)
+    with pytest.raises(CredentialUnusable, match="price expired"):
+        await service._gateway_runtime(session, job)
+
+    job.gateway_route.catalog_observed_at = datetime.now(UTC)
+    runtime = await service._gateway_runtime(session, job)
+
+    assert runtime is not None and runtime.key == "sk-runtime-only"
+    assert lifecycle.prepared == []
 
 
 async def test_revoked_cheaperinference_credential_cannot_activate_its_route(

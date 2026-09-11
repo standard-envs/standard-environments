@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T22:13:36.855030+00:00",
+    "extracted_at": "2026-09-11T23:16:22.454643+00:00",
     "root_path": ".",
-    "node_count": 344,
-    "edge_count": 858,
-    "density": 0.007272,
+    "node_count": 345,
+    "edge_count": 859,
+    "density": 0.007238,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -558,8 +558,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b691b4a790a440b07094afe66532b37c14ec7da3f82ee0ec5c32ed15839d2f4e",
-        "word_count": 3806,
+        "sha256": "bbd327ba50f57a2d60c31c08d19bbb40489fa235d29a31ed7afb3b4fd4550abb",
+        "word_count": 4080,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -697,13 +697,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-11T22:13:23Z",
+      "timestamp": "2026-09-11T23:15:24Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bc4071d52e90c80601cdfee819b2abebbc6410d0670a1f5142643381e836b04e",
-        "word_count": 2367,
+        "sha256": "fc7d78464b58b0774c83a128945e7ec68aa8d1badb9d50f3bd842819c3f53ce9",
+        "word_count": 2379,
         "verified_count": 1
       }
     },
@@ -11301,7 +11301,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-vm-gcp-batch.md",
-        "line_number": 212,
+        "line_number": 213,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -11315,7 +11315,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "content-addressed-storage.md",
-        "line_number": 212,
+        "line_number": 213,
         "raw_target": "content-addressed-storage.md"
       }
     },
@@ -11329,7 +11329,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 285,
+        "line_number": 317,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },
@@ -12122,7 +12122,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 290,
+        "line_number": 291,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -12136,7 +12136,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 290,
+        "line_number": 291,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12150,7 +12150,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 329,
+        "line_number": 330,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
