@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-11T00:45:00Z"
+timestamp: "2026-09-11T16:30:00Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -110,9 +110,15 @@ Rules that keep it honest:
   `agent_failed`, and an aggregate reward-error sidecar for the same
   dimension is redundant, never a conflict.
 - **Every failure detail is scrubbed** before it is persisted or shown.
-- **The job follows its trials.** A Harbor-succeeded job whose every trial
-  failed its attempt is demoted to `failed` at that attempt's stage, using
-  the first trial by start time.
+- **The job follows its trials.** A Harbor-succeeded job whose every retained
+  trial has an attempt failure or a Harbor exception is demoted to `failed`.
+  The first trial by start time supplies an explicit attempt classification;
+  when it has only an ordinary Harbor exception, the existing terminal failure
+  classifier determines the stage and retry policy from the retained trials.
+  This includes local Docker image-pull failures before agent startup, even
+  when Harbor exits zero. The durable terminal checkpoint also becomes `failed`.
+  Empty trial sets and mixed jobs containing a trial without failure evidence
+  retain their existing status; trial evidence and scores are not rewritten.
 - **Outcome and retryability are decided separately.** `_record_terminal_failure`
   sets `failure_stage`/`failure_reason` as above, then narrows
   `failure_retryable` through 182's retry-policy registry
