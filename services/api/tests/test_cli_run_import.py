@@ -1021,7 +1021,9 @@ async def test_invalid_third_attribution_writes_nothing(
         ),
     )
 
-    with pytest.raises(CliRunImportConflict, match="canonical task attribution"):
+    with pytest.raises(
+        CliRunImportConflict, match="canonical task attribution is missing"
+    ):
         await _apply(session, broken, tmp_path)
 
     assert (
@@ -1047,7 +1049,9 @@ async def test_executed_task_digest_must_match_the_pinned_membership(
         ),
     )
 
-    with pytest.raises(CliRunImportConflict, match="canonical task attribution"):
+    with pytest.raises(
+        CliRunImportConflict, match="canonical task attribution is missing"
+    ):
         await _apply(session, mismatched, tmp_path)
 
     assert (

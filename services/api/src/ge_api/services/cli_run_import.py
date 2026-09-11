@@ -135,7 +135,9 @@ async def resolve_canonical_target(
             )
         ).all()
     )
-    if len(rows) != 1:
+    if not rows:
+        raise CliRunImportConflict("canonical task attribution is missing")
+    if len(rows) > 1:
         raise CliRunImportConflict("canonical task attribution is not unique")
     membership, task = rows[0]
     if (

@@ -73,6 +73,50 @@ def test_cli_runs_parser_is_dry_run_by_default(tmp_path: Path) -> None:
     assert args.run_id == ["example=accepted-run"]
 
 
+async def test_explicit_publication_selection_pins_manual_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    publication_id = UUID("11111111-1111-4111-8111-111111111111")
+    reached: dict[str, Any] = {}
+
+    def inventory(*args: object, **kwargs: object) -> CliRunInventory:
+        reached.update(kwargs)
+        return CliRunInventory((_dataset(),), ())
+
+    @asynccontextmanager
+    async def scope():
+        yield object()
+
+    async def plan(session, dataset, principal):
+        return _report(dataset.catalog_dataset_id, dry_run=True)
+
+    monkeypatch.setattr(cli, "inventory_cli_runs", inventory)
+    monkeypatch.setattr(cli, "_cli_run_principal", lambda user_id: _admin())
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "plan_cli_run_import", plan)
+    args = cli.build_parser().parse_args(
+        [
+            "cli-runs",
+            str(tmp_path / "catalog"),
+            "--jobs-root",
+            str(tmp_path / "jobs"),
+            "--publication-id",
+            f"example/benchmark={publication_id}",
+            "--run-id",
+            "example/benchmark=accepted-run",
+            "--report",
+            str(tmp_path / "report.json"),
+        ]
+    )
+
+    assert await cli._run_cli_runs(args) == 0
+    assert reached["dataset_ids"] == ()
+    assert reached["run_ids"] == {"example/benchmark": "accepted-run"}
+    assert reached["publication_targets"] == (
+        DatasetPublicationTarget("example/benchmark", publication_id),
+    )
+
+
 async def test_follow_up_with_no_candidates_does_not_scan_the_whole_catalog(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
