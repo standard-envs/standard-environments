@@ -23,6 +23,7 @@ verified:
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
+  - "okf/agents/README.md"
   - "okf/architectures/security-threat-model.md"
   - "okf/architectures/conversion-import-boundary.md"
   - "okf/architectures/two-vm-gcp-batch.md"
@@ -70,6 +71,11 @@ implemented, deployed, runtime-proven, and planned behavior. Other pages may sti
 need the reconciliation explicitly recorded in the triage ledger.
 
 ## Knowledge Base Domains
+
+### [Agents and harnesses](agents/README.md)
+
+Benchmark-authored policies ported directly to Harbor, their source provenance,
+task requirements, and [real-run qualification](agents/qualification-2026-09-10.md).
 
 ### 1. [Architectures](architectures/)
 System blueprints, component topologies, and runtime data flows:
