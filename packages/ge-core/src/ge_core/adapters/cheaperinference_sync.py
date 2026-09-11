@@ -66,6 +66,19 @@ def _per_token(value: str | None) -> float | None:
     return float(parsed)
 
 
+def _contains_secret(value: object, secret: str) -> bool:
+    if isinstance(value, str):
+        return secret in value
+    if isinstance(value, dict):
+        return any(
+            _contains_secret(key, secret) or _contains_secret(item, secret)
+            for key, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_contains_secret(item, secret) for item in value)
+    return False
+
+
 def _registration(model: _Model, catalog: _Catalog) -> dict[str, object]:
     alias = _PROVIDER.model_name(model.id)
     model_info: dict[str, object] = {
@@ -73,7 +86,7 @@ def _registration(model: _Model, catalog: _Catalog) -> dict[str, object]:
         "mode": "chat",
         "ge_platform_provider": _PROVIDER.id,
         "ge_cost_reconciliation": "cheaperinference_usage_api",
-        "display_name": model.owned_by and f"{model.owned_by} {model.id}" or model.id,
+        "display_name": model.id,
         "context_window": model.context_length,
         "pricing_version": catalog.pricing_version,
         "pricing_checked_at": catalog.pricing_checked_at,
@@ -117,7 +130,13 @@ async def sync_cheaperinference_catalog(
         if len(response.content) > _MAX_CATALOG_BYTES:
             raise ValueError("CheaperInference catalog is too large")
         try:
-            catalog = _Catalog.model_validate_json(response.content)
+            payload: object = response.json()
+        except ValueError:
+            raise ValueError("CheaperInference catalog is invalid") from None
+        if _contains_secret(payload, api_key):
+            raise ValueError("CheaperInference catalog reflected a credential")
+        try:
+            catalog = _Catalog.model_validate(payload)
         except ValueError:
             raise ValueError("CheaperInference catalog is invalid") from None
         registrations = [
