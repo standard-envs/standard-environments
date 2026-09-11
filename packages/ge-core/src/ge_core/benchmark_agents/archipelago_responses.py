@@ -1,6 +1,4 @@
-"""Direct Harbor port of Archipelago's Apache-2.0 Responses strategy.
-See ``PORTS.md`` for attribution and intentional Harbor adaptations.
-"""
+"""Direct Harbor port of Archipelago's Apache-2.0 Responses strategy."""
 
 from __future__ import annotations
 
@@ -17,6 +15,7 @@ from harbor.agents.base import BaseAgent
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from harbor.models.task.config import MCPServerConfig
+from litellm.exceptions import Timeout as LiteLLMTimeout
 
 from ge_core.benchmark_agents.answer_delivery import (
     deliver_answer,
@@ -156,15 +155,19 @@ def parse_responses_output(response: Any) -> dict[str, Any]:
                 }
             )
         elif item_type == "reasoning":
-            content = item.get("content") or []
-            if not isinstance(content, list):
-                continue
-            for part in content:
-                if not isinstance(part, dict) or part.get("type") != "reasoning_text":
+            for field, part_type in (
+                ("content", "reasoning_text"),
+                ("summary", "summary_text"),
+            ):
+                parts = item.get(field) or []
+                if not isinstance(parts, list):
                     continue
-                reasoning = part.get("text")
-                if isinstance(reasoning, str) and reasoning:
-                    reasoning_parts.append(reasoning)
+                for part in parts:
+                    if not isinstance(part, dict) or part.get("type") != part_type:
+                        continue
+                    reasoning = part.get("text")
+                    if isinstance(reasoning, str) and reasoning:
+                        reasoning_parts.append(reasoning)
         elif isinstance(item_type, str) and item_type in _PROVIDER_TOOL_BOUNDARIES:
             provider_tool_events.append(
                 {
@@ -175,7 +178,7 @@ def parse_responses_output(response: Any) -> dict[str, Any]:
             )
 
     return {
-        "text": "\n".join(text_parts),
+        "text": "".join(text_parts),
         "function_calls": function_calls,
         "web_search_calls": web_search_calls,
         "provider_tool_events": provider_tool_events,
@@ -240,13 +243,13 @@ def _validate_options(
         value = configured["max_output_tokens"]
         if type(value) is not int or value < 1:
             raise ValueError("max_output_tokens must be a positive integer")
-    for name, lower_inclusive in (("temperature", True), ("top_p", False)):
+    for name in ("temperature", "top_p"):
         if name not in configured:
             continue
         value = configured[name]
         if type(value) not in (int, float) or not math.isfinite(value):
             raise ValueError(f"Invalid {name}")
-        lower_valid = value >= 0 if lower_inclusive else value > 0
+        lower_valid = value >= 0
         upper = 2 if name == "temperature" else 1
         if not lower_valid or value > upper:
             raise ValueError(f"Invalid {name}")
@@ -388,6 +391,8 @@ class ArchipelagoResponsesAgent(BaseAgent):
                     model=self.model_name,
                     input=copy.deepcopy(messages),
                     tools=self.tools,
+                    store=False,
+                    truncation="disabled",
                     timeout=self.llm_response_timeout,
                     num_retries=0,
                     **self.options,
@@ -411,7 +416,7 @@ class ArchipelagoResponsesAgent(BaseAgent):
             finish_direct_port_source(capture, context, primary_error=error)
             self._finish_failure(error, messages, "cancelled", usage, session, context)
             raise
-        except TimeoutError as error:
+        except (TimeoutError, LiteLLMTimeout) as error:
             finish_direct_port_source(capture, context, primary_error=error)
             self._finish_failure(error, messages, "error", usage, session, context)
             raise
@@ -440,10 +445,12 @@ class ArchipelagoResponsesAgent(BaseAgent):
     ) -> str:
         response_value = _response_dict(response)
         parsed = parse_responses_output(response_value)
+        parsed_for_transcript = copy.deepcopy(parsed)
+        parsed_for_transcript.pop("raw_output_items", None)
         message: dict[str, Any] = {
             "role": "assistant",
             "content": parsed["text"],
-            "responses_parsed": copy.deepcopy(parsed),
+            "responses_parsed": parsed_for_transcript,
             "responses_raw": response_value,
         }
         if parsed["reasoning_content"] is not None:
@@ -461,6 +468,23 @@ class ArchipelagoResponsesAgent(BaseAgent):
             }
             raise _TerminalResponseError(
                 f"Archipelago Responses provider status was {provider_status}"
+            )
+        if parsed["function_calls"]:
+            context.metadata = {
+                **(context.metadata or {}),
+                "responses_status": "unexecuted_tool_call",
+            }
+            raise _TerminalResponseError("Archipelago Responses unexecuted_tool_call")
+        if any(
+            event.get("boundary") == "client-action-request"
+            for event in parsed["provider_tool_events"]
+        ):
+            context.metadata = {
+                **(context.metadata or {}),
+                "responses_status": "unexecuted_client_action",
+            }
+            raise _TerminalResponseError(
+                "Archipelago Responses unexecuted_client_action"
             )
         provider_event = bool(
             parsed["web_search_calls"] or parsed["provider_tool_events"]

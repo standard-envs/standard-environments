@@ -2,6 +2,7 @@ import json
 from types import SimpleNamespace
 
 import litellm
+import pytest
 from harbor.models.agent.context import AgentContext
 
 
@@ -98,6 +99,8 @@ async def test_one_native_request_preserves_input_options_and_scoped_route(
                 {"role": "user", "content": "work"},
             ],
             "tools": tools,
+            "store": False,
+            "truncation": "disabled",
             "timeout": 20,
             "num_retries": 0,
             "max_output_tokens": 500,
@@ -118,3 +121,136 @@ async def test_one_native_request_preserves_input_options_and_scoped_route(
         "upstream_revision": "5782671c5bfefb154fd13210b21705feb29e38f0",
         "tool_adaptation": "native-provider-events-not-task-execution",
     }
+
+
+def test_zero_top_p_is_valid(tmp_path):
+    agent = _agent(tmp_path, orchestrator_extra_args={"top_p": 0})
+
+    assert agent.options["top_p"] == 0
+
+
+def test_parser_preserves_exact_text_and_reasoning_summaries():
+    from ge_core.benchmark_agents.archipelago_responses import (
+        parse_responses_output,
+    )
+
+    parsed = parse_responses_output(
+        _response(
+            output=[
+                {
+                    "type": "reasoning",
+                    "summary": [
+                        {"type": "summary_text", "text": "first summary"},
+                        {"type": "summary_text", "text": "second summary"},
+                    ],
+                },
+                {
+                    "type": "message",
+                    "content": [
+                        {"type": "output_text", "text": "first"},
+                        {"type": "output_text", "text": " second"},
+                    ],
+                },
+            ]
+        )
+    )
+
+    assert parsed["text"] == "first second"
+    assert parsed["reasoning_content"] == "first summary\nsecond summary"
+
+
+async def test_unexecuted_function_call_is_a_failed_terminal_response(
+    tmp_path, monkeypatch
+):
+    async def responses(**kwargs):
+        return _response(
+            output=[
+                {
+                    "type": "function_call",
+                    "id": "fc-1",
+                    "call_id": "call-1",
+                    "name": "lookup",
+                    "arguments": '{"query":"facts"}',
+                }
+            ]
+        )
+
+    monkeypatch.setattr(litellm, "aresponses", responses)
+    context = AgentContext()
+
+    with pytest.raises(RuntimeError, match="unexecuted_tool_call"):
+        await _agent(tmp_path).run(
+            "work", SimpleNamespace(exec=lambda **kwargs: None), context
+        )
+
+    assert context.metadata["responses_status"] == "unexecuted_tool_call"
+    assert _transcript(tmp_path)["status"] == "failed"
+
+
+async def test_unexecuted_client_action_is_a_failed_terminal_response(
+    tmp_path, monkeypatch
+):
+    async def responses(**kwargs):
+        return _response(
+            output=[
+                {
+                    "type": "local_shell_call",
+                    "id": "shell-1",
+                    "action": {"command": "pwd"},
+                }
+            ]
+        )
+
+    monkeypatch.setattr(litellm, "aresponses", responses)
+    context = AgentContext()
+
+    with pytest.raises(RuntimeError, match="unexecuted_client_action"):
+        await _agent(tmp_path).run(
+            "work", SimpleNamespace(exec=lambda **kwargs: None), context
+        )
+
+    assert context.metadata["responses_status"] == "unexecuted_client_action"
+    assert _transcript(tmp_path)["status"] == "failed"
+
+
+async def test_litellm_timeout_is_recorded_as_infrastructure_error(
+    tmp_path, monkeypatch
+):
+    from ge_core.benchmark_agents import archipelago_responses
+
+    class ProviderTimeout(Exception):
+        pass
+
+    async def responses(**kwargs):
+        raise ProviderTimeout("provider timed out")
+
+    monkeypatch.setattr(archipelago_responses, "LiteLLMTimeout", ProviderTimeout)
+    monkeypatch.setattr(litellm, "aresponses", responses)
+
+    with pytest.raises(ProviderTimeout):
+        await _agent(tmp_path).run(
+            "work", SimpleNamespace(exec=lambda **kwargs: None), AgentContext()
+        )
+
+    assert _transcript(tmp_path)["status"] == "error"
+
+
+async def test_transcript_records_native_output_once(tmp_path, monkeypatch):
+    async def responses(**kwargs):
+        return _response(
+            output=[
+                {
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": "answer"}],
+                }
+            ]
+        )
+
+    monkeypatch.setattr(litellm, "aresponses", responses)
+    await _agent(tmp_path).run(
+        "work", SimpleNamespace(exec=lambda **kwargs: None), AgentContext()
+    )
+
+    message = _transcript(tmp_path)["messages"][-1]
+    assert "raw_output_items" not in message["responses_parsed"]
+    assert message["responses_raw"]["output"][0]["content"][0]["text"] == "answer"
