@@ -99,7 +99,7 @@ function targetIsCurrent(
   if (
     gatewayRouted
       ? target.credentialId !== undefined
-      : agent.satisfyingCredentialId !== target.credentialId
+      : nativeCredentialMissing(agent, target)
   ) {
     return false;
   }
@@ -136,6 +136,19 @@ function targetIsCurrent(
   return target.providerModelId
     ? agent.modelCatalog.choices.includes(target.providerModelId)
     : agent.modelCatalog.choices.length === 0;
+}
+
+/** A native target names a credential whenever the roster has one; the vault
+ *  picker may have chosen a non-default row (PR 346), so equality with the
+ *  server's preferred id is not required. */
+function nativeCredentialMissing(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+): boolean {
+  return (
+    agent.satisfyingCredentialId !== undefined &&
+    target.credentialId === undefined
+  );
 }
 
 export function selectAvailableTargets(
@@ -246,7 +259,7 @@ export function runTargetRefusal(
     if (
       gatewayRouted
         ? target.credentialId !== undefined
-        : agent.satisfyingCredentialId !== target.credentialId
+        : nativeCredentialMissing(agent, target)
     ) {
       return "All ordered targets must use one credential.";
     }
@@ -456,16 +469,16 @@ export function useRunSetupController(
             providerModelId,
             gateway,
           );
+          const credentialId =
+            target.credentialId ?? agent.satisfyingCredentialId;
+          const credentialSource =
+            target.credentialSource ?? agent.satisfyingCredentialSource;
           return {
             harness: target.harness,
             providerModelId,
             ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
-            ...(!gatewayRouted && agent.satisfyingCredentialId
-              ? { credentialId: agent.satisfyingCredentialId }
-              : {}),
-            ...(!gatewayRouted && agent.satisfyingCredentialSource
-              ? { credentialSource: agent.satisfyingCredentialSource }
-              : {}),
+            ...(!gatewayRouted && credentialId ? { credentialId } : {}),
+            ...(!gatewayRouted && credentialSource ? { credentialSource } : {}),
           };
         }),
       ),

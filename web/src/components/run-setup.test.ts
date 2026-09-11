@@ -286,6 +286,26 @@ describe("runTargetRefusal", () => {
   });
 });
 
+describe("runTargetRefusal with a picked vault credential (PR 346)", () => {
+  it("accepts a native target carrying a credential other than the roster's preferred one", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/one", credentialId: "cred-2" },
+    ];
+
+    expect(runTargetRefusal(roster, chosen)).toBeNull();
+  });
+
+  it("still refuses a native target that names no credential at all", () => {
+    const roster = [agent()];
+    const chosen = [{ harness: "aider", providerModelId: "acme/one" }];
+
+    expect(runTargetRefusal(roster, chosen)).toBe(
+      "All ordered targets must use one credential.",
+    );
+  });
+});
+
 describe("useDelistedTargetConfirmation", () => {
   const roster = [agent()];
   const chosen = [

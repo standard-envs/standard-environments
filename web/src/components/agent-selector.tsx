@@ -21,6 +21,7 @@ import {
   selfHostedCatalogFresh,
 } from "@/lib/harness-routing";
 import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
+import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import type { OpenRouterModelOption } from "@/lib/model-search";
 
 function firstSelfHostedModel(agent: AgentRosterEntry): string | undefined {
@@ -83,6 +84,7 @@ function harnessReason(
   agent: AgentRosterEntry,
   targets: readonly RunTargetSelection[],
   agents: readonly AgentRosterEntry[],
+  credentials?: readonly Credential[],
 ): string | undefined {
   if (agent.name === "nop" || agent.name === "oracle") {
     // Gate probes run through the task's gate button, never as a chosen
@@ -135,7 +137,10 @@ function harnessReason(
   if (
     credentialId &&
     agent.satisfyingCredentialId &&
-    agent.satisfyingCredentialId !== credentialId
+    agent.satisfyingCredentialId !== credentialId &&
+    !routeCredentials(agent, credentials).some(
+      (credential) => credential.usable && credential.id === credentialId,
+    )
   ) {
     return "different satisfying credential";
   }
@@ -152,17 +157,23 @@ function harnessReason(
 
 /** A null price means the subscription pays, unless the launch credential is a
  * metered API key (191: direct-key catalogs publish no price). */
-function unpricedLabel(agent: AgentRosterEntry): string {
-  return agent.satisfyingCredentialSource === "byo_api_key"
-    ? "metered by the provider"
-    : "subscription";
+function unpricedLabel(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+): string {
+  const source = target.credentialSource ?? agent.satisfyingCredentialSource;
+  return source === "byo_api_key" ? "metered by the provider" : "subscription";
 }
 
-function modelLabel(model: AgentCatalogModel, agent: AgentRosterEntry): string {
+function modelLabel(
+  model: AgentCatalogModel,
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+): string {
   const tier = model.isFree ? "Free" : "Paid";
   const price = model.price
     ? `$${model.price.inputUsdPerToken} input · $${model.price.outputUsdPerToken} output / ${model.price.tokenUnit}`
-    : unpricedLabel(agent);
+    : unpricedLabel(agent, target);
   const reason = model.available
     ? ""
     : ` — ${model.availabilityReason ?? "unavailable"}`;
@@ -213,12 +224,24 @@ function targetForModel(
     harness: agent.name,
     providerModelId,
     ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
-    ...(!gatewayRouted && agent.satisfyingCredentialId
-      ? { credentialId: agent.satisfyingCredentialId }
-      : {}),
-    ...(!gatewayRouted && agent.satisfyingCredentialSource
-      ? { credentialSource: agent.satisfyingCredentialSource }
-      : {}),
+    ...nativeCredential(agent, target, gatewayRouted),
+  };
+}
+
+/** A native target keeps the credential the contributor chose across model
+ *  changes; only a fresh target starts from the server's preferred one. */
+function nativeCredential(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+  gatewayRouted: boolean,
+): Pick<RunTargetSelection, "credentialId" | "credentialSource"> {
+  if (gatewayRouted) return {};
+  const credentialId = target.credentialId ?? agent.satisfyingCredentialId;
+  const credentialSource =
+    target.credentialSource ?? agent.satisfyingCredentialSource;
+  return {
+    ...(credentialId ? { credentialId } : {}),
+    ...(credentialSource ? { credentialSource } : {}),
   };
 }
 
@@ -241,17 +264,13 @@ function targetForSelectedOption(
     harness: agent.name,
     providerModelId,
     ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
-    ...(!gatewayRouted && agent.satisfyingCredentialId
-      ? { credentialId: agent.satisfyingCredentialId }
-      : {}),
-    ...(!gatewayRouted && agent.satisfyingCredentialSource
-      ? { credentialSource: agent.satisfyingCredentialSource }
-      : {}),
+    ...nativeCredential(agent, target, gatewayRouted),
     ...(option.sourceFreshness ? { modelFreshness: option.sourceFreshness } : {}),
   };
 }
 
-/** Every usable vault credential the agent's native route can run on. */
+/** Every vault credential of the agent's provider and kinds; unusable rows
+ *  stay listed, disabled with their reason (SPEC §8.4a). */
 function routeCredentials(
   agent: AgentRosterEntry,
   credentials: readonly Credential[] | undefined,
@@ -259,10 +278,13 @@ function routeCredentials(
   if (!credentials || !agent.credentialProvider) return [];
   return credentials.filter(
     (credential) =>
-      credential.usable &&
       credential.provider === agent.credentialProvider &&
       agent.credentialKinds.includes(credential.kind),
   );
+}
+
+function credentialRouteLabel(credential: Credential): string {
+  return `${credential.label} — ${providerLabel(credential.provider)} ${KIND_LABEL[credential.kind]}`;
 }
 
 export function AgentSelector({
@@ -287,14 +309,14 @@ export function AgentSelector({
     () =>
       agents.map((agent) => ({
         agent,
-        reason: harnessReason(agent, targets, agents),
+        reason: harnessReason(agent, targets, agents, credentials),
       })),
-    [agents, targets],
+    [agents, targets, credentials],
   );
 
   function addHarness(name: string) {
     const agent = agents.find((candidate) => candidate.name === name);
-    if (!agent || harnessReason(agent, targets, agents)) {
+    if (!agent || harnessReason(agent, targets, agents, credentials)) {
       setPendingHarness("");
       return;
     }
@@ -525,7 +547,7 @@ export function AgentSelector({
                           disabled={!model.available}
                           title={model.availabilityReason}
                         >
-                          {modelLabel(model, agent)}
+                          {modelLabel(model, agent, target)}
                         </option>
                       ))}
                       {gatewayModels?.map((model) => (
@@ -535,7 +557,7 @@ export function AgentSelector({
                           disabled={!model.available}
                           title={model.availabilityReason}
                         >
-                          {modelLabel(model, agent)} — Platform LiteLLM
+                          {modelLabel(model, agent, target)} — Platform LiteLLM
                         </option>
                       ))}
                       {gatewayChoices?.map((choice) => (
@@ -634,10 +656,23 @@ export function AgentSelector({
                           ? target.credentialId
                           : "credential")
                       }
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const chosen = routeChoices.find(
+                          (c) => c.id === event.target.value,
+                        );
                         onTargetsChange(
                           targets.map((item, itemIndex) => {
-                            if (itemIndex !== index) return item;
+                            if (itemIndex !== index) {
+                              // One credential per run (runTargetRefusal):
+                              // the pick travels to every native target.
+                              return chosen && !item.gateway
+                                ? {
+                                    ...item,
+                                    credentialId: chosen.id,
+                                    credentialSource: chosen.credentialSource,
+                                  }
+                                : item;
+                            }
                             if (event.target.value === "litellm") {
                               return {
                                 harness: agent.name,
@@ -651,9 +686,6 @@ export function AgentSelector({
                             )
                               ? item.providerModelId
                               : firstSelectableModel(agent);
-                            const chosen = routeChoices.find(
-                              (c) => c.id === event.target.value,
-                            );
                             return {
                               harness: agent.name,
                               ...(nativeModel
@@ -666,13 +698,20 @@ export function AgentSelector({
                                 agent.satisfyingCredentialSource,
                             };
                           }),
-                        )
-                      }
+                        );
+                      }}
                     >
                       {routeChoices.length > 0 ? (
                         routeChoices.map((credential) => (
-                          <option key={credential.id} value={credential.id}>
-                            {credential.label} — {nativeRouteLabel(agent)}
+                          <option
+                            key={credential.id}
+                            value={credential.id}
+                            disabled={!credential.usable}
+                          >
+                            {credentialRouteLabel(credential)}
+                            {credential.usable
+                              ? ""
+                              : ` (${credential.unusableReason ?? "unusable"})`}
                           </option>
                         ))
                       ) : (
