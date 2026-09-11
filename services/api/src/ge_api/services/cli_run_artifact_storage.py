@@ -33,16 +33,33 @@ _READ_EVIDENCE_PATHS = (
     Path("agent/trajectory.json"),
     Path("verifier/reward.json"),
     Path("verifier/reward-details.json"),
+    Path("verifier/reward-errors.json"),
     Path("verifier/test-stdout.txt"),
     Path("exception.txt"),
 )
+_STEP_READ_EVIDENCE_NAMES = frozenset({"reward-details.json", "reward-errors.json"})
+
+
+def _is_read_evidence_path(relative: Path) -> bool:
+    if any(
+        relative == path or relative in path.parents for path in _READ_EVIDENCE_PATHS
+    ):
+        return True
+    parts = relative.parts
+    if not parts or parts[0] != "steps":
+        return False
+    if len(parts) <= 2:
+        return True
+    if parts[2] != "verifier":
+        return False
+    return len(parts) == 3 or (
+        len(parts) == 4 and parts[3] in _STEP_READ_EVIDENCE_NAMES
+    )
 
 
 def _reject_evidence_symlink(source: Path, root: Path) -> None:
     relative = source.relative_to(root)
-    if any(
-        relative == path or relative in path.parents for path in _READ_EVIDENCE_PATHS
-    ):
+    if _is_read_evidence_path(relative):
         raise ValueError(f"historical evidence must be a regular path: {source}")
 
 

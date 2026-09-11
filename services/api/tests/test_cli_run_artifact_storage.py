@@ -164,6 +164,9 @@ async def test_store_cli_trial_artifacts_preserves_symlinks_without_dereferencin
         "analysis.json",
         "artifacts/analysis.json",
         "agent/trajectory.json",
+        "verifier/reward-errors.json",
+        "steps/render/verifier/reward-details.json",
+        "steps/render/verifier/reward-errors.json",
     ],
 )
 async def test_store_cli_trial_artifacts_refuses_symlinked_read_evidence(
@@ -178,6 +181,33 @@ async def test_store_cli_trial_artifacts_refuses_symlinked_read_evidence(
     outside = tmp_path / "outside-evidence.json"
     outside.write_text("{}\n")
     evidence.symlink_to(outside)
+
+    with pytest.raises(ValueError, match="evidence must be a regular path"):
+        await store_cli_trial_artifacts(
+            LocalFileStorage(tmp_path / "object-store"),
+            tmp_path / "artifact-cache",
+            projected_job_id=uuid4(),
+            trial_name=trial_name,
+            source_job_dir=source_job,
+            source_trial_dir=source_trial,
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "parent_path", ["steps", "steps/render", "steps/render/verifier"]
+)
+async def test_store_cli_trial_artifacts_refuses_symlinked_step_evidence_parent(
+    tmp_path: Path,
+    parent_path: str,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    outside = tmp_path / "outside-step"
+    (outside / "render/verifier").mkdir(parents=True)
+    (outside / "render/verifier/reward-details.json").write_text("{}\n")
+    evidence_parent = source_trial / parent_path
+    evidence_parent.parent.mkdir(parents=True, exist_ok=True)
+    evidence_parent.symlink_to(outside, target_is_directory=True)
 
     with pytest.raises(ValueError, match="evidence must be a regular path"):
         await store_cli_trial_artifacts(
