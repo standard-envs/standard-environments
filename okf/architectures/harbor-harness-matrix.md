@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-11T19:46:00Z"
+timestamp: "2026-09-11T20:35:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "codex/pr348-currency"
-  at: "2026-09-11T19:46:00Z"
-  method: "Combined PR330 direct-policy registry evidence with PR348 CheaperInference BYOK routing. Source-bound admission, retained proof, API roster, credential-bound routes, catalog freshness, and harness selection passed their focused suites and the PR348 touched-surface gate."
+  by: "controller"
+  at: "2026-09-11T20:35:00Z"
+  method: "Combined PR330 direct-policy registry, PR346 native credential selection, and PR348 CheaperInference BYOK routing. Source-bound admission, ordered-route credentials, roster/catalog behavior, and focused web/core/API/worker checks passed."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -86,6 +86,11 @@ The Harbor roster adapter derives native definitions and credential/provider
 compatibility from the pinned runtime. The frontend `harness-routing.ts` helper
 uses the served roster and catalog freshness to determine offered models and
 native, platform-gateway, or self-hosted route selection.
+When the vault holds more than one usable credential for the agent's provider
+and kinds, the launch form's route select lists each one (the same
+`GET /credentials` rows the judge picker reads) and the chosen `credential_id`
+travels on the launch; with no list it falls back to the server's preferred
+credential (PR 346).
 
 CheaperInference adds a credential-bound `byo_api_key` route without adding a
 new Harbor credential channel. The API advertises the provider only while the

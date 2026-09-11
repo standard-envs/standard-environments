@@ -7249,3 +7249,91 @@ def test_source_builder_setup_failure_enters_bounded_group_retry(phase, stage):
     )
     assert classification.disposition is RetryDisposition.RETRY_ELIGIBLE
     assert classification.reason is SystemErrorKind.SANDBOX_STARTUP_LOSS
+
+
+@pytest.mark.parametrize(
+    "lineage", ["verified", "historical", "mismatched", "unlinked"]
+)
+async def test_automatic_grader_retry_inherits_only_verified_log_context(
+    client, session, users, tmp_path, lineage
+) -> None:
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.job_log_redaction import (
+        JobLogRedactionUncertified,
+        load_job_log_redaction_materials,
+        record_job_log_redaction_context,
+    )
+    from ge_core.adapters.factory import build_services
+    from ge_core.models.credential import CredentialMaterial
+    from ge_core.ports.runner import JobSpec
+    from ge_worker.service import JobService
+    from ge_worker.settings import WorkerSettings
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="grader-log-lineage")
+    request["run"]["n_attempts"] = 1
+    request["run"]["automatic_retry"] = {"max_retries": 2, "spend_ceiling_usd": "0"}
+    response = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert response.status_code == 202, response.text
+    source = await session.get(
+        JobSubmission, UUID(response.json()["children"][0]["job_id"])
+    )
+    assert source is not None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "grader"
+    source.failure_reason = "capacity_unavailable"
+    source.failure_retryable = True
+    source.retained_output_ref = "cas:" + "a" * 64
+    result = await schedule_automatic_run_group_retries(
+        session, now=datetime.now(UTC), limit=10
+    )
+    assert result.created == 1
+    current = await session.scalar(sa.select(RunGroupAttemptCurrentExecution))
+    assert current is not None
+    job = await session.get(JobSubmission, current.job_id)
+    assert job is not None and job.retry_of_trial_id is None
+    services = build_services(Settings(data_dir=tmp_path / "lineage-context"))
+    service = JobService(
+        async_sessionmaker(bind=session.bind), services, WorkerSettings()
+    )
+    original = "sk-source-log-context-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    judge = "sk-new-judge-context-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    if lineage != "historical":
+        await record_job_log_redaction_context(
+            session, services.secrets, source.job_id, [original]
+        )
+    if lineage == "mismatched":
+        job.retained_output_ref = "cas:" + "b" * 64
+        job.harbor_job_config = {
+            "source_jobs": [
+                {"action": "regrade", "type": "cas", "path": job.retained_output_ref}
+            ]
+        }
+    elif lineage == "unlinked":
+        job = JobSubmission(
+            job_id=uuid4(),
+            task_id=source.task_id,
+            submitted_by=source.submitted_by,
+            retained_output_ref=source.retained_output_ref,
+            harbor_job_config=job.harbor_job_config,
+        )
+        session.add(job)
+        await session.flush()
+    spec = JobSpec(
+        job_id=job.job_id,
+        harbor_job_config=job.harbor_job_config,
+        judge_credential=CredentialMaterial(env={"OPENAI_API_KEY": judge}),
+    )
+
+    await service._capture_log_redaction_context(session, job, spec)
+
+    if lineage == "verified":
+        assert await load_job_log_redaction_materials(
+            session, services.secrets, job.job_id
+        ) == sorted([original, judge])
+    else:
+        with pytest.raises(JobLogRedactionUncertified):
+            await load_job_log_redaction_materials(
+                session, services.secrets, job.job_id
+            )

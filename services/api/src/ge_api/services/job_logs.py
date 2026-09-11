@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import stat
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine
@@ -16,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobProviderPhase, JobSubmission, UserCredential
 from ge_api.services.credentials import live_secrets
+from ge_api.services.job_log_redaction import load_job_log_redaction_materials
 from ge_api.services.task_workspace import _await_without_cancelling
 from ge_core.adapters.factory import load_gcp_worker_credentials
 from ge_core.adapters.gcs_storage import GcsStorage
@@ -33,6 +36,8 @@ logger = logging.getLogger(__name__)
 MAX_LOG_BYTES = 256 * 1024
 MAX_SOURCE_BYTES = 32 * 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
+MAX_LOG_FILES = 128
+_DIAGNOSTIC_FILES = frozenset({"harbor.log", "job.log", "trial.log", "exception.txt"})
 
 
 class JobLogRead(BaseModel):
@@ -93,6 +98,9 @@ def cache_log(key: tuple[str, ...], value: JobLogRead) -> None:
 async def credential_scrubber(
     session: AsyncSession, store: SecretStore, job: JobSubmission
 ) -> tuple[Scrubber, str]:
+    captured = await load_job_log_redaction_materials(session, store, job.job_id)
+    if captured is not None:
+        return scrubber_for_materials(captured)
     ids = {
         bound_id for role in CredentialRole if (bound_id := job.credential_for(role))
     }
@@ -117,6 +125,10 @@ async def credential_scrubber(
             session, store, user_id=job.submitted_by, include_revoked=True
         )
     )
+    return scrubber_for_materials(materials)
+
+
+def scrubber_for_materials(materials: list[str]) -> tuple[Scrubber, str]:
     scrubber = Scrubber(materials)
     for material in materials:
         try:
@@ -153,17 +165,45 @@ async def retained_log(
     ):
         raise ValueError("invalid output manifest")
     entries = await asyncio.to_thread(decode_layer_manifest, raw)
-    entry = next(
-        (e for e in entries if e.path == "harbor.log" and not e.directory), None
+    selected = sorted(
+        (
+            entry
+            for entry in entries
+            if not entry.directory and Path(entry.path).name in _DIAGNOSTIC_FILES
+        ),
+        key=lambda entry: (entry.path != "harbor.log", entry.path),
     )
-    if entry is None or entry.digest is None:
+    if not selected:
         return JobLogRead(phase=phase, status="missing")
-    data = await storage.get_prefix(entry.digest, MAX_SOURCE_BYTES + 1)
-    if len(data) > MAX_SOURCE_BYTES:
-        return JobLogRead(phase=phase, status="too_large")
-    if await asyncio.to_thread(digest_bytes, data) != entry.digest:
-        raise ValueError("invalid log digest")
-    return await asyncio.to_thread(log_tail, data, phase, scrub_log)
+    omitted = len(selected) > MAX_LOG_FILES
+    if omitted:
+        roots = [entry for entry in selected if entry.path == "harbor.log"]
+        selected = roots or selected[:MAX_LOG_FILES]
+    chunks: list[tuple[str, bytes]] = []
+    remaining = MAX_SOURCE_BYTES
+    for entry in selected:
+        if entry.digest is None:
+            raise ValueError("log entry has no digest")
+        data = await storage.get_prefix(entry.digest, remaining + 1)
+        if len(data) > remaining:
+            return JobLogRead(phase=phase, status="too_large")
+        if await asyncio.to_thread(digest_bytes, data) != entry.digest:
+            raise ValueError("invalid log digest")
+        chunks.append((entry.path, data))
+        remaining -= len(data)
+    result = await asyncio.to_thread(combined_log, chunks, phase, scrub_log)
+    return result.model_copy(update={"truncated": result.truncated or omitted})
+
+
+def combined_log(
+    chunks: list[tuple[str, bytes]], phase: str, scrub_log: Callable[[str], str]
+) -> JobLogRead:
+    if len(chunks) == 1 and chunks[0][0] == "harbor.log":
+        return log_tail(chunks[0][1], phase, scrub_log)
+    combined = b"\n\n".join(
+        f"--- {path} ---\n".encode() + data for path, data in chunks
+    )
+    return log_tail(combined, phase, scrub_log)
 
 
 def log_tail(data: bytes, phase: str, scrub_log: Callable[[str], str]) -> JobLogRead:
@@ -228,20 +268,61 @@ def local_log(
     output = Path(job.output_dir)
     path = output / "harbor.log"
     # CLI snapshots retain logs directly; local runner output is <root>/jobs/<id>.
-    if not path.exists() and not path.is_symlink():
-        if output.name != str(job.job_id) or output.parent.name != "jobs":
-            return JobLogRead(phase="execution", status="unavailable")
+    if (
+        not path.exists()
+        and not path.is_symlink()
+        and output.name == str(job.job_id)
+        and output.parent.name == "jobs"
+    ):
         path = output.parent.parent / "harbor.log"
-    if path.is_symlink():
-        raise ValueError("log cannot be a symlink")
-    try:
-        with path.open("rb") as stream:
-            data = stream.read(MAX_SOURCE_BYTES + 1)
-    except FileNotFoundError:
+    paths: list[tuple[str, Path]] = [("harbor.log", path)]
+    omitted = False
+    if output.is_dir():
+        for filename in ("job.log", "trial.log", "exception.txt"):
+            candidate = output / filename
+            if candidate.exists() or candidate.is_symlink():
+                paths.append((filename, candidate))
+        for child in output.iterdir():
+            if child.is_symlink():
+                continue
+            if child.is_dir():
+                for filename in ("trial.log", "exception.txt"):
+                    candidate = child / filename
+                    if candidate.exists() or candidate.is_symlink():
+                        paths.append((f"{child.name}/{filename}", candidate))
+                        if len(paths) > MAX_LOG_FILES:
+                            omitted = True
+                            paths = paths[:MAX_LOG_FILES]
+                            break
+                if omitted:
+                    break
+    if omitted and (path.exists() or path.is_symlink()):
+        paths = [("harbor.log", path)]
+    chunks: list[tuple[str, bytes]] = []
+    remaining = MAX_SOURCE_BYTES
+    for name, candidate in paths:
+        try:
+            data = read_local_log_file(candidate, remaining + 1)
+        except FileNotFoundError:
+            continue
+        if len(data) > remaining:
+            return JobLogRead(phase="execution", status="too_large")
+        chunks.append((name, data))
+        remaining -= len(data)
+    if not chunks:
         return JobLogRead(phase="execution", status="missing")
-    if len(data) > MAX_SOURCE_BYTES:
-        return JobLogRead(phase="execution", status="too_large")
-    return log_tail(data, "execution", scrub_log)
+    result = combined_log(chunks, "execution", scrub_log)
+    return result.model_copy(update={"truncated": result.truncated or omitted})
+
+
+def read_local_log_file(path: Path, limit: int) -> bytes:
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("log must be a regular file")
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("log must be a regular file")
+        return stream.read(limit)
 
 
 async def read_job_logs(

@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-09-11T19:02:59Z"
+timestamp: "2026-09-11T20:35:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -17,8 +17,8 @@ sources:
   - "services/api/tests/test_run_groups_api.py"
 verified:
   by: "controller"
-  at: "2026-09-11T19:02:59Z"
-  method: "Re-attested for CheaperInference user BYOK: credentials.py adds provider validation and gateway key resolution while retry selection continues to preserve the recorded credential identity; focused credential, job, and run-group tests plus the affected Python gate passed. Prior controller attestations remain applicable."
+  at: "2026-09-11T20:35:00Z"
+  method: "Combined PR347 refresh locking with PR348 CheaperInference BYOK cancellation. Recorded credential identity and job-before-credential lock order remain explicit; focused credential, API, and worker checks passed. No live migration or deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
@@ -128,3 +128,19 @@ Credential refusal, redaction, same-binding recovery, and idempotent replay
 assertions remain. This changes test setup cost and reporting count, not retry
 authority or the accepted scenarios; detailed evidence is in
 `docs/testing/python-audit.md` (PY-R8).
+
+
+## Diagnostic masking retention (2026-09-11)
+
+PR347 copies injected masking inputs into SecretStore before job launch and adds
+only opaque job-log references to the existing GC registry. These copies survive
+normal rotation, but explicit credential revocation immediately invalidates
+associated contexts, including inherited regrade copies. User erasure nulls the
+credential association and also invalidates reads. Worker cleanup physically
+deletes at most 32 invalidated copies per pass, retaining retry/completion state.
+Durable invalidation prevents partial masking or legacy fallback during cleanup. The copies never supply execution or retry
+credentials; the original binding and retry authorization rules still apply.
+Job deletion releases the references for serialized garbage collection. Missing
+or corrupt copies refuse the diagnostic read. This is read-time masking, not
+capture-time sanitization of raw artifacts. See the retained-job-log section in
+[run submission](../architectures/run-submission.md).

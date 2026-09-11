@@ -16,11 +16,11 @@ sources:
   - resource: "packages/ge-okf/src/ge_okf/graph.py"
 generated:
   by: "process:okf-protocol-sync"
-  at: "2026-09-11T19:02:59Z"
+  at: "2026-09-11T20:35:00Z"
 verified:
   by: "ge-okf/0.1.0"
-  at: "2026-09-11T19:02:59Z"
-  method: "Graph extraction freshness regression and deterministic multi-format export checks"
+  at: "2026-09-11T20:35:00Z"
+  method: "PR346 nested-worktree normalization plus PR348 deterministic graph regeneration, package tests, freshness, impact, and strict validation"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:

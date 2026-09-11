@@ -4,15 +4,14 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T20:26:47.401765+00:00",
+    "extracted_at": "2026-09-11T20:30:05.057104+00:00",
     "root_path": ".",
-    "node_count": 347,
-    "edge_count": 856,
-    "density": 0.00713,
+    "node_count": 344,
+    "edge_count": 858,
+    "density": 0.007272,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
-      "..",
       ".github",
       "adrs",
       "agents",
@@ -274,13 +273,13 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-11T20:25:00Z",
+      "timestamp": "2026-09-11T20:35:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6a220e8ab5f9205f6bc5dd30ee3523d515363b45e5c032e8e68f2d3eaa4e3174",
-        "word_count": 690,
+        "sha256": "8dcc21da55753479f453499f65daba220e76b9c5b7dd89e9ea8ba4093adfe7c8",
+        "word_count": 884,
         "verified_count": 1
       }
     },
@@ -300,13 +299,13 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-11T19:02:59Z",
+      "timestamp": "2026-09-11T20:35:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e70cfd9a983e8e70b7e023557e2a8727de380b7138b06a0194ab2d54f249098b",
-        "word_count": 814,
+        "sha256": "26c1946c4430297eae34e373497f8d310195acbeb545d6a725ae9e45a1994f59",
+        "word_count": 942,
         "verified_count": 1
       }
     },
@@ -616,13 +615,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-11T19:46:00Z",
+      "timestamp": "2026-09-11T20:35:00Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "eeb13852b55975fd987912d2cf0fd3b364f022e9e4aecff74ae96f6582cc9af6",
-        "word_count": 2042,
+        "sha256": "8ac1e713059a44878a4d9a18efc0741d5a154d89eeecc56c2d014a659cc7effe",
+        "word_count": 2095,
         "verified_count": 1
       }
     },
@@ -750,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-11T20:25:00Z",
+      "timestamp": "2026-09-11T20:35:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "caaa4694387733629dace713214eee35228f82f4f90b2d9e313ebbbd227f1f85",
-        "word_count": 2332,
+        "sha256": "3b9b546e4e717d2272e1a28da0e423f89b137a6f5111ab741998ad106e880852",
+        "word_count": 2800,
         "verified_count": 1
       }
     },
@@ -1782,17 +1781,17 @@
       ],
       "description": "Formal data models for GraphNode, GraphEdge, KnowledgeGraph, and multi-format exporters (JSON, JSONL, GraphML).",
       "resource": "packages/ge-okf/src/ge_okf/graph.py",
-      "timestamp": "2026-09-11T19:02:59Z",
+      "timestamp": "2026-09-11T20:35:00Z",
       "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "af24a751a580a342318c4960af45ea66d1a4b98f7e7e540f58ebb6fac2b87550",
+        "sha256": "7ca57f1022394d89bb669438e40676852d9cc352bc6c9711a390b5169f7d1da9",
         "word_count": 338,
         "verified_count": 1,
         "generated": {
           "by": "process:okf-protocol-sync",
-          "at": "2026-09-11T19:02:59Z",
+          "at": "2026-09-11T20:35:00Z",
           "tool": null,
           "metadata": {}
         }
@@ -2513,17 +2512,17 @@
       "metadata": {}
     },
     {
-      "id": "../../docs/source-image-approval.md",
+      "id": "docs/source-image-approval.md",
       "label": "Source Image Approval",
-      "concept_type": "UnresolvedReference",
-      "file_type": "unresolved_reference",
-      "domain": "..",
-      "source_file": "../../docs/source-image-approval.md",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/source-image-approval.md",
       "status": "unverified",
       "tags": [
-        ".."
+        "legacy"
       ],
-      "description": "Referenced target: ../../docs/source-image-approval.md",
+      "description": "Referenced target: docs/source-image-approval.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2532,17 +2531,17 @@
       "metadata": {}
     },
     {
-      "id": "../../docs/source-build-network.md",
+      "id": "docs/source-build-network.md",
       "label": "Source Build Network",
-      "concept_type": "UnresolvedReference",
-      "file_type": "unresolved_reference",
-      "domain": "..",
-      "source_file": "../../docs/source-build-network.md",
+      "concept_type": "LegacyDoc",
+      "file_type": "legacy_doc",
+      "domain": "legacy",
+      "source_file": "docs/source-build-network.md",
       "status": "unverified",
       "tags": [
-        ".."
+        "legacy"
       ],
-      "description": "Referenced target: ../../docs/source-build-network.md",
+      "description": "Referenced target: docs/source-build-network.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2714,44 +2713,6 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "../../packages/ge-core/src/ge_core/agent_catalog.py",
-      "label": "Agent Catalog",
-      "concept_type": "UnresolvedReference",
-      "file_type": "unresolved_reference",
-      "domain": "..",
-      "source_file": "../../packages/ge-core/src/ge_core/agent_catalog.py",
-      "status": "unverified",
-      "tags": [
-        ".."
-      ],
-      "description": "Referenced target: ../../packages/ge-core/src/ge_core/agent_catalog.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "../../packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
-      "label": "Ports",
-      "concept_type": "UnresolvedReference",
-      "file_type": "unresolved_reference",
-      "domain": "..",
-      "source_file": "../../packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
-      "status": "unverified",
-      "tags": [
-        ".."
-      ],
-      "description": "Referenced target: ../../packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -2942,25 +2903,6 @@
         "external-url"
       ],
       "description": "External resource: https://workos.com/docs/pipes",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
-      "label": "2026 09 05 001 Feat Auth Byok Rollout Plan",
-      "concept_type": "UnresolvedReference",
-      "file_type": "unresolved_reference",
-      "domain": "..",
-      "source_file": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
-      "status": "unverified",
-      "tags": [
-        ".."
-      ],
-      "description": "Referenced target: ../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -9333,7 +9275,7 @@
     },
     {
       "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -9347,7 +9289,7 @@
     },
     {
       "source": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
-      "target": "../../docs/source-build-network.md",
+      "target": "docs/source-build-network.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -9482,6 +9424,20 @@
       }
     },
     {
+      "source": "okf/adrs/adr-0008-platform-owned-subscription-refresh.md",
+      "target": "okf/architectures/run-submission.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "run submission",
+        "line_number": 131,
+        "raw_target": "../architectures/run-submission.md"
+      }
+    },
+    {
       "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
       "target": "okf/architectures/auth-byok-run-security-spec.md",
       "relation": "depends_on",
@@ -9575,6 +9531,20 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/architectures/auth-byok-run-security-spec.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "target": "okf/architectures/run-submission.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "run submission",
+        "line_number": 135,
+        "raw_target": "../architectures/run-submission.md"
       }
     },
     {
@@ -9689,7 +9659,7 @@
     },
     {
       "source": "okf/agents/README.md",
-      "target": "../../packages/ge-core/src/ge_core/agent_catalog.py",
+      "target": "packages/ge-core/src/ge_core/agent_catalog.py",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -9703,7 +9673,7 @@
     },
     {
       "source": "okf/agents/README.md",
-      "target": "../../packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+      "target": "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -10035,7 +10005,7 @@
     },
     {
       "source": "okf/architectures/auth-byok-run-security-spec.md",
-      "target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
+      "target": "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -10347,7 +10317,7 @@
     },
     {
       "source": "okf/architectures/auth-byok-spec-review.md",
-      "target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
+      "target": "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -10421,7 +10391,7 @@
     },
     {
       "source": "okf/architectures/auth-byok-user-flows.md",
-      "target": "../../docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
+      "target": "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -10557,7 +10527,7 @@
     },
     {
       "source": "okf/architectures/aws-batch.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -11620,7 +11590,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 126,
+        "line_number": 131,
         "raw_target": "../research/harbor-gateway-route-matrix.md",
         "reference_count": 2
       }
@@ -11635,7 +11605,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 126,
+        "line_number": 131,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -12141,7 +12111,7 @@
     },
     {
       "source": "okf/architectures/platform-gateway.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -12307,7 +12277,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 145,
+        "line_number": 159,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12321,7 +12291,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 146,
+        "line_number": 160,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -12336,7 +12306,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 147,
+        "line_number": 161,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -12350,7 +12320,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 147,
+        "line_number": 161,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12364,13 +12334,13 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 157,
+        "line_number": 171,
         "raw_target": "aws-batch.md"
       }
     },
     {
       "source": "okf/architectures/run-submission.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -12378,7 +12348,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 219,
+        "line_number": 233,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -13418,7 +13388,7 @@
     },
     {
       "source": "okf/architectures/two-vm-gcp-batch.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -16468,7 +16438,7 @@
     },
     {
       "source": "okf/runbooks/dataset-image-readiness.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -16482,7 +16452,7 @@
     },
     {
       "source": "okf/runbooks/dataset-image-readiness.md",
-      "target": "../../docs/source-build-network.md",
+      "target": "docs/source-build-network.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -16976,7 +16946,7 @@
     },
     {
       "source": "okf/runbooks/worker-loop.md",
-      "target": "../../docs/source-image-approval.md",
+      "target": "docs/source-image-approval.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,

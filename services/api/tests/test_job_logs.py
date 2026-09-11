@@ -23,6 +23,9 @@ def isolated_log_admission(monkeypatch):
 
     monkeypatch.setattr(jobs, "LOG_READS", job_logs.LogReadAdmission())
     job_logs._LOG_CACHE.clear()
+    monkeypatch.setattr(
+        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=None)
+    )
 
 
 @pytest.mark.anyio
@@ -665,3 +668,169 @@ async def test_gateway_key_is_exactly_scrubbed_or_cloud_preview_refused(
         assert "agent diagnostic" in response.json()[0]["content"]
     else:
         factory.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_job_logs_include_retained_trial_traceback_for_local_and_cloud(tmp_path):
+    from ge_core.scrubber import Scrubber
+
+    secret = "originalOpaqueToken-" + "aB7cD9eF2" * 5
+    output = tmp_path / "output"
+    trial = output / "trial-one"
+    trial.mkdir(parents=True)
+    (output / "harbor.log").write_text("RuntimeError: 1 trial failed")
+    (output / "job.log").write_text("Starting trial")
+    (trial / "trial.log").write_text("Docker pull access denied " + secret)
+    (trial / "exception.txt").write_text("Traceback: environment startup failed")
+    (trial / "config.json").write_text("DO NOT EXPOSE CONFIG")
+    storage = LocalFileStorage(tmp_path / "cas")
+    retained = await storage.put_dir_layered(output)
+    for log in (
+        local_log(
+            SimpleNamespace(job_id=uuid4(), output_dir=str(output)), Scrubber([secret])
+        ),
+        await retained_log(storage, retained.digest, "agent", Scrubber([secret])),
+    ):
+        assert log.status == "available"
+        assert "Docker pull access denied" in log.content
+        assert "Traceback: environment startup failed" in log.content
+        assert secret not in log.content
+        assert "DO NOT EXPOSE CONFIG" not in log.content
+
+
+@pytest.mark.anyio
+async def test_captured_context_scrubs_original_tokens_without_current_credentials(
+    monkeypatch,
+):
+    import json
+
+    from ge_api.services import job_logs
+
+    token = "originalOpaqueToken-" + "xY9aB7cD3" * 5
+    material = json.dumps({"tokens": {"access_token": token}})
+    monkeypatch.setattr(
+        job_logs, "load_job_log_redaction_materials", AsyncMock(return_value=[material])
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(side_effect=AssertionError("must not read rotated metadata"))
+    )
+    store = SimpleNamespace(
+        get=AsyncMock(side_effect=AssertionError("must not read deleted gateway key"))
+    )
+    scrubber, _ = await job_logs.credential_scrubber(
+        session, store, SimpleNamespace(job_id=uuid4())
+    )
+    assert token not in scrubber("Docker failed with x" + token)
+    assert "Docker failed" in scrubber("Docker failed with x" + token)
+
+
+@pytest.mark.anyio
+async def test_companion_log_budget_is_aggregate(tmp_path, monkeypatch):
+    from ge_api.services import job_logs
+
+    monkeypatch.setattr(job_logs, "MAX_SOURCE_BYTES", 100)
+    output = tmp_path / "output"
+    trial = output / "trial-one"
+    trial.mkdir(parents=True)
+    (output / "harbor.log").write_text("x" * 60)
+    (trial / "exception.txt").write_text("y" * 60)
+    storage = LocalFileStorage(tmp_path / "cas")
+    retained = await storage.put_dir_layered(output)
+    assert (
+        local_log(SimpleNamespace(job_id=uuid4(), output_dir=str(output))).status
+        == "too_large"
+    )
+    assert (await retained_log(storage, retained.digest, "agent")).status == "too_large"
+
+
+@pytest.mark.anyio
+async def test_trial_diagnostics_remain_readable_without_harbor_stdout(tmp_path):
+    output = tmp_path / "snapshot"
+    trial = output / "trial-1"
+    trial.mkdir(parents=True)
+    (trial / "exception.txt").write_text("RuntimeError: pull access denied")
+    storage = LocalFileStorage(tmp_path / "cas")
+    stored = await storage.put_dir_layered(output)
+    logs = [
+        local_log(SimpleNamespace(job_id=uuid4(), output_dir=str(output))),
+        await retained_log(storage, stored.digest, "agent"),
+    ]
+    for log in logs:
+        assert log.status == "available"
+        assert "trial-1/exception.txt" in log.content
+        assert "RuntimeError: pull access denied" in log.content
+
+
+@pytest.mark.parametrize("filename", ["trial.log", "exception.txt"])
+def test_local_diagnostic_fifo_is_refused_without_opening(
+    tmp_path, monkeypatch, filename
+):
+    import os
+    from unittest.mock import Mock
+
+    from ge_api.services import job_logs
+
+    trial = tmp_path / "trial"
+    trial.mkdir()
+    os.mkfifo(trial / filename)
+    opened = Mock(side_effect=AssertionError("a FIFO must never be opened"))
+    monkeypatch.setattr(job_logs.os, "open", opened)
+    with pytest.raises(ValueError, match="regular file"):
+        local_log(SimpleNamespace(job_id=uuid4(), output_dir=str(tmp_path)))
+    opened.assert_not_called()
+
+
+def test_local_log_rechecks_file_type_after_open_without_blocking(
+    tmp_path, monkeypatch
+):
+    import os
+
+    from ge_api.services import job_logs
+
+    path = tmp_path / "trial.log"
+    path.write_text("regular at inspection")
+    open_file = os.open
+
+    def replace_with_fifo(candidate, flags):
+        assert flags & os.O_NONBLOCK and flags & os.O_NOFOLLOW
+        path.unlink()
+        os.mkfifo(path)
+        return open_file(candidate, flags)
+
+    monkeypatch.setattr(job_logs.os, "open", replace_with_fifo)
+    with pytest.raises(ValueError, match="regular file"):
+        job_logs.read_local_log_file(path, 100)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("with_root", [True, False])
+async def test_excess_companion_files_keep_bounded_diagnostics(
+    tmp_path, monkeypatch, with_root
+):
+    from ge_api.services import job_logs
+    from ge_core.scrubber import Scrubber
+
+    monkeypatch.setattr(job_logs, "MAX_LOG_FILES", 3)
+    secret = "originalOpaqueToken-" + "aB7cD9eF2" * 5
+    output = tmp_path / "output"
+    output.mkdir()
+    if with_root:
+        (output / "harbor.log").write_text("Root failure " + secret)
+    for index in range(8):
+        trial = output / f"trial-{index}"
+        trial.mkdir()
+        (trial / "trial.log").write_text("Trial failure " + secret)
+    storage = LocalFileStorage(tmp_path / "cas")
+    retained = await storage.put_dir_layered(output)
+
+    for log in (
+        local_log(
+            SimpleNamespace(job_id=uuid4(), output_dir=str(output)), Scrubber([secret])
+        ),
+        await retained_log(storage, retained.digest, "agent", Scrubber([secret])),
+    ):
+        assert log.status == "available"
+        assert log.truncated
+        assert secret not in log.content
+        assert ("Root failure" if with_root else "Trial failure") in log.content
+        assert log.content.count("failure") <= 3

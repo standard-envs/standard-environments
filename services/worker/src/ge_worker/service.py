@@ -49,6 +49,7 @@ from ge_api.db.tables import (
     DraftQualityCheckRun,
     DraftRevisionRun,
     Job,
+    JobCredential,
     JobGatewayRoute,
     JobProviderPhase,
     JobSubmission,
@@ -64,6 +65,7 @@ from ge_api.services.credentials import (
     CredentialRolesConflict,
     CredentialUnusable,
     live_secrets,
+    lock_secret_registry,
     refresh_expiring_subscription_credentials,
     resolve_gateway_api_key,
     resolve_job_credentials,
@@ -73,6 +75,13 @@ from ge_api.services.gate import (
     GATE_KIND,
     prepare_gate_run,
     record_gate_result,
+)
+from ge_api.services.job_log_redaction import (
+    JobLogRedactionUncertified,
+    load_job_log_redaction_credential_ids,
+    load_job_log_redaction_materials,
+    purge_revoked_job_log_contexts,
+    record_job_log_redaction_context,
 )
 from ge_api.services.jobs import prepare_grading_retry, prepare_task_job
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
@@ -151,7 +160,7 @@ from ge_core.retry_policy import (
     grading_failure_is_retryable,
     retryable_per_policy,
 )
-from ge_core.scrubber import Scrubber
+from ge_core.scrubber import Scrubber, has_credential_shape
 from ge_core.scrubber import scrub as shape_scrub
 from ge_worker import store
 from ge_worker.image_build import (
@@ -1298,6 +1307,12 @@ class JobService:
         # because the process that runs Harbor is the one that has to have
         # Harbor's inputs on a filesystem it can see (D12).
         try:
+            if job.attempts == 1:
+                # Seal the prelaunch baseline before preparation can fail and retry.
+                await self._capture_log_redaction_context(
+                    session, job, JobSpec(job_id=job.job_id, harbor_job_config={})
+                )
+                await session.commit()
             if job.kind == GATE_KIND:
                 # The gate has a `validity_gate_runs` row naming the task, and
                 # checking it here is what stops a gate result being written
@@ -1522,6 +1537,8 @@ class JobService:
                 )
                 await session.commit()
                 return job
+            await self._capture_log_redaction_context(session, job, spec)
+            await session.commit()
             handle = await self._with_observer(job, runner, runner.submit, spec)
         except PlacementDecisionUnresolvable as exc:
             await self._nack(
@@ -2830,6 +2847,117 @@ class JobService:
                 type(exc).__name__,
             )
 
+    async def _log_redaction_source_job_id(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> UUID | None:
+        """Resolve retained-output lineage from platform rows, never a path alone."""
+        if job.retry_of_trial_id is not None:
+            trial = await session.get(Trial, job.retry_of_trial_id)
+            source = (
+                await session.get(JobSubmission, trial.job_id)
+                if trial is not None and trial.job_id is not None
+                else None
+            )
+            return (
+                source.job_id
+                if source is not None and source.submitted_by == job.submitted_by
+                else None
+            )
+        sources = job.harbor_job_config.get("source_jobs")
+        if (
+            job.retained_output_ref is None
+            or not isinstance(sources, list)
+            or sources
+            != [{"action": "regrade", "type": "cas", "path": job.retained_output_ref}]
+        ):
+            return None
+        from ge_api.db.tables.run_groups import RunGroupAttemptExecution
+
+        return await session.scalar(
+            sa.select(JobSubmission.job_id)
+            .join(
+                RunGroupAttemptExecution,
+                RunGroupAttemptExecution.predecessor_job_id == JobSubmission.job_id,
+            )
+            .where(
+                RunGroupAttemptExecution.job_id == job.job_id,
+                RunGroupAttemptExecution.attempt_number > 0,
+                JobSubmission.retained_output_ref == job.retained_output_ref,
+                JobSubmission.task_id == job.task_id,
+                JobSubmission.submitted_by == job.submitted_by,
+            )
+        )
+
+    async def _capture_log_redaction_context(
+        self, session: AsyncSession, job: JobSubmission, spec: JobSpec
+    ) -> None:
+        """Retain the exact injected masking values before any runner can launch."""
+        await lock_secret_registry(session)
+        materials: list[str] = []
+        credential_ids: set[UUID] = set()
+        diagnostics_unavailable = False
+        if job.attempts > 1:
+            try:
+                previous = await load_job_log_redaction_materials(
+                    session, self._services.secrets, job.job_id
+                )
+            except JobLogRedactionUncertified:
+                diagnostics_unavailable = True
+            else:
+                diagnostics_unavailable = previous is None
+        if job.retry_of_trial_id is not None or job.harbor_job_config.get(
+            "source_jobs"
+        ):
+            source_job_id = await self._log_redaction_source_job_id(session, job)
+            if source_job_id is None:
+                diagnostics_unavailable = True
+            else:
+                try:
+                    inherited = await load_job_log_redaction_materials(
+                        session, self._services.secrets, source_job_id
+                    )
+                except JobLogRedactionUncertified:
+                    diagnostics_unavailable = True
+                else:
+                    if inherited is None:
+                        diagnostics_unavailable = True
+                    else:
+                        materials.extend(inherited)
+                        credential_ids.update(
+                            await load_job_log_redaction_credential_ids(
+                                session, source_job_id
+                            )
+                        )
+        for role, credential in (
+            (CredentialRole.AGENT, spec.credential),
+            (CredentialRole.JUDGE, spec.judge_credential),
+        ):
+            if credential is not None:
+                credential_id = await session.scalar(
+                    sa.select(JobCredential.credential_id).where(
+                        JobCredential.job_id == job.job_id, JobCredential.role == role
+                    )
+                )
+                if credential_id is not None:
+                    credential_ids.add(credential_id)
+                materials.extend(
+                    value
+                    for value in credential.env.values()
+                    if has_credential_shape(value)
+                )
+        if spec.gateway_runtime is not None:
+            materials.append(spec.gateway_runtime.key)
+        if spec.litellm_key and has_credential_shape(spec.litellm_key):
+            materials.append(spec.litellm_key)
+        await record_job_log_redaction_context(
+            session,
+            self._services.secrets,
+            job.job_id,
+            materials,
+            diagnostics_unavailable=diagnostics_unavailable,
+            credential_ids=tuple(credential_ids),
+        )
+
     async def _live_preview_scrubber(
         self, session: AsyncSession, job: JobSubmission
     ) -> Callable[[str], str] | None:
@@ -3263,9 +3391,12 @@ class JobService:
             if swept_routes:
                 await session.commit()
                 touched += swept_routes
+            touched += await purge_revoked_job_log_contexts(
+                session, self._services.secrets
+            )
+            await session.commit()
             refreshed = await self._refresh_expiring_credentials(session)
-            # Commit even when nothing refreshed: the sweep's FOR UPDATE rows
-            # stay locked until this releases, blocking concurrent preflights.
+            # Release per-credential refresh locks before unrelated queue work.
             await session.commit()
             touched += refreshed
             indexed = await self._index_task_runtime(session)

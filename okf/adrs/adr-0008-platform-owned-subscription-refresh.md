@@ -11,7 +11,7 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-09-11T20:25:00Z"
+timestamp: "2026-09-11T20:35:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
@@ -21,8 +21,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-11T20:25:00Z"
-  method: "PR348 late-review re-attestation: the CheaperInference cache-price route remains vault-resolved at worker activation. OAuth refresh and retry behavior are unchanged; focused core/API/worker checks passed."
+  at: "2026-09-11T20:35:00Z"
+  method: "Combined PR347 refresh admission and PR348 CheaperInference cache-price routing. Refresh locking, durable rotations, vault-only gateway activation, and focused credential/core/API/worker checks passed. No live migration or deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -91,6 +91,13 @@ not touch.
    `JUDGE` credential on the replacement -- the agent never runs, so an
    agent-role credential has nothing to authorize.
 
+Preflight stages provider calls before publication and commits successful rotations
+in an owned transaction before raising a deferred refusal. A rejected submission
+cannot roll back those rotations or commit unrelated caller writes. Only one
+preflight per engine may acquire the extra connection; other due submissions
+receive a retry-shortly refusal before nested checkout. Non-due credentials
+bypass admission, so requests never queue behind refresh while holding pool leases.
+
 ## Alternatives considered
 
 - **Re-import from the laptop at dispatch.** Works only while the worker runs
@@ -117,3 +124,19 @@ not touch.
 - A shared login stays fatal: the platform needs its own Codex login
   (`CODEX_HOME=~/.codex-platform codex login`) because the CLI's next refresh
   revokes whichever refresh token it did not mint.
+
+
+## Diagnostic masking retention (2026-09-11)
+
+PR347 copies injected masking inputs into SecretStore before job launch and adds
+only opaque job-log references to the existing GC registry. These copies survive
+normal rotation, but explicit credential revocation immediately invalidates
+associated contexts, including inherited regrade copies. User erasure nulls the
+credential association and also invalidates reads. Worker cleanup physically
+deletes at most 32 invalidated copies per pass, retaining retry/completion state.
+Durable invalidation prevents partial masking or legacy fallback during cleanup. The copies never supply execution or retry
+credentials; the original binding and retry authorization rules still apply.
+Job deletion releases the references for serialized garbage collection. Missing
+or corrupt copies refuse the diagnostic read. This is read-time masking, not
+capture-time sanitization of raw artifacts. See the retained-job-log section in
+[run submission](../architectures/run-submission.md).

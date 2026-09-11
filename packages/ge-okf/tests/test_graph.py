@@ -144,6 +144,35 @@ def test_graph_resolves_bundle_absolute_source_in_nested_bundle(tmp_path: Path):
     ]
 
 
+def test_graph_normalizes_existing_parent_relative_links_in_nested_workspace(
+    tmp_path: Path,
+):
+    canonical = tmp_path / "checkout"
+    workspace = canonical / ".worktrees" / "branch"
+    concept = workspace / "okf" / "agents" / "README.md"
+    source = workspace / "packages" / "ge-core" / "catalog.py"
+    canonical_source = canonical / "packages" / "ge-core" / "catalog.py"
+    concept.parent.mkdir(parents=True)
+    source.parent.mkdir(parents=True)
+    canonical_source.parent.mkdir(parents=True)
+    source.write_text("# active worktree source\n", encoding="utf-8")
+    canonical_source.write_text("# canonical source\n", encoding="utf-8")
+    concept.write_text(
+        "---\n"
+        "type: Index\n"
+        "title: Agents\n"
+        "description: Agent catalog index.\n"
+        "---\n\n"
+        "# Agents\n\n[Catalog](../../packages/ge-core/catalog.py)\n",
+        encoding="utf-8",
+    )
+
+    graph = build_knowledge_graph(workspace / "okf", workspace_root=workspace)
+
+    assert "packages/ge-core/catalog.py" in {node.id for node in graph.nodes}
+    assert "../../packages/ge-core/catalog.py" not in {node.id for node in graph.nodes}
+
+
 def test_graph_algorithms(sample_populated_kb: Path, tmp_path: Path):
     builder = KnowledgeGraphBuilder(
         workspace_root=tmp_path, okf_root=sample_populated_kb
