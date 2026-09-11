@@ -22,7 +22,7 @@ sources:
 verified:
   by: "controller"
   at: "2026-09-11T19:33:12.213389Z"
-  method: "PR347 refresh admission follow-up: eight focused credential tests passed, including zero nested checkouts for busy contenders, unaffected non-due credentials, and durable rotations after later refusal and caller rollback. Ruff and mypy passed. Prior ec43d440 passed 4175 tests and static checks; GitHub CI green. No live migration or deployment claimed."
+  method: "PR347 refresh admission follow-up: eight focused credential tests passed, including zero nested checkouts for busy contenders, unaffected non-due credentials, and durable rotations after later refusal and caller rollback. Ruff and mypy passed. Prior 3afc4ccb passed 4180 tests and static checks. The merged PR345 source retains its Docker registry staging and linux/amd64 checks; conflicting verification metadata keeps this later attestation. No live migration or deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"

@@ -429,6 +429,14 @@ class JobSubmission(Base):
     @property
     def environment_kwargs(self) -> dict[str, Any]:
         """The provider selection as the runner port carries it (121)."""
+        if self.environment == "docker":
+            if not self.sandbox_images:
+                return {}
+            return {
+                "images": {
+                    row.reference: row.registry_reference for row in self.sandbox_images
+                }
+            }
         if self.environment == "awsbatch":
             return {
                 "resources": {

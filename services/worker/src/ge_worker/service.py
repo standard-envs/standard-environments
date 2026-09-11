@@ -115,6 +115,7 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
+from ge_core.harbor.local_image_staging import LocalImageUnavailable
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
@@ -1508,6 +1509,17 @@ class JobService:
                 error=str(exc),
                 failure_reason="environment_configuration",
                 failure_retryable=False,
+            )
+            return job
+        except LocalImageUnavailable as exc:
+            await self._discard_grading_retry_wrapper(job)
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=str(exc),
+                failure_reason="environment_image_unavailable",
+                failure_retryable=False,
+                failure_stage=_retry_failure_stage(job),
             )
             return job
         except EvidenceCleanupIncomplete as exc:
