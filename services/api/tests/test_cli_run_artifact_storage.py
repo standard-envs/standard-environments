@@ -174,6 +174,26 @@ async def test_store_cli_trial_artifacts_still_refuses_special_files(
 
 
 @pytest.mark.asyncio
+async def test_store_cli_trial_artifacts_refuses_reserved_manifest_symlink(
+    tmp_path: Path,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}\n")
+    (source_trial / ".ge-retained-symlinks.json").symlink_to(outside)
+
+    with pytest.raises(ValueError, match="reserved path"):
+        await store_cli_trial_artifacts(
+            LocalFileStorage(tmp_path / "object-store"),
+            tmp_path / "artifact-cache",
+            projected_job_id=uuid4(),
+            trial_name=trial_name,
+            source_job_dir=source_job,
+            source_trial_dir=source_trial,
+        )
+
+
+@pytest.mark.asyncio
 async def test_missing_reward_details_is_reconstructed_from_exact_result_rewards(
     tmp_path: Path,
 ) -> None:

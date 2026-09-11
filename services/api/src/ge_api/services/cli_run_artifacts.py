@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -251,46 +253,71 @@ def _analysis_report_core(value: object) -> str | None:
     if not isinstance(summary, str) or not isinstance(checks, Mapping) or not checks:
         return None
     for check in checks.values():
+        outcome = check.get("outcome") if isinstance(check, Mapping) else None
         if (
             not isinstance(check, Mapping)
-            or check.get("outcome") not in {"pass", "fail", "not_applicable"}
+            or not isinstance(outcome, str)
+            or outcome not in {"pass", "fail", "not_applicable"}
             or not isinstance(check.get("explanation"), str)
         ):
             return None
     return _report_core(value)
 
 
+def _assert_symlink_free_analysis_job(directory: Path) -> None:
+    """Keep generic result loading inside the retained analyzer job tree."""
+    for root, directory_names, file_names in os.walk(directory, followlinks=False):
+        root_path = Path(root)
+        for name in (*directory_names, *file_names):
+            child = root_path / name
+            if stat.S_ISLNK(child.lstat().st_mode):
+                raise ValueError("analysis job contains a symlinked evidence path")
+
+
 def _embedded_analysis_cores(path: Path) -> frozenset[str]:
-    """Find exact analyzer output objects retained inside its trajectory."""
-    if path.is_symlink():
-        return frozenset()
+    """Find exact reports the analyzer wrote to its declared output path."""
     try:
         trajectory, _ = _read_json_object(path)
     except (OSError, ValueError):
         return frozenset()
+    steps = trajectory.get("steps")
+    if not isinstance(steps, list):
+        return frozenset()
     cores: set[str] = set()
-    pending: list[object] = [trajectory]
-    while pending:
-        value = pending.pop()
-        core = _analysis_report_core(value)
-        if core is not None:
-            cores.add(core)
-        if isinstance(value, Mapping):
-            pending.extend(value.values())
-        elif isinstance(value, list):
-            pending.extend(value)
-        elif isinstance(value, str):
+    for step in steps:
+        if not isinstance(step, Mapping) or step.get("source") != "agent":
+            continue
+        tool_calls = step.get("tool_calls")
+        if not isinstance(tool_calls, list):
+            continue
+        for call in tool_calls:
+            if (
+                not isinstance(call, Mapping)
+                or call.get("function_name") != "write_to_file"
+            ):
+                continue
+            arguments = call.get("arguments")
+            if (
+                not isinstance(arguments, Mapping)
+                or arguments.get("TargetFile") != "/app/analysis.json"
+            ):
+                continue
+            content = arguments.get("CodeContent")
+            if not isinstance(content, str):
+                continue
             try:
-                decoded = json.loads(value)
+                decoded = json.loads(content)
             except (json.JSONDecodeError, RecursionError):
                 continue
-            if isinstance(decoded, (dict, list)):
-                pending.append(decoded)
+            core = _analysis_report_core(decoded)
+            if core is not None:
+                cores.add(core)
     return frozenset(cores)
 
 
 def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
     directory, job_ref = _job_directory(jobs_root, value)
+    _assert_symlink_free_analysis_job(directory)
     job_payload, job_raw = _read_json_object(directory / "result.json")
     job_id = _uuid(job_payload.get("id"))
     if job_id is None:
@@ -324,17 +351,18 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
         target = task_name.removeprefix("analyze-")
         if not target:
             continue
-        artifact_path = directory / trial_name / "artifacts/analysis.json"
-        if not artifact_path.is_file():
-            artifact_path = directory / trial_name / "analysis.json"
-        try:
-            artifact, _ = _read_json_object(artifact_path)
-        except (OSError, ValueError):
+        artifact_paths = (
+            directory / trial_name / "artifacts/analysis.json",
+            directory / trial_name / "analysis.json",
+        )
+        artifact_path = next((path for path in artifact_paths if path.exists()), None)
+        if artifact_path is None:
             legacy_targets.add(target)
             cores = _embedded_analysis_cores(
                 directory / trial_name / "agent/trajectory.json"
             )
         else:
+            artifact, _ = _read_json_object(artifact_path)
             cores = frozenset({_report_core(artifact)})
         for core in cores:
             candidate_by_target_core.setdefault((target, core), []).append(

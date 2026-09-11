@@ -61,7 +61,7 @@ def _copy_regular_tree(source: Path, target: Path) -> None:
     if source.is_symlink() or not source.is_dir():
         raise ValueError(f"historical trial must be a regular directory: {source}")
     reserved = source / _RETAINED_SYMLINKS_NAME
-    if reserved.exists() or reserved.is_symlink():
+    if reserved.is_symlink() or reserved.exists():
         raise ValueError(f"historical trial uses reserved path: {reserved}")
     target.mkdir(mode=0o755, parents=True)
     retained_symlinks: list[dict[str, str]] = []
