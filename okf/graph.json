@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T23:57:11.596332+00:00",
+    "extracted_at": "2026-09-11T00:04:45.641649+00:00",
     "root_path": ".",
     "node_count": 330,
     "edge_count": 819,
@@ -634,13 +634,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-10T23:56:46Z",
+      "timestamp": "2026-09-11T00:04:00Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "145fb8023025256b66624faa3407aceae56104a8759a7782b6290a00eef6fdba",
-        "word_count": 1472,
+        "sha256": "173c9359bbf3b4f8265bc0f0bd816814321a0676f9016dff2f3c78f246c57524",
+        "word_count": 1496,
         "verified_count": 1
       }
     },
@@ -1501,12 +1501,12 @@
       ],
       "description": "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-10T23:56:46Z",
+      "timestamp": "2026-09-11T00:04:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "130890ff973bc912c524ea8928a9626630f733b4cf93613dc5b3e275515c4fd8",
+        "sha256": "98419148de10ed4706c1c833f6d96f425ff06745a45d81b3b7d93e961542e549",
         "word_count": 2057,
         "verified_count": 1
       }
@@ -11423,7 +11423,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 199,
+        "line_number": 201,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -11437,7 +11437,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 199,
+        "line_number": 201,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -11451,7 +11451,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 233,
+        "line_number": 235,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
