@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import shutil
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -29,6 +30,8 @@ from ge_core.ports.runner import JobSpec, RunStatus
 
 logger = logging.getLogger(__name__)
 _TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
+_SUBMIT_SETTLEMENT_GRACE_SECONDS = 5.0
+_ROLLBACK_SETTLEMENT_GRACE_SECONDS = 1.0
 
 
 async def _terminate_active_smoke(runner, handle) -> None:
@@ -43,19 +46,58 @@ async def _terminate_active_smoke(runner, handle) -> None:
             current = await runner.status(current)
 
 
-async def _submit_despite_cancellation(runner, spec):
-    """Finish the submit handshake before propagating task cancellation."""
-    submission = asyncio.create_task(runner.submit(spec))
+async def _finish_despite_cancellation(awaitable):
+    """Finish a lifecycle handshake before reporting task cancellation."""
+    operation = asyncio.create_task(awaitable)
     cancelled = False
     while True:
         try:
-            handle = await asyncio.shield(submission)
+            result = await asyncio.shield(operation)
             break
         except asyncio.CancelledError:
             cancelled = True
-            if submission.done() and submission.cancelled():
+            if operation.done() and operation.cancelled():
                 raise
-    return handle, cancelled
+    return result, cancelled
+
+
+async def _submit_despite_cancellation(runner, spec):
+    """Give submit a bounded chance to return a handle after cancellation."""
+    operation = asyncio.create_task(runner.submit_abandonable(spec))
+    try:
+        return await asyncio.shield(operation), False
+    except asyncio.CancelledError:
+        try:
+            result, _ = await _finish_despite_cancellation(
+                asyncio.wait_for(
+                    asyncio.shield(operation),
+                    timeout=_SUBMIT_SETTLEMENT_GRACE_SECONDS,
+                )
+            )
+        except TimeoutError:
+            # Cancelling an ``asyncio.to_thread`` task does not stop its worker.
+            # Fence the runner's process-launch boundary, or recover the handle
+            # if launch already won the race, so the caller can terminate it.
+            rollback = asyncio.create_task(runner.rollback_submission(spec.job_id))
+            try:
+                handle, _ = await _finish_despite_cancellation(
+                    asyncio.wait_for(
+                        asyncio.shield(rollback),
+                        timeout=_ROLLBACK_SETTLEMENT_GRACE_SECONDS,
+                    )
+                )
+            except TimeoutError:
+                handle = None
+                rollback.add_done_callback(_consume_task_result)
+            operation.add_done_callback(_consume_task_result)
+            return handle, True
+        return result, True
+
+
+def _consume_task_result(task: asyncio.Task) -> None:
+    """Retrieve a late daemon-backed lifecycle result after its caller left."""
+    if not task.cancelled():
+        task.exception()
 
 
 #: Never copied into a record: the runner's credential channels.
@@ -149,6 +191,7 @@ async def run_gateway_smoke(
     judge: str | None = None,
     record_dir: Path | None = None,
     record_tag: str | None = None,
+    agent_kwargs: dict[str, object] | None = None,
 ) -> GatewaySmokeProof:
     """Run one sanitized Harbor trial and retain proof only after success."""
     task = task.resolve()
@@ -168,21 +211,19 @@ async def run_gateway_smoke(
             "gateway smoke requires GE_METER__LITELLM_BASE_URL and "
             "GE_METER__LITELLM_MASTER_KEY"
         )
-    # The proxy client owns both URL contracts: a prefixed control-plane URL
-    # and the optional bare container-facing override.
-    base_url = (
-        LiteLlmProxyClient(
-            base_url=control_plane,
-            master_key=key,
-            runtime_base_url=settings.meter.litellm_runtime_base_url,
-        )
-        .runtime(key)
-        .base_url
+    if not math.isfinite(timeout_seconds) or not 0 < timeout_seconds <= 3600:
+        raise ValueError("gateway smoke timeout must be between 0 and 3600 seconds")
+    proxy = LiteLlmProxyClient(
+        base_url=control_plane,
+        master_key=key,
+        runtime_base_url=settings.meter.litellm_runtime_base_url,
     )
     snapshot = discover_harness_registry()
     plan = HarnessRegistryView.from_snapshot(snapshot).gateway_smoke_plan(
         harness, gateway_model
     )
+    if plan.channel is None:
+        raise ValueError("gateway smoke requires a proven delivery channel")
     runner = LocalHarborRunner(
         settings.runner_work_dir / "gateway-smokes",
         harbor_bin=settings.runner.harbor_bin,
@@ -190,28 +231,55 @@ async def run_gateway_smoke(
         n_concurrent_trials=1,
     )
     job_id = uuid4()
-    spec = JobSpec(
-        job_id=job_id,
-        harbor_job_config={
-            "n_attempts": 1,
-            "agents": [{"name": harness, "model_name": plan.harbor_model}],
-            "tasks": [{"path": str(task)}],
-        },
-        environment=settings.runner.environment.value,
-        extra_env=extra_env,
-        gateway_runtime=GatewayRuntime(
-            key=key,
-            base_url=base_url,
-            protocol=plan.protocol,
-        ),
-    )
-    handle, cancelled_during_submit = await _submit_despite_cancellation(runner, spec)
+    key_alias = f"ge-smoke-{job_id}"
+    grant = None
+    handle = None
     failure: BaseException | None = None
     try:
-        if cancelled_during_submit:
+        grant, cancelled_during_mint = await _finish_despite_cancellation(
+            proxy.mint_scoped_key(
+                alias=key_alias,
+                models=(gateway_model,) if judge is None else (gateway_model, judge),
+                max_budget_usd=0.10,
+                duration=f"{math.ceil(timeout_seconds) + 60}s",
+                metadata={
+                    "purpose": "operator-harness-smoke",
+                    "job_id": str(job_id),
+                },
+            )
+        )
+        smoke_key = grant.secret.get_secret_value()
+        if cancelled_during_mint:
             raise asyncio.CancelledError
+        spec = JobSpec(
+            job_id=job_id,
+            harbor_job_config={
+                "n_attempts": 1,
+                "gateway_channel": plan.channel.as_mapping(),
+                "agents": [
+                    {
+                        "name": harness,
+                        "model_name": plan.harbor_model,
+                        **({"kwargs": agent_kwargs} if agent_kwargs else {}),
+                    }
+                ],
+                "tasks": [{"path": str(task)}],
+            },
+            environment=settings.runner.environment.value,
+            extra_env=extra_env,
+            gateway_runtime=GatewayRuntime(
+                key=smoke_key,
+                base_url=proxy.runtime(smoke_key).base_url,
+                protocol=plan.protocol,
+            ),
+        )
         try:
             async with asyncio.timeout(timeout_seconds):
+                handle, cancelled_during_submit = await _submit_despite_cancellation(
+                    runner, spec
+                )
+                if cancelled_during_submit:
+                    raise asyncio.CancelledError
                 while handle.status in (RunStatus.PENDING, RunStatus.RUNNING):
                     await asyncio.sleep(1)
                     handle = await runner.status(handle)
@@ -239,24 +307,41 @@ async def run_gateway_smoke(
             recorded = record_job(
                 trials[0].parent,
                 record_dir=record_dir,
-                tag=record_tag or f"real-{harness}-self-hosted",
+                tag=record_tag or f"real-{harness}-{proof.provider}",
                 proof_note=f"Proof: {proof.provider} {proof.gateway_model}, "
                 f"trial `{proof.trial_id}`, {proof.trial_result_sha256}",
-                secrets=[key],
+                secrets=[key, smoke_key],
             )
             logger.info("gateway smoke recorded at %s", recorded)
     except BaseException as exc:
         failure = exc
         try:
-            await _terminate_active_smoke(runner, handle)
+            if handle is not None:
+                await _terminate_active_smoke(runner, handle)
         except BaseException:
             logger.exception("gateway smoke termination also failed")
         raise
     finally:
         try:
-            cleanup = await asyncio.to_thread(runner.discard_secrets, job_id)
-            if not cleanup.complete:
-                raise ValueError("gateway smoke credential cleanup did not complete")
+            try:
+                cleanup = await asyncio.to_thread(runner.discard_secrets, job_id)
+                if not cleanup.complete:
+                    raise ValueError(
+                        "gateway smoke credential cleanup did not complete"
+                    )
+            finally:
+                if grant is not None:
+                    _, cancelled_during_revoke = await _finish_despite_cancellation(
+                        proxy.revoke_virtual_key(grant.token_id)
+                    )
+                    if cancelled_during_revoke:
+                        raise asyncio.CancelledError
+                else:
+                    _, cancelled_during_revoke = await _finish_despite_cancellation(
+                        proxy.revoke_virtual_key_alias(key_alias)
+                    )
+                    if cancelled_during_revoke:
+                        raise asyncio.CancelledError
         except BaseException:
             if failure is None:
                 raise
