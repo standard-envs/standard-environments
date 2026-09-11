@@ -361,7 +361,7 @@ async def _plan(
     if set(source_ids) & set(analysis_ids):
         raise CliRunImportConflict("run and analyzer source identities overlap")
     publication_dataset_id: UUID | None = None
-    if not inventory.trials and inventory.publication_dataset_id is not None:
+    if inventory.trials or inventory.publication_dataset_id is not None:
         publication = await _resolve_canonical_publication(
             session,
             inventory.catalog_dataset_id,
@@ -373,10 +373,14 @@ async def _plan(
         await resolve_canonical_target(
             session,
             artifact,
-            publication_dataset_id=inventory.publication_dataset_id,
+            publication_dataset_id=publication_dataset_id,
         )
         for artifact in inventory.trials
     ]
+    if any(
+        target.publication.dataset_id != publication_dataset_id for target in targets
+    ):
+        raise CliRunImportConflict("planned trials span canonical publications")
     planned: list[_PlannedTrial] = []
     already_present = 0
     for artifact, target in zip(inventory.trials, targets, strict=True):
@@ -425,8 +429,6 @@ async def _plan(
                 analysis_exists,
             )
         )
-    if planned:
-        publication_dataset_id = planned[0].target.publication.dataset_id
     return planned, already_present, publication_dataset_id
 
 
@@ -435,12 +437,13 @@ async def _observed_count(session: AsyncSession, dataset_id: UUID) -> int:
         sa.select(sa.func.count(sa.distinct(JobSubmission.job_id)))
         .select_from(JobSubmission)
         .join(
-            CanonicalDatasetTask,
-            CanonicalDatasetTask.task_id == JobSubmission.task_id,
+            CliJobImport,
+            CliJobImport.job_id == JobSubmission.job_id,
         )
         .where(
             JobSubmission.kind == HARBOR_RUN_KIND,
-            CanonicalDatasetTask.dataset_id == dataset_id,
+            CliJobImport.dataset_id == dataset_id,
+            CliJobImport.projection_kind == CLI_TASK_RUN,
         )
     )
     return int(value or 0)

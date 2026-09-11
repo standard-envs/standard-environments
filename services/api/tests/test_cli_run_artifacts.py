@@ -1083,6 +1083,37 @@ def test_blocked_catalog_entry_still_makes_publication_selector_ambiguous(
         )
 
 
+def test_run_selector_cannot_match_two_selected_catalog_entries(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    path = catalog_root / "catalog.json"
+    catalog = json.loads(path.read_text())
+    duplicate = dict(catalog["datasets"][0])
+    duplicate.update(
+        {
+            "id": "other/benchmark",
+            "path": "example/benchmark",
+            "manifest_path": "example/benchmark/tasks/dataset.toml",
+            "task_index": "example/benchmark/task-index.json",
+            "tasks_path": "example/benchmark/tasks",
+        }
+    )
+    catalog["datasets"].append(duplicate)
+    path.write_text(json.dumps(catalog))
+
+    with pytest.raises(ValueError, match="run selector selects multiple"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            run_ids={"example/benchmark": "old-run"},
+            publication_targets=(
+                DatasetPublicationTarget("example", uuid4()),
+                DatasetPublicationTarget("other/benchmark", uuid4()),
+            ),
+        )
+
+
 def test_publication_target_must_match_one_catalog_entry(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
 

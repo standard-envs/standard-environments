@@ -747,6 +747,7 @@ def inventory_cli_runs(
     issues: list[InventoryIssue] = []
     seen_selectors: set[str] = set()
     seen_run_selectors: set[str] = set()
+    run_selector_match_counts = {selector: 0 for selector in run_ids or {}}
     publication_match_counts = {target: 0 for target in publication_targets}
     for entry in snapshot.entries:
         dataset_id = entry.definition.catalog_dataset_id
@@ -773,6 +774,12 @@ def inventory_cli_runs(
                 f"multiple publication targets select catalog entry {dataset_id}"
             )
         matching_run_selectors = selectors & set(run_ids or {})
+        for selector in matching_run_selectors:
+            run_selector_match_counts[selector] += 1
+            if run_selector_match_counts[selector] > 1:
+                raise ValueError(
+                    f"run selector selects multiple catalog entries: {selector}"
+                )
         seen_run_selectors.update(matching_run_selectors)
         selected_run_ids = {
             (run_ids or {})[selector] for selector in matching_run_selectors

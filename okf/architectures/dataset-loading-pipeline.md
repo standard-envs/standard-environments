@@ -40,8 +40,8 @@ generated:
   at: "2026-09-11T17:38:18Z"
 verified:
   by: "codex/cli-publication-selector"
-  at: "2026-09-11T22:37:18Z"
-  method: "PR349 review closure after main reconciliation: publication uniqueness counts blocked and runnable catalog matches before eligibility filtering, and empty retained inventories preserve the pinned publication for observed-run counts. Exact publication/source-task attribution and main's Docker image staging contract remain intact; 75 focused tests and static checks passed. No new live deployment acceptance is claimed."
+  at: "2026-09-11T22:55:00Z"
+  method: "PR349 review closure after main reconciliation: publication and run-selector uniqueness count all selected catalog matches before eligibility filtering; one publication is resolved for an entire import plan; empty inventories retain that identity; and observed-run counts use exact import provenance. Exact publication/source-task attribution and main's Docker image staging contract remain intact. No new live deployment acceptance is claimed."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -58,7 +58,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-11T22:37:18Z"
+timestamp: "2026-09-11T22:55:00Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -222,7 +222,9 @@ identity, together with the executed task digest, to exactly one membership
 inside that publication. A canonical Harbor-name match is checked for agreement
 before source-task fallback or digest filtering. Every explicit run selector
 must match the selected entry through its catalog ID or dataset-root alias, and
-two aliases cannot select different runs for the same entry. Zero
+two aliases cannot select different runs for the same entry. One run selector
+also cannot match multiple selected catalog entries through overlapping aliases.
+Zero
 matches are reported as missing attribution; multiple matches are reported as
 non-unique attribution.
 Each publication selector must identify exactly one catalog entry, including
@@ -232,7 +234,10 @@ Both conditions fail closed before any run, analysis, or artifact snapshot is
 written. Apply mode stores only exact projections and content-addressed evidence;
 replaying the same import reports those rows as already present. An empty
 selected inventory retains its pinned publication identity so the dry-run and
-apply reports still count already-observed task runs for that publication.
+apply reports still count already-observed task runs for that publication. A
+non-empty plan resolves its publication once before resolving any trials, and
+observed counts join each task-run projection to its exact import-provenance
+publication rather than counting every publication that shares the task.
 
 ## Configuration Reference
 
