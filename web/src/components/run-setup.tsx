@@ -29,6 +29,7 @@ import {
   startConfiguredRun,
 } from "@/data/run-setup";
 import {
+  agentOffersAnyByokModel,
   agentOffersGatewayModel,
   agentOffersByokModel,
   agentOffersModel,
@@ -93,6 +94,13 @@ function targetIsCurrent(
 ): boolean {
   const agent = roster.find((candidate) => candidate.name === target.harness);
   if (!agent || agent.state !== "available") return false;
+  if (
+    agentOffersAnyByokModel(agent, target.providerModelId) &&
+    !agentOffersGatewayModel(agent, target.providerModelId) &&
+    !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
+  ) {
+    return false;
+  }
   const gatewayRouted = agentUsesGatewayRoute(
     agent,
     target.providerModelId,
@@ -290,6 +298,13 @@ export function runTargetRefusal(
     const agent = roster.find((candidate) => candidate.name === target.harness);
     if (!agent) return "The selected harness is no longer in the server roster.";
     if (agent.state !== "available") return agent.reason ?? "unavailable";
+    if (
+      agentOffersAnyByokModel(agent, target.providerModelId) &&
+      !agentOffersGatewayModel(agent, target.providerModelId) &&
+      !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
+    ) {
+      return "Select a CheaperInference credential for this model.";
+    }
     const gatewayRouted = agentUsesGatewayRoute(
       agent,
       target.providerModelId,
@@ -520,10 +535,12 @@ export function useRunSetupController(
           ...(gatewayRouted && credentialId
             ? { credentialSource: "byo_api_key" as const }
             : {}),
-          ...(!gatewayRouted && agent.satisfyingCredentialId
+          ...(!gatewayRouted && gateway !== "litellm" && agent.satisfyingCredentialId
             ? { credentialId: agent.satisfyingCredentialId }
             : {}),
-          ...(!gatewayRouted && agent.satisfyingCredentialSource
+          ...(!gatewayRouted &&
+          gateway !== "litellm" &&
+          agent.satisfyingCredentialSource
             ? { credentialSource: agent.satisfyingCredentialSource }
             : {}),
         },
@@ -551,9 +568,13 @@ export function useRunSetupController(
             credentialId,
           );
           const nativeCredentialId =
-            target.credentialId ?? agent.satisfyingCredentialId;
+            gateway === "litellm"
+              ? undefined
+              : (target.credentialId ?? agent.satisfyingCredentialId);
           const credentialSource =
-            target.credentialSource ?? agent.satisfyingCredentialSource;
+            gateway === "litellm"
+              ? undefined
+              : (target.credentialSource ?? agent.satisfyingCredentialSource);
           return {
             harness: target.harness,
             providerModelId,
@@ -1117,7 +1138,7 @@ export function EmptyRun({
                   setPendingModel(model);
                   if (!offered) {
                     onPickAgent("");
-                  } else if (credentialId) {
+                  } else if (matchingByokCredentials.length > 0) {
                     onPickModel(model, "litellm", credentialId);
                   } else {
                     onPickModel(model);
@@ -1178,7 +1199,7 @@ export function EmptyRun({
                   matchingByokCredentials.length === 1
                     ? matchingByokCredentials[0]
                     : undefined;
-                if (credentialId) {
+                if (matchingByokCredentials.length > 0) {
                   onPickAgent(
                     event.target.value,
                     selectedModel || undefined,
@@ -1266,7 +1287,9 @@ export function EmptyRun({
                 value={
                   target?.credentialSource === "byo_api_key" && target.credentialId
                     ? `byok:${target.credentialId}`
-                    : "platform"
+                    : selectedPlatformAvailable
+                      ? "platform"
+                      : ""
                 }
                 onChange={(event) => {
                   const credentialId = event.target.value.replace(/^byok:/, "");
@@ -1277,6 +1300,11 @@ export function EmptyRun({
                   );
                 }}
               >
+                {!selectedPlatformAvailable && !target?.credentialId ? (
+                  <option value="" disabled>
+                    choose a credential…
+                  </option>
+                ) : null}
                 {selectedPlatformAvailable ? (
                   <option value="platform">Platform LiteLLM</option>
                 ) : null}

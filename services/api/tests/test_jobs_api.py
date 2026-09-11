@@ -3293,6 +3293,99 @@ async def test_duplicate_cheaperinference_submission_reuses_active_gateway_inten
     )
 
 
+async def test_cheaperinference_replay_rehydrates_after_the_active_job_terminalizes(
+    client, api_app, session, task, tmp_path, monkeypatch
+) -> None:
+    import ge_api.services.jobs as jobs_service
+
+    catalog_calls: list[object] = []
+    credential = await _with_cheaperinference_byok(
+        api_app,
+        session,
+        tmp_path,
+        catalog_calls=catalog_calls,
+    )
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {
+                "harness": "goose",
+                "provider_model_id": "cheaperinference/gpt-4.1-nano",
+            }
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    first_id = UUID(first.json()["job_id"])
+    first_route = await session.get(JobGatewayRoute, first_id)
+    assert first_route is not None
+
+    original_lock = jobs_service._lock_submission_scope
+
+    async def terminalize_before_locked_lookup(*args, **kwargs):
+        await original_lock(*args, **kwargs)
+        locked_session = args[0]
+        await locked_session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == first_id)
+            .values(status=RunStatus.SUCCEEDED)
+        )
+
+    monkeypatch.setattr(
+        jobs_service, "_lock_submission_scope", terminalize_before_locked_lookup
+    )
+    rerun = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+
+    assert rerun.status_code == 202, rerun.text
+    rerun_id = UUID(rerun.json()["job_id"])
+    assert rerun_id != first_id
+    rerun_route = await session.get(JobGatewayRoute, rerun_id)
+    assert rerun_route is not None
+    assert rerun_route.deployment_alias != first_route.deployment_alias
+    assert rerun_route.catalog_observed_at is not None
+    assert len(catalog_calls) == 2
+
+
+async def test_cheaperinference_active_replay_refreshes_an_expired_price_snapshot(
+    client, api_app, session, task, tmp_path
+) -> None:
+    catalog_calls: list[object] = []
+    credential = await _with_cheaperinference_byok(
+        api_app,
+        session,
+        tmp_path,
+        catalog_calls=catalog_calls,
+    )
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {
+                "harness": "goose",
+                "provider_model_id": "cheaperinference/gpt-4.1-nano",
+            }
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    first = await client.post("/jobs", json=payload, headers=as_user("dev-contributor"))
+    route = await session.get(JobGatewayRoute, UUID(first.json()["job_id"]))
+    assert route is not None
+    route.catalog_observed_at = datetime.now(UTC) - timedelta(days=2)
+    await session.flush()
+
+    replay = await client.post(
+        "/jobs", json=payload, headers=as_user("dev-contributor")
+    )
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == first.json()["job_id"]
+    assert len(catalog_calls) == 2
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
+    )
+
+
 async def test_cheaperinference_budget_uses_the_highest_input_or_cache_rate(
     client, api_app, session, task, tmp_path
 ) -> None:

@@ -309,14 +309,17 @@ def _canonicalize_model_alias(
             for item in value
         ]
     if isinstance(value, dict):
-        return {
-            _canonicalize_model_alias(
+        canonicalized: dict[Any, Any] = {}
+        for key, item in value.items():
+            safe_key = _canonicalize_model_alias(
                 key, transient_alias=transient_alias, canonical_name=canonical_name
-            ): _canonicalize_model_alias(
+            )
+            if safe_key in canonicalized:
+                raise ValueError("model keys collide after alias canonicalization")
+            canonicalized[safe_key] = _canonicalize_model_alias(
                 item, transient_alias=transient_alias, canonical_name=canonical_name
             )
-            for key, item in value.items()
-        }
+        return canonicalized
     return value
 
 
@@ -730,6 +733,7 @@ async def ingest_job_result(
     _task_id_overrides: Mapping[UUID, UUID] | None = None,
     gateway_usage: GatewayUsage | None = None,
     canonical_model_name: str | None = None,
+    canonical_model_provider: str | None = None,
     transient_model_alias: str | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
@@ -897,6 +901,7 @@ async def ingest_job_result(
                     _gateway_usage=gateway_usage,
                     _trials_in_job=len(trial_candidates),
                     _canonical_model_name=canonical_model_name,
+                    _canonical_model_provider=canonical_model_provider,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -970,6 +975,7 @@ async def ingest_trial_result(
     _gateway_usage: GatewayUsage | None = None,
     _trials_in_job: int = 1,
     _canonical_model_name: str | None = None,
+    _canonical_model_provider: str | None = None,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -1049,7 +1055,11 @@ async def ingest_trial_result(
     if not isinstance(model_info, dict):
         model_info = {}
     if _canonical_model_name is not None:
-        model_info = {**model_info, "name": _canonical_model_name, "provider": "openai"}
+        model_info = {
+            **model_info,
+            "name": _canonical_model_name,
+            "provider": _canonical_model_provider or "openai",
+        }
         agent_info = {**agent_info, "model_info": model_info}
         scrubbed_trial = {**scrubbed_trial, "agent_info": agent_info}
     exception_info = scrubbed_trial.get("exception_info") or {}

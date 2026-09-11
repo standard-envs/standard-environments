@@ -101,6 +101,24 @@ async def test_a_real_zero_from_an_agent_that_called_the_model_stays_scored(
     assert await _rows(session, trial_id) == [("reward", 0.0, "scored", None)]
 
 
+async def test_canonical_model_identity_preserves_the_funding_provider(
+    session, users
+) -> None:
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _trial_result(trial_id, usage=412, rewards={"reward": 1.0}),
+        submitted_by="dev-admin",
+        _canonical_model_name="cheaperinference/gpt-4.1-nano",
+        _canonical_model_provider="cheaperinference",
+    )
+
+    trial = await session.get(Trial, trial_id)
+    assert trial is not None
+    assert trial.model_name == "cheaperinference/gpt-4.1-nano"
+    assert trial.model_provider == "cheaperinference"
+
+
 async def test_untrusted_trajectory_steps_cannot_clear_no_model_call_failure(
     session, users
 ) -> None:

@@ -841,6 +841,7 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
     )
     assert stored_trial is not None
     assert stored_trial.model_name == "cheaperinference/gpt-4.1-nano"
+    assert stored_trial.model_provider == "cheaperinference"
     assert stored_trial.resolved_model_name == "cheaperinference/gpt-4.1-nano"
     assert deployment_alias not in str(stored_trial.harbor_payload)
     assert virtual_key not in str(stored_trial.harbor_payload)

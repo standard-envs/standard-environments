@@ -83,6 +83,27 @@ export function agentOffersByokModel(
     : route.catalog.choices.includes(providerModelId);
 }
 
+export function agentOffersAnyByokModel(
+  agent: AgentRosterEntry | undefined,
+  providerModelId: string | undefined,
+): boolean {
+  if (!agent || !providerModelId || agent.state !== "available") return false;
+  return (agent.modelRoutes ?? []).some((route) => {
+    if (
+      route.fundingRoute !== "byo_api_key" ||
+      route.catalog.freshness === "unavailable"
+    ) {
+      return false;
+    }
+    return route.catalog.models
+      ? route.catalog.models.some(
+          (model) =>
+            model.providerModelId === providerModelId && model.available,
+        )
+      : route.catalog.choices.includes(providerModelId);
+  });
+}
+
 export function agentOffersGatewayModel(
   agent: AgentRosterEntry | undefined,
   providerModelId: string | undefined,

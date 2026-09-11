@@ -264,3 +264,19 @@ async def test_sync_rejects_a_json_escaped_reflection_of_the_api_key() -> None:
             )
 
     assert [request.url.host for request in requests] == ["api.cheaperinference.com"]
+
+
+async def test_sync_treats_deeply_nested_json_as_an_invalid_catalog() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"[" * 5000 + b"0" + b"]" * 5000)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        with pytest.raises(ValueError, match="catalog is invalid"):
+            await sync_cheaperinference_catalog(
+                proxy=proxy,
+                api_key="ci-secret",
+                http=http,
+            )

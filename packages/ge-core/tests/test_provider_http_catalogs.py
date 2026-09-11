@@ -804,6 +804,29 @@ async def test_cheaperinference_admission_refreshes_an_expired_cached_price() ->
     assert cached is admitted
 
 
+async def test_cheaperinference_admission_preserves_the_failure_ttl() -> None:
+    calls = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(503)
+
+    catalog = CheaperInferenceModelsCatalog(
+        MODEL_PROVIDERS["cheaperinference"],
+        _SecretStore(),
+        transport=_client(handler),
+    )
+    credential = _credential(CredentialProvider.CHEAPERINFERENCE)
+
+    first = await catalog.list_models(credential, FreshnessRequirement.ADMISSION_FRESH)
+    second = await catalog.list_models(credential, FreshnessRequirement.ADMISSION_FRESH)
+
+    assert calls == 1
+    assert first is second
+    assert first.freshness is CatalogFreshness.UNAVAILABLE
+
+
 async def test_cheaperinference_catalog_prefers_supplied_key_over_platform_key() -> (
     None
 ):

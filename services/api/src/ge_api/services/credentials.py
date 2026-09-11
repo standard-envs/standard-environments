@@ -1302,9 +1302,11 @@ async def revoke_credential(
     credential = await _read_credential_for_update(
         session, credential_id=credential_id, user_id=user_id
     )
+    # ``read_credential`` populated the identity map before the lock. Refresh
+    # while holding it so a concurrent committed revoke stays idempotent.
+    await session.refresh(credential)
     if credential.revoked_at is not None:
         return credential
-    await session.refresh(credential)
     moment = datetime.now(UTC)
     await store.delete(credential.secret_ref)
     credential.is_default = False

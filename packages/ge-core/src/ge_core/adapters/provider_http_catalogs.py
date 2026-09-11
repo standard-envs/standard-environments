@@ -165,7 +165,8 @@ class _CachedHttpCatalog:
                     else _FAILURE_TTL_SECONDS
                 )
                 admission_cache_is_fresh = (
-                    freshness is not FreshnessRequirement.ADMISSION_FRESH
+                    cached.catalog.freshness is CatalogFreshness.UNAVAILABLE
+                    or freshness is not FreshnessRequirement.ADMISSION_FRESH
                     or self._admission_cache_is_fresh(cached.catalog)
                 )
                 if time.monotonic() - cached.at < ttl and admission_cache_is_fresh:

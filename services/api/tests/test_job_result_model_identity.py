@@ -1,7 +1,9 @@
 from uuid import uuid4
 
+import pytest
+
 from ge_api.db.tables import Job, JobSubmission
-from ge_api.services.results import ingest_job_result
+from ge_api.services.results import _canonicalize_model_alias, ingest_job_result
 
 
 async def test_job_result_rewrites_transient_model_alias_before_persistence(
@@ -30,3 +32,12 @@ async def test_job_result_rewrites_transient_model_alias_before_persistence(
     assert job is not None
     assert job.harbor_payload["model"] == canonical
     assert job.harbor_payload["stats"]["evals"] == {canonical: {"model": canonical}}
+
+
+def test_alias_canonicalization_rejects_mapping_key_collisions() -> None:
+    with pytest.raises(ValueError, match="keys collide"):
+        _canonicalize_model_alias(
+            {"ge-ci-transient": 1, "cheaperinference/model": 2},
+            transient_alias="ge-ci-transient",
+            canonical_name="cheaperinference/model",
+        )

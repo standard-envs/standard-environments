@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-11T21:25:00Z"
+timestamp: "2026-09-11T21:45:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-11T21:25:00Z"
-  method: "PR348 late review: every runnable CheaperInference credential is selectable, paid admission refreshes expired prices and budgets the highest input or cache rate, failed preparation attempts both remote cleanups, and cancellation is rechecked before submit. Focused core/API/worker and migration checks passed; no new live acceptance is claimed."
+  at: "2026-09-11T21:45:00Z"
+  method: "PR348 review closure: credential shape precedes provider I/O, failed catalogs retain their outage TTL, replay identity and price freshness are revalidated at the submission lock, result canonicalization preserves provider identity and rejects collisions, and ambiguous BYOK funding blocks launch. Focused core/API/web checks passed; no new live acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -178,6 +178,11 @@ retaining evidence. Cleanup revokes the key, deletes the transient model and GE
 secret, and remains sweepable after partial failure. Failed preparation attempts
 virtual-key and model cleanup independently so one unavailable LiteLLM cleanup
 endpoint cannot suppress the other.
+Locally invalid short keys are rejected by the scrubber shape rule before any
+provider request. Provider failures retain the bounded failure-cache TTL even for
+paid-admission callers, preventing a serialized retry storm during an outage.
+Credential revocation refreshes the locked row before its idempotency check so a
+concurrent completed revoke never repeats secret deletion.
 
 The transient model registration carries every available cache-read and
 cache-creation token rate. Admission budgets the conservative highest applicable
@@ -192,7 +197,9 @@ upstream key; an expired snapshot is refused before any LiteLLM model is registe
 Platform and BYOK rows are separate funding choices even when their canonical
 model matches. Every runnable CheaperInference credential produces its own labeled
 route and credential-scoped catalog so the user can select any stored key, not only
-a designated default. A user-funded route is offered only to harnesses with retained
+a designated default. If more than one key can fund a model and the platform route
+is absent, the launch UI clears any prior route and requires an explicit matching
+credential instead of silently falling back. A user-funded route is offered only to harnesses with retained
 LiteLLM delivery proof. Automatic replacement retries are refused because they
 would reuse a stale credential catalog and price snapshot; a new user submission
 performs fresh admission.
@@ -201,9 +208,17 @@ An identical active-job submission is not a replacement retry. It rehydrates
 the retained gateway alias, upstream model, credential UUID, prices, and catalog
 provenance before contacting the provider, then runs the ordinary full intent
 comparison. A temporary catalog outage therefore cannot hide the already-active
-job, while any changed request is still refused as incompatible. New work
+job, while any changed request is still refused as incompatible. The active row
+is looked up again under the submission lock; if it changed while admission was
+running, the gateway intent is rehydrated from that locked result or receives a
+new job-scoped alias. Replayed prices must also pass the normal age/skew predicate.
+New work
 requires a credential-scoped price timestamp within the same 24-hour age and
 five-minute future-skew bounds used by the platform catalog.
+
+Terminal ingest rewrites both the opaque alias and its provider identity to the
+canonical CheaperInference values. Recursive result rewriting rejects mapping-key
+collisions instead of silently discarding one value after alias canonicalization.
 
 The worker rechecks durable cancellation immediately after the prepared route and
 log-redaction context are committed and before `runner.submit`. A request that

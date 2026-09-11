@@ -86,9 +86,12 @@ async def sync_cheaperinference_catalog(
                     raise ValueError("CheaperInference catalog is too large")
         try:
             payload: object = json.loads(body)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):
             raise ValueError("CheaperInference catalog is invalid") from None
-        catalog = normalize_cheaperinference_catalog(payload, secret=api_key)
+        try:
+            catalog = normalize_cheaperinference_catalog(payload, secret=api_key)
+        except RecursionError:
+            raise ValueError("CheaperInference catalog is invalid") from None
         registrations = [_registration(model, catalog) for model in catalog.models]
         live = {str(item["model_name"]) for item in registrations}
         retained = await proxy.platform_model_names(_PROVIDER)

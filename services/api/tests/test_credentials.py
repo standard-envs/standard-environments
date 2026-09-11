@@ -398,6 +398,27 @@ async def test_short_credential_is_refused(
     assert "8 characters" in detail
 
 
+async def test_short_cheaperinference_credential_never_reaches_provider_validation(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def must_not_validate(*args, **kwargs):
+        raise AssertionError("local shape rejection must precede provider I/O")
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", must_not_validate
+    )
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(provider="cheaperinference", kind="api_key", secret="1"),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 422, response.text
+    assert "scrubber" in response.json()["detail"].lower()
+
+
 async def test_a_cloud_platform_scoped_google_token_is_accepted_for_antigravity(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
@@ -901,6 +922,53 @@ async def test_revoking_cheaperinference_requests_active_route_cancellation(
 
     assert credential.revoked_at is not None
     assert job.cancel_requested_at is not None
+
+
+async def test_concurrent_revoke_refreshes_the_locked_identity_map_row(
+    engine, tmp_path
+) -> None:
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"revoke-race-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "revoke-race")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+        credential = await register_credential(
+            setup,
+            store,
+            user_id=user_id,
+            provider=CredentialProvider.ANTHROPIC,
+            kind=CredentialKind.API_KEY,
+            secret=FAKE_ANTHROPIC_KEY,
+            salt="revoke-race",
+        )
+        await setup.commit()
+        credential_id = credential.credential_id
+
+    try:
+        async with factory() as stale:
+            loaded = await stale.get(UserCredential, credential_id)
+            assert loaded is not None and loaded.revoked_at is None
+            async with factory() as winner:
+                won = await revoke_credential(
+                    winner,
+                    store,
+                    credential_id=credential_id,
+                    user_id=user_id,
+                )
+                await winner.commit()
+                won_at = won.revoked_at
+
+            replay = await revoke_credential(
+                stale,
+                store,
+                credential_id=credential_id,
+                user_id=user_id,
+            )
+            assert replay.revoked_at == won_at
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
 
 
 @pytest.mark.parametrize(

@@ -2329,6 +2329,13 @@ class JobService:
                     and job.gateway_route.upstream_model is not None
                     else None
                 ),
+                canonical_model_provider=(
+                    CredentialProvider.CHEAPERINFERENCE.value
+                    if job.gateway_route is not None
+                    and job.gateway_route.provider
+                    is CredentialProvider.CHEAPERINFERENCE
+                    else None
+                ),
                 transient_model_alias=(
                     job.gateway_route.deployment_alias
                     if job.gateway_route is not None

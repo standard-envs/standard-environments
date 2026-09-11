@@ -61,7 +61,7 @@ from ge_core.models.credential import (
     provider_display_name,
 )
 from ge_core.models.model_providers import MODEL_PROVIDERS
-from ge_core.scrubber import CredentialTooShort
+from ge_core.scrubber import CredentialTooShort, require_credential_shape
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -200,6 +200,9 @@ async def create_user_credential(
             detail="CheaperInference user-funded routing is not enabled",
         )
     try:
+        # The local artifact-safety rule precedes provider I/O. Besides keeping
+        # the documented 422 stable, invalid material never leaves this process.
+        require_credential_shape(body.secret)
         await validate_credential_material(
             body.provider, body.kind, body.secret, services.secrets
         )

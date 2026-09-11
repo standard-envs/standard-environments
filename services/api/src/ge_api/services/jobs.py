@@ -228,6 +228,27 @@ class PlatformGatewayIntent:
         )
 
 
+def _with_user_gateway_budget(
+    base_estimated_usd: float,
+    intent: PlatformGatewayIntent | None,
+    *,
+    estimated_tokens_per_trial: int,
+    trial_count: int,
+) -> float:
+    if intent is None or intent.credential_id is None:
+        return base_estimated_usd
+    input_per_token = max(
+        intent.input_cost_per_token or 0.0,
+        intent.cache_read_input_token_cost or 0.0,
+        intent.cache_creation_input_token_cost or 0.0,
+    )
+    per_token = input_per_token + (intent.output_cost_per_token or 0.0)
+    return max(
+        base_estimated_usd,
+        per_token * estimated_tokens_per_trial * trial_count,
+    )
+
+
 def _platform_gateway_intent(
     lifecycle: GatewayRouteLifecycle | None,
     *,
@@ -416,6 +437,7 @@ async def _cheaperinference_byok_intent(
         and replay_route.output_cost_per_token is not None
         and replay_route.catalog_endpoint is not None
         and replay_route.catalog_observed_at is not None
+        and cheaperinference_price_is_fresh(replay_route.catalog_observed_at)
     ):
         channel = proof.delivery()
         return PlatformGatewayIntent(
@@ -1912,19 +1934,14 @@ async def submit_task_job(
     # A caller may know that a particular task costs more. It may never claim
     # less than the platform can derive from the requested fan-out, whatever
     # API/CLI/service entrypoint reached this function.
-    estimated_usd = max(server_estimate, estimated_usd or 0.0)
-    if gateway_intent is not None and gateway_intent.credential_id is not None:
-        input_per_token = max(
-            gateway_intent.input_cost_per_token or 0.0,
-            gateway_intent.cache_read_input_token_cost or 0.0,
-            gateway_intent.cache_creation_input_token_cost or 0.0,
-        )
-        per_token = input_per_token + (gateway_intent.output_cost_per_token or 0.0)
-        trial_count = n_attempts * (len(normalized_targets) or len(effective_agents))
-        estimated_usd = max(
-            estimated_usd,
-            per_token * estimated_tokens_per_trial * trial_count,
-        )
+    base_estimated_usd = max(server_estimate, estimated_usd or 0.0)
+    trial_count = n_attempts * (len(normalized_targets) or len(effective_agents))
+    estimated_usd = _with_user_gateway_budget(
+        base_estimated_usd,
+        gateway_intent,
+        estimated_tokens_per_trial=estimated_tokens_per_trial,
+        trial_count=trial_count,
+    )
     bindings: dict[CredentialRole, UUID] = {}
     selected: dict[CredentialRole, UserCredential] = {}
     if submitted_by is None and (credential_id or judge_credential_id):
@@ -2051,15 +2068,6 @@ async def submit_task_job(
         )
         estimated_usd = float(prepared_route.total_estimated_usd)
 
-    config = task_job_config(
-        bundle_root,
-        task,
-        agents=effective_agents if gateway_model is not None else agents,
-        models=[gateway_intent.plan.harbor_model] if gateway_intent else models,
-        targets=None if gateway_model is not None else normalized_targets,
-        n_attempts=n_attempts,
-        gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
-    )
     if prepared_route is not None and datetime.now(UTC) >= prepared_route.fresh_until:
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise JobSubmissionRefused("OpenRouter price snapshot expired before enqueue")
@@ -2099,6 +2107,53 @@ async def submit_task_job(
                 revision_id=cast(UUID, draft_revision_id),
             )
         )
+    if (
+        (replay_active.job_id if replay_active is not None else None)
+        != (active.job_id if active is not None else None)
+        and cheaperinference_byok_selected
+        and platform_gateway is not None
+        and harness_registry is not None
+        and catalogs is not None
+        and submitted_by is not None
+        and credential_id is not None
+    ):
+        # The optimistic replay lookup ran before the submission lock. If that
+        # job terminalized while we waited, its permanent deployment alias can
+        # never identify this new job. Rehydrate from the active row observed
+        # under the lock, or mint a fresh job-scoped intent when none remains.
+        gateway_intent = await _cheaperinference_byok_intent(
+            session,
+            platform_gateway,
+            harness_registry,
+            catalogs,
+            job_id=job_id,
+            submitted_by=submitted_by,
+            credential_id=credential_id,
+            targets=normalized_targets,
+            agents=agents,
+            models=models,
+            self_hosted=self_hosted_facts,
+            judge_selector=judge_selector,
+            judge_credential_id=judge_credential_id,
+            replay_route=active.gateway_route if active is not None else None,
+        )
+        assert gateway_intent is not None
+        gateway_model = gateway_intent.plan.gateway_model
+        estimated_usd = _with_user_gateway_budget(
+            base_estimated_usd,
+            gateway_intent,
+            estimated_tokens_per_trial=estimated_tokens_per_trial,
+            trial_count=trial_count,
+        )
+    config = task_job_config(
+        bundle_root,
+        task,
+        agents=effective_agents if gateway_model is not None else agents,
+        models=[gateway_intent.plan.harbor_model] if gateway_intent else models,
+        targets=None if gateway_model is not None else normalized_targets,
+        n_attempts=n_attempts,
+        gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
+    )
     if active is not None:
         incompatible = _incompatible_active_fields(
             active,
