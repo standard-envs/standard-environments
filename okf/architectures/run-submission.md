@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-11T16:59:55Z"
+timestamp: "2026-09-11T19:49:00Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-11T16:59:55Z"
-  method: "PR346: agent route select lists every usable vault credential for the roster provider/kinds (34 selector + 105 launcher vitest, tsc, eslint green); no API change; then as before: PR334 retained job logs: commit f8ad1b2e passed 5235 Python tests (one skipped), 1387 web tests and shared static checks. A read-only GCP probe for job d9d7825c-bfd4-4cdc-939b-639199138597 retrieved its pretrial Harbor error directly from the retained phase manifest. The merged self-hosted endpoint-model additions preserve submission behavior. No API/web deployment or live AWS validation claimed."
+  at: "2026-09-11T19:49:00Z"
+  method: "PR345 verified Docker submission image resolution and staging across preflight, run groups, local runner, and worker tests. PR346 then verified vault-derived native credential selection, ordered route conversion/refusal, deleted-credential repair, cached-snapshot validation, and launch propagation with focused web tests. Prior retained-log and self-hosted submission evidence remains unchanged; no live deployment acceptance is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"

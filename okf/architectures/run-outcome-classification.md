@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-11T16:30:00Z"
+timestamp: "2026-09-11T18:22:36Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-11T00:45:00Z"
-  method: "PR342 regression tests cover subscription-CLI trajectories with unreported usage, explicit gateway-zero precedence, and idempotent replay of an existing CLI import. A transactionally rolled-back replay of the retained APEX Agents v1.1 source job projected three completed scored runs without persisting live changes."
+  at: "2026-09-11T18:22:36Z"
+  method: "PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: PR342 regression tests cover subscription-CLI trajectories with unreported usage, explicit gateway-zero precedence, and idempotent replay of an existing CLI import. A transactionally rolled-back replay of the retained APEX Agents v1.1 source job projected three completed scored runs without persisting live changes."
   status: pass
 stale_after: "2027-09-04"
 related:

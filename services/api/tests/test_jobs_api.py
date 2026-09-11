@@ -3487,6 +3487,9 @@ async def test_legacy_unapproved_environment_is_never_echoed_on_read(
     )
     session.add(JobEnv(job_id=job_id, name="LEGACY_SELECTOR", value=opaque))
     await session.flush()
+    # The new process reads afresh; the suite's shared session must not serve
+    # the job's env collection cached by the submit response.
+    session.expire_all()
 
     read_back = await client.get(f"/jobs/{job_id}", headers=as_user("dev-contributor"))
 

@@ -16,11 +16,13 @@ from harbor_fixtures import job_result, trial_result
 
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import as_user, write_bundle
+from ge_core.adapters import local_runner as local_runner_module
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import RunnerSettings, Settings
 from ge_core.harbor import evidence as harbor_evidence
 from ge_core.live_trajectory import LiveStreamState, read_authoritative, read_meta
+from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 from ge_worker.service import JobService
@@ -161,6 +163,16 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         runner=RunnerSettings(work_dir=tmp_path / "runner", harbor_bin=str(harbor)),
     )
     runner = LocalHarborRunner(settings.runner_work_dir, harbor_bin=str(harbor))
+    # The implicit Docker lane freezes the bundle's base image at submit (PR
+    # 345); this Python Harbor fixture has no daemon, so record the staging
+    # request instead of pulling from the registry.
+    staged: list[dict[str, str]] = []
+
+    def record_staging(images, **_kwargs):  # noqa: ANN001,ANN003
+        staged.append(dict(images))
+        return []
+
+    monkeypatch.setattr(local_runner_module, "stage_local_images", record_staging)
     services = replace(
         build_services(settings),
         runner=runner,
@@ -184,6 +196,9 @@ async def test_http_job_runs_local_harbor_and_publishes_live_then_terminal_atif(
         job_id = UUID(submitted.json()["job_id"])
         job = await worker.claim_and_launch(session)
         assert job is not None and job.job_id == job_id
+        assert staged == [
+            {"python:3.12-slim": f"{CENTRAL_REPOSITORY}/python@sha256:{'5' * 64}"}
+        ]
         await _wait_for(running)
 
         running_outcome = await worker.poll(session, job)
