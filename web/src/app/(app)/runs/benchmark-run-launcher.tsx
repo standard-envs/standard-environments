@@ -130,8 +130,19 @@ function BenchmarkRunLauncherIntent({
     roster,
     targets,
   );
+  const credentialSnapshot =
+    judge.judgeCredentialsLoading ||
+    judge.judgeCredentialsError ||
+    judge.judgeChoices.length === 0
+      ? undefined
+      : judge.judgeChoices;
   const refusal =
-    resolveRunTargetRefusal(roster, targets, confirmedDelisted) ??
+    resolveRunTargetRefusal(
+      roster,
+      targets,
+      confirmedDelisted,
+      credentialSnapshot,
+    ) ??
     judge.judgeCatalogRefusal ??
     judgeConfigurationRefusal(
       judge.judgeSources,
@@ -416,7 +427,7 @@ function BenchmarkRunLauncherIntent({
           onTargetsChange={(next) => changeIntent(() => setTargets(next))}
           isLoading={agents.isPending || agents.isError || isSubmitting}
           devUserId={devUserId}
-          credentials={judge.judgeChoices}
+          credentials={credentialSnapshot}
         />
         <div data-launch-step="judge" className="grid gap-1">
           <JudgeControls

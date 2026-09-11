@@ -1,7 +1,7 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry } from "@/contracts";
+import type { AgentRosterEntry, Credential } from "@/contracts";
 import * as client from "@/data/client";
 
 import {
@@ -302,6 +302,49 @@ describe("runTargetRefusal with a picked vault credential (PR 346)", () => {
 
     expect(runTargetRefusal(roster, chosen)).toBe(
       "All ordered targets must use one credential.",
+    );
+  });
+
+  it("refuses a selected credential after the current vault marks it revoked", () => {
+    const roster = [agent()];
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/one", credentialId: "cred-2" },
+    ];
+    const credentials: readonly Credential[] = [
+      {
+        id: "cred-1",
+        provider: "openrouter",
+        kind: "api_key",
+        label: "Current",
+        fingerprint: "fp-current",
+        hint: "sk-or-…live",
+        credentialSource: "byo_api_key",
+        health: "valid",
+        usable: true,
+        isDefault: true,
+        createdAt: "2026-09-11T16:25:35Z",
+      },
+      {
+        id: "cred-2",
+        provider: "openrouter",
+        kind: "api_key",
+        label: "Old",
+        fingerprint: "fp-old",
+        hint: "sk-or-…old",
+        credentialSource: "byo_api_key",
+        health: "revoked",
+        usable: false,
+        isDefault: false,
+        unusableReason: "revoked",
+        createdAt: "2026-09-10T16:25:35Z",
+      },
+    ];
+
+    expect(runTargetRefusal(roster, chosen, new Set(), credentials)).toBe(
+      "revoked",
+    );
+    expect(resolveRunTargets(roster, chosen, new Set(), credentials)).toEqual(
+      [],
     );
   });
 });

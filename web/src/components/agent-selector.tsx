@@ -136,11 +136,17 @@ function harnessReason(
   }
   if (
     credentialId &&
-    agent.satisfyingCredentialId &&
-    agent.satisfyingCredentialId !== credentialId &&
-    !routeCredentials(agent, credentials).some(
-      (credential) => credential.usable && credential.id === credentialId,
-    )
+    !selectedUsesGateway &&
+    (credentials && routeCredentials(agent, credentials).length > 0
+      ? !routeCredentials(agent, credentials).some(
+          (credential) =>
+            credential.id === credentialId &&
+            credential.usable,
+        )
+      : Boolean(
+          agent.satisfyingCredentialId &&
+            agent.satisfyingCredentialId !== credentialId,
+        ))
   ) {
     return "different satisfying credential";
   }
@@ -283,6 +289,42 @@ function routeCredentials(
   );
 }
 
+function credentialSupportsAgent(
+  credential: Credential,
+  agent: AgentRosterEntry,
+): boolean {
+  return (
+    credential.provider === agent.credentialProvider &&
+    agent.credentialKinds.includes(credential.kind)
+  );
+}
+
+function credentialRouteRefusal(
+  credential: Credential,
+  targets: readonly RunTargetSelection[],
+  agents: readonly AgentRosterEntry[],
+): string | undefined {
+  if (!credential.usable) {
+    return credential.unusableReason ?? "unusable";
+  }
+  const incompatible = targets.find((target) => {
+    const targetAgent = agents.find(
+      (candidate) => candidate.name === target.harness,
+    );
+    if (
+      agentUsesGatewayRoute(
+        targetAgent,
+        target.providerModelId,
+        target.gateway,
+      )
+    ) {
+      return false;
+    }
+    return !targetAgent || !credentialSupportsAgent(credential, targetAgent);
+  });
+  return incompatible ? `cannot run ${incompatible.harness}` : undefined;
+}
+
 function credentialRouteLabel(credential: Credential): string {
   return `${credential.label} — ${providerLabel(credential.provider)} ${KIND_LABEL[credential.kind]}`;
 }
@@ -339,9 +381,19 @@ export function AgentSelector({
     const selectionIsOrdered = selectionUsesOrderedRoute(targets, agents);
     const canJoinOrdered =
       targets.length === 0 || (selectionIsOrdered && routed(agent));
+    const joiningTarget =
+      canJoinOrdered && !joiningGateway && selected?.credentialId
+        ? {
+            ...target,
+            credentialId: selected.credentialId,
+            ...(selected.credentialSource
+              ? { credentialSource: selected.credentialSource }
+              : {}),
+          }
+        : target;
     // A non-joinable agent replaces the selection; stranding it behind remove
     // cost the principal a session (2026-08-26).
-    onTargetsChange(canJoinOrdered ? [...targets, target] : [target]);
+    onTargetsChange(canJoinOrdered ? [...targets, joiningTarget] : [target]);
     setPendingHarness("");
   }
 
@@ -408,6 +460,12 @@ export function AgentSelector({
           const gatewayModel = gatewayModelId(agent);
           const offersNativeRoute = Boolean(agent.satisfyingCredentialId);
           const routeChoices = routeCredentials(agent, credentials);
+          const routeRefusals = new Map(
+            routeChoices.map((credential) => [
+              credential.id,
+              credentialRouteRefusal(credential, targets, agents),
+            ]),
+          );
           const chosenCredential = routeChoices.find(
             (credential) => credential.id === target.credentialId,
           );
@@ -638,7 +696,8 @@ export function AgentSelector({
                 <span className="font-mono text-[10.5px] text-faint">
                   Credential / route
                 </span>
-                {offersNativeRoute && (gatewayModel || routeChoices.length > 1) ? (
+                {offersNativeRoute &&
+                (gatewayModel || selfHostedTarget || routeChoices.length > 1) ? (
                   <>
                     <label
                       htmlFor={`target-${index}-route`}
@@ -651,7 +710,7 @@ export function AgentSelector({
                       aria-label={`${target.harness} route`}
                       className="h-7 rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
                       value={
-                        target.gateway ??
+                        (selfHostedTarget ? "litellm" : target.gateway) ??
                         (routeChoices.some((c) => c.id === target.credentialId)
                           ? target.credentialId
                           : "credential")
@@ -660,12 +719,26 @@ export function AgentSelector({
                         const chosen = routeChoices.find(
                           (c) => c.id === event.target.value,
                         );
+                        if (
+                          chosen &&
+                          credentialRouteRefusal(chosen, targets, agents)
+                        ) {
+                          return;
+                        }
                         onTargetsChange(
                           targets.map((item, itemIndex) => {
                             if (itemIndex !== index) {
                               // One credential per run (runTargetRefusal):
                               // the pick travels to every native target.
-                              return chosen && !item.gateway
+                              const itemAgent = agents.find(
+                                (candidate) => candidate.name === item.harness,
+                              );
+                              return chosen &&
+                                !agentUsesGatewayRoute(
+                                  itemAgent,
+                                  item.providerModelId,
+                                  item.gateway,
+                                )
                                 ? {
                                     ...item,
                                     credentialId: chosen.id,
@@ -674,18 +747,30 @@ export function AgentSelector({
                                 : item;
                             }
                             if (event.target.value === "litellm") {
+                              const platformModel = selfHostedTarget
+                                ? item.providerModelId
+                                : gatewayModel;
                               return {
                                 harness: agent.name,
-                                providerModelId: gatewayModel,
+                                ...(platformModel
+                                  ? { providerModelId: platformModel }
+                                  : {}),
                                 gateway: "litellm" as const,
                               };
                             }
-                            const nativeModel = agentOffersModel(
+                            const stayingNative = !agentUsesGatewayRoute(
                               agent,
-                              item.providerModelId ?? "",
-                            )
-                              ? item.providerModelId
-                              : firstSelectableModel(agent);
+                              item.providerModelId,
+                              item.gateway,
+                            );
+                            const nativeModel = stayingNative
+                              ? item.providerModelId ?? firstSelectableModel(agent)
+                              : agentOffersModel(
+                                    agent,
+                                    item.providerModelId ?? "",
+                                  )
+                                ? item.providerModelId
+                                : firstSelectableModel(agent);
                             return {
                               harness: agent.name,
                               ...(nativeModel
@@ -696,29 +781,37 @@ export function AgentSelector({
                               credentialSource:
                                 chosen?.credentialSource ??
                                 agent.satisfyingCredentialSource,
+                              ...(stayingNative && item.modelFreshness
+                                ? { modelFreshness: item.modelFreshness }
+                                : {}),
                             };
                           }),
                         );
                       }}
                     >
                       {routeChoices.length > 0 ? (
-                        routeChoices.map((credential) => (
+                        routeChoices.map((credential) => {
+                          const refusal = routeRefusals.get(credential.id);
+                          return (
                           <option
                             key={credential.id}
                             value={credential.id}
-                            disabled={!credential.usable}
+                            disabled={Boolean(refusal)}
                           >
                             {credentialRouteLabel(credential)}
-                            {credential.usable
-                              ? ""
-                              : ` (${credential.unusableReason ?? "unusable"})`}
+                            {refusal ? ` (${refusal})` : ""}
                           </option>
-                        ))
+                          );
+                        })
                       ) : (
                         <option value="credential">{nativeRouteLabel(agent)}</option>
                       )}
-                      {gatewayModel ? (
-                        <option value="litellm">Platform LiteLLM</option>
+                      {gatewayModel || selfHostedTarget ? (
+                        <option value="litellm">
+                          {selfHostedTarget
+                            ? "Self-hosted via Platform LiteLLM"
+                            : "Platform LiteLLM"}
+                        </option>
                       ) : null}
                     </select>
                   </>
