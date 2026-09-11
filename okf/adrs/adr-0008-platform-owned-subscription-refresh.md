@@ -11,7 +11,7 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-09-11T17:38:18Z"
+timestamp: "2026-09-11T18:34:13.296294Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
@@ -21,8 +21,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-11T17:38:18Z"
-  method: "PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: 229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: PR 262 round six: credentials.py touched only to make credential_requirements_for_agents public (rename); refresh behaviour unchanged; then as before: automated-schema-check plus the ticket-166 refresh, sweep, preflight and retry tests; re-attested after ticket 170 added read-only candidate-credential listing helpers, which touch no refresh, sweep, preflight, or retry path; re-attested again for ticket 182's grader-only regrade replacement, which narrows the replacement's credential set to JUDGE without changing reresolve_for_retry itself"
+  at: "2026-09-11T19:33:12.213389Z"
+  method: "PR347 refresh admission follow-up: eight focused credential tests passed, including zero nested checkouts for busy contenders, unaffected non-due credentials, and durable rotations after later refusal and caller rollback. Ruff and mypy passed. Prior 3afc4ccb passed 4180 tests and static checks. The merged PR345 source retains its Docker registry staging and linux/amd64 checks; conflicting verification metadata keeps this later attestation. No live migration or deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -91,6 +91,13 @@ not touch.
    `JUDGE` credential on the replacement -- the agent never runs, so an
    agent-role credential has nothing to authorize.
 
+Preflight stages provider calls before publication and commits successful rotations
+in an owned transaction before raising a deferred refusal. A rejected submission
+cannot roll back those rotations or commit unrelated caller writes. Only one
+preflight per engine may acquire the extra connection; other due submissions
+receive a retry-shortly refusal before nested checkout. Non-due credentials
+bypass admission, so requests never queue behind refresh while holding pool leases.
+
 ## Alternatives considered
 
 - **Re-import from the laptop at dispatch.** Works only while the worker runs
@@ -117,3 +124,19 @@ not touch.
 - A shared login stays fatal: the platform needs its own Codex login
   (`CODEX_HOME=~/.codex-platform codex login`) because the CLI's next refresh
   revokes whichever refresh token it did not mint.
+
+
+## Diagnostic masking retention (2026-09-11)
+
+PR347 copies injected masking inputs into SecretStore before job launch and adds
+only opaque job-log references to the existing GC registry. These copies survive
+normal rotation, but explicit credential revocation immediately invalidates
+associated contexts, including inherited regrade copies. User erasure nulls the
+credential association and also invalidates reads. Worker cleanup physically
+deletes at most 32 invalidated copies per pass, retaining retry/completion state.
+Durable invalidation prevents partial masking or legacy fallback during cleanup. The copies never supply execution or retry
+credentials; the original binding and retry authorization rules still apply.
+Job deletion releases the references for serialized garbage collection. Missing
+or corrupt copies refuse the diagnostic read. This is read-time masking, not
+capture-time sanitization of raw artifacts. See the retained-job-log section in
+[run submission](../architectures/run-submission.md).

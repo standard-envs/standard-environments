@@ -27,7 +27,7 @@
 | `legacy` | 47 | 13.7% |
 | `external` | 35 | 10.2% |
 | `architectures` | 19 | 5.5% |
-| `runbooks` | 14 | 4.1% |
+| `runbooks` | 14 | 4.0% |
 | `adrs` | 9 | 2.6% |
 | `root` | 7 | 2.0% |
 | `schemas` | 6 | 1.7% |
@@ -42,8 +42,8 @@
 | Relation Type | Count | Percentage |
 | :--- | :---: | :---: |
 | `sources_from` | 279 | 32.6% |
-| `references` | 226 | 26.4% |
-| `related_to` | 188 | 22.0% |
+| `references` | 228 | 26.6% |
+| `related_to` | 188 | 21.9% |
 | `implements_resource` | 56 | 6.5% |
 | `depends_on` | 40 | 4.7% |
 | `supersedes` | 33 | 3.9% |

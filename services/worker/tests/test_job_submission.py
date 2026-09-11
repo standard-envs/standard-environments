@@ -597,6 +597,68 @@ async def test_transient_gateway_control_plane_failure_remains_retryable(
     assert job.failure_retryable is True
 
 
+async def test_prelaunch_gateway_retry_captures_first_execution_log_materials(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_api.services.job_log_redaction import load_job_log_redaction_materials
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+    from ge_core.ports.model_gateway import ModelTarget
+
+    class InitiallyUnavailableGatewayRoutes(RecordingGatewayRoutes):
+        async def prepare(self, request):
+            if not self.prepared:
+                self.prepared.append(request)
+                raise LiteLlmProxyError("LiteLLM /key/generate returned HTTP 503")
+            return await super().prepare(request)
+
+    lifecycle = InitiallyUnavailableGatewayRoutes()
+    runner = FakeRunner()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "prelaunch-capture",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+    )
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+    assert job.status is RunStatus.PENDING
+    assert runner.submissions == []
+    assert (
+        await load_job_log_redaction_materials(
+            session, service._services.secrets, job.job_id
+        )
+        == []
+    )
+    job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.commit()
+
+    await service.tick()
+    await session.refresh(job)
+
+    assert job.attempts == 2
+    assert len(runner.submissions) == 1
+    runtime = runner.submissions[0].gateway_runtime
+    assert runtime is not None
+    assert runtime.key in await load_job_log_redaction_materials(
+        session, service._services.secrets, job.job_id
+    )
+
+
 async def test_gateway_rate_limit_is_retained_as_a_distinct_retryable_failure(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
@@ -2833,3 +2895,340 @@ async def test_a_suspended_regrade_job_is_failed_at_the_grader_stage(
     assert job.failure_reason == "owner_inactive"
     assert job.failure_stage == "grader"
     assert runner.submissions == []
+
+
+@pytest.mark.parametrize("oversized", [False, True])
+async def test_log_redaction_context_is_committed_before_runner_submit(
+    isolated_engine, bundle_storage, tmp_path, oversized
+) -> None:
+    from ge_api.db.tables import Contributor
+    from ge_core.models.user import ContributorStatus
+
+    async with async_sessionmaker(isolated_engine, expire_on_commit=False)() as session:
+        session.add(User(user_id="dev-contributor", role=Role.CONTRIBUTOR))
+        await session.flush()
+        session.add(
+            Contributor(
+                user_id="dev-contributor",
+                handle="dev-contributor",
+                status=ContributorStatus.ACTIVE,
+            )
+        )
+        await session.flush()
+        ingested = await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "capture-bundle"),
+        )
+        ingested_task = ingested.task
+        from ge_api.services.job_log_redaction import (
+            MAX_CONTEXT_BYTES,
+            JobLogRedactionUnavailable,
+            load_job_log_redaction_credential_ids,
+            load_job_log_redaction_materials,
+        )
+
+        injected = "sk-worker-capture-original-A9x_Kd3Qw8Ex2mQw8Ex2m"
+        if oversized:
+            injected += "A9x_Kd3" * (MAX_CONTEXT_BYTES // 7)
+        checked = []
+
+        class ContextCheckingRunner(FakeRunner):
+            async def submit(self, spec):
+                assert spec.judge_credential is not None
+                assert injected in spec.judge_credential.env.values()
+                async with async_sessionmaker(isolated_engine)() as reader:
+                    assert await load_job_log_redaction_credential_ids(
+                        reader, spec.job_id
+                    ) == {credential.credential_id}
+                    if oversized:
+                        with pytest.raises(JobLogRedactionUnavailable):
+                            await load_job_log_redaction_materials(
+                                reader, service._services.secrets, spec.job_id
+                            )
+                    else:
+                        assert injected in await load_job_log_redaction_materials(
+                            reader, service._services.secrets, spec.job_id
+                        )
+                        await service._services.secrets.delete(credential.secret_ref)
+                        assert injected in await load_job_log_redaction_materials(
+                            reader, service._services.secrets, spec.job_id
+                        )
+                checked.append(spec.job_id)
+                return await super().submit(spec)
+
+        runner = ContextCheckingRunner()
+        service = make_service(
+            session,
+            runner,
+            data_dir=tmp_path / "capture-before-submit",
+            storage=bundle_storage,
+        )
+        credential = await register_credential(
+            session,
+            service._services.secrets,
+            user_id="dev-contributor",
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.API_KEY,
+            label="capture judge",
+            secret=injected,
+            salt="capture-test",
+        )
+        job = await submit_task_job(
+            session,
+            ingested_task,
+            meter=service._services.meter,
+            bundle_root=service._services.settings.bundle_root,
+            model_catalogs=[],
+            agents=["nop"],
+            submitted_by="dev-contributor",
+            judge_credential_id=credential.credential_id,
+        )
+        await session.commit()
+
+        await service.tick()
+
+        assert checked == [job.job_id]
+        assert len(runner.submissions) == 1
+
+
+@pytest.mark.parametrize("previous_capture", [False, True])
+async def test_log_redaction_retry_does_not_certify_unknown_previous_output(
+    session, users, ingested_task, bundle_storage, tmp_path, previous_capture
+) -> None:
+    from ge_api.services.job_log_redaction import (
+        JobLogRedactionUncertified,
+        load_job_log_redaction_materials,
+        record_job_log_redaction_context,
+    )
+    from ge_core.models.credential import CredentialMaterial
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "capture-retry",
+        storage=bundle_storage,
+    )
+    job = await _harbor_job_with_trials(session, ingested_task, service, [])
+    job.attempts = 2
+    earlier = "sk-earlier-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    current = "sk-current-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    if previous_capture:
+        await record_job_log_redaction_context(
+            session, service._services.secrets, job.job_id, [earlier]
+        )
+    spec = JobSpec(
+        job_id=job.job_id,
+        harbor_job_config={},
+        credential=CredentialMaterial(env={"OPENAI_API_KEY": current}),
+    )
+
+    await service._capture_log_redaction_context(session, job, spec)
+
+    if previous_capture:
+        assert await load_job_log_redaction_materials(
+            session, service._services.secrets, job.job_id
+        ) == sorted([earlier, current])
+    else:
+        with pytest.raises(JobLogRedactionUncertified):
+            await load_job_log_redaction_materials(
+                session, service._services.secrets, job.job_id
+            )
+
+
+@pytest.mark.parametrize("source_capture", [False, True])
+async def test_log_redaction_regrade_inherits_source_capture_or_stays_uncertified(
+    session, users, ingested_task, bundle_storage, tmp_path, source_capture
+) -> None:
+    from ge_api.services.job_log_redaction import (
+        JobLogRedactionUncertified,
+        load_job_log_redaction_materials,
+        record_job_log_redaction_context,
+    )
+    from ge_core.models.credential import CredentialMaterial
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "capture-regrade",
+        storage=bundle_storage,
+    )
+    source = await _harbor_job_with_trials(
+        session, ingested_task, service, [JUDGE_FAILURE]
+    )
+    job = JobSubmission(
+        job_id=uuid4(), submitted_by="dev-contributor", harbor_job_config={}
+    )
+    session.add(job)
+    await session.flush()
+    job.retry_of_trial_id = await session.scalar(
+        sa.select(Trial.trial_id).where(Trial.job_id == source.job_id)
+    )
+    source_secret = "sk-source-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    judge_secret = "sk-regrade-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    if source_capture:
+        await record_job_log_redaction_context(
+            session, service._services.secrets, source.job_id, [source_secret]
+        )
+    spec = JobSpec(
+        job_id=job.job_id,
+        harbor_job_config={},
+        judge_credential=CredentialMaterial(env={"OPENAI_API_KEY": judge_secret}),
+    )
+
+    await service._capture_log_redaction_context(session, job, spec)
+
+    if source_capture:
+        assert await load_job_log_redaction_materials(
+            session, service._services.secrets, job.job_id
+        ) == sorted([source_secret, judge_secret])
+    else:
+        with pytest.raises(JobLogRedactionUncertified):
+            await load_job_log_redaction_materials(
+                session, service._services.secrets, job.job_id
+            )
+
+
+@pytest.mark.parametrize("regrade", [False, True])
+@pytest.mark.parametrize("missing_material", [False, True])
+async def test_limited_log_context_propagates_without_hiding_missing_secrets(
+    session, users, ingested_task, bundle_storage, tmp_path, regrade, missing_material
+) -> None:
+    from ge_api.services.job_log_redaction import (
+        JobLogRedactionUnavailable,
+        JobLogRedactionUncertified,
+        load_job_log_redaction_materials,
+        record_job_log_redaction_context,
+    )
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "limited-capture",
+        storage=bundle_storage,
+    )
+    source = await _harbor_job_with_trials(
+        session, ingested_task, service, [JUDGE_FAILURE]
+    )
+    context = await record_job_log_redaction_context(
+        session,
+        service._services.secrets,
+        source.job_id,
+        [],
+        diagnostics_unavailable=True,
+    )
+    if missing_material:
+        await service._services.secrets.delete(context.secret_ref)
+    job = source
+    if regrade:
+        job = JobSubmission(
+            job_id=uuid4(), submitted_by="dev-contributor", harbor_job_config={}
+        )
+        session.add(job)
+        await session.flush()
+        job.retry_of_trial_id = await session.scalar(
+            sa.select(Trial.trial_id).where(Trial.job_id == source.job_id)
+        )
+    else:
+        job.attempts = 2
+    spec = JobSpec(job_id=job.job_id, harbor_job_config={})
+
+    if missing_material:
+        with pytest.raises(JobLogRedactionUnavailable) as exc:
+            await service._capture_log_redaction_context(session, job, spec)
+        assert not isinstance(exc.value, JobLogRedactionUncertified)
+    else:
+        await service._capture_log_redaction_context(session, job, spec)
+        with pytest.raises(JobLogRedactionUncertified):
+            await load_job_log_redaction_materials(
+                session, service._services.secrets, job.job_id
+            )
+
+
+async def test_inherited_context_revocation_survives_deleted_source_evidence(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_api.db.tables import Job
+    from ge_api.services.credentials import revoke_credential
+    from ge_api.services.job_log_redaction import (
+        JobLogRedactionUncertified,
+        load_job_log_redaction_credential_ids,
+        load_job_log_redaction_materials,
+        purge_revoked_job_log_contexts,
+        record_job_log_redaction_context,
+    )
+    from ge_core.ports.secrets import SecretNotFound
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "purged-inheritance",
+        storage=bundle_storage,
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="original agent",
+        secret="sk-inherited-agent-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="inherit",
+    )
+    source = await _harbor_job_with_trials(
+        session, ingested_task, service, [JUDGE_FAILURE]
+    )
+    first = await record_job_log_redaction_context(
+        session,
+        service._services.secrets,
+        source.job_id,
+        [await service._services.secrets.get(credential.secret_ref)],
+        credential_ids=[credential.credential_id],
+    )
+    trial_id = await session.scalar(
+        sa.select(Trial.trial_id).where(Trial.job_id == source.job_id)
+    )
+    target = JobSubmission(
+        job_id=uuid4(),
+        submitted_by="dev-contributor",
+        harbor_job_config={},
+        retry_of_trial_id=trial_id,
+    )
+    session.add(target)
+    await session.flush()
+    spec = JobSpec(job_id=target.job_id, harbor_job_config={})
+    await service._capture_log_redaction_context(session, target, spec)
+    assert await load_job_log_redaction_credential_ids(session, target.job_id) == {
+        credential.credential_id
+    }
+    await session.execute(sa.delete(Job).where(Job.job_id == source.job_id))
+    assert (
+        await session.scalar(sa.select(Trial.job_id).where(Trial.trial_id == trial_id))
+        is None
+    )
+
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+
+    with pytest.raises(JobLogRedactionUncertified):
+        await load_job_log_redaction_materials(
+            session, service._services.secrets, target.job_id
+        )
+    assert await purge_revoked_job_log_contexts(session, service._services.secrets) == 2
+    with pytest.raises(SecretNotFound):
+        await service._services.secrets.get(first.secret_ref)
+    with pytest.raises(JobLogRedactionUncertified):
+        await load_job_log_redaction_materials(
+            session, service._services.secrets, target.job_id
+        )
+    target.attempts = 2
+    await service._capture_log_redaction_context(session, target, spec)
+    with pytest.raises(JobLogRedactionUncertified):
+        await load_job_log_redaction_materials(
+            session, service._services.secrets, target.job_id
+        )
