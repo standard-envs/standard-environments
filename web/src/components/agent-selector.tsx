@@ -325,6 +325,39 @@ function credentialRouteRefusal(
   return incompatible ? `cannot run ${incompatible.harness}` : undefined;
 }
 
+/** OpenRouter discovery is platform-wide; native subscription catalogs may be
+ * account-scoped, so a different account must explicitly choose its model. */
+function targetForCredential(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+  credential: Credential,
+): RunTargetSelection {
+  const stayingNative = !agentUsesGatewayRoute(
+    agent,
+    target.providerModelId,
+    target.gateway,
+  );
+  const changedAccount = target.credentialId !== credential.id;
+  const canReuseCatalog = agent.credentialProvider === "openrouter";
+  const keepCurrentModel = stayingNative && (!changedAccount || canReuseCatalog);
+  const providerModelId = keepCurrentModel
+    ? target.providerModelId
+    : stayingNative
+      ? undefined
+      : agentOffersModel(agent, target.providerModelId ?? "")
+        ? target.providerModelId
+        : firstSelectableModel(agent);
+  return {
+    harness: agent.name,
+    ...(providerModelId ? { providerModelId } : {}),
+    credentialId: credential.id,
+    credentialSource: credential.credentialSource,
+    ...(keepCurrentModel && target.modelFreshness
+      ? { modelFreshness: target.modelFreshness }
+      : {}),
+  };
+}
+
 function credentialRouteLabel(credential: Credential): string {
   return `${credential.label} — ${providerLabel(credential.provider)} ${KIND_LABEL[credential.kind]}`;
 }
@@ -381,15 +414,20 @@ export function AgentSelector({
     const selectionIsOrdered = selectionUsesOrderedRoute(targets, agents);
     const canJoinOrdered =
       targets.length === 0 || (selectionIsOrdered && routed(agent));
+    const selectedCredential = credentials?.find(
+      (credential) => credential.id === selected?.credentialId,
+    );
     const joiningTarget =
-      canJoinOrdered && !joiningGateway && selected?.credentialId
-        ? {
-            ...target,
-            credentialId: selected.credentialId,
-            ...(selected.credentialSource
-              ? { credentialSource: selected.credentialSource }
-              : {}),
-          }
+      canJoinOrdered && !joiningGateway && selectedCredential
+        ? targetForCredential(agent, target, selectedCredential)
+        : canJoinOrdered && !joiningGateway && selected?.credentialId
+          ? {
+              ...target,
+              credentialId: selected.credentialId,
+              ...(selected.credentialSource
+                ? { credentialSource: selected.credentialSource }
+                : {}),
+            }
         : target;
     // A non-joinable agent replaces the selection; stranding it behind remove
     // cost the principal a session (2026-08-26).
@@ -598,6 +636,11 @@ export function AgentSelector({
                         )
                       }
                     >
+                      {!target.providerModelId ? (
+                        <option value="" disabled>
+                          choose a model…
+                        </option>
+                      ) : null}
                       {models?.map((model) => (
                         <option
                           key={model.providerModelId}
@@ -672,6 +715,11 @@ export function AgentSelector({
                         )
                       }
                     >
+                      {!target.providerModelId ? (
+                        <option value="" disabled>
+                          choose a model…
+                        </option>
+                      ) : null}
                       {agent.modelCatalog.choices.map((choice) => (
                         <option key={choice} value={choice}>
                           {choice}
@@ -739,11 +787,9 @@ export function AgentSelector({
                                   item.providerModelId,
                                   item.gateway,
                                 )
-                                ? {
-                                    ...item,
-                                    credentialId: chosen.id,
-                                    credentialSource: chosen.credentialSource,
-                                  }
+                                ? itemAgent
+                                  ? targetForCredential(itemAgent, item, chosen)
+                                  : item
                                 : item;
                             }
                             if (event.target.value === "litellm") {
@@ -758,33 +804,14 @@ export function AgentSelector({
                                 gateway: "litellm" as const,
                               };
                             }
-                            const stayingNative = !agentUsesGatewayRoute(
+                            if (chosen) {
+                              return targetForCredential(agent, item, chosen);
+                            }
+                            return targetFor(
                               agent,
-                              item.providerModelId,
-                              item.gateway,
-                            );
-                            const nativeModel = stayingNative
-                              ? item.providerModelId ?? firstSelectableModel(agent)
-                              : agentOffersModel(
-                                    agent,
-                                    item.providerModelId ?? "",
-                                  )
-                                ? item.providerModelId
-                                : firstSelectableModel(agent);
-                            return {
-                              harness: agent.name,
-                              ...(nativeModel
-                                ? { providerModelId: nativeModel }
-                                : {}),
-                              credentialId:
-                                chosen?.id ?? agent.satisfyingCredentialId,
-                              credentialSource:
-                                chosen?.credentialSource ??
-                                agent.satisfyingCredentialSource,
-                              ...(stayingNative && item.modelFreshness
-                                ? { modelFreshness: item.modelFreshness }
-                                : {}),
-                            };
+                              undefined,
+                              undefined,
+                            ) ?? item;
                           }),
                         );
                       }}

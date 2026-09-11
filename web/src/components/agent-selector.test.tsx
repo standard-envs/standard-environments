@@ -1173,7 +1173,6 @@ describe("native route credential choice", () => {
     expect(onChange).toHaveBeenLastCalledWith([
       {
         harness: "claude-code",
-        providerModelId: "claude-sonnet-5",
         credentialId: OTHER_CREDENTIAL_ID,
         credentialSource: "byo_oauth",
       },
@@ -1392,28 +1391,59 @@ describe("native route credential choice", () => {
   it("keeps a live-searched model when only the native credential changes (Codex, PR 346)", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
+    const openRouter = openRouterAgent("aider");
+    const openRouterCredentials = two.map((item) => ({
+      ...item,
+      provider: "openrouter" as const,
+      kind: "api_key" as const,
+      credentialSource: "byo_api_key" as const,
+    }));
     render(
       <Stateful
-        credentials={two}
+        agents={[openRouter]}
+        credentials={openRouterCredentials}
         initial={[
           {
-            ...target,
-            providerModelId: "anthropic/page-absent-live-model",
+            harness: "aider",
+            providerModelId: "vendor/page-absent-live-model",
             modelFreshness: "fresh",
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_api_key",
           },
         ]}
         onChange={onChange}
       />,
     );
 
-    await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "aider route" }),
+      OTHER_CREDENTIAL_ID,
+    );
     expect(onChange).toHaveBeenLastCalledWith([
       expect.objectContaining({
-        providerModelId: "anthropic/page-absent-live-model",
+        providerModelId: "vendor/page-absent-live-model",
         modelFreshness: "fresh",
         credentialId: OTHER_CREDENTIAL_ID,
       }),
     ]);
+  });
+
+  it("clears an account-scoped model when the subscription account changes (Codex, PR 346)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Stateful credentials={two} onChange={onChange} />);
+
+    await user.selectOptions(route(), OTHER_CREDENTIAL_ID);
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        harness: "claude-code",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_oauth",
+      },
+    ]);
+    expect(
+      screen.getByRole("option", { name: "choose a model…" }),
+    ).toBeDisabled();
   });
 
   it("shows the active self-hosted platform route without ordinary gateway smoke (Codex, PR 346)", () => {
