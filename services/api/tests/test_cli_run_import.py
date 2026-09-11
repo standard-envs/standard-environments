@@ -1017,7 +1017,11 @@ async def test_invalid_third_attribution_writes_nothing(
         inventory,
         trials=(
             *inventory.trials[:2],
-            replace(inventory.trials[2], task_name="example/missing"),
+            replace(
+                inventory.trials[2],
+                task_name="example/missing",
+                source_task_id_hint="missing",
+            ),
         ),
     )
 
@@ -1053,6 +1057,51 @@ async def test_executed_task_digest_must_match_the_pinned_membership(
         CliRunImportConflict, match="canonical task attribution is missing"
     ):
         await _apply(session, mismatched, tmp_path)
+
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
+async def test_source_task_hint_resolves_prefixed_canonical_harbor_name(
+    session, users, tmp_path: Path
+) -> None:
+    publication_id, _ = await _publication(session)
+    inventory = _inventory(tmp_path)
+    source_named = replace(
+        inventory,
+        publication_dataset_id=publication_id,
+        trials=tuple(
+            replace(artifact, task_name=artifact.source_task_id_hint)
+            for artifact in inventory.trials
+        ),
+    )
+
+    planned = await plan_cli_run_import(session, source_named, ADMIN)
+
+    assert planned.would_create_runs == 3
+    assert planned.would_create_analyses == 3
+
+
+async def test_source_task_hint_must_agree_when_harbor_name_matches(
+    session, users, tmp_path: Path
+) -> None:
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    first = inventory.trials[0]
+    conflicting = replace(
+        inventory,
+        trials=(
+            replace(first, source_task_id_hint="different-source-task"),
+            *inventory.trials[1:],
+        ),
+    )
+
+    with pytest.raises(
+        CliRunImportConflict,
+        match="verification task id disagrees with canonical membership",
+    ):
+        await _apply(session, conflicting, tmp_path)
 
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0

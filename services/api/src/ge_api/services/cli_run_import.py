@@ -116,6 +116,12 @@ async def resolve_canonical_target(
     publication = await session.scalar(statement)
     if publication is None:
         raise CliRunImportConflict("canonical publication is missing")
+    task_identity = CanonicalDatasetTask.harbor_name == artifact.task_name
+    if artifact.source_task_id_hint is not None:
+        task_identity = sa.or_(
+            task_identity,
+            CanonicalDatasetTask.source_task_id == artifact.source_task_id_hint,
+        )
     rows = list(
         (
             await session.execute(
@@ -129,7 +135,7 @@ async def resolve_canonical_target(
                 )
                 .where(
                     CanonicalDatasetTask.dataset_id == publication.dataset_id,
-                    CanonicalDatasetTask.harbor_name == artifact.task_name,
+                    task_identity,
                     CanonicalDatasetTask.task_digest == artifact.executed_task_digest,
                 )
             )
