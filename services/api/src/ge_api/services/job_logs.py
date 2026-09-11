@@ -263,9 +263,13 @@ def local_log(
     output = Path(job.output_dir)
     path = output / "harbor.log"
     # CLI snapshots retain logs directly; local runner output is <root>/jobs/<id>.
-    if not path.exists() and not path.is_symlink():
-        if output.name == str(job.job_id) and output.parent.name == "jobs":
-            path = output.parent.parent / "harbor.log"
+    if (
+        not path.exists()
+        and not path.is_symlink()
+        and output.name == str(job.job_id)
+        and output.parent.name == "jobs"
+    ):
+        path = output.parent.parent / "harbor.log"
     paths: list[tuple[str, Path]] = [("harbor.log", path)]
     if output.is_dir():
         for filename in ("job.log", "trial.log", "exception.txt"):

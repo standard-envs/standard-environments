@@ -703,6 +703,7 @@ async def test_captured_context_scrubs_original_tokens_without_current_credentia
     monkeypatch,
 ):
     import json
+
     from ge_api.services import job_logs
 
     token = "originalOpaqueToken-" + "xY9aB7cD3" * 5
