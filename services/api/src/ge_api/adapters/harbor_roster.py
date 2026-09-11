@@ -11,6 +11,11 @@ from collections.abc import Mapping
 from functools import lru_cache
 from time import monotonic as _monotonic
 
+from ge_core.harbor.custom_agents import (
+    CUSTOM_AGENT_BINDINGS,
+    custom_agent_binding,
+    load_custom_agent_class,
+)
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.provider_support import (
     HARBOR_MODEL_NAME_SEPARATOR,
@@ -67,6 +72,12 @@ _ANNOTATED_KINDS: dict[str, tuple[CredentialKind, ...]] = {
 }
 
 
+def _annotated_provider(name: str) -> CredentialProvider | None:
+    if custom_agent_binding(name) is not None:
+        return CredentialProvider.OPENROUTER
+    return _ANNOTATED_PROVIDERS.get(name)
+
+
 def _pinned_provider(name: str) -> CredentialProvider | None:
     row = PINNED_HARNESS_PROVIDER_SUPPORT.get(name)
     if (
@@ -75,7 +86,7 @@ def _pinned_provider(name: str) -> CredentialProvider | None:
         and len(row.accepted_providers) == 1
     ):
         return _provider(next(iter(row.accepted_providers)))
-    return _ANNOTATED_PROVIDERS.get(name)
+    return _annotated_provider(name)
 
 
 def _credential_kinds(
@@ -109,7 +120,10 @@ class _DegradedDiscovery(Exception):
 
 def _pinned_fallback_definitions() -> tuple[NativeAgentDefinition, ...]:
     definitions: list[NativeAgentDefinition] = []
-    for name in HARBOR_0_22_NATIVE_AGENT_NAMES:
+    for name in (
+        *HARBOR_0_22_NATIVE_AGENT_NAMES,
+        *(binding.name for binding in CUSTOM_AGENT_BINDINGS),
+    ):
         provider = _pinned_provider(name)
         kinds = _credential_kinds(name, provider)
         definitions.append(
@@ -155,10 +169,16 @@ def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
         return _pinned_fallback_definitions()
 
     definitions: list[NativeAgentDefinition] = []
-    for name in AgentFactory._AGENT_MAP:
-        value = name.value
+    entries = [(name.value, name) for name in AgentFactory._AGENT_MAP]
+    entries.extend((binding.name, None) for binding in CUSTOM_AGENT_BINDINGS)
+    for value, name in entries:
         try:
-            agent_class = AgentFactory.get_agent_class(name)
+            binding = custom_agent_binding(value)
+            agent_class = (
+                load_custom_agent_class(binding)
+                if binding is not None
+                else AgentFactory.get_agent_class(name)
+            )
         except Exception as exc:  # each unavailable optional agent stays visible
             definitions.append(
                 NativeAgentDefinition(
@@ -177,7 +197,7 @@ def _load_native_agent_definitions() -> tuple[NativeAgentDefinition, ...]:
         connection = getattr(agent_class, "MODEL_CONNECTION", None)
         provider = _provider(
             getattr(connection, "default_provider", None)
-        ) or _ANNOTATED_PROVIDERS.get(value)
+        ) or _annotated_provider(value)
         kinds = _credential_kinds(value, provider)
 
         definitions.append(

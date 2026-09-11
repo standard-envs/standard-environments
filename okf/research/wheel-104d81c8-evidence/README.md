@@ -4,15 +4,15 @@ title: "Reviewed Harbor wheel acceptance at 104d81c8"
 description: "Exact-pin local image receipts, gateway canary evidence, review scope, and production release boundaries."
 resource: "packages/ge-core/src/ge_core/harbor/provider_support.py"
 tags: [research, harbor, wheels, acceptance]
-timestamp: "2026-09-09T17:55:00+00:00"
+timestamp: "2026-09-11T19:05:00+00:00"
 status: stable
 sources:
   - "okf/research/wheel-104d81c8-evidence/manifest.json"
   - "okf/research/wheel-104d81c8-evidence/trace-review.json"
 verified:
-  by: "codex/harbor-wheel-acceptance"
-  at: "2026-09-09T17:55:00+00:00"
-  method: "27 exact-pin local Docker canaries, retained artifact hashes, fresh registry reconstruction, and local image runtime probes; deployment remains pending"
+  by: "codex/harbor-agents-16-registry"
+  at: "2026-09-11T19:05:00+00:00"
+  method: "Reconciled the current registry extension against the historical 104d81c8 receipt; source-bound direct-policy and native registry tests pass, while the retained Docker evidence and deployment boundary remain historical."
   status: pass
 stale_after: "2027-03-09"
 related:
