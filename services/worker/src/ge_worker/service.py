@@ -74,7 +74,7 @@ from ge_api.services.gate import (
     record_gate_result,
 )
 from ge_api.services.job_log_redaction import (
-    JobLogRedactionLimited,
+    JobLogRedactionUncertified,
     load_job_log_redaction_materials,
     record_job_log_redaction_context,
 )
@@ -2727,6 +2727,47 @@ class JobService:
                 type(exc).__name__,
             )
 
+    async def _log_redaction_source_job_id(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> UUID | None:
+        """Resolve retained-output lineage from platform rows, never a path alone."""
+        if job.retry_of_trial_id is not None:
+            trial = await session.get(Trial, job.retry_of_trial_id)
+            source = (
+                await session.get(JobSubmission, trial.job_id)
+                if trial is not None and trial.job_id is not None
+                else None
+            )
+            return (
+                source.job_id
+                if source is not None and source.submitted_by == job.submitted_by
+                else None
+            )
+        sources = job.harbor_job_config.get("source_jobs")
+        if (
+            job.retained_output_ref is None
+            or not isinstance(sources, list)
+            or sources
+            != [{"action": "regrade", "type": "cas", "path": job.retained_output_ref}]
+        ):
+            return None
+        from ge_api.db.tables.run_groups import RunGroupAttemptExecution
+
+        return await session.scalar(
+            sa.select(JobSubmission.job_id)
+            .join(
+                RunGroupAttemptExecution,
+                RunGroupAttemptExecution.predecessor_job_id == JobSubmission.job_id,
+            )
+            .where(
+                RunGroupAttemptExecution.job_id == job.job_id,
+                RunGroupAttemptExecution.attempt_number > 0,
+                JobSubmission.retained_output_ref == job.retained_output_ref,
+                JobSubmission.task_id == job.task_id,
+                JobSubmission.submitted_by == job.submitted_by,
+            )
+        )
+
     async def _capture_log_redaction_context(
         self, session: AsyncSession, job: JobSubmission, spec: JobSpec
     ) -> None:
@@ -2738,25 +2779,28 @@ class JobService:
                 previous = await load_job_log_redaction_materials(
                     session, self._services.secrets, job.job_id
                 )
-            except JobLogRedactionLimited:
+            except JobLogRedactionUncertified:
                 diagnostics_unavailable = True
             else:
-                if previous is None:
-                    return
-        if job.retry_of_trial_id is not None:
-            source = await session.get(Trial, job.retry_of_trial_id)
-            if source is None or source.job_id is None:
-                return
-            try:
-                inherited = await load_job_log_redaction_materials(
-                    session, self._services.secrets, source.job_id
-                )
-            except JobLogRedactionLimited:
+                diagnostics_unavailable = previous is None
+        if job.retry_of_trial_id is not None or job.harbor_job_config.get(
+            "source_jobs"
+        ):
+            source_job_id = await self._log_redaction_source_job_id(session, job)
+            if source_job_id is None:
                 diagnostics_unavailable = True
             else:
-                if inherited is None:
-                    return
-                materials.extend(inherited)
+                try:
+                    inherited = await load_job_log_redaction_materials(
+                        session, self._services.secrets, source_job_id
+                    )
+                except JobLogRedactionUncertified:
+                    diagnostics_unavailable = True
+                else:
+                    if inherited is None:
+                        diagnostics_unavailable = True
+                    else:
+                        materials.extend(inherited)
         for credential in (spec.credential, spec.judge_credential):
             if credential is not None:
                 materials.extend(

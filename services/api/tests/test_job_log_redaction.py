@@ -9,8 +9,8 @@ import sqlalchemy as sa
 from ge_api.db.tables import JobLogRedactionContext, JobSubmission
 from ge_api.services.credentials import collect_orphaned_secrets
 from ge_api.services.job_log_redaction import (
-    JobLogRedactionLimited,
     JobLogRedactionUnavailable,
+    JobLogRedactionUncertified,
     load_job_log_redaction_materials,
     record_job_log_redaction_context,
 )
@@ -167,7 +167,7 @@ async def test_oversized_capture_marks_all_job_diagnostics_unavailable(
         session, context_store, context_job.job_id, ["x" * MAX_CONTEXT_BYTES]
     )
     assert len((await context_store.get(context.secret_ref)).encode()) < 100
-    with pytest.raises(JobLogRedactionLimited):
+    with pytest.raises(JobLogRedactionUncertified):
         await load_job_log_redaction_materials(
             session, context_store, context_job.job_id
         )
@@ -189,7 +189,7 @@ async def test_capture_count_overflow_marks_unavailable_without_unbounded_growth
         )
         == 3
     )
-    with pytest.raises(JobLogRedactionLimited):
+    with pytest.raises(JobLogRedactionUncertified):
         await load_job_log_redaction_materials(
             session, context_store, context_job.job_id
         )
@@ -205,7 +205,7 @@ async def test_aggregate_capture_size_is_a_diagnostic_limit(
         await record_job_log_redaction_context(
             session, context_store, context_job.job_id, [material]
         )
-    with pytest.raises(JobLogRedactionLimited):
+    with pytest.raises(JobLogRedactionUncertified):
         await load_job_log_redaction_materials(
             session, context_store, context_job.job_id
         )

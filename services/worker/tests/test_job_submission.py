@@ -2758,6 +2758,7 @@ async def test_log_redaction_retry_does_not_certify_unknown_previous_output(
     session, users, ingested_task, bundle_storage, tmp_path, previous_capture
 ) -> None:
     from ge_api.services.job_log_redaction import (
+        JobLogRedactionUncertified,
         load_job_log_redaction_materials,
         record_job_log_redaction_context,
     )
@@ -2785,10 +2786,15 @@ async def test_log_redaction_retry_does_not_certify_unknown_previous_output(
 
     await service._capture_log_redaction_context(session, job, spec)
 
-    materials = await load_job_log_redaction_materials(
-        session, service._services.secrets, job.job_id
-    )
-    assert materials == (sorted([earlier, current]) if previous_capture else None)
+    if previous_capture:
+        assert await load_job_log_redaction_materials(
+            session, service._services.secrets, job.job_id
+        ) == sorted([earlier, current])
+    else:
+        with pytest.raises(JobLogRedactionUncertified):
+            await load_job_log_redaction_materials(
+                session, service._services.secrets, job.job_id
+            )
 
 
 @pytest.mark.parametrize("source_capture", [False, True])
@@ -2796,6 +2802,7 @@ async def test_log_redaction_regrade_inherits_source_capture_or_stays_uncertifie
     session, users, ingested_task, bundle_storage, tmp_path, source_capture
 ) -> None:
     from ge_api.services.job_log_redaction import (
+        JobLogRedactionUncertified,
         load_job_log_redaction_materials,
         record_job_log_redaction_context,
     )
@@ -2832,12 +2839,15 @@ async def test_log_redaction_regrade_inherits_source_capture_or_stays_uncertifie
 
     await service._capture_log_redaction_context(session, job, spec)
 
-    materials = await load_job_log_redaction_materials(
-        session, service._services.secrets, job.job_id
-    )
-    assert materials == (
-        sorted([source_secret, judge_secret]) if source_capture else None
-    )
+    if source_capture:
+        assert await load_job_log_redaction_materials(
+            session, service._services.secrets, job.job_id
+        ) == sorted([source_secret, judge_secret])
+    else:
+        with pytest.raises(JobLogRedactionUncertified):
+            await load_job_log_redaction_materials(
+                session, service._services.secrets, job.job_id
+            )
 
 
 @pytest.mark.parametrize("regrade", [False, True])
@@ -2846,8 +2856,8 @@ async def test_limited_log_context_propagates_without_hiding_missing_secrets(
     session, users, ingested_task, bundle_storage, tmp_path, regrade, missing_material
 ) -> None:
     from ge_api.services.job_log_redaction import (
-        JobLogRedactionLimited,
         JobLogRedactionUnavailable,
+        JobLogRedactionUncertified,
         load_job_log_redaction_materials,
         record_job_log_redaction_context,
     )
@@ -2887,10 +2897,10 @@ async def test_limited_log_context_propagates_without_hiding_missing_secrets(
     if missing_material:
         with pytest.raises(JobLogRedactionUnavailable) as exc:
             await service._capture_log_redaction_context(session, job, spec)
-        assert not isinstance(exc.value, JobLogRedactionLimited)
+        assert not isinstance(exc.value, JobLogRedactionUncertified)
     else:
         await service._capture_log_redaction_context(session, job, spec)
-        with pytest.raises(JobLogRedactionLimited):
+        with pytest.raises(JobLogRedactionUncertified):
             await load_job_log_redaction_materials(
                 session, service._services.secrets, job.job_id
             )

@@ -23,8 +23,8 @@ class JobLogRedactionUnavailable(ValueError):
     """A recorded capture cannot supply its complete redaction context."""
 
 
-class JobLogRedactionLimited(JobLogRedactionUnavailable):
-    """Diagnostic bounds were exceeded; execution may continue without log previews."""
+class JobLogRedactionUncertified(JobLogRedactionUnavailable):
+    """Uncertified diagnostics stay hidden while execution may continue."""
 
 
 def _encode_materials(materials: Sequence[str]) -> str:
@@ -92,7 +92,7 @@ async def load_job_log_redaction_materials(
     if not refs:
         return None
     if len(refs) > MAX_CONTEXTS:
-        raise JobLogRedactionLimited("job redaction context count exceeds limit")
+        raise JobLogRedactionUncertified("job redaction context count exceeds limit")
     materials: set[str] = set()
     total_bytes = 0
     for ref in refs:
@@ -103,15 +103,19 @@ async def load_job_log_redaction_materials(
             if size > MAX_CONTEXT_BYTES:
                 raise ValueError("redaction context exceeds size limit")
             if total_bytes > MAX_JOB_CONTEXT_BYTES:
-                raise JobLogRedactionLimited("job redaction context size exceeds limit")
+                raise JobLogRedactionUncertified(
+                    "job redaction context size exceeds limit"
+                )
             values = json.loads(payload)
             if values == _UNAVAILABLE_CONTEXT:
-                raise JobLogRedactionLimited("capture exceeded diagnostic limits")
+                raise JobLogRedactionUncertified(
+                    "capture is not certified for diagnostic previews"
+                )
             if not isinstance(values, list) or not all(
                 isinstance(item, str) for item in values
             ):
                 raise ValueError("invalid redaction context")
-        except JobLogRedactionLimited:
+        except JobLogRedactionUncertified:
             raise
         except Exception:
             raise JobLogRedactionUnavailable(

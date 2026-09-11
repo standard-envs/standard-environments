@@ -9,7 +9,7 @@ status: stable
 verified:
   by: "controller"
   at: "2026-09-11T17:29:06.746331Z"
-  method: "PR347 review regressions: 45 reader tests passed, 20 selected capture/worker cases passed, and the 10-test context suite passed with aggregate-limit coverage. FIFO replacement, prelaunch gateway retry, oversized accepted credentials, retry/regrade limit propagation and missing-secret refusal are covered. Prior head 68d24e68 passed 4115 Python tests with 2 skipped and shared static checks. No live migration or cloud acceptance claimed."
+  method: "PR347 review regressions: 45 reader tests passed, 20 selected capture/worker cases passed, and the 10-test context suite passed with aggregate-limit coverage. FIFO replacement, prelaunch gateway retry, oversized accepted credentials, retry/regrade limit propagation and missing-secret refusal are covered. Automatic regrade lineage and uncertified historical retries passed 25 focused cases. Prior head 856cd210 passed 4127 Python tests with 2 skipped and shared static checks. No live migration or cloud acceptance claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -290,7 +290,7 @@ contexts refuse access before cache reuse. Job deletion releases the references
 for the existing serialized secret garbage collector. A capture exceeding the
 1 MiB diagnostic limit persists an explicit unavailable marker instead of failing
 an otherwise valid execution. Readers cap captures at 128 and aggregate context
-at 16 MiB; known diagnostic-limit states propagate through retries and regrades.
+at 16 MiB; uncertified diagnostic states propagate through retries and regrades.
 Missing/corrupt secret material still refuses capture. These limits never permit
 partial masking against only an older subset of inputs.
 
@@ -298,8 +298,12 @@ The first claim commits an empty (or inherited regrade) baseline before prelaunc
 preparation. A transient gateway failure can then retry and record the first real
 execution's inputs, while historical attempts without a baseline remain unknown.
 A retry cannot establish coverage for old appended logs that lack a context.
-Regrades inherit their source job's inputs. Historical jobs retain the existing
-credential lookup policy; subscription history without recorded inputs remains
+Regrades inherit their source job's inputs. Automatic grader retries resolve their
+FK-backed predecessor and verify owner, task, retained reference and CAS regrade
+configuration. Unknown retry history or unverified lineage persists an explicit
+uncertified marker; execution continues while previews refuse partial masking.
+Untouched historical jobs retain the existing credential lookup policy;
+subscription history without recorded inputs remains
 withheld. Capturing injected inputs does not capture arbitrary credentials minted
 inside a child process during execution: this is read-time masking, not a claim
 that raw stored artifacts were sanitized at their source. Missing artifacts and
