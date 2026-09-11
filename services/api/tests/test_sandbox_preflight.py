@@ -931,6 +931,99 @@ async def test_docker_lane_refuses_when_the_bundle_read_fails_transiently(
         )
 
 
+async def test_docker_lane_refuses_a_bound_but_unresolved_image_instead_of_falling_back(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Codex (PR 345): ingest links unresolved images to a version; a later
+    global publication of the same tag must not run under that version."""
+    from uuid import uuid4
+
+    from ge_api.services import sandbox as module
+    from ge_api.services.jobs import JobSubmissionRefused
+
+    async def unresolved_binding(_session, refs, *, task_id=None):
+        return {}, list(refs), set()
+
+    async def bound(_session, refs, *, task_id):
+        return set(refs)
+
+    async def never_global(*_a, **_k):
+        raise AssertionError("a bound reference must not fall back globally")
+
+    monkeypatch.setattr(module, "registry_image_bindings", unresolved_binding)
+    monkeypatch.setattr(module, "bound_references", bound)
+    monkeypatch.setattr(module, "registry_image_map", never_global)
+    root = _docker_bundle(tmp_path, 'docker_image = "apex-agents-env:0.2.0"')
+    task = SimpleNamespace(task_id=uuid4(), archive_digest="sha256:archive", org="ex")
+
+    with pytest.raises(JobSubmissionRefused, match="without a central registry"):
+        await _docker_resolve(monkeypatch, root, AsyncMock(), task=task)
+
+
+async def test_docker_lane_falls_back_only_for_a_reference_the_version_never_bound(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from uuid import uuid4
+
+    from ge_api.services import sandbox as module
+
+    pinned = (
+        "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/apex-agents-env@sha256:"
+        + "1" * 64
+    )
+
+    async def unresolved_binding(_session, refs, *, task_id=None):
+        return {}, list(refs), set()
+
+    async def unbound(_session, refs, *, task_id):
+        return set()
+
+    async def newest(_session, refs, *, task_id=None):
+        return {ref: pinned for ref in refs}, []
+
+    monkeypatch.setattr(module, "registry_image_bindings", unresolved_binding)
+    monkeypatch.setattr(module, "bound_references", unbound)
+    monkeypatch.setattr(module, "registry_image_map", newest)
+    root = _docker_bundle(tmp_path, 'docker_image = "apex-agents-env:0.2.0"')
+    task = SimpleNamespace(task_id=uuid4(), archive_digest="sha256:archive", org="ex")
+
+    resolved = await _docker_resolve(monkeypatch, root, AsyncMock(), task=task)
+    assert resolved == [("docker", {"images": {"apex-agents-env:0.2.0": pinned}})]
+
+
+async def test_docker_lane_refuses_an_on_demand_source_approved_outside_the_registry(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Codex (PR 345): an external approved digest cannot be staged on this
+    lane, so it is refused at submit rather than failing at the worker."""
+    from uuid import uuid4
+
+    from ge_api.services.jobs import JobSubmissionRefused
+    from ge_core.models.review import ReviewState
+
+    external = "docker.io/library/alpine@sha256:" + "b" * 64
+    root = tmp_path / "bundle"
+    root.mkdir()
+    (root / "task.toml").write_text(
+        BASE + '[verifier]\nenvironment_mode = "separate"\n'
+        '\n[metadata.ge]\nimage_policy="on_demand"\n'
+        '[metadata.ge.build_network]\nmode="none"\n'
+        f'\n[metadata.ge.source_images]\n"alpine:3"="{external}"\n'
+    )
+    for role in ("environment", "tests"):
+        (root / role).mkdir()
+        (root / role / "Dockerfile").write_text("FROM alpine:3\n")
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        archive_digest="sha256:archive",
+        org="example",
+        state=ReviewState.ACCEPTED,
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="not stageable on this lane"):
+        await _docker_resolve(monkeypatch, root, AsyncMock(), task=task)
+
+
 async def test_docker_lane_leaves_a_task_without_a_stored_bundle_unfrozen(
     monkeypatch, tmp_path: Path
 ) -> None:

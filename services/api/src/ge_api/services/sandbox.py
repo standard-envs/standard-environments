@@ -353,6 +353,27 @@ def _compose_pull_policies(root: Path) -> dict[str, str]:
     return offending
 
 
+async def bound_references(
+    session: AsyncSession, references: list[str], *, task_id: UUID
+) -> set[str]:
+    """Refs this task version is linked to at all, resolved or not; ingest
+    persists unresolved links too (`_link_images`), and those never fall back."""
+    if not references:
+        return set()
+    rows = await session.scalars(
+        sa.select(EnvironmentImage.reference)
+        .join(
+            TaskEnvironmentImage,
+            TaskEnvironmentImage.image_id == EnvironmentImage.image_id,
+        )
+        .where(
+            TaskEnvironmentImage.task_id == task_id,
+            EnvironmentImage.reference.in_(references),
+        )
+    )
+    return set(rows)
+
+
 async def _docker_frozen_images(
     task: StoredRunSubject,
     *,
@@ -396,8 +417,19 @@ async def _docker_frozen_images(
     sources = _admission_sources(root, "docker")
     if sources is not None:
         # The local lane has no source builder (build_job_runner): Harbor builds
-        # the Dockerfile itself, so its approved bases are staged like any image.
-        return {"images": _approved_sources(root, sources, task, "docker")}
+        # the Dockerfile itself, so its approved bases are staged like any image,
+        # which means each approval must already be a central-registry digest.
+        approved = _approved_sources(root, sources, task, "docker")
+        for base, target in sorted(approved.items()):
+            try:
+                require_registry_digest(target, CENTRAL_REPOSITORY)
+            except ValueError as exc:
+                raise JobSubmissionRefused(
+                    f"docker refused at submit: approved source for {base!r} is "
+                    f"not stageable on this lane: {exc}; mirror it into the "
+                    "central registry and re-approve"
+                ) from exc
+        return {"images": approved}
     refs = local_image_references(root)
     images, missing, ambiguous = await registry_image_bindings(
         session, refs, task_id=task.task_id
@@ -420,8 +452,18 @@ async def _docker_frozen_images(
             )
         )
     if missing and task.task_id is not None:
-        # Unbound refs only (images published after the version was ingested):
-        # the newest published digest, mirroring the pre-binding catalog lookup.
+        # Only refs this version never bound fall back to the newest published
+        # digest; a bound-but-unresolved link stays this version's, unfrozen.
+        bound = await bound_references(session, missing, task_id=task.task_id)
+        if bound:
+            raise JobSubmissionRefused(
+                "docker refused at submit: "
+                + "; ".join(
+                    f"image {ref!r} is bound to this task version without a "
+                    "central registry digest; publish and re-review the version"
+                    for ref in sorted(bound)
+                )
+            )
         fallback, missing = await registry_image_map(session, missing)
         images.update(fallback)
     if missing:
