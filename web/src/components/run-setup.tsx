@@ -418,20 +418,18 @@ export function useRunSetupController(
     useState<SandboxProvider>("docker");
   const judge = useJudgeSetup(devUserId);
   const {
-    judgeChoices,
     judgeCredentialsError,
-    judgeCredentialsLoading,
     judgeSources,
+    vaultCredentials,
     judgeBackend,
     judgeModel,
     judgeEffort,
     judgeCredentialId,
     judgeCatalogRefusal,
   } = judge;
-  const credentialSnapshot =
-    judgeCredentialsLoading || judgeCredentialsError
-      ? undefined
-      : judgeChoices;
+  // Undefined until GET /credentials has answered: an unloaded vault must
+  // never read as an empty one, which would refuse every native credential.
+  const credentialSnapshot = judgeCredentialsError ? undefined : vaultCredentials;
   const run = usePlatformRun(subject, devUserId, initialJobId);
   const agents = useAgentRoster(devUserId);
   const roster = useMemo(() => agents.data ?? [], [agents.data]);
@@ -668,6 +666,7 @@ export function useJudgeSetup(devUserId: string) {
 
   return {
     judgeChoices,
+    vaultCredentials: vault.resources.credentials,
     judgeSources,
     judgeCatalogLoading,
     judgeCatalogError,

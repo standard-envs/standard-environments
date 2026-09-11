@@ -130,10 +130,10 @@ function BenchmarkRunLauncherIntent({
     roster,
     targets,
   );
-  const credentialSnapshot =
-    judge.judgeCredentialsLoading || judge.judgeCredentialsError
-      ? undefined
-      : judge.judgeChoices;
+  // Undefined until GET /credentials has answered (see useRunSetupController).
+  const credentialSnapshot = judge.judgeCredentialsError
+    ? undefined
+    : judge.vaultCredentials;
   const refusal =
     resolveRunTargetRefusal(
       roster,
