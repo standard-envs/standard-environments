@@ -396,6 +396,7 @@ async def list_agent_roster(
                         funding_route="byo_api_key",
                         provider=CredentialProvider.CHEAPERINFERENCE,
                         credential_id=cheaper_credential.credential_id,
+                        credential_label=cheaper_credential.label,
                         gateway="litellm",
                         catalog=_live_catalog(
                             cheaper,

@@ -424,6 +424,7 @@ export interface AgentModelRoute {
   readonly fundingRoute: "platform" | "byo_api_key";
   readonly provider?: CredentialProvider;
   readonly credentialId?: string;
+  readonly credentialLabel?: string;
   readonly gateway: "litellm";
   readonly catalog: AgentModelCatalog;
 }

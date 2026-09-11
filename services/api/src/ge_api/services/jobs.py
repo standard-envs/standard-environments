@@ -300,27 +300,11 @@ def _platform_gateway_intent(
             plan = registry.platform_litellm_plan(harnesses, model)
     except ValueError as exc:
         raise JobSubmissionRefused(str(exc)) from exc
-    judge_model: str | None = None
-    judge_model_quantization: str | None = None
-    if judge_selector is not None and is_self_hosted_judge_route(judge_selector):
-        if judge_credential_id is not None:
-            # The credential would replace the gateway verifier channel.
-            raise JobSubmissionRefused(
-                "a self-hosted judge grades through the platform gateway; "
-                "it cannot be combined with a judge credential"
-            )
-        alias = judge_selector.removeprefix("openai/")
-        judge_facts = facts.get(alias)
-        if judge_facts is None:
-            raise JobSubmissionRefused(
-                "self-hosted judge is not served by one of your connected endpoints"
-            )
-        if not judge_facts.judge_certified:
-            raise JobSubmissionRefused(
-                "self-hosted judge model is not certified; run certify-judge first"
-            )
-        judge_model = alias
-        judge_model_quantization = judge_facts.quantization
+    judge_model, judge_model_quantization = _self_hosted_judge_intent(
+        facts,
+        judge_selector=judge_selector,
+        judge_credential_id=judge_credential_id,
+    )
     return PlatformGatewayIntent(
         lifecycle=lifecycle,
         plan=plan,
@@ -328,6 +312,33 @@ def _platform_gateway_intent(
         model_quantization=model_quantization,
         judge_model_quantization=judge_model_quantization,
     )
+
+
+def _self_hosted_judge_intent(
+    facts: Mapping[str, SelfHostedAliasFacts],
+    *,
+    judge_selector: str | None,
+    judge_credential_id: UUID | None,
+) -> tuple[str | None, str | None]:
+    """Validate and freeze a self-hosted judge routed by the job gateway."""
+    if judge_selector is None or not is_self_hosted_judge_route(judge_selector):
+        return None, None
+    if judge_credential_id is not None:
+        raise JobSubmissionRefused(
+            "a self-hosted judge grades through the platform gateway; "
+            "it cannot be combined with a judge credential"
+        )
+    alias = judge_selector.removeprefix("openai/")
+    judge_facts = facts.get(alias)
+    if judge_facts is None:
+        raise JobSubmissionRefused(
+            "self-hosted judge is not served by one of your connected endpoints"
+        )
+    if not judge_facts.judge_certified:
+        raise JobSubmissionRefused(
+            "self-hosted judge model is not certified; run certify-judge first"
+        )
+    return alias, judge_facts.quantization
 
 
 async def _cheaperinference_byok_intent(
@@ -342,6 +353,9 @@ async def _cheaperinference_byok_intent(
     targets: Sequence[ModelTarget],
     agents: Sequence[str],
     models: Sequence[str] | None,
+    self_hosted: Mapping[str, SelfHostedAliasFacts],
+    judge_selector: str | None,
+    judge_credential_id: UUID | None,
 ) -> PlatformGatewayIntent | None:
     credential = await read_credential(
         session, credential_id=credential_id, user_id=submitted_by
@@ -365,9 +379,9 @@ async def _cheaperinference_byok_intent(
         )
     selected_model = next(iter(canonical))
     prefix = "cheaperinference/"
-    model_id = selected_model.removeprefix(prefix)
-    if selected_model != model_id and not selected_model.startswith(prefix):
+    if not selected_model.startswith(prefix) or selected_model == prefix:
         raise JobSubmissionRefused("CheaperInference model route is invalid")
+    model_id = selected_model.removeprefix(prefix)
     catalog = await catalogs.catalog(
         "cheaperinference",
         credential=credential_ref(credential),
@@ -408,9 +422,16 @@ async def _cheaperinference_byok_intent(
         protocol=proof.protocol,
         channel=channel,
     )
+    judge_model, judge_model_quantization = _self_hosted_judge_intent(
+        self_hosted,
+        judge_selector=judge_selector,
+        judge_credential_id=judge_credential_id,
+    )
     return PlatformGatewayIntent(
         lifecycle=lifecycle,
         plan=plan,
+        judge_model=judge_model,
+        judge_model_quantization=judge_model_quantization,
         credential_id=credential.credential_id,
         provider=CredentialProvider.CHEAPERINFERENCE,
         upstream_model=f"openai/{model_id}",
@@ -1402,10 +1423,36 @@ async def _lock_submission_scope(
     )
 
 
-def _fanout_config(config: Mapping[str, Any]) -> dict[str, Any]:
-    """`harbor_job_config` minus the frozen gateway channel (233b): derived
-    from routing evidence, not caller intent, so a replay must ignore it."""
-    return {key: value for key, value in config.items() if key != "gateway_channel"}
+def _fanout_config(
+    config: Mapping[str, Any],
+    *,
+    gateway_model: str | None = None,
+    upstream_model: str | None = None,
+) -> dict[str, Any]:
+    """Normalize derived gateway details out of duplicate-request intent."""
+    normalized = {
+        key: value for key, value in config.items() if key != "gateway_channel"
+    }
+    if gateway_model is None or upstream_model is None:
+        return normalized
+    agents = normalized.get("agents")
+    if not isinstance(agents, list):
+        return normalized
+    normalized["agents"] = [
+        {
+            **agent,
+            "model_name": upstream_model,
+        }
+        if isinstance(agent, dict)
+        and isinstance(agent.get("model_name"), str)
+        and (
+            agent["model_name"] == gateway_model
+            or agent["model_name"].endswith(f"/{gateway_model}")
+        )
+        else agent
+        for agent in agents
+    ]
+    return normalized
 
 
 def _incompatible_active_fields(
@@ -1420,10 +1467,25 @@ def _incompatible_active_fields(
     env_rows: list[Any],
     model_route: ModelRoute | None,
     gateway_route_identity: tuple[object, ...] | None = None,
+    gateway_route_fanout: tuple[str, str] | None = None,
     environment_kwargs: dict[str, Any] | None = None,
 ) -> list[str]:
     fields: list[str] = []
-    if _fanout_config(active.harbor_job_config) != _fanout_config(config):
+    active_gateway_fanout = (
+        (active.gateway_route.model, active.gateway_route.upstream_model)
+        if active.gateway_route is not None
+        and active.gateway_route.upstream_model is not None
+        else None
+    )
+    if _fanout_config(
+        active.harbor_job_config,
+        gateway_model=(active_gateway_fanout or (None, None))[0],
+        upstream_model=(active_gateway_fanout or (None, None))[1],
+    ) != _fanout_config(
+        config,
+        gateway_model=(gateway_route_fanout or (None, None))[0],
+        upstream_model=(gateway_route_fanout or (None, None))[1],
+    ):
         fields.append("agents/models/task fanout")
     if active.environment != environment:
         fields.append("environment")
@@ -1722,6 +1784,9 @@ async def submit_task_job(
             targets=normalized_targets,
             agents=agents,
             models=models,
+            self_hosted=self_hosted_facts,
+            judge_selector=judge_selector,
+            judge_credential_id=judge_credential_id,
         )
     if gateway_intent is None:
         gateway_intent = _platform_gateway_intent(
@@ -1964,6 +2029,12 @@ async def submit_task_job(
             model_route=prepared_route,
             gateway_route_identity=(
                 gateway_intent.identity if gateway_intent is not None else None
+            ),
+            gateway_route_fanout=(
+                (gateway_intent.plan.gateway_model, gateway_intent.upstream_model)
+                if gateway_intent is not None
+                and gateway_intent.upstream_model is not None
+                else None
             ),
             environment_kwargs=environment_kwargs,
         )

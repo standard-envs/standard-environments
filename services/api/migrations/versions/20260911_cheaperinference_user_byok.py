@@ -76,7 +76,8 @@ def upgrade() -> None:
         "AND catalog_endpoint IS NULL AND catalog_observed_at IS NULL) OR "
         "(funding_route = 'byo_api_key' AND credential_id IS NOT NULL "
         "AND provider::text = 'cheaperinference' AND upstream_model IS NOT NULL "
-        "AND deployment_alias IS NOT NULL AND input_cost_per_token >= 0 "
+        "AND deployment_alias IS NOT NULL AND input_cost_per_token IS NOT NULL "
+        "AND input_cost_per_token >= 0 AND output_cost_per_token IS NOT NULL "
         "AND output_cost_per_token >= 0 AND catalog_endpoint IS NOT NULL "
         "AND catalog_observed_at IS NOT NULL)",
     )

@@ -34,9 +34,14 @@ export type SearchOpenRouterModels = (
   signal?: AbortSignal,
 ) => Promise<OpenRouterModelSearchResult>;
 
-function routeLabel(route: ModelRoute, agent: AgentRosterEntry): string {
+function routeLabel(
+  route: ModelRoute,
+  agent: AgentRosterEntry,
+  option?: OpenRouterModelOption,
+): string {
   if (route === "platform") return "Platform LiteLLM";
-  if (route === "byo_api_key") return "CheaperInference · Your API key";
+  if (route === "byo_api_key")
+    return `CheaperInference · ${option?.credentialLabel ?? "Your API key"}`;
   return agent.credentialProvider ? `Direct ${providerLabel(agent.credentialProvider)}` : "Native provider";
 }
 
@@ -55,7 +60,9 @@ function optionSummary(option: OpenRouterModelOption, agent: AgentRosterEntry): 
 
 function optionAccessibleName(option: OpenRouterModelOption, agent: AgentRosterEntry): string {
   const summary = optionSummary(option, agent);
-  const routes = option.routes.map((route) => routeLabel(route, agent)).join(" + ");
+  const routes = option.routes
+    .map((route) => routeLabel(route, agent, option))
+    .join(" + ");
   const reason = !option.available ? ` — ${option.availabilityReason ?? "unavailable"}` : "";
   return `${option.displayName} (${option.providerModelId})${summary ? ` — ${summary}` : ""} — ${routes}${reason}`;
 }
@@ -565,7 +572,7 @@ export function OpenRouterModelCombobox({
                   <span className="break-words font-semibold">{option.displayName}</span>
                   <span className="break-all text-[10px] text-faint">{option.providerModelId}</span>
                   <span className="text-[10px] text-faint">
-                    {[optionSummary(option, agent), option.routes.map((route) => routeLabel(route, agent)).join(" + ")].filter(Boolean).join(" · ")}
+                    {[optionSummary(option, agent), option.routes.map((route) => routeLabel(route, agent, option)).join(" + ")].filter(Boolean).join(" · ")}
                   </span>
                   {reason ? <span className="text-[10px] text-warn">{reason}</span> : null}
                 </span>

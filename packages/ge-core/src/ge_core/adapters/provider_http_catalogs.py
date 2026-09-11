@@ -86,6 +86,7 @@ class _CachedHttpCatalog:
 
     ENDPOINT: str
     _PLATFORM_CACHE_KEY = "platform"
+    _PREFER_SUPPLIED_CREDENTIAL = False
 
     def __init__(
         self,
@@ -122,14 +123,13 @@ class _CachedHttpCatalog:
         del freshness  # a weekly wholesale fetch has no stale-but-usable tier
         # The provider row says which credential kinds may enumerate (192).
         accepted_kinds = self._provider.catalog_credential_kinds
-        if self._platform_key is not None:
-            key, secret, credential_id, kind = (
-                self._PLATFORM_CACHE_KEY,
-                self._platform_key,
-                None,
-                CredentialKind.API_KEY,
-            )
-        elif credential is not None and credential.kind in accepted_kinds:
+        use_credential = (
+            credential is not None
+            and credential.kind in accepted_kinds
+            and (self._platform_key is None or self._PREFER_SUPPLIED_CREDENTIAL)
+        )
+        if use_credential:
+            assert credential is not None
             key, credential_id, kind = (
                 str(credential.credential_id),
                 credential.credential_id,
@@ -139,6 +139,13 @@ class _CachedHttpCatalog:
                 secret = await self._store.get(credential.secret_ref)
             except SecretNotFound:
                 return self._unavailable(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+        elif self._platform_key is not None:
+            key, secret, credential_id, kind = (
+                self._PLATFORM_CACHE_KEY,
+                self._platform_key,
+                None,
+                CredentialKind.API_KEY,
+            )
         else:
             return self._unavailable(CatalogUnavailableReason.PLATFORM_KEY_MISSING)
         flight = self._flights.setdefault(key, asyncio.Lock())
@@ -412,6 +419,7 @@ class GoogleModelsCatalog(_CachedHttpCatalog):
 
 class CheaperInferenceModelsCatalog(_CachedHttpCatalog):
     ENDPOINT = "https://api.cheaperinference.com/v1/models"
+    _PREFER_SUPPLIED_CREDENTIAL = True
 
     async def _fetch(
         self, secret: str, kind: CredentialKind

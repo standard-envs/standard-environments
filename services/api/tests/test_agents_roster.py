@@ -812,6 +812,7 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
     ]
     assert "credential_id" not in routes[0]
     assert routes[1]["credential_id"] == credential_id
+    assert routes[1]["credential_label"] == "My CheaperInference"
     assert routes[1]["provider"] == "cheaperinference"
     assert routes[1]["catalog"]["choices"] == ["cheaperinference/gpt-4.1-nano"]
     assert "models" not in routes[1]["catalog"]

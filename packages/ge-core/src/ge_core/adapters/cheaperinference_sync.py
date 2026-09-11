@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 import httpx
@@ -72,16 +73,20 @@ async def sync_cheaperinference_catalog(
     owned = http is None
     client = http or httpx.AsyncClient(timeout=10.0)
     try:
-        response = await client.get(
+        body = bytearray()
+        async with client.stream(
+            "GET",
             f"{_PROVIDER.api_base}{_PROVIDER.catalog_path}",
             headers={"Authorization": f"Bearer {api_key}"},
-        )
-        response.raise_for_status()
-        if len(response.content) > MAX_CATALOG_BYTES:
-            raise ValueError("CheaperInference catalog is too large")
+        ) as response:
+            response.raise_for_status()
+            async for chunk in response.aiter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_CATALOG_BYTES:
+                    raise ValueError("CheaperInference catalog is too large")
         try:
-            payload: object = response.json()
-        except ValueError:
+            payload: object = json.loads(body)
+        except (ValueError, UnicodeDecodeError):
             raise ValueError("CheaperInference catalog is invalid") from None
         catalog = normalize_cheaperinference_catalog(payload, secret=api_key)
         registrations = [_registration(model, catalog) for model in catalog.models]

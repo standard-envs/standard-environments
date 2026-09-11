@@ -763,6 +763,41 @@ async def test_cheaperinference_catalog_cache_is_scoped_to_the_credential() -> N
     assert [model.provider_model_id for model in second.models] == ["model-b"]
 
 
+async def test_cheaperinference_catalog_prefers_supplied_key_over_platform_key() -> (
+    None
+):
+    requests: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        key = request.headers["authorization"].removeprefix("Bearer ")
+        requests.append(key)
+        model_id = "user-model" if key == "user-key" else "platform-model"
+        return httpx.Response(200, content=_cheaperinference_body([model_id]))
+
+    catalog = CheaperInferenceModelsCatalog(
+        MODEL_PROVIDERS["cheaperinference"],
+        _SecretStore("user-key"),
+        transport=_client(handler),
+        platform_key="platform-key",
+    )
+    credential = _credential(CredentialProvider.CHEAPERINFERENCE)
+
+    user_result = await catalog.list_models(
+        credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+    platform_result = await catalog.list_models(
+        None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert requests == ["user-key", "platform-key"]
+    assert user_result.credential_id == credential.credential_id
+    assert [model.provider_model_id for model in user_result.models] == ["user-model"]
+    assert platform_result.credential_id is None
+    assert [model.provider_model_id for model in platform_result.models] == [
+        "platform-model"
+    ]
+
+
 async def test_different_cheaperinference_credentials_fetch_concurrently() -> None:
     import asyncio
 

@@ -903,6 +903,60 @@ async def test_revoking_cheaperinference_requests_active_route_cancellation(
     assert job.cancel_requested_at is not None
 
 
+@pytest.mark.parametrize(
+    ("input_cost", "output_cost"),
+    [(None, 0.00000034), (0.000000085, None)],
+)
+async def test_cheaperinference_route_requires_a_complete_price_snapshot(
+    session: AsyncSession,
+    users: dict[str, str],
+    secret_store,
+    input_cost: float | None,
+    output_cost: float | None,
+) -> None:
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="priced CI",
+        secret="ci-priced-private-key-A9x_Kd3Qw8Ex2m",
+        salt="ci-complete-price",
+    )
+    job_id = uuid4()
+    alias = f"ge-ci-{job_id.hex}"
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            status=RunStatus.PENDING,
+            harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"ge-job-{job_id}",
+                model=alias,
+                max_budget_usd=1.0,
+                secret_ref=secret_store.reference_for(
+                    f"gateway:https://gateway.test:{job_id}"
+                ),
+                funding_route="byo_api_key",
+                credential_id=credential.credential_id,
+                provider=CredentialProvider.CHEAPERINFERENCE,
+                upstream_model="openai/gpt-4.1-nano",
+                deployment_alias=alias,
+                input_cost_per_token=input_cost,
+                output_cost_per_token=output_cost,
+                catalog_endpoint="https://api.cheaperinference.com/v1/models",
+                catalog_observed_at=datetime.now(UTC),
+            ),
+        )
+    )
+
+    with pytest.raises(sa.exc.IntegrityError, match="funding_route_coherent"):
+        await session.flush()
+
+
 # ── the consumption path ───────────────────────────────────────────────────
 
 

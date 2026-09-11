@@ -2129,6 +2129,7 @@ class AgentModelRouteRead(BaseModel):
     funding_route: Literal["platform", "byo_api_key"]
     provider: CredentialProvider | None = None
     credential_id: UUID | None = None
+    credential_label: str | None = None
     gateway: Literal["litellm"]
     catalog: AgentModelCatalogRead
 

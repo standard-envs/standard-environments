@@ -5,6 +5,7 @@ import json
 import httpx
 import pytest
 
+from ge_core.adapters.cheaperinference_catalog import MAX_CATALOG_BYTES
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 
@@ -124,6 +125,35 @@ async def test_sync_rejects_an_unusable_provider_catalog() -> None:
             assert str(exc) == "CheaperInference catalog is invalid"
         else:
             raise AssertionError("invalid catalog was accepted")
+
+
+async def test_sync_aborts_a_stream_above_the_catalog_byte_limit() -> None:
+    class OversizedCatalogStream(httpx.AsyncByteStream):
+        def __init__(self) -> None:
+            self.chunks_read = 0
+
+        async def __aiter__(self):
+            for chunk in (b"x" * MAX_CATALOG_BYTES, b"x", b"not-read"):
+                self.chunks_read += 1
+                yield chunk
+
+    stream = OversizedCatalogStream()
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=stream)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        with pytest.raises(ValueError, match="catalog is too large"):
+            await sync_cheaperinference_catalog(
+                proxy=proxy,
+                api_key="ci-secret",
+                http=http,
+            )
+
+    assert stream.chunks_read == 2
 
 
 async def test_sync_rejects_more_models_than_the_roster_can_expose() -> None:

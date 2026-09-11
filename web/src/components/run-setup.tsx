@@ -422,22 +422,33 @@ export function useRunSetupController(
     ],
   );
   const pickAgent = useCallback(
-    (name: string, providerModelId?: string, gateway?: "litellm") => {
+    (
+      name: string,
+      providerModelId?: string,
+      gateway?: "litellm",
+      credentialId?: string,
+    ) => {
       const agent = roster.find((candidate) => candidate.name === name);
       if (!agent) return setChosenTargets([]);
       const gatewayRouted = agentUsesGatewayRoute(
         agent,
         providerModelId,
         gateway,
+        credentialId,
       );
       setChosenTargets([
         {
           harness: agent.name,
           providerModelId:
-            providerModelId && agentOffersModel(agent, providerModelId, gateway)
+            providerModelId &&
+            agentOffersModel(agent, providerModelId, gateway, credentialId)
               ? providerModelId
               : undefined,
           ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
+          ...(gatewayRouted && credentialId ? { credentialId } : {}),
+          ...(gatewayRouted && credentialId
+            ? { credentialSource: "byo_api_key" as const }
+            : {}),
           ...(!gatewayRouted && agent.satisfyingCredentialId
             ? { credentialId: agent.satisfyingCredentialId }
             : {}),
@@ -906,6 +917,7 @@ export function EmptyRun({
     name: string,
     providerModelId?: string,
     gateway?: "litellm",
+    credentialId?: string,
   ) => void;
   onPickModel: (
     providerModelId: string,
@@ -949,14 +961,15 @@ export function EmptyRun({
   const selectedModel = target?.providerModelId ?? pendingModel;
   const selectedByokRoutes = (selectedAgent?.modelRoutes ?? []).filter(
     (route) =>
-      route.fundingRoute === "byo_api_key" &&
-      route.credentialId &&
-      (route.catalog.models
-        ? route.catalog.models.some(
-            (model) =>
-              model.providerModelId === selectedModel && model.available,
-          )
-        : route.catalog.choices.includes(selectedModel)),
+      Boolean(
+        route.fundingRoute === "byo_api_key" &&
+          route.credentialId &&
+          agentOffersByokModel(
+            selectedAgent,
+            selectedModel,
+            route.credentialId,
+          ),
+      ),
   );
   const selectedPlatformAvailable = agentOffersGatewayModel(
     selectedAgent,
@@ -1006,9 +1019,32 @@ export function EmptyRun({
                 value={selectedModel}
                 onChange={(event) => {
                   const model = event.target.value;
+                  const option = modelChoices.find(
+                    (candidate) => candidate.id === model,
+                  );
+                  const matchingByokCredentials = (
+                    option?.byokCredentialIds ?? []
+                  ).filter((credentialId) =>
+                    agentOffersByokModel(selectedAgent, model, credentialId),
+                  );
+                  const credentialId =
+                    matchingByokCredentials.length === 1
+                      ? matchingByokCredentials[0]
+                      : undefined;
+                  const offered = Boolean(
+                    selectedAgent &&
+                      (agentOffersModel(
+                        selectedAgent,
+                        model,
+                        credentialId ? "litellm" : undefined,
+                        credentialId,
+                      ) || matchingByokCredentials.length > 0),
+                  );
                   setPendingModel(model);
-                  if (!selectedAgent || !agentOffersModel(selectedAgent, model)) {
+                  if (!offered) {
                     onPickAgent("");
+                  } else if (credentialId) {
+                    onPickModel(model, "litellm", credentialId);
                   } else {
                     onPickModel(model);
                   }
@@ -1052,9 +1088,33 @@ export function EmptyRun({
             <select
               className="input"
               value={target?.harness ?? ""}
-              onChange={(event) =>
-                onPickAgent(event.target.value, selectedModel || undefined)
-              }
+              onChange={(event) => {
+                const agent = agents.find(
+                  (candidate) => candidate.name === event.target.value,
+                );
+                const option = modelChoices.find(
+                  (candidate) => candidate.id === selectedModel,
+                );
+                const matchingByokCredentials = (
+                  option?.byokCredentialIds ?? []
+                ).filter((credentialId) =>
+                  agentOffersByokModel(agent, selectedModel, credentialId),
+                );
+                const credentialId =
+                  matchingByokCredentials.length === 1
+                    ? matchingByokCredentials[0]
+                    : undefined;
+                if (credentialId) {
+                  onPickAgent(
+                    event.target.value,
+                    selectedModel || undefined,
+                    "litellm",
+                    credentialId,
+                  );
+                } else {
+                  onPickAgent(event.target.value, selectedModel || undefined);
+                }
+              }}
             >
               <option value="">choose an agent…</option>
               {agents.map((agent) => {
@@ -1063,9 +1123,30 @@ export function EmptyRun({
                   : agent.state === "unavailable"
                     ? (agent.reason ?? "unavailable")
                     : undefined;
+                const option = modelChoices.find(
+                  (candidate) => candidate.id === selectedModel,
+                );
+                const matchingByokCredentials = (
+                  option?.byokCredentialIds ?? []
+                ).filter((credentialId) =>
+                  agentOffersByokModel(agent, selectedModel, credentialId),
+                );
+                const credentialId =
+                  matchingByokCredentials.length === 1
+                    ? matchingByokCredentials[0]
+                    : undefined;
+                const offersSelectedModel =
+                  !selectedModel ||
+                  agentOffersModel(
+                    agent,
+                    selectedModel,
+                    credentialId ? "litellm" : undefined,
+                    credentialId,
+                  ) ||
+                  matchingByokCredentials.length > 0;
                 const reason =
                   baseReason ??
-                  (selectedModel && !agentOffersModel(agent, selectedModel)
+                  (!offersSelectedModel
                     ? `${agent.name} does not offer ${selectedModel}.`
                     : undefined);
                 return (
@@ -1130,7 +1211,7 @@ export function EmptyRun({
                     key={route.credentialId}
                     value={`byok:${route.credentialId}`}
                   >
-                    CheaperInference · Your API key
+                    CheaperInference · {route.credentialLabel ?? "Your API key"}
                   </option>
                 ))}
               </select>

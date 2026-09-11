@@ -20,6 +20,7 @@ export interface OpenRouterModelOption {
   /** Present only for a user-funded gateway route. */
   readonly credentialId?: string;
   readonly credentialProvider?: string;
+  readonly credentialLabel?: string;
   /** The freshest catalog that actually offered this option (PR 236,
    *  Greptile P1) -- carried through to the launch target as proof. */
   readonly sourceFreshness?: CatalogFreshness;
@@ -146,6 +147,9 @@ export function byokModelOptions(
       ...option,
       credentialId: route.credentialId,
       ...(route.provider ? { credentialProvider: route.provider } : {}),
+      ...(route.credentialLabel
+        ? { credentialLabel: route.credentialLabel }
+        : {}),
     }));
   });
 }

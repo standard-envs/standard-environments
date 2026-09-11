@@ -355,6 +355,17 @@
             ],
             "title": "Credential Id"
           },
+          "credential_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Label"
+          },
           "funding_route": {
             "enum": [
               "platform",

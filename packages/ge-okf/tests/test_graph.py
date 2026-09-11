@@ -2,6 +2,7 @@
 
 import json
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from pathlib import Path
 
 from ge_okf.graph import (
@@ -207,6 +208,33 @@ def test_graph_export_jsonl(sample_populated_kb: Path, tmp_path: Path):
     assert len(lines) >= 1 + len(kg.nodes) + len(kg.edges)
     header = json.loads(lines[0])
     assert header["type"] == "graph_header"
+
+
+def test_graph_marks_expired_concepts_stale_at_extraction_time(tmp_path: Path):
+    okf_dir = tmp_path / "okf"
+    okf_dir.mkdir()
+    (okf_dir / "expired.md").write_text(
+        """---
+title: Expired concept
+type: architecture
+status: stable
+description: A concept whose freshness deadline has passed.
+timestamp: 2025-01-01T00:00:00Z
+stale_after: 2025-01-02T00:00:00Z
+---
+
+# Expired concept
+""",
+        encoding="utf-8",
+    )
+
+    graph = build_knowledge_graph(okf_dir, workspace_root=tmp_path)
+
+    expired = next(node for node in graph.nodes if node.id == "okf/expired.md")
+    assert expired.is_stale is True
+    assert datetime.fromisoformat(graph.graph.extracted_at) > datetime.fromisoformat(
+        "2025-01-02T00:00:00+00:00"
+    )
 
 
 def test_graph_export_graphml(sample_populated_kb: Path, tmp_path: Path):

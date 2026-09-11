@@ -403,6 +403,198 @@ describe("execution lane", () => {
 });
 
 describe("harness routing", () => {
+  it("carries a sole BYOK credential from model-first discovery into the harness pick", async () => {
+    const providerModelId = "cheaperinference/acme/model";
+    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    const routed: AgentRosterEntry = {
+      ...openRouterAgent("goose", "unused/model"),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId,
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            freshness: "fresh",
+            choices: [providerModelId],
+          },
+        },
+      ],
+    };
+    const onPickAgent = vi.fn();
+    renderEmptyRun({ agents: [routed], onPickAgent });
+
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "model" }),
+      providerModelId,
+    );
+    expect(screen.getByRole("option", { name: /goose/ })).toBeEnabled();
+
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "agent" }),
+      routed.name,
+    );
+    expect(onPickAgent).toHaveBeenLastCalledWith(
+      routed.name,
+      providerModelId,
+      "litellm",
+      credentialId,
+    );
+  });
+
+  it("auto-selects the sole matching BYOK credential for a discovery model", async () => {
+    const providerModelId = "cheaperinference/acme/model";
+    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    const routed: AgentRosterEntry = {
+      ...openRouterAgent("goose", "unused/model"),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId,
+          credentialLabel: "Personal CI",
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            freshness: "fresh",
+            choices: [providerModelId],
+          },
+        },
+      ],
+    };
+    const onPickModel = vi.fn();
+    renderEmptyRun({
+      agents: [routed],
+      target: { harness: routed.name },
+      onPickAgent: vi.fn(),
+      onPickModel,
+    });
+
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "model" }),
+      providerModelId,
+    );
+
+    expect(onPickModel).toHaveBeenCalledWith(
+      providerModelId,
+      "litellm",
+      credentialId,
+    );
+  });
+
+  it("leaves multiple matching BYOK credentials for an explicit funding pick", async () => {
+    const providerModelId = "cheaperinference/acme/model";
+    const route = (credentialId: string, credentialLabel: string) => ({
+      fundingRoute: "byo_api_key" as const,
+      provider: "cheaperinference" as const,
+      credentialId,
+      credentialLabel,
+      gateway: "litellm" as const,
+      catalog: {
+        state: "gateway_proven" as const,
+        freshness: "fresh" as const,
+        choices: [providerModelId],
+      },
+    });
+    const routed: AgentRosterEntry = {
+      ...openRouterAgent("goose", "unused/model"),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      modelRoutes: [
+        route("d13b3791-bba3-4ba8-a328-ad21f0696510", "Team CI"),
+        route("9a9e3327-38ae-451e-a486-cebc7ce60ff5", "Personal CI"),
+      ],
+    };
+    const onPickModel = vi.fn();
+    const view = renderEmptyRun({
+      agents: [routed],
+      target: { harness: routed.name },
+      onPickAgent: vi.fn(),
+      onPickModel,
+    });
+
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "model" }),
+      providerModelId,
+    );
+    expect(onPickModel).toHaveBeenCalledWith(providerModelId);
+
+    view.rerender(
+      <EmptyRun
+        agents={[routed]}
+        target={{ harness: routed.name, providerModelId }}
+        onPickAgent={vi.fn()}
+        onPickModel={onPickModel}
+        sandboxProvider="docker"
+        onPickSandbox={vi.fn()}
+        lanes={LANES}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend=""
+        onPickJudgeBackend={vi.fn()}
+        judgeModel=""
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+    const funding = screen.getByRole("combobox", { name: "funding route" });
+    expect(
+      within(funding).getByRole("option", {
+        name: "CheaperInference · Team CI",
+      }),
+    ).toBeVisible();
+    expect(
+      within(funding).getByRole("option", {
+        name: "CheaperInference · Personal CI",
+      }),
+    ).toBeVisible();
+  });
+
+  it("omits unavailable BYOK funding routes", () => {
+    const providerModelId = "cheaperinference/acme/model";
+    const routed: AgentRosterEntry = {
+      ...openRouterAgent("goose", "unused/model"),
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            freshness: "unavailable",
+            choices: [providerModelId],
+          },
+        },
+      ],
+    };
+    renderEmptyRun({
+      agents: [routed],
+      target: { harness: routed.name, providerModelId },
+      onPickAgent: vi.fn(),
+    });
+
+    expect(
+      screen.queryByRole("combobox", { name: "funding route" }),
+    ).toBeNull();
+  });
+
   it("offers an explicit native or gateway route for the same Claude model", async () => {
     const model = "inclusionai/ling-3.0-flash-fin:free";
     const credentialId = "d13b3791-bba3-4ba8-a328-ad21f0696510";

@@ -109,6 +109,9 @@ export interface ModelDiscoveryOption {
   readonly id: string;
   readonly available: boolean;
   readonly reason?: string;
+  /** Candidate user-funded routes; selection binds one only when exactly one
+   *  valid credential offers the model on the selected harness. */
+  readonly byokCredentialIds?: readonly string[];
   /** Self-hosted aliases render under their own group with the server's
    *  display name; provider models keep the id as the label. */
   readonly group?: "self-hosted";
@@ -123,16 +126,28 @@ export function modelDiscoveryOptions(
     id: string,
     available: boolean,
     reason?: string,
-    extra: Pick<ModelDiscoveryOption, "group" | "label"> = {},
+    extra: Pick<
+      ModelDiscoveryOption,
+      "group" | "label" | "byokCredentialIds"
+    > = {},
   ) => {
     const current = options.get(id);
+    const byokCredentialIds = [
+      ...new Set([
+        ...(current?.byokCredentialIds ?? []),
+        ...(extra.byokCredentialIds ?? []),
+      ]),
+    ];
     if (!current || (!current.available && available)) {
       options.set(id, {
         id,
         available,
         ...(reason ? { reason } : {}),
         ...extra,
+        ...(byokCredentialIds.length > 0 ? { byokCredentialIds } : {}),
       });
+    } else if (byokCredentialIds.length > 0) {
+      options.set(id, { ...current, byokCredentialIds });
     }
   };
   for (const agent of agents) {
@@ -141,13 +156,28 @@ export function modelDiscoveryOptions(
       for (const model of route.catalog.models ?? []) {
         retain(
           model.providerModelId,
-          agent.state === "available" && model.available,
+          agent.state === "available" &&
+            route.catalog.freshness !== "unavailable" &&
+            model.available,
           model.availabilityReason ?? route.catalog.reason ?? agent.reason,
+          route.credentialId
+            ? { byokCredentialIds: [route.credentialId] }
+            : {},
         );
       }
       if (!route.catalog.models) {
         for (const model of route.catalog.choices) {
-          retain(model, agent.state === "available", route.catalog.reason);
+          retain(
+            model,
+            agent.state === "available" &&
+            route.catalog.freshness !== "unavailable",
+            route.catalog.reason,
+            {
+              ...(route.credentialId
+                ? { byokCredentialIds: [route.credentialId] }
+                : {}),
+            },
+          );
         }
       }
     }
