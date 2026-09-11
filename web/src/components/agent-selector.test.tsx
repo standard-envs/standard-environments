@@ -1446,6 +1446,35 @@ describe("native route credential choice", () => {
     ).toBeDisabled();
   });
 
+  it("keeps a confirmed model when returning to the preferred account (Codex, PR 346)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <Stateful
+        credentials={two}
+        initial={[
+          {
+            harness: "claude-code",
+            providerModelId: "claude-opus-5",
+            credentialId: OTHER_CREDENTIAL_ID,
+            credentialSource: "byo_oauth",
+          },
+        ]}
+        onChange={onChange}
+      />,
+    );
+
+    await user.selectOptions(route(), CREDENTIAL_ID);
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        harness: "claude-code",
+        providerModelId: "claude-opus-5",
+        credentialId: CREDENTIAL_ID,
+        credentialSource: "byo_oauth",
+      },
+    ]);
+  });
+
   it("shows the active self-hosted platform route without ordinary gateway smoke (Codex, PR 346)", () => {
     const alias = "sh-0123abcd-qwen";
     const goose: AgentRosterEntry = {

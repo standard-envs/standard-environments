@@ -356,13 +356,11 @@ function targetForCredential(
     target.providerModelId,
     target.gateway,
   );
-  const changedAccount = target.credentialId !== credential.id;
   const catalogMatchesCredential =
     credential.id === agent.satisfyingCredentialId ||
     agent.credentialProvider === "openrouter";
   const keepCurrentModel =
     catalogMatchesCredential &&
-    (!changedAccount || agent.credentialProvider === "openrouter") &&
     (agentOffersNativeModel(agent, target.providerModelId) ||
       (agent.credentialProvider === "openrouter" && !leavingGateway));
   const providerModelId = keepCurrentModel
