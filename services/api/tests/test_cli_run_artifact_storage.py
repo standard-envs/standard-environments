@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import stat
 from pathlib import Path
@@ -102,11 +103,151 @@ async def test_store_cli_trial_artifacts_uploads_and_materialises_complete_snaps
 
 
 @pytest.mark.asyncio
-async def test_store_cli_trial_artifacts_refuses_symlinks(tmp_path: Path) -> None:
+async def test_store_cli_trial_artifacts_preserves_symlinks_without_dereferencing(
+    tmp_path: Path,
+) -> None:
     source_job, source_trial, trial_name = _write_source(tmp_path)
-    (source_trial / "agent/escape").symlink_to("/etc/passwd")
+    outside = tmp_path / "secret.txt"
+    outside.write_text("must not enter snapshot\n")
+    outside_dir = tmp_path / "private"
+    outside_dir.mkdir()
+    (outside_dir / "token").write_text("directory target secret\n")
+    (source_trial / "agent/absolute-escape").symlink_to(outside)
+    (source_trial / "agent/directory-escape").symlink_to(
+        outside_dir, target_is_directory=True
+    )
+    (source_trial / "artifacts/relative-escape").symlink_to("../../../secret.txt")
+
+    stored = await store_cli_trial_artifacts(
+        LocalFileStorage(tmp_path / "object-store"),
+        tmp_path / "artifact-cache",
+        projected_job_id=uuid4(),
+        trial_name=trial_name,
+        source_job_dir=source_job,
+        source_trial_dir=source_trial,
+    )
+
+    snapshot_trial = stored.output_dir / trial_name
+    assert not (snapshot_trial / "agent/absolute-escape").exists()
+    assert not (snapshot_trial / "agent/directory-escape").exists()
+    assert not (snapshot_trial / "artifacts/relative-escape").exists()
+    assert "must not enter snapshot" not in "".join(
+        path.read_text(errors="ignore")
+        for path in snapshot_trial.rglob("*")
+        if path.is_file()
+    )
+    assert json.loads((snapshot_trial / ".ge-retained-symlinks.json").read_text()) == {
+        "entries": [
+            {
+                "path": "agent/absolute-escape",
+                "target": str(outside),
+            },
+            {
+                "path": "agent/directory-escape",
+                "target": str(outside_dir),
+            },
+            {
+                "path": "artifacts/relative-escape",
+                "target": "../../../secret.txt",
+            },
+        ],
+        "schema_version": "ge.retained-symlinks/v1",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "evidence_path",
+    [
+        "result.json",
+        "lock.json",
+        "analysis.json",
+        "artifacts/analysis.json",
+        "agent/trajectory.json",
+        "verifier/reward-errors.json",
+        "steps/render/verifier/reward-details.json",
+        "steps/render/verifier/reward-errors.json",
+    ],
+)
+async def test_store_cli_trial_artifacts_refuses_symlinked_read_evidence(
+    tmp_path: Path,
+    evidence_path: str,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    evidence = source_trial / evidence_path
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    if evidence.exists():
+        evidence.unlink()
+    outside = tmp_path / "outside-evidence.json"
+    outside.write_text("{}\n")
+    evidence.symlink_to(outside)
+
+    with pytest.raises(ValueError, match="evidence must be a regular path"):
+        await store_cli_trial_artifacts(
+            LocalFileStorage(tmp_path / "object-store"),
+            tmp_path / "artifact-cache",
+            projected_job_id=uuid4(),
+            trial_name=trial_name,
+            source_job_dir=source_job,
+            source_trial_dir=source_trial,
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "parent_path", ["steps", "steps/render", "steps/render/verifier"]
+)
+async def test_store_cli_trial_artifacts_refuses_symlinked_step_evidence_parent(
+    tmp_path: Path,
+    parent_path: str,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    outside = tmp_path / "outside-step"
+    (outside / "render/verifier").mkdir(parents=True)
+    (outside / "render/verifier/reward-details.json").write_text("{}\n")
+    evidence_parent = source_trial / parent_path
+    evidence_parent.parent.mkdir(parents=True, exist_ok=True)
+    evidence_parent.symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="evidence must be a regular path"):
+        await store_cli_trial_artifacts(
+            LocalFileStorage(tmp_path / "object-store"),
+            tmp_path / "artifact-cache",
+            projected_job_id=uuid4(),
+            trial_name=trial_name,
+            source_job_dir=source_job,
+            source_trial_dir=source_trial,
+        )
+
+
+@pytest.mark.asyncio
+async def test_store_cli_trial_artifacts_still_refuses_special_files(
+    tmp_path: Path,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    os.mkfifo(source_trial / "agent/events")
 
     with pytest.raises(ValueError, match="regular paths"):
+        await store_cli_trial_artifacts(
+            LocalFileStorage(tmp_path / "object-store"),
+            tmp_path / "artifact-cache",
+            projected_job_id=uuid4(),
+            trial_name=trial_name,
+            source_job_dir=source_job,
+            source_trial_dir=source_trial,
+        )
+
+
+@pytest.mark.asyncio
+async def test_store_cli_trial_artifacts_refuses_reserved_manifest_symlink(
+    tmp_path: Path,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}\n")
+    (source_trial / ".ge-retained-symlinks.json").symlink_to(outside)
+
+    with pytest.raises(ValueError, match="reserved path"):
         await store_cli_trial_artifacts(
             LocalFileStorage(tmp_path / "object-store"),
             tmp_path / "artifact-cache",
