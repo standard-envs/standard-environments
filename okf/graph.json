@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T19:25:48.199997+00:00",
+    "extracted_at": "2026-09-11T19:30:21.415267+00:00",
     "root_path": ".",
     "node_count": 342,
     "edge_count": 852,
@@ -1781,17 +1781,17 @@
       ],
       "description": "Formal data models for GraphNode, GraphEdge, KnowledgeGraph, and multi-format exporters (JSON, JSONL, GraphML).",
       "resource": "packages/ge-okf/src/ge_okf/graph.py",
-      "timestamp": "2026-09-04T12:57:00-04:00",
+      "timestamp": "2026-09-11T15:26:20-04:00",
       "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7af6f07c7d231481fa32e983d6baf6c017f8098af8af33dc5f50a005a783701d",
+        "sha256": "4026bc07daabb698f3fccd912c10f74c81664a6fc68801252903dea419333aac",
         "word_count": 308,
         "verified_count": 1,
         "generated": {
           "by": "process:okf-protocol-sync",
-          "at": "2026-09-04T12:57:00-04:00",
+          "at": "2026-09-11T15:26:20-04:00",
           "tool": null,
           "metadata": {}
         }
