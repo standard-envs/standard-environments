@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import stat
 from pathlib import Path
@@ -102,9 +103,64 @@ async def test_store_cli_trial_artifacts_uploads_and_materialises_complete_snaps
 
 
 @pytest.mark.asyncio
-async def test_store_cli_trial_artifacts_refuses_symlinks(tmp_path: Path) -> None:
+async def test_store_cli_trial_artifacts_preserves_symlinks_without_dereferencing(
+    tmp_path: Path,
+) -> None:
     source_job, source_trial, trial_name = _write_source(tmp_path)
-    (source_trial / "agent/escape").symlink_to("/etc/passwd")
+    outside = tmp_path / "secret.txt"
+    outside.write_text("must not enter snapshot\n")
+    outside_dir = tmp_path / "private"
+    outside_dir.mkdir()
+    (outside_dir / "token").write_text("directory target secret\n")
+    (source_trial / "agent/absolute-escape").symlink_to(outside)
+    (source_trial / "agent/directory-escape").symlink_to(
+        outside_dir, target_is_directory=True
+    )
+    (source_trial / "artifacts/relative-escape").symlink_to("../../../secret.txt")
+
+    stored = await store_cli_trial_artifacts(
+        LocalFileStorage(tmp_path / "object-store"),
+        tmp_path / "artifact-cache",
+        projected_job_id=uuid4(),
+        trial_name=trial_name,
+        source_job_dir=source_job,
+        source_trial_dir=source_trial,
+    )
+
+    snapshot_trial = stored.output_dir / trial_name
+    assert not (snapshot_trial / "agent/absolute-escape").exists()
+    assert not (snapshot_trial / "agent/directory-escape").exists()
+    assert not (snapshot_trial / "artifacts/relative-escape").exists()
+    assert "must not enter snapshot" not in "".join(
+        path.read_text(errors="ignore")
+        for path in snapshot_trial.rglob("*")
+        if path.is_file()
+    )
+    assert json.loads((snapshot_trial / ".ge-retained-symlinks.json").read_text()) == {
+        "entries": [
+            {
+                "path": "agent/absolute-escape",
+                "target": str(outside),
+            },
+            {
+                "path": "agent/directory-escape",
+                "target": str(outside_dir),
+            },
+            {
+                "path": "artifacts/relative-escape",
+                "target": "../../../secret.txt",
+            },
+        ],
+        "schema_version": "ge.retained-symlinks/v1",
+    }
+
+
+@pytest.mark.asyncio
+async def test_store_cli_trial_artifacts_still_refuses_special_files(
+    tmp_path: Path,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    os.mkfifo(source_trial / "agent/events")
 
     with pytest.raises(ValueError, match="regular paths"):
         await store_cli_trial_artifacts(

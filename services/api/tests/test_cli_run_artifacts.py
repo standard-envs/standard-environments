@@ -309,6 +309,146 @@ def test_inventory_pairs_three_exact_source_and_analysis_trials(tmp_path: Path) 
     assert inventory.issues == ()
 
 
+def test_inventory_links_legacy_aggregate_to_exact_analyzer_trajectory(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    aggregate = json.loads((analysis_dir / "analysis.json").read_text())
+    reports = {report["trial_name"]: report for report in aggregate["results"]}
+    for ordinal, marker in enumerate(("a", "b", "c")):
+        source_trial_name = f"task-{marker}__trial"
+        candidate_dir = analysis_dir / f"analysis-{ordinal}"
+        (candidate_dir / "artifacts/analysis.json").unlink()
+        trajectory = {
+            "steps": [
+                {
+                    "tool_calls": [
+                        {
+                            "args": {
+                                "CodeContent": json.dumps(
+                                    {
+                                        key: value
+                                        for key, value in reports[
+                                            source_trial_name
+                                        ].items()
+                                        if key != "trial_name"
+                                    }
+                                )
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+        (candidate_dir / "agent").mkdir()
+        (candidate_dir / "agent/trajectory.json").write_text(json.dumps(trajectory))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert len(dataset.trials) == 3
+    assert [trial.analysis.source_trial_dir.name for trial in dataset.trials] == [
+        "analysis-0",
+        "analysis-1",
+        "analysis-2",
+    ]
+    assert inventory.issues == ()
+
+
+def test_legacy_aggregate_without_exact_trajectory_evidence_is_quarantined(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").write_text(
+        json.dumps({"steps": [{"content": json.dumps({"summary": "different"})}]})
+    )
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert {trial.trial_name for trial in dataset.trials} == {
+        "task-b__trial",
+        "task-c__trial",
+    }
+    [issue] = inventory.issues
+    assert issue.code == "analysis_invalid"
+    assert issue.detail == (
+        "legacy analyzer trajectory does not prove the aggregate result"
+    )
+
+
+def test_legacy_analyzer_trajectory_symlink_is_not_read(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    candidate_dir = analysis_dir / "analysis-0"
+    report = json.loads((analysis_dir / "analysis.json").read_text())["results"][0]
+    (candidate_dir / "artifacts/analysis.json").unlink()
+    outside = tmp_path / "outside-trajectory.json"
+    outside.write_text(
+        json.dumps(
+            {
+                "content": json.dumps(
+                    {key: value for key, value in report.items() if key != "trial_name"}
+                )
+            }
+        )
+    )
+    (candidate_dir / "agent").mkdir()
+    (candidate_dir / "agent/trajectory.json").symlink_to(outside)
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert {trial.trial_name for trial in dataset.trials} == {
+        "task-b__trial",
+        "task-c__trial",
+    }
+    [issue] = inventory.issues
+    assert issue.code == "analysis_invalid"
+
+
+def test_ambiguous_legacy_analyzer_trajectories_remain_quarantined(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis_dir = jobs_root / "example/analyze/run-1"
+    aggregate = json.loads((analysis_dir / "analysis.json").read_text())
+    report = aggregate["results"][0]
+    core_report = {key: value for key, value in report.items() if key != "trial_name"}
+    for trial_name in ("analysis-0", "analysis-duplicate"):
+        if trial_name == "analysis-duplicate":
+            _write_trial(
+                analysis_dir,
+                trial_id=uuid4(),
+                trial_name=trial_name,
+                task_name="analyze-task-a__trial",
+                marker="d",
+            )
+        else:
+            (analysis_dir / trial_name / "artifacts/analysis.json").unlink()
+        trajectory = analysis_dir / trial_name / "agent/trajectory.json"
+        trajectory.parent.mkdir(exist_ok=True)
+        trajectory.write_text(
+            json.dumps({"steps": [{"tool_input": json.dumps(core_report)}]})
+        )
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert {trial.trial_name for trial in dataset.trials} == {
+        "task-b__trial",
+        "task-c__trial",
+    }
+    [issue] = inventory.issues
+    assert issue.code == "analysis_ambiguous"
+    assert issue.detail == "analysis attempts lack an unambiguous completion order"
+
+
 def test_inventory_matches_retained_analysis_to_any_attempt(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     analysis_dir = jobs_root / "example/analyze/run-1"
