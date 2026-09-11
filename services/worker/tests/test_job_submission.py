@@ -2162,6 +2162,8 @@ async def test_a_job_whose_every_attempt_failed_is_failed_at_that_stage(
 
 
 AGENT_NO_MODEL_CALLS_FAILURE = {
+    "agent_result": {"n_input_tokens": 0, "n_cache_tokens": 0, "n_output_tokens": 0},
+    "agent_execution": {"finished_at": "2026-09-11T16:18:39Z"},
     "_ge_attempt_outcome": "failed",
     "_ge_attempt_failure": {
         "phase": "agent",
@@ -2202,8 +2204,17 @@ async def test_a_demoted_job_keeps_the_attempts_own_retryability(
 
 
 @pytest.mark.parametrize("ordinary_exception_first", [False, True])
+@pytest.mark.parametrize(
+    "exception_type", ["AgentAuthenticationError", "VerifierTimeoutError"]
+)
 async def test_mixed_attempt_failures_use_all_trials_to_decide_retryability(
-    session, users, ingested_task, bundle_storage, tmp_path, ordinary_exception_first
+    session,
+    users,
+    ingested_task,
+    bundle_storage,
+    tmp_path,
+    ordinary_exception_first,
+    exception_type,
 ) -> None:
     service = make_service(
         session,
@@ -2211,7 +2222,14 @@ async def test_mixed_attempt_failures_use_all_trials_to_decide_retryability(
         data_dir=tmp_path / "mixed-failures",
         storage=bundle_storage,
     )
-    payloads = [AGENT_NO_MODEL_CALLS_FAILURE, {}]
+    ordinary = {"exception_info": {"exception_type": exception_type}}
+    if exception_type == "VerifierTimeoutError":
+        ordinary["agent_result"] = {
+            "n_input_tokens": 10,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 5,
+        }
+    payloads = [AGENT_NO_MODEL_CALLS_FAILURE, ordinary]
     if ordinary_exception_first:
         payloads.reverse()
     job = await _harbor_job_with_trials(session, ingested_task, service, payloads)
@@ -2224,8 +2242,8 @@ async def test_mixed_attempt_failures_use_all_trials_to_decide_retryability(
     )
     for index, trial in enumerate(trials):
         trial.started_at = datetime(2026, 9, 11, tzinfo=UTC) + timedelta(seconds=index)
-        if not trial.harbor_payload:
-            trial.exception_type = "AgentAuthenticationError"
+        if "exception_info" in trial.harbor_payload:
+            trial.exception_type = exception_type
     await session.flush()
     handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
 
@@ -2235,7 +2253,7 @@ async def test_mixed_attempt_failures_use_all_trials_to_decide_retryability(
     assert current.status is RunStatus.FAILED
     assert job.failure_stage == "agent"
     assert job.failure_reason == "agent_execution"
-    assert job.failure_retryable is False
+    assert job.failure_retryable is (exception_type == "VerifierTimeoutError")
 
 
 async def test_a_registry_reason_stays_retryable_when_not_demoted(
@@ -2477,7 +2495,8 @@ async def test_harbor_image_pull_error_cannot_make_an_all_errored_job_succeed(
     assert job.terminal_status is expected
     if not graded_trial:
         assert job.failure_stage == "agent"
-        assert job.failure_reason == "agent_execution"
+        assert job.failure_reason == "environment_image_unavailable"
+        assert job.failure_retryable is False
     retained = list(
         await session.scalars(sa.select(Trial).where(Trial.job_id == job.job_id))
     )

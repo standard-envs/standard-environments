@@ -100,7 +100,11 @@ from ge_core.gcp_batch.placement import (
     quota_paced_payload,
     try_list,
 )
-from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    ENVIRONMENT_IMAGE_UNAVAILABLE,
+    classify_agent_record,
+)
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.layer_manifest import LayerManifestError
@@ -234,6 +238,9 @@ _ATTEMPT_PHASE_STAGE = {"agent": "agent", "verifier": "grader"}
 
 def _trial_agent_execution_failed(trial: Trial) -> bool:
     payload = trial.harbor_payload
+    failure = payload.get(ATTEMPT_FAILURE_KEY)
+    if isinstance(failure, dict):
+        return failure.get("phase") == "agent"
     step_results = payload.get("step_results")
     if isinstance(step_results, list) and step_results:
         return not all(
@@ -2448,9 +2455,32 @@ class JobService:
         ]
         if failed_agent_trials:
             job.failure_stage = "agent"
-            job.failure_reason = "agent_execution"
-            job.failure_retryable = agent_failure_is_retryable(
-                trial.exception_type for trial in failed_agent_trials
+            failures = [
+                trial.harbor_payload.get(ATTEMPT_FAILURE_KEY)
+                for trial in failed_agent_trials
+            ]
+            image_unavailable = any(
+                trial.harbor_payload.get("agent_result") is None
+                and trial.harbor_payload.get("agent_execution") is None
+                and (failure := classify_agent_record(trial.harbor_payload)) is not None
+                and failure.code == ENVIRONMENT_IMAGE_UNAVAILABLE
+                for trial in failed_agent_trials
+            )
+            job.failure_reason = (
+                ENVIRONMENT_IMAGE_UNAVAILABLE
+                if image_unavailable
+                else "agent_execution"
+            )
+            job.failure_retryable = (
+                not image_unavailable
+                and agent_failure_is_retryable(
+                    trial.exception_type for trial in failed_agent_trials
+                )
+                and all(
+                    bool(failure.get("retryable", False))
+                    for failure in failures
+                    if isinstance(failure, dict)
+                )
             )
             return
         job.failure_stage = "grader"
