@@ -23,7 +23,11 @@ that ends up in a screenshot.
 
 from __future__ import annotations
 
+import asyncio
+import time
+from collections import OrderedDict
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, HTTPException, Query, status
 
@@ -46,6 +50,7 @@ from ge_api.services.credentials import (
     list_credentials,
     read_credential,
     register_credential,
+    reject_duplicate_credential,
     rename_credential,
     revoke_credential,
     set_default_credential,
@@ -55,15 +60,70 @@ from ge_api.services.credentials import (
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
+    CredentialKind,
     CredentialProvider,
     CredentialShapeRejected,
     credential_source_for,
     provider_display_name,
 )
 from ge_core.models.model_providers import MODEL_PROVIDERS
-from ge_core.scrubber import CredentialTooShort, require_credential_shape
+from ge_core.ports.secrets import SecretStore
+from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
 
 router = APIRouter(prefix="/settings", tags=["settings"])
+
+_VALIDATION_TTL_SECONDS = 15.0
+_VALIDATION_CACHE_LIMIT = 1024
+_VALIDATION_PROCESS_SLOTS = asyncio.Semaphore(4)
+_VALIDATION_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
+    WeakValueDictionary()
+)
+_VALIDATION_CACHE: OrderedDict[str, tuple[float, type[Exception] | None, str]] = (
+    OrderedDict()
+)
+_VALIDATION_CACHE_LOCK = asyncio.Lock()
+
+
+async def _validate_registration_material(
+    *,
+    user_id: str,
+    provider: CredentialProvider,
+    kind: CredentialKind,
+    secret: str,
+    salt: str,
+    store: SecretStore,
+) -> None:
+    """Coalesce validation per user/key and bound process-wide provider I/O."""
+    key = f"{user_id}:{provider.value}:{kind.value}:{fingerprint(secret, salt=salt)}"
+    tenant_slot = _VALIDATION_TENANT_SLOTS.setdefault(user_id, asyncio.Semaphore(1))
+    async with tenant_slot:
+        async with _VALIDATION_CACHE_LOCK:
+            cached = _VALIDATION_CACHE.get(key)
+            if (
+                cached is not None
+                and time.monotonic() - cached[0] < _VALIDATION_TTL_SECONDS
+            ):
+                _VALIDATION_CACHE.move_to_end(key)
+                cached_error_type, cached_message = cached[1], cached[2]
+                if cached_error_type is not None:
+                    raise cached_error_type(cached_message)
+                return
+        error_type: type[Exception] | None
+        message = ""
+        async with _VALIDATION_PROCESS_SLOTS:
+            try:
+                await validate_credential_material(provider, kind, secret, store)
+            except (CredentialUnusable, CredentialValidationUnavailable) as exc:
+                error_type, message = type(exc), str(exc)
+            else:
+                error_type = None
+        async with _VALIDATION_CACHE_LOCK:
+            _VALIDATION_CACHE[key] = (time.monotonic(), error_type, message)
+            _VALIDATION_CACHE.move_to_end(key)
+            while len(_VALIDATION_CACHE) > _VALIDATION_CACHE_LIMIT:
+                _VALIDATION_CACHE.popitem(last=False)
+        if error_type is not None:
+            raise error_type(message)
 
 
 @router.get(
@@ -203,8 +263,21 @@ async def create_user_credential(
         # The local artifact-safety rule precedes provider I/O. Besides keeping
         # the documented 422 stable, invalid material never leaves this process.
         require_credential_shape(body.secret)
-        await validate_credential_material(
-            body.provider, body.kind, body.secret, services.secrets
+        salt = services.settings.secrets.fingerprint_salt
+        await reject_duplicate_credential(
+            session,
+            user_id=principal.user_id,
+            provider=body.provider,
+            secret=body.secret,
+            salt=salt,
+        )
+        await _validate_registration_material(
+            user_id=principal.user_id,
+            provider=body.provider,
+            kind=body.kind,
+            secret=body.secret,
+            salt=salt,
+            store=services.secrets,
         )
         credential = await register_credential(
             session,
@@ -214,7 +287,7 @@ async def create_user_credential(
             kind=body.kind,
             label=body.label,
             secret=body.secret,
-            salt=services.settings.secrets.fingerprint_salt,
+            salt=salt,
             expires_at=body.expires_at,
         )
     except CredentialTooShort as exc:

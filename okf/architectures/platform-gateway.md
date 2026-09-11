@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-11T21:45:00Z"
+timestamp: "2026-09-11T22:00:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-11T21:45:00Z"
-  method: "PR348 review closure: credential shape precedes provider I/O, failed catalogs retain their outage TTL, replay identity and price freshness are revalidated at the submission lock, result canonicalization preserves provider identity and rejects collisions, and ambiguous BYOK funding blocks launch. Focused core/API/web checks passed; no new live acceptance is claimed."
+  at: "2026-09-11T22:00:00Z"
+  method: "PR348 review closure: registration validation is duplicate-aware, coalesced per tenant/key and process-bounded; terminal cleanup independently attempts model deletion; replay, result provenance, and explicit funding invariants have focused regressions. No new live acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -177,10 +177,16 @@ URL, and opaque alias. Terminal ingest maps the alias back to
 retaining evidence. Cleanup revokes the key, deletes the transient model and GE
 secret, and remains sweepable after partial failure. Failed preparation attempts
 virtual-key and model cleanup independently so one unavailable LiteLLM cleanup
-endpoint cannot suppress the other.
+endpoint cannot suppress the other. Terminal release has the same independence:
+a key-revocation failure still attempts transient model deletion while preserving
+the original error for the durable cleanup retry loop.
 Locally invalid short keys are rejected by the scrubber shape rule before any
 provider request. Provider failures retain the bounded failure-cache TTL even for
 paid-admission callers, preventing a serialized retry storm during an outage.
+Registration checks an existing credential fingerprint before provider I/O,
+coalesces repeated validation per tenant and key for 15 seconds, permits only one
+validation at a time per tenant, and caps process-wide provider validation at four
+concurrent requests.
 Credential revocation refreshes the locked row before its idempotency check so a
 concurrent completed revoke never repeats secret deletion.
 

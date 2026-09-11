@@ -114,6 +114,7 @@ __all__ = [
     "live_secrets",
     "preferred_credential",
     "read_credential",
+    "reject_duplicate_credential",
     "register_credential",
     "validate_credential_material",
     "rename_credential",
@@ -150,6 +151,32 @@ async def validate_credential_material(
     raise CredentialValidationUnavailable(
         "CheaperInference validation is temporarily unavailable"
     )
+
+
+async def reject_duplicate_credential(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    provider: CredentialProvider,
+    secret: str,
+    salt: str,
+) -> str:
+    """Return the fingerprint, refusing an already-active identical secret."""
+    printed = fingerprint(secret, salt=salt)
+    existing = await session.scalar(
+        sa.select(UserCredential).where(
+            UserCredential.user_id == user_id,
+            UserCredential.provider == provider,
+            UserCredential.fingerprint == printed,
+            UserCredential.revoked_at.is_(None),
+        )
+    )
+    if existing is not None:
+        raise CredentialConflict(
+            f"this {provider.value} credential is already registered as "
+            f"{existing.label!r}; revoke it first to replace it"
+        )
+    return printed
 
 
 #: Harbor agents that spend nothing themselves.
@@ -1113,20 +1140,13 @@ async def register_credential(
         reject_wrong_antigravity_token(secret)
 
     await lock_secret_registry(session)
-    printed = fingerprint(secret, salt=salt)
-    existing = await session.scalar(
-        sa.select(UserCredential).where(
-            UserCredential.user_id == user_id,
-            UserCredential.provider == provider,
-            UserCredential.fingerprint == printed,
-            UserCredential.revoked_at.is_(None),
-        )
+    printed = await reject_duplicate_credential(
+        session,
+        user_id=user_id,
+        provider=provider,
+        secret=secret,
+        salt=salt,
     )
-    if existing is not None:
-        raise CredentialConflict(
-            f"this {provider.value} credential is already registered as "
-            f"{existing.label!r}; revoke it first to replace it"
-        )
 
     ref = await store.put(secret)
     credential = UserCredential(

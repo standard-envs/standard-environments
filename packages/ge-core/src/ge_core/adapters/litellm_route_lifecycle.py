@@ -131,10 +131,20 @@ class LiteLlmRouteLifecycle:
     async def release(self, route: GatewayRoute) -> None:
         self._validate_route_identity(route)
         proxy = self._proxy_for(route.gateway_id)
-        if route.token_id is not None:
-            await proxy.revoke_virtual_key(route.token_id)
-        else:
-            await proxy.revoke_virtual_key_alias(route.key_alias)
+        try:
+            if route.token_id is not None:
+                await proxy.revoke_virtual_key(route.token_id)
+            else:
+                await proxy.revoke_virtual_key_alias(route.key_alias)
+        except BaseException:
+            # Model deletion does not depend on key revocation. Attempt it even
+            # when LiteLLM's key endpoint is unhealthy, then preserve the key
+            # failure so the durable cleanup loop retries the whole release.
+            try:
+                if route.deployment_alias is not None:
+                    await proxy.delete_model(route.deployment_alias)
+            finally:
+                raise
         if route.deployment_alias is not None:
             await proxy.delete_model(route.deployment_alias)
         await self._secrets.delete(route.secret_ref)

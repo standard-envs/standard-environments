@@ -278,6 +278,91 @@ async def test_cheaperinference_validation_outage_is_retryable_and_stores_nothin
     assert not secret_root.exists() or not list(secret_root.iterdir())
 
 
+async def test_cheaperinference_duplicate_is_refused_before_provider_validation(
+    client: httpx.AsyncClient,
+    api_app,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "ci-duplicate-private-key-A9x_Kd3Qw8Ex2m"
+    await register_credential(
+        session,
+        api_app.state.services.secrets,
+        user_id=users["contributor"],
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="existing CI",
+        secret=secret,
+        salt=api_app.state.services.settings.secrets.fingerprint_salt,
+    )
+
+    async def must_not_validate(*args, **kwargs):
+        raise AssertionError("duplicate detection must precede provider I/O")
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", must_not_validate
+    )
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(provider="cheaperinference", kind="api_key", secret=secret),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 409, response.text
+
+
+async def test_cheaperinference_validation_is_coalesced_and_process_bounded(
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ge_api.routers.settings import _validate_registration_material
+
+    calls = 0
+    active = 0
+    max_active = 0
+
+    async def validate(*args, **kwargs):
+        nonlocal calls, active, max_active
+        calls += 1
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.02)
+        active -= 1
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", validate
+    )
+    common = {
+        "provider": CredentialProvider.CHEAPERINFERENCE,
+        "kind": CredentialKind.API_KEY,
+        "salt": "validation-limiter",
+        "store": api_app.state.services.secrets,
+    }
+    await asyncio.gather(
+        *(
+            _validate_registration_material(
+                user_id="same-user", secret="same-private-key-A9x_Kd3Qw8Ex2m", **common
+            )
+            for _ in range(8)
+        )
+    )
+    assert calls == 1
+
+    await asyncio.gather(
+        *(
+            _validate_registration_material(
+                user_id=f"user-{index}",
+                secret=f"private-key-{index}-A9x_Kd3Qw8Ex2m",
+                **common,
+            )
+            for index in range(8)
+        )
+    )
+    assert calls == 9
+    assert max_active == 4
+
+
 # ── the write-only property ────────────────────────────────────────────────
 
 

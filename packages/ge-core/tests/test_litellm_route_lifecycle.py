@@ -264,6 +264,42 @@ async def test_byok_release_retries_after_partial_remote_cleanup(
         await secrets.get(route.secret_ref)
 
 
+async def test_byok_release_attempts_model_cleanup_when_key_revoke_fails(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/key/delete":
+            return httpx.Response(503, json={"error": {"message": "unavailable"}})
+        return httpx.Response(200, json={"ok": True})
+
+    secrets = LocalFileSecretStore(tmp_path / "secrets")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=secrets,
+        )
+        route = GatewayRoute(
+            job_id=JOB_ID,
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{JOB_ID}",
+            token_id="token-id",
+            secret_ref=lifecycle.secret_ref(JOB_ID),
+            deployment_alias="ge-ci-11111111111111111111111111111111",
+        )
+        await secrets.put_at(route.secret_ref, "sk-virtual")
+
+        with pytest.raises(Exception, match="503"):
+            await lifecycle.release(route)
+
+    assert calls == ["/key/delete", "/model/delete"]
+    assert await secrets.get(route.secret_ref) == "sk-virtual"
+
+
 async def test_job_route_persists_only_opaque_identity_and_materializes_runtime(
     tmp_path: Path,
 ) -> None:
