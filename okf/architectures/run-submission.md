@@ -8,8 +8,8 @@ timestamp: "2026-09-11T18:41:00.978769Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-11T18:41:00.978769Z"
-  method: "PR347 lifecycle gate passed 4175 Python tests and static checks. The duplicate expiry-backfill test was removed in favor of existing coverage. Capture prechecks passed the existing 14 context tests; a 32 MiB input produced the unavailable marker with 954 bytes of traced capture allocation. The unrelated reconciliation barrier test failed in a later gate and passed isolated before retry. No live migration or deployment claimed."
+  at: "2026-09-11T19:10:43.905015Z"
+  method: "PR347 preflight durability follow-up: eight focused credential tests passed, including persisted rotations after later provider refusal or revocation and caller rollback without committing unrelated caller writes. Ruff and mypy passed. Prior ee685736 passed 4174 tests and static checks. No live migration or deployment claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"

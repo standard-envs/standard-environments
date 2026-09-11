@@ -32,7 +32,7 @@ from uuid import UUID
 
 import httpx
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from ge_api.adapters.harbor_roster import (
     AgentCredentialMappingUnavailable,
@@ -526,9 +526,47 @@ async def preflight_refresh(
     """Before a run spends a VM, rotate any named refreshable credential that is
     expired or about to be. A provider that refuses the refresh token refuses
     the run: the access token would die mid-run, which is what this prevents."""
+    # Commit rotations independently of refused submissions; borrowed connections
+    # retain their owner's transaction through a savepoint.
+    factory = async_sessionmaker(
+        bind=session.bind,
+        expire_on_commit=False,
+        join_transaction_mode="create_savepoint",
+    )
+    async with factory.begin() as refresh_session:
+        refreshed, refusal = await _preflight_refresh_batch(
+            refresh_session,
+            store,
+            user_id=user_id,
+            credential_ids=credential_ids,
+            now=now,
+            http=http,
+        )
+    with session.no_autoflush:
+        for credential_id in refreshed:
+            cached = session.identity_map.get(
+                sa.orm.util.identity_key(UserCredential, credential_id)
+            )
+            if cached is not None:
+                await session.refresh(cached)
+    if refusal is not None:
+        raise refusal
+    return refreshed
+
+
+async def _preflight_refresh_batch(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    user_id: str,
+    credential_ids: Sequence[UUID | None],
+    now: datetime | None,
+    http: httpx.AsyncClient | None,
+) -> tuple[list[UUID], CredentialUnusable | None]:
     moment = now or datetime.now(UTC)
     refreshed: list[UUID] = []
     staged_refreshes: list[_StagedCredentialRefresh] = []
+    refusal: CredentialUnusable | None = None
     for credential_id in sorted(
         {value for value in credential_ids if value is not None}
     ):
@@ -554,18 +592,23 @@ async def preflight_refresh(
                 staged_refreshes.append(staged)
         except OAuthRefreshRefused as exc:
             if credential.expires_at is not None:
-                raise CredentialUnusable(
+                refusal = refusal or CredentialUnusable(
                     f"credential {credential.label!r} could not be refreshed "
                     f"before the run ({exc}); log in again and re-register it"
-                ) from exc
+                )
+                continue
             # Unknown expiry: nothing proves the token dies mid-run.
             logger.warning("preflight refresh of %s refused: %s", credential_id, exc)
         except (OAuthRefreshUnavailable, CredentialUnusable) as exc:
             logger.warning("preflight refresh of %s skipped: %s", credential_id, exc)
     for staged in staged_refreshes:
-        await _publish_credential_refresh(session, store, staged)
-        refreshed.append(staged.credential_id)
-    return refreshed
+        try:
+            await _publish_credential_refresh(session, store, staged)
+        except CredentialUnusable as exc:
+            refusal = refusal or exc
+        else:
+            refreshed.append(staged.credential_id)
+    return refreshed, refusal
 
 
 async def preflight_probe(

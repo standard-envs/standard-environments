@@ -3533,7 +3533,7 @@ async def test_rotation_preserves_log_context_but_revocation_prevents_refresh(
         await load_job_log_redaction_materials(session, secret_store, job.job_id)
 
 
-@pytest.mark.parametrize("batch_kind", ["preflight", "sweep"])
+@pytest.mark.parametrize("batch_kind", ["preflight", "preflight-refused", "sweep"])
 async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
     isolated_engine, tmp_path, batch_kind
 ) -> None:
@@ -3581,6 +3581,8 @@ async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
                 .with_for_update(nowait=True)
             )
             await observer.commit()
+        if calls == 2 and batch_kind == "preflight-refused":
+            return httpx.Response(400, json={"error": "invalid_grant"})
         if calls == 2:
             async with factory() as revoker:
                 await revoke_credential(
@@ -3600,8 +3602,15 @@ async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
         httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http,
         factory() as writer,
     ):
-        if batch_kind == "preflight":
-            with pytest.raises(CredentialUnusable, match="revoked during refresh"):
+        if batch_kind.startswith("preflight"):
+            cached = await writer.get(UserCredential, ids[0])
+            writer.add(User(user_id="unrelated-refresh-write", role=Role.CONTRIBUTOR))
+            refusal = (
+                "could not be refreshed"
+                if batch_kind == "preflight-refused"
+                else "revoked during refresh"
+            )
+            with pytest.raises(CredentialUnusable, match=refusal):
                 await preflight_refresh(
                     writer,
                     store,
@@ -3609,6 +3618,8 @@ async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
                     credential_ids=list(reversed(ids)),
                     http=http,
                 )
+            assert cached.secret_ref != credentials[0].secret_ref
+            await writer.rollback()
         else:
             result = await refresh_expiring_subscription_credentials(
                 writer, store, within=timedelta(hours=6), http=http
@@ -3618,5 +3629,9 @@ async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
     assert calls == 2
     async with factory() as reader:
         current = await reader.get(UserCredential, revoked.credential_id)
-        assert current.revoked_at is not None
+        assert (current.revoked_at is None) == (batch_kind == "preflight-refused")
         assert current.secret_ref == revoked.secret_ref
+        rotated = await reader.get(UserCredential, ids[0])
+        assert rotated.secret_ref != credentials[0].secret_ref
+        assert "rotated-1" in await store.get(rotated.secret_ref)
+        assert await reader.get(User, "unrelated-refresh-write") is None

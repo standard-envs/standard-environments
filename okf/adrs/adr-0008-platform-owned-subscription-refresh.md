@@ -21,8 +21,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-11T18:34:13.296294Z"
-  method: "PR347 lifecycle follow-up: 49 focused lifecycle tests passed, covering batch refresh lock freedom, stale refresh refusal, expiry backfill, account erasure, bounded fair purge and inherited captures. All 47 log-reader tests passed including root-log fallback above the companion cap. Prior f596d054 passed 4135 Python tests and static checks. Main merge conflicts were generated OKF only and regenerated. No live migration or deployment claimed."
+  at: "2026-09-11T19:10:43.905015Z"
+  method: "PR347 preflight durability follow-up: eight focused credential tests passed, including persisted rotations after later provider refusal or revocation and caller rollback without committing unrelated caller writes. Ruff and mypy passed. Prior ee685736 passed 4174 tests and static checks. No live migration or deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -90,6 +90,10 @@ not touch.
    calls `reresolve_for_retry` across every bound role, but keeps only the
    `JUDGE` credential on the replacement -- the agent never runs, so an
    agent-role credential has nothing to authorize.
+
+Preflight stages provider calls before publication and commits successful rotations
+in an owned transaction before raising a deferred refusal. A rejected submission
+cannot roll back those rotations or commit unrelated caller writes.
 
 ## Alternatives considered
 
