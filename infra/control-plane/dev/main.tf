@@ -3,6 +3,7 @@ locals {
     "iam.googleapis.com",
     "iamcredentials.googleapis.com",
     "sqladmin.googleapis.com",
+    "sts.googleapis.com",
   ])
 }
 

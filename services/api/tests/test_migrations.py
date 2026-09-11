@@ -83,6 +83,34 @@ def test_schema_matches_models(migrated_database: str) -> None:
     command.check(_alembic_config(migrated_database))
 
 
+def test_alembic_commands_share_a_session_advisory_lock(
+    migrated_database: str,
+) -> None:
+    config = _alembic_config(migrated_database)
+    sync_url = migrated_database.replace("+asyncpg", "+psycopg")
+    engine = sa.create_engine(sync_url)
+    blocker = engine.connect()
+    lock_id = 20046916911228754
+    blocker.execute(
+        sa.text("SELECT pg_advisory_lock(:lock_id)"),
+        {"lock_id": lock_id},
+    )
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(command.current, config)
+            time.sleep(0.2)
+            assert not pending.done()
+            blocker.execute(
+                sa.text("SELECT pg_advisory_unlock(:lock_id)"),
+                {"lock_id": lock_id},
+            )
+            pending.result(timeout=5)
+    finally:
+        blocker.close()
+        engine.dispose()
+
+
 def test_operator_retry_limit_downgrade_grandfathers_large_authority(
     migrated_database: str,
 ) -> None:

@@ -113,6 +113,19 @@ the application through the migrator identity.
 The complete rehearsal, cutover, runtime switch, evidence, and executable
 rollback procedure is in `okf/runbooks/cloud-sql-database-cutover.md`.
 
+## Approved schema migrations
+
+After the one-time cutover, the repository owner can manually dispatch the
+`Migrate database` workflow after successful `main` CI. The workload identity
+provider binds the immutable owner actor, repository and owner IDs, the manual
+event, workflow path on `main`, and `database-migration-dev` environment before
+the job can exchange GitHub OIDC for the migrator service account.
+
+Apply the reviewed Terraform additions and configure the protected GitHub
+Environment before enabling the workflow marker. The setup variables, approval
+sequence, stale-commit behavior, and revision checks are documented in
+`okf/runbooks/approved-database-migrations.md`.
+
 ## Production split
 
 Production gets a new root, backend prefix, regional instance, and identities.

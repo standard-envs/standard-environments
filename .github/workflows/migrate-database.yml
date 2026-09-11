@@ -1,0 +1,183 @@
+name: Migrate database
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: database-migration-dev
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  id-token: write
+
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1
+    environment: database-migration-dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MIGRATION_SHA: ${{ github.sha }}
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_MIGRATOR_SERVICE_ACCOUNT: ${{ vars.GCP_MIGRATOR_SERVICE_ACCOUNT }}
+      GCP_CLOUD_SQL_INSTANCE: ${{ vars.GCP_CLOUD_SQL_INSTANCE }}
+      GE_DATABASE_NAME: ${{ vars.GE_DATABASE_NAME }}
+    steps:
+      - name: Require the configured migration environment
+        env:
+          APPROVAL_GATE: ${{ vars.GE_MIGRATION_APPROVAL_GATE }}
+        run: |
+          set -euo pipefail
+          test "$APPROVAL_GATE" = configured
+          test -n "$GCP_WORKLOAD_IDENTITY_PROVIDER"
+          test -n "$GCP_MIGRATOR_SERVICE_ACCOUNT"
+          test "$GCP_CLOUD_SQL_INSTANCE" = general-envs-poc-20260824:us-east1:ge-dev-pg
+          test "$GE_DATABASE_NAME" = ge
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ env.MIGRATION_SHA }}
+
+      - name: Require current main with successful CI before setup
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
+          test "$MIGRATION_SHA" = "$current_main"
+          conclusion="$(gh api --method GET \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
+            -f head_sha="$MIGRATION_SHA" \
+            -f branch=main \
+            -f event=push \
+            -f status=completed \
+            -f per_page=20 \
+            --jq '.workflow_runs | sort_by(.run_started_at) | last | .conclusion // empty')"
+          test "$conclusion" = success
+
+      - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
+        with:
+          enable-cache: true
+          version: "0.11.32"
+
+      - name: Authenticate to the private Harbor fork
+        env:
+          HARBOR_PATCHES_DEPLOY_KEY: ${{ secrets.HARBOR_PATCHES_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$HARBOR_PATCHES_DEPLOY_KEY"
+          mkdir -p ~/.ssh
+          chmod 0700 ~/.ssh
+          ssh-keyscan -t rsa,ecdsa,ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          chmod 0600 ~/.ssh/known_hosts
+          eval "$(ssh-agent -s)"
+          printf '%s\n' "$HARBOR_PATCHES_DEPLOY_KEY" | ssh-add - >/dev/null 2>&1
+          git config --global \
+            url."ssh://git@github.com/davidbzyk/harbor-patches".insteadOf \
+            "https://github.com/davidbzyk/harbor-patches"
+          {
+            echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK"
+            echo "SSH_AGENT_PID=$SSH_AGENT_PID"
+          } >> "$GITHUB_ENV"
+
+      - name: Install the migration environment
+        run: uv sync --locked --package ge-api --no-dev
+
+      - name: Install the pinned Cloud SQL Auth Proxy
+        env:
+          PROXY_SHA256: 091a9a12eddab6c028b6c563a4f2dacd067e8f7689c25a3fb4afce397e1f0c60
+          PROXY_VERSION: 2.25.0
+        run: |
+          set -euo pipefail
+          proxy="$RUNNER_TEMP/cloud-sql-proxy"
+          curl --fail --silent --show-error --location \
+            "https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v${PROXY_VERSION}/cloud-sql-proxy.linux.amd64" \
+            --output "$proxy"
+          echo "$PROXY_SHA256  $proxy" | sha256sum --check --strict
+          chmod 0700 "$proxy"
+
+      - name: Require current main with successful CI before authentication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
+          test "$MIGRATION_SHA" = "$current_main"
+          conclusion="$(gh api --method GET \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
+            -f head_sha="$MIGRATION_SHA" \
+            -f branch=main \
+            -f event=push \
+            -f status=completed \
+            -f per_page=20 \
+            --jq '.workflow_runs | sort_by(.run_started_at) | last | .conclusion // empty')"
+          test "$conclusion" = success
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_MIGRATOR_SERVICE_ACCOUNT }}
+
+      - name: Start the migrator proxy
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/cloud-sql-proxy" \
+            --address 127.0.0.1 \
+            --port 5432 \
+            --auto-iam-authn \
+            "$GCP_CLOUD_SQL_INSTANCE" \
+            >"$RUNNER_TEMP/cloud-sql-proxy.log" 2>&1 &
+          proxy_pid=$!
+          echo "CLOUD_SQL_PROXY_PID=$proxy_pid" >> "$GITHUB_ENV"
+          for _ in $(seq 1 30); do
+            if ! kill -0 "$proxy_pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/cloud-sql-proxy.log"
+              exit 1
+            fi
+            if python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); sys.exit(s.connect_ex(("127.0.0.1", 5432)))'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/cloud-sql-proxy.log"
+          kill "$proxy_pid" 2>/dev/null || true
+          exit 1
+
+      - name: Build the migrator database URL
+        run: |
+          set -euo pipefail
+          database_user="${GCP_MIGRATOR_SERVICE_ACCOUNT%.gserviceaccount.com}"
+          encoded_user="$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$database_user")"
+          echo "GE_MIGRATE_DATABASE_URL=postgresql+asyncpg://${encoded_user}@127.0.0.1:5432/${GE_DATABASE_NAME}" >> "$GITHUB_ENV"
+
+      - name: Upgrade and verify the database
+        working-directory: services/api
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          current_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
+          test "$MIGRATION_SHA" = "$current_main"
+          uv run --no-sync python scripts/migrate.py
+          report="$(uv run --no-sync python scripts/migrations_report.py)"
+          printf '%s\n' "$report"
+          expected="$(uv run --no-sync python -c 'from ge_api.db.schema_revision import ALEMBIC_HEAD; print(ALEMBIC_HEAD)')"
+          grep -F "head ${expected}, 0 pending" <<< "$report"
+          {
+            echo '### Database migration'
+            echo '```text'
+            echo "$report"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show proxy diagnostics on failure
+        if: failure()
+        run: tail -100 "$RUNNER_TEMP/cloud-sql-proxy.log" || true
+
+      - name: Stop the migrator proxy
+        if: always()
+        run: kill "$CLOUD_SQL_PROXY_PID" 2>/dev/null || true
