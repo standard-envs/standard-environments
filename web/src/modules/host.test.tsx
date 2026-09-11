@@ -384,3 +384,24 @@ describe("ModuleHost", () => {
     expect(await screen.findByText("final answer")).toBeInTheDocument();
   });
 });
+
+it("selects the host's failure Logs tab without mounting other tabs", async () => {
+  render(<ModuleHost layout={workbenchLayout} slot="run" resources={resources}
+    actions={{}} capabilities={CAPS.admin} initialTabId="wb-logs"
+    additionalTabs={[{ id: "wb-logs", title: "Logs", content: <pre>Docker pull access denied</pre> }]} />);
+  expect(screen.getByRole("tab", { name: "Logs" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("tabpanel", { name: "Logs" })).toHaveTextContent("Docker pull access denied");
+  await userEvent.click(screen.getByRole("tab", { name: "Transcript" }));
+  expect(screen.queryByText("Docker pull access denied")).not.toBeInTheDocument();
+});
+
+it("does not mount log readers before the Logs tab is selected", async () => {
+  const mounted = vi.fn();
+  function LogReader() { mounted(); return <pre>retained stdout</pre>; }
+  render(<ModuleHost layout={workbenchLayout} slot="run" resources={resources}
+    actions={{}} capabilities={CAPS.admin}
+    additionalTabs={[{ id: "wb-logs", title: "Logs", content: <LogReader /> }]} />);
+  expect(mounted).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("tab", { name: "Logs" }));
+  expect(screen.getByText("retained stdout")).toBeInTheDocument();
+});
