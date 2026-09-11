@@ -55,7 +55,7 @@ from ge_api.services.jobs import (
     submit_task_job,
 )
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
-from ge_api.settings import ApiSettings
+from ge_api.settings import ApiSettings, get_api_settings
 from ge_api.testing import as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.adapters.noop_meter import NoopCostMeter
@@ -326,6 +326,8 @@ async def _with_cheaperinference_byok(
                         price=ModelPrice(
                             input_usd_per_token=Decimal("0.000000085"),
                             output_usd_per_token=Decimal("0.00000034"),
+                            input_cache_read_usd_per_token=Decimal("0.00000001"),
+                            input_cache_write_usd_per_token=Decimal("0.00000002"),
                             observed_at=observed - price_age,
                         ),
                     ),
@@ -3279,9 +3281,45 @@ async def test_duplicate_cheaperinference_submission_reuses_active_gateway_inten
     assert first.status_code == replay.status_code == 202, replay.text
     assert replay.json()["job_id"] == first.json()["job_id"]
     assert len(catalog_calls) == 1
+    route = await session.get(JobGatewayRoute, UUID(first.json()["job_id"]))
+    assert route is not None
+    assert route.cache_read_input_token_cost == 0.00000001
+    assert route.cache_creation_input_token_cost == 0.00000002
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
     )
+
+
+async def test_cheaperinference_budget_sums_input_and_output_rates(
+    client, api_app, session, task, tmp_path
+) -> None:
+    credential = await _with_cheaperinference_byok(api_app, session, tmp_path)
+    api_settings = get_api_settings().model_copy(
+        update={"job_blended_usd_per_million_tokens": 0.01}
+    )
+    api_app.dependency_overrides[get_api_settings] = lambda: api_settings
+
+    try:
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "targets": [
+                    {
+                        "harness": "goose",
+                        "provider_model_id": "cheaperinference/gpt-4.1-nano",
+                    }
+                ],
+                "credential_id": str(credential.credential_id),
+                "gateway": "litellm",
+            },
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_api_settings)
+
+    assert response.status_code == 202, response.text
+    assert response.json()["estimated_usd"] == pytest.approx(0.0425)
 
 
 @pytest.mark.parametrize("model", ["gpt-4.1-nano", "cheaperinference/"])

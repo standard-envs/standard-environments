@@ -604,6 +604,10 @@ class JobService:
                     credential_id=row.credential_id,
                     input_cost_per_token=row.input_cost_per_token,
                     output_cost_per_token=row.output_cost_per_token,
+                    cache_read_input_token_cost=row.cache_read_input_token_cost,
+                    cache_creation_input_token_cost=(
+                        row.cache_creation_input_token_cost
+                    ),
                 )
             )
             if (
@@ -2292,6 +2296,13 @@ class JobService:
                     and job.gateway_route.provider
                     is CredentialProvider.CHEAPERINFERENCE
                     and job.gateway_route.upstream_model is not None
+                    else None
+                ),
+                transient_model_alias=(
+                    job.gateway_route.deployment_alias
+                    if job.gateway_route is not None
+                    and job.gateway_route.provider
+                    is CredentialProvider.CHEAPERINFERENCE
                     else None
                 ),
             )

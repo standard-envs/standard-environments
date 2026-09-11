@@ -515,6 +515,8 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
             deployment_alias=alias,
             input_cost_per_token=0.000000085,
             output_cost_per_token=0.00000034,
+            cache_read_input_token_cost=0.00000001,
+            cache_creation_input_token_cost=0.00000002,
             catalog_endpoint="https://api.cheaperinference.com/v1/models",
             catalog_observed_at=datetime.now(UTC),
         ),
@@ -533,6 +535,8 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
     request = lifecycle.prepared[0]
     assert request.upstream_api_key is not None
     assert request.upstream_api_key.get_secret_value() == raw_key
+    assert request.cache_read_input_token_cost == 0.00000001
+    assert request.cache_creation_input_token_cost == 0.00000002
     assert raw_key not in repr(request)
     assert raw_key not in repr(job.gateway_route)
     assert raw_key not in str(job.harbor_job_config)

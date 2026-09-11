@@ -78,6 +78,12 @@ class LiteLlmRouteLifecycle:
                         api_key=request.upstream_api_key,
                         input_cost_per_token=request.input_cost_per_token,
                         output_cost_per_token=request.output_cost_per_token,
+                        cache_read_input_token_cost=(
+                            request.cache_read_input_token_cost
+                        ),
+                        cache_creation_input_token_cost=(
+                            request.cache_creation_input_token_cost
+                        ),
                     )
                 )
             grant = await self._proxy.mint_virtual_key(

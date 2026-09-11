@@ -190,6 +190,8 @@ class GatewayRouteRequest:
     credential_id: UUID | None = None
     input_cost_per_token: float | None = None
     output_cost_per_token: float | None = None
+    cache_read_input_token_cost: float | None = None
+    cache_creation_input_token_cost: float | None = None
 
     def __post_init__(self) -> None:
         if not self.user_id or not self.model:
@@ -209,6 +211,22 @@ class GatewayRouteRequest:
         )
         if byok != all(value is not None for value in fields):
             raise ValueError("BYOK gateway route fields must be complete or absent")
+        if not byok and any(
+            value is not None
+            for value in (
+                self.cache_read_input_token_cost,
+                self.cache_creation_input_token_cost,
+            )
+        ):
+            raise ValueError("BYOK gateway route fields must be complete or absent")
+        for value in (
+            self.cache_read_input_token_cost,
+            self.cache_creation_input_token_cost,
+        ):
+            if value is not None and (not isfinite(value) or value < 0):
+                raise ValueError(
+                    "gateway route cache prices must be finite and nonnegative"
+                )
 
 
 @dataclass(frozen=True)

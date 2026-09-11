@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-11T19:42:00Z"
+timestamp: "2026-09-11T20:25:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -20,8 +20,8 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
 verified:
   by: "claude/lane-229d-admission"
-  at: "2026-09-11T19:42:00Z"
-  method: "Re-attested after additive self-hosted endpoint-model OpenAPI fields; the agent roster contract is unchanged. OpenAPI contract and the 5,197-test pre-push gate passed. Prior evidence: 229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: ticket 403: services/api/openapi.json regenerated to drop the dev header from the contract; AgentModelCatalogRead/AgentRosterRead JSON shape unchanged; then as before: automated-schema-check plus source review; re-attested and extended for ticket 193, which changed WHAT sources a gateway_proven row's model_catalog/gateway_models choices -- the platform's live OpenRouter catalog now, not LiteLlmProxyClient.list_model_ids()'s frozen table -- without changing the AgentModelCatalogRead/AgentRosterRead JSON shape this contract documents"
+  at: "2026-09-11T20:25:00Z"
+  method: "PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
   status: pass
 stale_after: "2027-08-31"
 related:

@@ -180,6 +180,8 @@ class PlatformGatewayIntent:
     deployment_alias: str | None = None
     input_cost_per_token: float | None = None
     output_cost_per_token: float | None = None
+    cache_read_input_token_cost: float | None = None
+    cache_creation_input_token_cost: float | None = None
     catalog_endpoint: str | None = None
     catalog_observed_at: datetime | None = None
 
@@ -219,6 +221,8 @@ class PlatformGatewayIntent:
             deployment_alias=self.deployment_alias,
             input_cost_per_token=self.input_cost_per_token,
             output_cost_per_token=self.output_cost_per_token,
+            cache_read_input_token_cost=self.cache_read_input_token_cost,
+            cache_creation_input_token_cost=self.cache_creation_input_token_cost,
             catalog_endpoint=self.catalog_endpoint,
             catalog_observed_at=self.catalog_observed_at,
         )
@@ -430,6 +434,10 @@ async def _cheaperinference_byok_intent(
             deployment_alias=replay_route.deployment_alias,
             input_cost_per_token=replay_route.input_cost_per_token,
             output_cost_per_token=replay_route.output_cost_per_token,
+            cache_read_input_token_cost=replay_route.cache_read_input_token_cost,
+            cache_creation_input_token_cost=(
+                replay_route.cache_creation_input_token_cost
+            ),
             catalog_endpoint=replay_route.catalog_endpoint,
             catalog_observed_at=replay_route.catalog_observed_at,
         )
@@ -477,6 +485,16 @@ async def _cheaperinference_byok_intent(
         deployment_alias=alias,
         input_cost_per_token=float(match.price.input_usd_per_token),
         output_cost_per_token=float(match.price.output_usd_per_token),
+        cache_read_input_token_cost=(
+            float(match.price.input_cache_read_usd_per_token)
+            if match.price.input_cache_read_usd_per_token is not None
+            else None
+        ),
+        cache_creation_input_token_cost=(
+            float(match.price.input_cache_write_usd_per_token)
+            if match.price.input_cache_write_usd_per_token is not None
+            else None
+        ),
         catalog_endpoint=catalog.endpoint,
         catalog_observed_at=catalog.observed_at,
     )
@@ -622,6 +640,8 @@ async def _retry_gateway_route(
         ),
         input_cost_per_token=source.input_cost_per_token,
         output_cost_per_token=source.output_cost_per_token,
+        cache_read_input_token_cost=source.cache_read_input_token_cost,
+        cache_creation_input_token_cost=source.cache_creation_input_token_cost,
         catalog_endpoint=source.catalog_endpoint,
         catalog_observed_at=source.catalog_observed_at,
     )
@@ -1894,9 +1914,8 @@ async def submit_task_job(
     # API/CLI/service entrypoint reached this function.
     estimated_usd = max(server_estimate, estimated_usd or 0.0)
     if gateway_intent is not None and gateway_intent.credential_id is not None:
-        per_token = max(
-            gateway_intent.input_cost_per_token or 0.0,
-            gateway_intent.output_cost_per_token or 0.0,
+        per_token = (gateway_intent.input_cost_per_token or 0.0) + (
+            gateway_intent.output_cost_per_token or 0.0
         )
         trial_count = n_attempts * (len(normalized_targets) or len(effective_agents))
         estimated_usd = max(

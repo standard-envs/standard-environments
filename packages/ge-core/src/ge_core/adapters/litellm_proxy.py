@@ -99,18 +99,31 @@ class ByokModelRegistration(BaseModel):
     api_key: SecretStr
     input_cost_per_token: float = Field(ge=0, allow_inf_nan=False)
     output_cost_per_token: float = Field(ge=0, allow_inf_nan=False)
+    cache_read_input_token_cost: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
+    cache_creation_input_token_cost: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
 
     def payload(self) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "model": self.upstream_model,
+            "api_base": self.api_base,
+            "api_key": self.api_key.get_secret_value(),
+            "drop_params": True,
+            "input_cost_per_token": self.input_cost_per_token,
+            "output_cost_per_token": self.output_cost_per_token,
+        }
+        if self.cache_read_input_token_cost is not None:
+            params["cache_read_input_token_cost"] = self.cache_read_input_token_cost
+        if self.cache_creation_input_token_cost is not None:
+            params["cache_creation_input_token_cost"] = (
+                self.cache_creation_input_token_cost
+            )
         return {
             "model_name": self.alias,
-            "litellm_params": {
-                "model": self.upstream_model,
-                "api_base": self.api_base,
-                "api_key": self.api_key.get_secret_value(),
-                "drop_params": True,
-                "input_cost_per_token": self.input_cost_per_token,
-                "output_cost_per_token": self.output_cost_per_token,
-            },
+            "litellm_params": params,
             "model_info": {
                 "id": self.alias,
                 "ge_provenance": "byo_api_key",

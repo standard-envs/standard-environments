@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-11T19:59:00Z"
+timestamp: "2026-09-11T20:28:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-11T19:59:00Z"
-  method: "Combined PR345 Docker central-registry staging with PR348 CheaperInference BYOK routing. Price freshness, active replay, image staging, static checks, and touched-surface suites passed; no deployment or live execution-lane acceptance is claimed."
+  at: "2026-09-11T20:28:00Z"
+  method: "PR348 late-review re-attestation: durable CheaperInference intents preserve cache prices through worker activation and LiteLLM registration. Focused core/API/worker and migration checks passed; no new live acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -168,14 +168,18 @@ reflects the known operator key.
 CheaperInference also has a user-funded route. An authenticated user registers an
 API key in Stored Credentials; the credential-scoped `/v1/models` response is
 normalized by the same bounded parser as the platform sync. Admission freezes the
-selected canonical model, observed prices, credential UUID, and one deterministic
-opaque deployment alias on `job_gateway_routes`. The worker resolves the upstream
+selected canonical model, observed input/output/cache prices, credential UUID,
+and one deterministic opaque deployment alias on `job_gateway_routes`. The worker resolves the upstream
 key only while preparing the run, creates one transient LiteLLM model registration
 and one job-budgeted virtual key, and gives Harbor only that virtual key, gateway
 URL, and opaque alias. Terminal ingest maps the alias back to
 `cheaperinference/<model>` and exact-scrubs both provider and virtual keys before
 retaining evidence. Cleanup revokes the key, deletes the transient model and GE
 secret, and remains sweepable after partial failure.
+
+The transient model registration carries every available cache-read and
+cache-creation token rate. Admission budgets the conservative input-plus-output
+rate; cache prices remain optional because not every provider model publishes them.
 
 Platform and BYOK rows are separate funding choices even when their canonical
 model matches. A user-funded route is offered only to harnesses with retained

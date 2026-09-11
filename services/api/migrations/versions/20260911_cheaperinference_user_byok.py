@@ -48,6 +48,14 @@ def upgrade() -> None:
         sa.Column("output_cost_per_token", sa.Float(), nullable=True),
     )
     op.add_column(
+        "job_gateway_routes",
+        sa.Column("cache_read_input_token_cost", sa.Float(), nullable=True),
+    )
+    op.add_column(
+        "job_gateway_routes",
+        sa.Column("cache_creation_input_token_cost", sa.Float(), nullable=True),
+    )
+    op.add_column(
         "job_gateway_routes", sa.Column("catalog_endpoint", sa.Text(), nullable=True)
     )
     op.add_column(
@@ -73,12 +81,19 @@ def upgrade() -> None:
         "(funding_route = 'platform' AND credential_id IS NULL AND provider IS NULL "
         "AND upstream_model IS NULL AND deployment_alias IS NULL "
         "AND input_cost_per_token IS NULL AND output_cost_per_token IS NULL "
+        "AND cache_read_input_token_cost IS NULL "
+        "AND cache_creation_input_token_cost IS NULL "
         "AND catalog_endpoint IS NULL AND catalog_observed_at IS NULL) OR "
         "(funding_route = 'byo_api_key' AND credential_id IS NOT NULL "
         "AND provider::text = 'cheaperinference' AND upstream_model IS NOT NULL "
         "AND deployment_alias IS NOT NULL AND input_cost_per_token IS NOT NULL "
         "AND input_cost_per_token >= 0 AND output_cost_per_token IS NOT NULL "
-        "AND output_cost_per_token >= 0 AND catalog_endpoint IS NOT NULL "
+        "AND output_cost_per_token >= 0 "
+        "AND (cache_read_input_token_cost IS NULL "
+        "OR cache_read_input_token_cost >= 0) "
+        "AND (cache_creation_input_token_cost IS NULL "
+        "OR cache_creation_input_token_cost >= 0) "
+        "AND catalog_endpoint IS NOT NULL "
         "AND catalog_observed_at IS NOT NULL)",
     )
 
@@ -102,6 +117,8 @@ def downgrade() -> None:
     for column in (
         "catalog_observed_at",
         "catalog_endpoint",
+        "cache_creation_input_token_cost",
+        "cache_read_input_token_cost",
         "output_cost_per_token",
         "input_cost_per_token",
         "deployment_alias",

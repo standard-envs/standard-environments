@@ -68,13 +68,20 @@ class JobGatewayRoute(Base):
             "(funding_route = 'platform' AND credential_id IS NULL AND "
             "provider IS NULL AND upstream_model IS NULL AND "
             "deployment_alias IS NULL AND input_cost_per_token IS NULL AND "
-            "output_cost_per_token IS NULL AND catalog_endpoint IS NULL AND "
+            "output_cost_per_token IS NULL AND cache_read_input_token_cost IS NULL "
+            "AND cache_creation_input_token_cost IS NULL "
+            "AND catalog_endpoint IS NULL AND "
             "catalog_observed_at IS NULL) OR "
             "(funding_route = 'byo_api_key' AND credential_id IS NOT NULL AND "
             "provider::text = 'cheaperinference' AND upstream_model IS NOT NULL "
             "AND deployment_alias IS NOT NULL AND input_cost_per_token IS NOT NULL "
             "AND input_cost_per_token >= 0 AND output_cost_per_token IS NOT NULL "
-            "AND output_cost_per_token >= 0 AND catalog_endpoint IS NOT NULL AND "
+            "AND output_cost_per_token >= 0 "
+            "AND (cache_read_input_token_cost IS NULL "
+            "OR cache_read_input_token_cost >= 0) "
+            "AND (cache_creation_input_token_cost IS NULL "
+            "OR cache_creation_input_token_cost >= 0) "
+            "AND catalog_endpoint IS NOT NULL AND "
             "catalog_observed_at IS NOT NULL)",
             name="funding_route_coherent",
         ),
@@ -117,6 +124,8 @@ class JobGatewayRoute(Base):
     deployment_alias: Mapped[str | None] = mapped_column(sa.Text, unique=True)
     input_cost_per_token: Mapped[float | None] = mapped_column(sa.Float)
     output_cost_per_token: Mapped[float | None] = mapped_column(sa.Float)
+    cache_read_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
+    cache_creation_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
     catalog_endpoint: Mapped[str | None] = mapped_column(sa.Text)
     catalog_observed_at: Mapped[datetime | None] = mapped_column(Timestamp)
     created_at: Mapped[datetime] = created_at()

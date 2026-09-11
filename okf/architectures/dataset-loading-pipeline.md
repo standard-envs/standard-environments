@@ -36,11 +36,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-11T19:59:00Z"
+  at: "2026-09-11T20:25:00Z"
 verified:
   by: "codex/pr348-currency"
-  at: "2026-09-11T19:59:00Z"
-  method: "Combined PR345 Docker central-registry staging with PR348 gateway credential provenance. Dataset publication behavior is unchanged; focused and touched-surface gates passed, with no new cloud acceptance claimed."
+  at: "2026-09-11T20:25:00Z"
+  method: "PR348 late-review re-attestation: worker gateway activation now carries optional cache prices. Dataset loading and publication behavior are unchanged; the focused worker check passed."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:

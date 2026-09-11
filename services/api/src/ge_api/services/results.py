@@ -294,6 +294,32 @@ def _strip_job_payload(result: Mapping[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def _canonicalize_model_alias(
+    value: Any, *, transient_alias: str | None, canonical_name: str | None
+) -> Any:
+    if transient_alias is None or canonical_name is None:
+        return value
+    if isinstance(value, str):
+        return canonical_name if value == transient_alias else value
+    if isinstance(value, list):
+        return [
+            _canonicalize_model_alias(
+                item, transient_alias=transient_alias, canonical_name=canonical_name
+            )
+            for item in value
+        ]
+    if isinstance(value, dict):
+        return {
+            _canonicalize_model_alias(
+                key, transient_alias=transient_alias, canonical_name=canonical_name
+            ): _canonicalize_model_alias(
+                item, transient_alias=transient_alias, canonical_name=canonical_name
+            )
+            for key, item in value.items()
+        }
+    return value
+
+
 def read_trial_results(output_dir: Path | str | None) -> list[dict[str, Any]]:
     """Every `TrialResult` Harbor wrote under a job's output directory.
 
@@ -704,6 +730,7 @@ async def ingest_job_result(
     _task_id_overrides: Mapping[UUID, UUID] | None = None,
     gateway_usage: GatewayUsage | None = None,
     canonical_model_name: str | None = None,
+    transient_model_alias: str | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
 
@@ -717,7 +744,6 @@ async def ingest_job_result(
     Draft-gate callers disable it because identical Harbor bytes do not make an
     unminted draft revision the same subject as an immutable ``Task`` row.
     """
-    stats: dict[str, Any] = result.get("stats") or {}
     # Raw/programmatic mappings carry Harbor aggregates only. Filesystem
     # sidecars travel separately in private typed candidates so a mapping cannot
     # forge the platform-owned evidence channel.
@@ -759,7 +785,15 @@ async def ingest_job_result(
     # The payload minus `trial_results`: those become rows, and duplicating a
     # 5,000-trial array in a jsonb column makes the row unreadable and the
     # table enormous for no query anyone runs.
-    stripped_job_payload = _strip_job_payload(result)
+    stripped_job_payload = cast(
+        dict[str, Any],
+        _canonicalize_model_alias(
+            _strip_job_payload(result),
+            transient_alias=transient_model_alias,
+            canonical_name=canonical_model_name,
+        ),
+    )
+    stats: dict[str, Any] = stripped_job_payload.get("stats") or {}
     replay_authenticator = next(
         (
             candidate.evidence.replay_payload_hmac

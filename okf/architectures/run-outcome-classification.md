@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-11T19:59:00Z"
+timestamp: "2026-09-11T20:25:00Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-11T19:59:00Z"
-  method: "Combined PR345 Docker image staging with PR348 credential-discovery isolation. Run and trial outcome authority remains unchanged; focused and complete touched-surface suites passed."
+  at: "2026-09-11T20:25:00Z"
+  method: "PR348 late-review re-attestation: transient BYOK aliases are canonicalized in job aggregates before replay authentication and persistence. Trial outcome authority is unchanged; the focused API check passed."
   status: pass
 stale_after: "2027-09-04"
 related:

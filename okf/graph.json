@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T19:57:54.373955+00:00",
+    "extracted_at": "2026-09-11T20:26:47.401765+00:00",
     "root_path": ".",
     "node_count": 347,
     "edge_count": 856,
@@ -245,12 +245,12 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-11T19:59:00Z",
+      "timestamp": "2026-09-11T20:25:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c1e17eb03959a73639e7c5b74d0d43dc750db124f3d40b971a3b5d91e7dc5b41",
+        "sha256": "ad90956ee07730986d25369031d5f6225a28c89ea78377d5f3f2f1846adb65d7",
         "word_count": 1205,
         "verified_count": 1
       }
@@ -274,12 +274,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-11T19:59:00Z",
+      "timestamp": "2026-09-11T20:25:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "aa270f3c4c6e19ff0a62040fbbc9b61758b6c6306912d849e160046c17be03fa",
+        "sha256": "6a220e8ab5f9205f6bc5dd30ee3523d515363b45e5c032e8e68f2d3eaa4e3174",
         "word_count": 690,
         "verified_count": 1
       }
@@ -390,12 +390,12 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-11T17:38:18Z",
+      "timestamp": "2026-09-11T20:25:00Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1273313792f58e2c1a9fc280d69bd61b58be5b032ee8ab173cb26c86127ffcec",
+        "sha256": "7b55948f86e5b1cf00ab5694525733ca5184ab00eaa499ccad9b9b9297cb89f9",
         "word_count": 4890,
         "verified_count": 1
       }
@@ -416,12 +416,12 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-11T16:46:47Z",
+      "timestamp": "2026-09-11T20:25:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a3247b7a016993ccdae56b080e13b7c0143e94ec9eabe65c397293da7cc24dc3",
+        "sha256": "831836d8318b18fdc7743dbfa77369a407edba6c428827f5d07261860dc08e48",
         "word_count": 762,
         "verified_count": 1
       }
@@ -442,12 +442,12 @@
       ],
       "description": "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation.",
       "resource": null,
-      "timestamp": "2026-09-11T16:46:47Z",
+      "timestamp": "2026-09-11T20:25:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3c974dbce9e81c032d8c2df6f2cacd66fab31ecaa57513ba9eb5c369ccd4780d",
+        "sha256": "6ce7d2a6c6b0b6bbe9325e9ab84301952b20fe062f366be57d21d349855b2e95",
         "word_count": 1851,
         "verified_count": 1
       }
@@ -554,17 +554,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-11T19:59:00Z",
+      "timestamp": "2026-09-11T20:25:00Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "34fd27be8eb0804d9634d5d926149cfb9c8429fb79228e551de748bad3394482",
+        "sha256": "44443ea3d37cc4fb9b2c97ce4858c2d1c7e655163cdb39e383bba698d9628fa8",
         "word_count": 3806,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-11T19:59:00Z",
+          "at": "2026-09-11T20:25:00Z",
           "tool": null,
           "metadata": {}
         }
@@ -698,13 +698,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-11T19:59:00Z",
+      "timestamp": "2026-09-11T20:28:00Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fdca0be0c58d2203b8366155d9bc94e668474976cb743ab3f4cf4bea0abec333",
-        "word_count": 1927,
+        "sha256": "a71892c659d04d87d7b2d64ea6ad15a5605a3b7a7ef79fe3362b35ab42b1c876",
+        "word_count": 1957,
         "verified_count": 1
       }
     },
@@ -725,12 +725,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-11T19:59:00Z",
+      "timestamp": "2026-09-11T20:25:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8d84cf76b9a8a66bc25db8abcc45096f8d62ac24a6cbbfa2374acdff886f62fb",
+        "sha256": "053788fde82e8f0277319cb58c25639006b6565b70c8d699fbcf142360a550ff",
         "word_count": 3105,
         "verified_count": 1
       }
@@ -750,13 +750,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-11T19:59:00Z",
+      "timestamp": "2026-09-11T20:25:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e92ec5b9f9fb51f5728d62c4ec493d454d3d0e2090f911b5f8d587e3e60f555b",
-        "word_count": 2301,
+        "sha256": "caaa4694387733629dace713214eee35228f82f4f90b2d9e313ebbbd227f1f85",
+        "word_count": 2332,
         "verified_count": 1
       }
     },
@@ -1700,13 +1700,13 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-11T19:10:00Z",
+      "timestamp": "2026-09-11T20:25:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "24e2587323382f6a9aee9c42b826a8571c0dde55babefb57bfcfd6ac92857e9f",
-        "word_count": 908,
+        "sha256": "6c359dda2071f32911734a07131d43dc102a2ea2e4faa2df17eba813ce3970df",
+        "word_count": 913,
         "verified_count": 1
       }
     },
@@ -1727,12 +1727,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-11T19:42:00Z",
+      "timestamp": "2026-09-11T20:25:00Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "80399eb74f5bd893d44ec63f9dd9b3bdb1689e79371104015f64afc46094dbc2",
+        "sha256": "fb6fe5da64ed4d135036771a92d9c8e82c5c7f48ac86314942f3faeff26d44f6",
         "word_count": 1037,
         "verified_count": 1
       }
@@ -12121,7 +12121,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 246,
+        "line_number": 250,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -12135,7 +12135,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 246,
+        "line_number": 250,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12149,7 +12149,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 285,
+        "line_number": 289,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

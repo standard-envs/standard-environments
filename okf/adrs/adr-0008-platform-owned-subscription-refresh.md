@@ -11,7 +11,7 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-09-11T19:59:00Z"
+timestamp: "2026-09-11T20:25:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
@@ -21,8 +21,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-11T19:59:00Z"
-  method: "Combined PR345 Docker image staging with PR348 CheaperInference API-key validation and gateway resolution. OAuth refresh, sweep, preflight, and same-identity retry behavior remain unchanged; focused and touched-surface gates passed."
+  at: "2026-09-11T20:25:00Z"
+  method: "PR348 late-review re-attestation: the CheaperInference cache-price route remains vault-resolved at worker activation. OAuth refresh and retry behavior are unchanged; focused core/API/worker checks passed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"

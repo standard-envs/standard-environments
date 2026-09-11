@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-11T19:59:00Z"
+timestamp: "2026-09-11T20:25:00Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-11T19:59:00Z"
-  method: "Combined PR345 Docker image staging with PR348 active CheaperInference replay and price-timestamp admission. Focused regressions and the complete touched-surface gates passed; no deployment acceptance is claimed."
+  at: "2026-09-11T20:25:00Z"
+  method: "PR348 late-review re-attestation: CheaperInference submission freezes cache prices and budgets input plus output token rates. Focused core/API/worker and migration checks passed; no deployment acceptance is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -323,10 +323,13 @@ job.
 
 BYOK admission requires a fresh credential-scoped catalog price and retained
 LiteLLM proof for every selected harness. It persists an opaque per-job alias but
-never the upstream key. The worker creates the transient LiteLLM deployment and
+never the upstream key. Input/output and available cache prices are frozen with
+the route, and the spend ceiling uses the sum of input and output token rates.
+The worker creates the transient LiteLLM deployment and
 virtual key immediately before launch. Harbor sees neither the CheaperInference
-key nor a provider-specific environment variable; retained results replace the
-opaque alias with the canonical model identity.
+key nor a provider-specific environment variable; retained job aggregates and
+trials replace the opaque alias with the canonical model identity before replay
+authentication and persistence.
 
 The server switch `GE_CHEAPERINFERENCE_BYOK_ENABLED` defaults false. Disabled
 servers omit the BYOK route and refuse new credential custody, admission, and

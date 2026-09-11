@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 from uuid import UUID
@@ -39,6 +40,8 @@ def _byok_request() -> GatewayRouteRequest:
         credential_id=UUID("22222222-2222-2222-2222-222222222222"),
         input_cost_per_token=0.000000085,
         output_cost_per_token=0.00000034,
+        cache_read_input_token_cost=0.00000001,
+        cache_creation_input_token_cost=0.00000002,
     )
 
 
@@ -131,8 +134,11 @@ async def test_byok_activation_registers_one_model_and_cleans_every_artifact(
     ]
     registration = next(body for path, body in calls if path == "/model/new")
     key_request = next(body for path, body in calls if path == "/key/generate")
+    registration_params = json.loads(registration)["litellm_params"]
     assert b"ci-private-key" in registration
     assert b"ci-private-key" not in key_request
+    assert registration_params["cache_read_input_token_cost"] == 0.00000001
+    assert registration_params["cache_creation_input_token_cost"] == 0.00000002
     assert runtime.key == "sk-virtual"
     assert "ci-private-key" not in repr(route)
     with pytest.raises(SecretNotFound):

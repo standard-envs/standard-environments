@@ -3,12 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Identity Lifecycle Preparation"
 description: "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates."
 status: draft
-timestamp: "2026-09-11T19:10:00Z"
+timestamp: "2026-09-11T20:25:00Z"
 tags: [workos, identity, security, migrations]
 verified:
   by: "controller"
-  at: "2026-09-11T19:10:00Z"
-  method: "Re-attested after the CheaperInference user-funded route migration advanced the single Alembic head from b3e52d479c10 to c1b90f44d720; WorkOS identity lifecycle behavior is unchanged. Migration round-trip, schema parity, single-head, and runtime revision checks passed."
+  at: "2026-09-11T20:25:00Z"
+  method: "PR348 late-review re-attestation: the unmerged CheaperInference migration now includes optional cache-price columns. Migration round-trip, route schema, single-head, and runtime revision checks passed; WorkOS behavior is unchanged."
   status: pass
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
@@ -149,6 +149,7 @@ tables, tombstones and owner mapping retain their existing contracts.
 
 The schema readiness head advances to `c1b90f44d720`. The migration adds the
 CheaperInference credential provider, the user-funded LiteLLM gateway kind, and
-durable upstream-route metadata with complete non-negative price snapshots.
+durable upstream-route metadata with complete non-negative input/output prices
+and optional non-negative cache-read/cache-creation prices.
 Apply it before the matching API and worker build. Identity tables, tombstones,
 and WorkOS owner mapping are unchanged.
