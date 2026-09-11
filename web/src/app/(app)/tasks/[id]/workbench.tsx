@@ -191,7 +191,7 @@ export function Workbench({
             </Chip>
           </div>
         ) : null}
-        {activeTrial && !configuring ? (
+        {(activeTrial || (trackedJobId && !runIsActive)) && !configuring ? (
           <Button
             variant="ghost"
             onClick={() => {
