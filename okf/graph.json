@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-10T23:44:50.677916+00:00",
+    "extracted_at": "2026-09-11T00:12:26.378628+00:00",
     "root_path": ".",
-    "node_count": 335,
-    "edge_count": 829,
-    "density": 0.007409,
+    "node_count": 336,
+    "edge_count": 830,
+    "density": 0.007374,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -411,8 +411,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d77817cc979ffbd1bee8b5d48d883426e7d5f3723d2cb7431c6600a0cd2ff0e4",
-        "word_count": 2183,
+        "sha256": "ef834541745143d33e7e30e56c6be53eab71cf98b47daa73344dc20522475890",
+        "word_count": 2234,
         "verified_count": 1
       }
     },
@@ -578,13 +578,13 @@
       ],
       "description": "Internal evidence vocabulary, critical source coverage, and merge-base freshness enforcement.",
       "resource": "packages/ge-okf/src/ge_okf/impact.py",
-      "timestamp": "2026-09-05T18:52:34Z",
+      "timestamp": "2026-09-11T00:12:12Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c4a78e551eb57c43285e9bfd2a578f858e003b161552899ccae3e601881056be",
-        "word_count": 767,
+        "sha256": "8fe824e94be93d345d54007f4b13175c0576f03133a974067a0b52270c89942e",
+        "word_count": 819,
         "verified_count": 1
       }
     },
@@ -635,13 +635,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-10T22:15:02Z",
+      "timestamp": "2026-09-11T00:04:00Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "97e64c0f840ac06decaf6d5ea4b1d8b67ad0f5bdb060b0e2100a6dbf06cf669b",
-        "word_count": 1322,
+        "sha256": "173c9359bbf3b4f8265bc0f0bd816814321a0676f9016dff2f3c78f246c57524",
+        "word_count": 1496,
         "verified_count": 1
       }
     },
@@ -1530,13 +1530,13 @@
       ],
       "description": "Deploy, point stacks at, verify, size, rotate and tear down the Cloud Run LiteLLM gateway and its Cloud SQL key store, including the three apply failures met on the first deploy and the interim tunnel topology for a laptop gateway.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-10T22:15:02Z",
+      "timestamp": "2026-09-11T00:04:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d02a1807799affa08702c5719a0ce6bc8aa5b33cb44121a55d318b4bd4a8668d",
-        "word_count": 1853,
+        "sha256": "98419148de10ed4706c1c833f6d96f425ff06745a45d81b3b7d93e961542e549",
+        "word_count": 2057,
         "verified_count": 1
       }
     },
@@ -3677,6 +3677,25 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/adapters/cheaperinference_sync.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/adapters/cheaperinference_sync_cli.py",
+      "label": "Cheaperinference Sync Cli",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/adapters/cheaperinference_sync_cli.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/adapters/cheaperinference_sync_cli.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -11412,6 +11431,18 @@
     },
     {
       "source": "okf/architectures/platform-gateway.md",
+      "target": "packages/ge-core/src/ge_core/adapters/cheaperinference_sync_cli.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/adapters/cheaperinference_sync_cli.py"
+      }
+    },
+    {
+      "source": "okf/architectures/platform-gateway.md",
       "target": "packages/ge-core/src/ge_core/models/platform_gateway_providers.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -11552,7 +11583,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 188,
+        "line_number": 201,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -11566,7 +11597,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 188,
+        "line_number": 201,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -11580,7 +11611,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 215,
+        "line_number": 235,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -16105,7 +16136,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Cloud SQL instance settings",
-        "line_number": 211,
+        "line_number": 232,
         "raw_target": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance"
       }
     },

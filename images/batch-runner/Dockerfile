@@ -85,3 +85,6 @@ FROM runtime AS awsbatch
 ENTRYPOINT ["python", "-m", "ge_core.aws_batch.runner"]
 
 FROM runtime AS gcpbatch
+
+FROM runtime AS catalogsync
+ENTRYPOINT ["python", "-m", "ge_core.adapters.cheaperinference_sync_cli"]

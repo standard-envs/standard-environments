@@ -303,6 +303,12 @@ and workers adopt the retained immutable reference automatically, including
 AWS region pins and fresh processes. See [worker recovery](../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10)
 for detection cadence, bounded retries, migration ordering and evidence limits.
 
+The shared build Dockerfile names every final stage explicitly: `gcpbatch`,
+`awsbatch`, and the non-runner `catalogsync` utility. The build script always
+passes the requested target, preventing a later final stage from silently
+changing the GCP runner image while allowing catalog sync to reuse the
+exact-pinned `ge-core` wheel and Artifact Registry publication path.
+
 ## Retained execution logs (PR334)
 
 The job-log API reads AWS retained output through the same configured AWS profile

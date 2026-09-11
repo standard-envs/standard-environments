@@ -8,12 +8,12 @@ covers:
   - "okf/coverage-policy.json"
   - ".github/workflows/ci.yml"
 tags: [okf, documentation, integrity]
-timestamp: "2026-09-05T18:52:34Z"
+timestamp: "2026-09-11T00:12:12Z"
 status: stable
 verified:
   by: "process:okf-integrity-tests"
-  at: "2026-09-05T18:52:34Z"
-  method: "source-inspection and focused policy/freshness tests"
+  at: "2026-09-11T00:12:12Z"
+  method: "source inspection, focused policy checks, and mocked Terraform tests"
   status: pass
 ---
 
@@ -115,3 +115,9 @@ validation and hosted acceptance evidence. Local pre-push checks use the complet
 PR diff and run the union of touched surfaces. Complete main/manual CI owns
 downstream compatibility.
 The full local contracts/check gate remains opt-in with `GE_PRE_PUSH_FULL=1`.
+
+The static CI job also pins Terraform 1.16.0 and runs the mocked LiteLLM GCP
+module tests after a backend-free initialization. Those tests enforce the
+CheaperInference catalog scheduler's OAuth identity, Cloud Run invoker grant,
+runtime service account, exact secret set, and secret-access grant principals;
+they do not read credentials or mutate live infrastructure.

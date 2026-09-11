@@ -102,6 +102,7 @@ async def test_sync_upserts_live_models_and_retires_stale_db_rows() -> None:
     }
     assert registration["model_info"]["input_cost_per_token"] == 0.000000085
     assert registration["model_info"]["output_cost_per_token"] == 0.00000034
+    assert registration["model_info"]["display_name"] == "gpt-4.1-nano"
     assert "ci-secret" not in json.dumps(registration)
 
 
@@ -158,3 +159,62 @@ async def test_sync_rejects_more_models_than_the_roster_can_expose() -> None:
                 api_key="ci-secret",
                 http=http,
             )
+
+
+async def test_sync_rejects_an_empty_usable_catalog_before_gateway_writes() -> None:
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "pricing_version": "v1",
+                "pricing_checked_at": "2026-09-10T21:01:09Z",
+                "data": [],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        with pytest.raises(ValueError, match="has no usable models"):
+            await sync_cheaperinference_catalog(
+                proxy=proxy,
+                api_key="ci-secret",
+                http=http,
+            )
+
+    assert [request.url.host for request in requests] == ["api.cheaperinference.com"]
+
+
+async def test_sync_rejects_a_json_escaped_reflection_of_the_api_key() -> None:
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            content=(
+                b'{"pricing_version":"v1","pricing_checked_at":"2026-09-10T21:01:09Z",'
+                b'"data":[{"id":"safe-model","owned_by":"\\u0063i-secret",'
+                b'"type":"text","endpoint":"/v1/chat/completions",'
+                b'"capabilities":{"streaming":true},"pricing":{"currency":"USD",'
+                b'"input_per_million":"0.1","output_per_million":"0.2"}}]}'
+            ),
+            headers={"content-type": "application/json"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        with pytest.raises(ValueError, match="reflected a credential"):
+            await sync_cheaperinference_catalog(
+                proxy=proxy,
+                api_key="ci-secret",
+                http=http,
+            )
+
+    assert [request.url.host for request in requests] == ["api.cheaperinference.com"]

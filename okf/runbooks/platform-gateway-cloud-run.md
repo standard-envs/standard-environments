@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-10T22:15:02Z"
+timestamp: "2026-09-11T00:04:00Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/config.py"
 verified:
   by: "controller"
-  at: "2026-09-10T22:15:02Z"
-  method: "Created the three CheaperInference Secret Manager resources with a targeted Terraform apply, deployed Cloud Run revision ge-litellm-poc-00002-wkd at 100% traffic, synchronized 60 models twice, and completed a paid 13-token request. Unrelated pending Cloud SQL hardening was deliberately not applied."
+  at: "2026-09-11T00:04:00Z"
+  method: "Created the CheaperInference secrets and gateway revision, synchronized 60 models, completed a paid request, then added the scheduled catalog job with a creation-only targeted apply. Direct execution mdnwl and Scheduler OAuth execution qvt6z passed. Security-hardened image ffead06c then passed execution dfwwb with 60 upserts and 0 retirements. Unrelated pending Cloud SQL hardening was deliberately not applied."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"
@@ -38,7 +38,8 @@ depends_on:
 
 The platform LiteLLM gateway lives in `infra/litellm/gcp`: a Cloud Run v2
 service `ge-litellm-<env>`, a Cloud SQL Postgres 16 instance
-`ge-litellm-<env>-pg`, five Secret Manager secrets and one service account.
+`ge-litellm-<env>-pg`, five Secret Manager secrets, and a scheduled catalog
+sync Cloud Run Job with separate execution and invocation identities.
 Background and alternatives: ADR-0007. First deployed 2026-09-03 to
 `general-envs-poc-20260824`, region `us-east1`.
 
@@ -62,18 +63,28 @@ terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 > treat a leaked state as a key rotation, and prefer injecting the secret
 > version out of band once the estate is past POC.
 
-After the service is ready, synchronize CheaperInference's exact model rows:
+Cloud Scheduler refreshes CheaperInference's exact model rows at minute 17
+every six hours. This provides four normal attempts before the platform marks a
+registration stale at 24 hours. The Cloud Run task retries once; Scheduler's
+three retries cover only a failed request to start an execution, not a task that
+fails after the Jobs API accepts it. A failed task recovers at the next
+six-hour run unless an operator intervenes. Trigger and inspect the job with:
 
 ```bash
-export GE_METER__LITELLM_BASE_URL=$(terraform -chdir="$REPO_ROOT/infra/litellm/gcp" output -raw gateway_url)
-export GE_METER__LITELLM_MASTER_KEY=$(gcloud secrets versions access latest \
-  --secret=$(terraform -chdir="$REPO_ROOT/infra/litellm/gcp" output -raw master_key_secret))
-uv run python "$REPO_ROOT/infra/litellm/sync_cheaperinference.py"
+JOB=$(terraform -chdir="$REPO_ROOT/infra/litellm/gcp" output -raw catalog_sync_job)
+gcloud run jobs execute "$JOB" --region us-east1 --wait
+gcloud run jobs executions list --job "$JOB" --region us-east1 --limit 5
+gcloud scheduler jobs describe "$JOB" --location us-east1 \
+  --format='yaml(state,schedule,timeZone,lastAttemptTime,status)'
 ```
 
-Expected output reports the current provider model count. Re-running is
-idempotent. The sync retires only stale rows carrying the CheaperInference
-provider tag; it does not touch OpenRouter or self-hosted registrations.
+Successful execution logs contain a JSON result with the current provider model
+count, never either credential. Re-running is idempotent. The sync retires only
+stale rows carrying the CheaperInference provider tag; it does not touch
+OpenRouter or self-hosted registrations. An empty usable provider catalog fails
+before any gateway writes, preserving the last known roster. Alerting on repeated scheduler or job
+failures remains an operational follow-up; use the execution list during the
+POC.
 
 A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three failures
 met on the first deploy, each with its fix already in `main.tf`:
@@ -153,6 +164,16 @@ and 2 completion tokens. Upstream request
 `beac0407-ff60-4b0f-9a9a-60690cc52ddd` settled at $0.000001; LiteLLM request
 `gen_01M26P5ECBRR7N3A4KE13VJX7V` recorded the conservative $0.000001615
 estimate. This proves the gateway path, not a Harbor task or Batch lane.
+
+The catalog scheduler was applied from an inspected `8 add, 0 change, 0
+destroy` targeted plan. Direct execution `ge-litellm-poc-catalog-sync-mdnwl`
+completed in 40.45 seconds. Scheduler-triggered execution
+`ge-litellm-poc-catalog-sync-qvt6z` then completed in 32.56 seconds and logged
+`provider_models=60`, `upserted=60`, `retired=0`. The schedule reported
+`ENABLED`, `17 */6 * * *`, UTC, with its OAuth service account and empty status.
+Security-hardened image digest `sha256:ffead06c…ff2fb` was then deployed in place;
+execution `ge-litellm-poc-catalog-sync-dfwwb` completed successfully and logged
+the same 60 upserts with zero retirements.
 
 ## 4. Interim: laptop gateway plus tunnel
 
