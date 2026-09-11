@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-11T00:45:00Z"
+timestamp: "2026-09-11T16:30:00Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -31,6 +31,8 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "web/src/components/job-logs.tsx"
+  - "web/src/modules/host.tsx"
   - "web/src/app/(app)/tasks/[[]id]/job-logs.tsx"
   - "services/api/src/ge_api/cli.py"
   - "web/src/modules/verifier-panel/module.tsx"
@@ -67,6 +69,12 @@ Harbor reports a job as succeeded when its pipeline ran. That is not the same
 as "the agent answered and the grader judged it". Ticket 166 introduced one
 classification, decided once at ingest and read everywhere else, so the run
 list, the run-group panel, the trial page and the persisted rows all agree.
+
+The task workbench has a Logs tab alongside Transcript and Grades. It selects
+Logs when either the job failed or the transcript reports an error, showing
+retained stdout/stderr or its availability explanation without needing an agent
+trajectory. Readers mount only while the tab is selected; credential-redaction
+protections still apply.
 
 The published task file preview is catalog inspection only. Reading a bundle
 file creates no execution, trial evidence, grading event, or outcome projection.
@@ -110,9 +118,16 @@ Rules that keep it honest:
   `agent_failed`, and an aggregate reward-error sidecar for the same
   dimension is redundant, never a conflict.
 - **Every failure detail is scrubbed** before it is persisted or shown.
-- **The job follows its trials.** A Harbor-succeeded job whose every trial
-  failed its attempt is demoted to `failed` at that attempt's stage, using
-  the first trial by start time.
+- **The job follows its trials.** A Harbor-succeeded job whose every retained
+  trial has an attempt failure or a Harbor exception is demoted to `failed`.
+  Pure GE attempt failures keep the first trial's explicit classification.
+  Any set containing an ordinary Harbor exception uses the existing aggregate
+  terminal failure classifier, so stage and retry policy do not depend on
+  whether a marked failure or an ordinary exception sorts first.
+  This includes local Docker image-pull failures before agent startup, even
+  when Harbor exits zero. The durable terminal checkpoint also becomes `failed`.
+  Empty trial sets and mixed jobs containing a trial without failure evidence
+  retain their existing status; trial evidence and scores are not rewritten.
 - **Outcome and retryability are decided separately.** `_record_terminal_failure`
   sets `failure_stage`/`failure_reason` as above, then narrows
   `failure_retryable` through 182's retry-policy registry

@@ -100,7 +100,10 @@ from ge_core.gcp_batch.placement import (
     quota_paced_payload,
     try_list,
 )
-from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    classify_agent_record,
+)
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.layer_manifest import LayerManifestError
@@ -234,6 +237,9 @@ _ATTEMPT_PHASE_STAGE = {"agent": "agent", "verifier": "grader"}
 
 def _trial_agent_execution_failed(trial: Trial) -> bool:
     payload = trial.harbor_payload
+    failure = payload.get(ATTEMPT_FAILURE_KEY)
+    if isinstance(failure, dict):
+        return failure.get("phase") == "agent"
     step_results = payload.get("step_results")
     if isinstance(step_results, list) and step_results:
         return not all(
@@ -2364,16 +2370,24 @@ class JobService:
         trial failed its attempt (166) is failed at that attempt's stage."""
         if current.status is not RunStatus.SUCCEEDED or job.kind != HARBOR_RUN_KIND:
             return current
-        failures = list(
-            await session.scalars(
-                sa.select(Trial.harbor_payload[ATTEMPT_FAILURE_KEY])
+        outcomes = list(
+            await session.execute(
+                sa.select(
+                    Trial.harbor_payload[ATTEMPT_FAILURE_KEY], Trial.exception_type
+                )
                 .where(Trial.job_id == job.job_id)
                 .order_by(Trial.started_at, Trial.trial_id)
             )
         )
-        if not failures or not all(isinstance(item, dict) for item in failures):
+        if not outcomes or not all(
+            isinstance(failure, dict) or exception_type is not None
+            for failure, exception_type in outcomes
+        ):
             return current
-        first = failures[0]
+        if not all(isinstance(failure, dict) for failure, _ in outcomes):
+            # Ordinary Harbor exceptions use the existing terminal failure classifier.
+            return current.model_copy(update={"status": RunStatus.FAILED})
+        first = outcomes[0][0]
         return current.model_copy(
             update={
                 "status": RunStatus.FAILED,
@@ -2440,9 +2454,35 @@ class JobService:
         ]
         if failed_agent_trials:
             job.failure_stage = "agent"
-            job.failure_reason = "agent_execution"
-            job.failure_retryable = agent_failure_is_retryable(
-                trial.exception_type for trial in failed_agent_trials
+            failures = [
+                trial.harbor_payload.get(ATTEMPT_FAILURE_KEY)
+                for trial in failed_agent_trials
+            ]
+            preagent_failures = [
+                failure
+                for trial in failed_agent_trials
+                if trial.harbor_payload.get("agent_result") is None
+                and trial.harbor_payload.get("agent_execution") is None
+                and (failure := classify_agent_record(trial.harbor_payload)) is not None
+            ]
+            primary = min(
+                preagent_failures,
+                key=lambda failure: (failure.retryable, failure.code),
+                default=None,
+            )
+            job.failure_reason = (
+                primary.code if primary is not None else "agent_execution"
+            )
+            job.failure_retryable = (
+                all(failure.retryable for failure in preagent_failures)
+                and agent_failure_is_retryable(
+                    trial.exception_type for trial in failed_agent_trials
+                )
+                and all(
+                    bool(failure.get("retryable", False))
+                    for failure in failures
+                    if isinstance(failure, dict)
+                )
             )
             return
         job.failure_stage = "grader"
