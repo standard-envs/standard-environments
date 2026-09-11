@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import stat
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine
@@ -289,11 +291,8 @@ def local_log(
     chunks: list[tuple[str, bytes]] = []
     remaining = MAX_SOURCE_BYTES
     for name, candidate in paths:
-        if candidate.is_symlink():
-            raise ValueError("log cannot be a symlink")
         try:
-            with candidate.open("rb") as stream:
-                data = stream.read(remaining + 1)
+            data = read_local_log_file(candidate, remaining + 1)
         except FileNotFoundError:
             continue
         if len(data) > remaining:
@@ -303,6 +302,16 @@ def local_log(
     if not chunks:
         return JobLogRead(phase="execution", status="missing")
     return combined_log(chunks, "execution", scrub_log)
+
+
+def read_local_log_file(path: Path, limit: int) -> bytes:
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise ValueError("log must be a regular file")
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(descriptor, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("log must be a regular file")
+        return stream.read(limit)
 
 
 async def read_job_logs(

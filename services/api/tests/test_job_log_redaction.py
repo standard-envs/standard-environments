@@ -9,6 +9,7 @@ import sqlalchemy as sa
 from ge_api.db.tables import JobLogRedactionContext, JobSubmission
 from ge_api.services.credentials import collect_orphaned_secrets
 from ge_api.services.job_log_redaction import (
+    JobLogRedactionLimited,
     JobLogRedactionUnavailable,
     load_job_log_redaction_materials,
     record_job_log_redaction_context,
@@ -152,3 +153,59 @@ async def test_rolled_back_capture_is_reclaimed_without_losing_previous_capture(
         )
         == 1
     )
+
+
+async def test_oversized_capture_marks_all_job_diagnostics_unavailable(
+    session, context_job, context_store
+):
+    from ge_api.services.job_log_redaction import MAX_CONTEXT_BYTES
+
+    await record_job_log_redaction_context(
+        session, context_store, context_job.job_id, ["previous-material"]
+    )
+    context = await record_job_log_redaction_context(
+        session, context_store, context_job.job_id, ["x" * MAX_CONTEXT_BYTES]
+    )
+    assert len((await context_store.get(context.secret_ref)).encode()) < 100
+    with pytest.raises(JobLogRedactionLimited):
+        await load_job_log_redaction_materials(
+            session, context_store, context_job.job_id
+        )
+
+
+async def test_capture_count_overflow_marks_unavailable_without_unbounded_growth(
+    session, context_job, context_store, monkeypatch
+):
+    from ge_api.services import job_log_redaction
+
+    monkeypatch.setattr(job_log_redaction, "MAX_CONTEXTS", 2)
+    for material in ["first", "second", "overflow", "still-overflow"]:
+        await record_job_log_redaction_context(
+            session, context_store, context_job.job_id, [material]
+        )
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(JobLogRedactionContext)
+        )
+        == 3
+    )
+    with pytest.raises(JobLogRedactionLimited):
+        await load_job_log_redaction_materials(
+            session, context_store, context_job.job_id
+        )
+
+
+async def test_aggregate_capture_size_is_a_diagnostic_limit(
+    session, context_job, context_store, monkeypatch
+):
+    from ge_api.services import job_log_redaction
+
+    monkeypatch.setattr(job_log_redaction, "MAX_JOB_CONTEXT_BYTES", 32)
+    for material in ["a" * 16, "b" * 16]:
+        await record_job_log_redaction_context(
+            session, context_store, context_job.job_id, [material]
+        )
+    with pytest.raises(JobLogRedactionLimited):
+        await load_job_log_redaction_materials(
+            session, context_store, context_job.job_id
+        )

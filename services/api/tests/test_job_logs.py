@@ -759,3 +759,44 @@ async def test_trial_diagnostics_remain_readable_without_harbor_stdout(tmp_path)
         assert log.status == "available"
         assert "trial-1/exception.txt" in log.content
         assert "RuntimeError: pull access denied" in log.content
+
+
+@pytest.mark.parametrize("filename", ["trial.log", "exception.txt"])
+def test_local_diagnostic_fifo_is_refused_without_opening(
+    tmp_path, monkeypatch, filename
+):
+    import os
+    from unittest.mock import Mock
+
+    from ge_api.services import job_logs
+
+    trial = tmp_path / "trial"
+    trial.mkdir()
+    os.mkfifo(trial / filename)
+    opened = Mock(side_effect=AssertionError("a FIFO must never be opened"))
+    monkeypatch.setattr(job_logs.os, "open", opened)
+    with pytest.raises(ValueError, match="regular file"):
+        local_log(SimpleNamespace(job_id=uuid4(), output_dir=str(tmp_path)))
+    opened.assert_not_called()
+
+
+def test_local_log_rechecks_file_type_after_open_without_blocking(
+    tmp_path, monkeypatch
+):
+    import os
+
+    from ge_api.services import job_logs
+
+    path = tmp_path / "trial.log"
+    path.write_text("regular at inspection")
+    open_file = os.open
+
+    def replace_with_fifo(candidate, flags):
+        assert flags & os.O_NONBLOCK and flags & os.O_NOFOLLOW
+        path.unlink()
+        os.mkfifo(path)
+        return open_file(candidate, flags)
+
+    monkeypatch.setattr(job_logs.os, "open", replace_with_fifo)
+    with pytest.raises(ValueError, match="regular file"):
+        job_logs.read_local_log_file(path, 100)

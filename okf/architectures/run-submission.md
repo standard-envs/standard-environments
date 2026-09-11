@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-11T17:16:19.871883Z"
+timestamp: "2026-09-11T17:29:06.746331Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-11T17:16:19.871883Z"
-  method: "PR347 head 659b27fb passed 4115 Python tests with 2 skipped and shared static checks. Tests cover durable masking before launch, secret deletion, retry/regrade inheritance, GC, bounded diagnostic reads and schema agreement. A read-only probe of job f32db246-4d5a-486b-9a79-291f9a9b0567 retrieved its Docker traceback without truncation. No live migration or cloud acceptance claimed."
+  at: "2026-09-11T17:29:06.746331Z"
+  method: "PR347 review regressions: 45 reader tests passed, 20 selected capture/worker cases passed, and the 10-test context suite passed with aggregate-limit coverage. FIFO replacement, prelaunch gateway retry, oversized accepted credentials, retry/regrade limit propagation and missing-secret refusal are covered. Prior head 68d24e68 passed 4115 Python tests with 2 skipped and shared static checks. No live migration or cloud acceptance claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -271,7 +271,9 @@ immediate trial directories. The allowlist includes `harbor.log`, `job.log`,
 `trial.log`, and `exception.txt`, so environment-setup tracebacks remain visible
 even when stdout contains only Harbor's summary. File headers identify each source;
 configuration files are excluded. Sources share the 32 MiB budget and a 128-file cap.
-No caller may select arbitrary paths, buckets or content digests.
+Local files must be regular files before and after opening. Nonblocking,
+no-follow opens reject FIFOs and replacement races without holding reader slots
+indefinitely. No caller may select arbitrary paths, buckets or content digests.
 
 Reads are bounded to a 16 MiB manifest and 32 MiB source log. The complete
 bounded log is verified and scrubbed against submitter credential values as well
@@ -285,8 +287,16 @@ Readers union all attempts, extracting sensitive JSON leaves as well as masking
 recognizable token formats. Original credential rotation or gateway-key deletion
 therefore does not remove those masking inputs. Missing or corrupt recorded
 contexts refuse access before cache reuse. Job deletion releases the references
-for the existing serialized secret garbage collector.
+for the existing serialized secret garbage collector. A capture exceeding the
+1 MiB diagnostic limit persists an explicit unavailable marker instead of failing
+an otherwise valid execution. Readers cap captures at 128 and aggregate context
+at 16 MiB; known diagnostic-limit states propagate through retries and regrades.
+Missing/corrupt secret material still refuses capture. These limits never permit
+partial masking against only an older subset of inputs.
 
+The first claim commits an empty (or inherited regrade) baseline before prelaunch
+preparation. A transient gateway failure can then retry and record the first real
+execution's inputs, while historical attempts without a baseline remain unknown.
 A retry cannot establish coverage for old appended logs that lack a context.
 Regrades inherit their source job's inputs. Historical jobs retain the existing
 credential lookup policy; subscription history without recorded inputs remains

@@ -74,6 +74,7 @@ from ge_api.services.gate import (
     record_gate_result,
 )
 from ge_api.services.job_log_redaction import (
+    JobLogRedactionLimited,
     load_job_log_redaction_materials,
     record_job_log_redaction_context,
 )
@@ -1263,6 +1264,12 @@ class JobService:
         # because the process that runs Harbor is the one that has to have
         # Harbor's inputs on a filesystem it can see (D12).
         try:
+            if job.attempts == 1:
+                # Seal the prelaunch baseline before preparation can fail and retry.
+                await self._capture_log_redaction_context(
+                    session, job, JobSpec(job_id=job.job_id, harbor_job_config={})
+                )
+                await session.commit()
             if job.kind == GATE_KIND:
                 # The gate has a `validity_gate_runs` row naming the task, and
                 # checking it here is what stops a gate result being written
@@ -2725,22 +2732,31 @@ class JobService:
     ) -> None:
         """Retain the exact injected masking values before any runner can launch."""
         materials: list[str] = []
+        diagnostics_unavailable = False
         if job.attempts > 1:
-            previous = await load_job_log_redaction_materials(
-                session, self._services.secrets, job.job_id
-            )
-            if previous is None:
-                return
+            try:
+                previous = await load_job_log_redaction_materials(
+                    session, self._services.secrets, job.job_id
+                )
+            except JobLogRedactionLimited:
+                diagnostics_unavailable = True
+            else:
+                if previous is None:
+                    return
         if job.retry_of_trial_id is not None:
             source = await session.get(Trial, job.retry_of_trial_id)
             if source is None or source.job_id is None:
                 return
-            inherited = await load_job_log_redaction_materials(
-                session, self._services.secrets, source.job_id
-            )
-            if inherited is None:
-                return
-            materials.extend(inherited)
+            try:
+                inherited = await load_job_log_redaction_materials(
+                    session, self._services.secrets, source.job_id
+                )
+            except JobLogRedactionLimited:
+                diagnostics_unavailable = True
+            else:
+                if inherited is None:
+                    return
+                materials.extend(inherited)
         for credential in (spec.credential, spec.judge_credential):
             if credential is not None:
                 materials.extend(
@@ -2753,7 +2769,11 @@ class JobService:
         if spec.litellm_key and has_credential_shape(spec.litellm_key):
             materials.append(spec.litellm_key)
         await record_job_log_redaction_context(
-            session, self._services.secrets, job.job_id, materials
+            session,
+            self._services.secrets,
+            job.job_id,
+            materials,
+            diagnostics_unavailable=diagnostics_unavailable,
         )
 
     async def _live_preview_scrubber(

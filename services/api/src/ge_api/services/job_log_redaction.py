@@ -16,10 +16,15 @@ from ge_core.ports.secrets import SecretStore
 MAX_CONTEXT_BYTES = 1024 * 1024
 MAX_CONTEXTS = 128
 MAX_JOB_CONTEXT_BYTES = 16 * 1024 * 1024
+_UNAVAILABLE_CONTEXT = {"format": "ge-log-redaction-unavailable/v1"}
 
 
 class JobLogRedactionUnavailable(ValueError):
     """A recorded capture cannot supply its complete redaction context."""
+
+
+class JobLogRedactionLimited(JobLogRedactionUnavailable):
+    """Diagnostic bounds were exceeded; execution may continue without log previews."""
 
 
 def _encode_materials(materials: Sequence[str]) -> str:
@@ -29,7 +34,7 @@ def _encode_materials(materials: Sequence[str]) -> str:
         raise ValueError("redaction materials must be a sequence of strings")
     payload = json.dumps(sorted(set(materials)), ensure_ascii=True)
     if len(payload.encode()) > MAX_CONTEXT_BYTES:
-        raise ValueError("redaction context exceeds size limit")
+        return json.dumps(_UNAVAILABLE_CONTEXT)
     return payload
 
 
@@ -38,17 +43,32 @@ async def record_job_log_redaction_context(
     secret_store: SecretStore,
     job_id: UUID,
     materials: Sequence[str],
+    *,
+    diagnostics_unavailable: bool = False,
 ) -> JobLogRedactionContext:
     """Append a capture before launch; the caller commits before starting execution."""
-    payload = _encode_materials(materials)
+    payload = (
+        json.dumps(_UNAVAILABLE_CONTEXT)
+        if diagnostics_unavailable
+        else _encode_materials(materials)
+    )
     await lock_secret_registry(session)
     count = await session.scalar(
         sa.select(sa.func.count())
         .select_from(JobLogRedactionContext)
         .where(JobLogRedactionContext.job_id == job_id)
     )
-    if count is not None and count >= MAX_CONTEXTS:
-        raise ValueError("job redaction context count exceeds limit")
+    if count is not None and count > MAX_CONTEXTS:
+        # An overflow row already makes this job permanently unreadable.
+        previous = await session.scalar(
+            sa.select(JobLogRedactionContext)
+            .where(JobLogRedactionContext.job_id == job_id)
+            .limit(1)
+        )
+        assert previous is not None
+        return previous
+    if count == MAX_CONTEXTS:
+        payload = json.dumps(_UNAVAILABLE_CONTEXT)
     # A rolled-back insert leaves only an orphan; the serialized GC reclaims it.
     ref = await secret_store.put(payload)
     context = JobLogRedactionContext(context_id=uuid4(), job_id=job_id, secret_ref=ref)
@@ -72,7 +92,7 @@ async def load_job_log_redaction_materials(
     if not refs:
         return None
     if len(refs) > MAX_CONTEXTS:
-        raise JobLogRedactionUnavailable("job redaction context count exceeds limit")
+        raise JobLogRedactionLimited("job redaction context count exceeds limit")
     materials: set[str] = set()
     total_bytes = 0
     for ref in refs:
@@ -80,13 +100,19 @@ async def load_job_log_redaction_materials(
             payload = await secret_store.get(ref)
             size = len(payload.encode())
             total_bytes += size
-            if size > MAX_CONTEXT_BYTES or total_bytes > MAX_JOB_CONTEXT_BYTES:
+            if size > MAX_CONTEXT_BYTES:
                 raise ValueError("redaction context exceeds size limit")
+            if total_bytes > MAX_JOB_CONTEXT_BYTES:
+                raise JobLogRedactionLimited("job redaction context size exceeds limit")
             values = json.loads(payload)
+            if values == _UNAVAILABLE_CONTEXT:
+                raise JobLogRedactionLimited("capture exceeded diagnostic limits")
             if not isinstance(values, list) or not all(
                 isinstance(item, str) for item in values
             ):
                 raise ValueError("invalid redaction context")
+        except JobLogRedactionLimited:
+            raise
         except Exception:
             raise JobLogRedactionUnavailable(
                 "recorded log redaction context is unavailable"
