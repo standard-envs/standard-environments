@@ -390,7 +390,8 @@ class P1109Harness:
     def _terminate_database_connections(self, connection) -> None:
         connection.execute(
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-            "WHERE datname = %s AND pid <> pg_backend_pid()",
+            "WHERE datname = %s AND backend_type = 'client backend' "
+            "AND pid <> pg_backend_pid()",
             (DATABASE_NAME,),
         )
 
