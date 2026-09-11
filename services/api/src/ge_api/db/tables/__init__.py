@@ -106,6 +106,7 @@ from ge_api.db.tables.identity import (
 from ge_api.db.tables.jobs import (
     JobCredential,
     JobEnv,
+    JobLogRedactionContext,
     JobProviderPhase,
     JobSandboxImage,
     JobSubmission,
@@ -224,6 +225,7 @@ __all__ = [
     "Job",
     "JobCredential",
     "JobEnv",
+    "JobLogRedactionContext",
     "JobGatewayRoute",
     "JobModelRoute",
     "JobModelTarget",

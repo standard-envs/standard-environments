@@ -13,6 +13,11 @@ verified:
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
+  - "services/api/src/ge_api/services/job_log_redaction.py"
+  - "services/api/src/ge_api/services/credentials.py"
+  - "services/api/src/ge_api/db/tables/__init__.py"
+  - "services/api/migrations/versions/20260911_job_log_redaction_contexts.py"
+  - "services/worker/src/ge_worker/service.py"
   - "services/api/src/ge_api/services/review.py"
   - "services/api/openapi.json"
   - "services/api/src/ge_api/db/tables/model_routes.py"
@@ -257,10 +262,14 @@ for Beast execution, verification, bounded retries, migration and evidence limit
 
 ## Retained job logs (2026-09-10)
 
-`GET /jobs/{job_id}/logs` exposes each retained phase's `harbor.log` to the
+`GET /jobs/{job_id}/logs` exposes each retained phase's Harbor diagnostics to the
 submitter or an admin, using the same non-disclosing 404 as job status. It does
 not require a Trial row. GCP and AWS reads use the phase output manifest and
-configured cloud estate; the local lane reads the fixed runner log path.
+configured cloud estate; the local lane reads the fixed runner log path and
+immediate trial directories. The allowlist includes `harbor.log`, `job.log`,
+`trial.log`, and `exception.txt`, so environment-setup tracebacks remain visible
+even when stdout contains only Harbor's summary. File headers identify each source;
+configuration files are excluded. Sources share the 32 MiB budget and a 128-file cap.
 No caller may select arbitrary paths, buckets or content digests.
 
 Reads are bounded to a 16 MiB manifest and 32 MiB source log. The complete
@@ -268,12 +277,23 @@ bounded log is verified and scrubbed against submitter credential values as well
 as recognized token patterns before returning its final 256 KiB, so
 truncation cannot expose credentials spanning the preview boundary and late
 errors remain visible. Larger sources return an explicit `too_large` state.
-The scrubber also loads the job-scoped gateway secret reference, including released
-routes whose material remains retained; unavailable gateway material refuses the
-preview before cache reuse. Missing artifacts and retrieval failures remain distinct states. Subscription-bound
-logs without capture-time credential provenance are withheld: current vault material
-cannot reliably scrub tokens rotated away after execution. Capture-time redaction
-is a high-priority follow-up; this API does not certify historical raw logs.
+Before runner submission, the worker commits an append-only redaction context
+containing the exact injected agent, judge and gateway masking inputs. SecretStore
+holds the values; `job_log_redaction_contexts` contains only opaque references.
+Readers union all attempts, extracting sensitive JSON leaves as well as masking
+recognizable token formats. Original credential rotation or gateway-key deletion
+therefore does not remove those masking inputs. Missing or corrupt recorded
+contexts refuse access before cache reuse. Job deletion releases the references
+for the existing serialized secret garbage collector.
+
+A retry cannot establish coverage for old appended logs that lack a context.
+Regrades inherit their source job's inputs. Historical jobs retain the existing
+credential lookup policy; subscription history without recorded inputs remains
+withheld. Capturing injected inputs does not capture arbitrary credentials minted
+inside a child process during execution: this is read-time masking, not a claim
+that raw stored artifacts were sanitized at their source. Missing artifacts and
+retrieval failures remain distinct states. The context table requires migration
+`f641a0d27e9b` before deploying the new worker or reader.
 Mutable local logs remain pending until execution terminates, so a partially
 written credential cannot escape through a live snapshot. Cloud cleanup failures
 affect only their own phase and do not discard other phase diagnostics.

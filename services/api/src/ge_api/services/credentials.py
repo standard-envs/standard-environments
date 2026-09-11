@@ -39,7 +39,12 @@ from ge_api.adapters.harbor_roster import (
     credential_requirement_for_agent,
     native_agent_definitions,
 )
-from ge_api.db.tables import JobGatewayRoute, ModelEndpoint, UserCredential
+from ge_api.db.tables import (
+    JobGatewayRoute,
+    JobLogRedactionContext,
+    ModelEndpoint,
+    UserCredential,
+)
 from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
 from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
@@ -122,6 +127,7 @@ SPENDLESS_AGENTS = credentialless_harnesses()
 _SECRET_REFERENCE_COLUMNS = (
     UserCredential.secret_ref,
     JobGatewayRoute.secret_ref,
+    JobLogRedactionContext.secret_ref,
     ModelEndpoint.connector_secret_ref,
     ModelEndpoint.upstream_key_secret_ref,
 )

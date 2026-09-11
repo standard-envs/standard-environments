@@ -73,6 +73,10 @@ from ge_api.services.gate import (
     prepare_gate_run,
     record_gate_result,
 )
+from ge_api.services.job_log_redaction import (
+    load_job_log_redaction_materials,
+    record_job_log_redaction_context,
+)
 from ge_api.services.jobs import prepare_grading_retry, prepare_task_job
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
@@ -144,7 +148,7 @@ from ge_core.retry_policy import (
     grading_failure_is_retryable,
     retryable_per_policy,
 )
-from ge_core.scrubber import Scrubber
+from ge_core.scrubber import Scrubber, has_credential_shape
 from ge_core.scrubber import scrub as shape_scrub
 from ge_worker import store
 from ge_worker.image_build import (
@@ -1477,6 +1481,8 @@ class JobService:
                 )
                 await session.commit()
                 return job
+            await self._capture_log_redaction_context(session, job, spec)
+            await session.commit()
             handle = await self._with_observer(job, runner, runner.submit, spec)
         except PlacementDecisionUnresolvable as exc:
             await self._nack(
@@ -2713,6 +2719,42 @@ class JobService:
                 job.job_id,
                 type(exc).__name__,
             )
+
+    async def _capture_log_redaction_context(
+        self, session: AsyncSession, job: JobSubmission, spec: JobSpec
+    ) -> None:
+        """Retain the exact injected masking values before any runner can launch."""
+        materials: list[str] = []
+        if job.attempts > 1:
+            previous = await load_job_log_redaction_materials(
+                session, self._services.secrets, job.job_id
+            )
+            if previous is None:
+                return
+        if job.retry_of_trial_id is not None:
+            source = await session.get(Trial, job.retry_of_trial_id)
+            if source is None:
+                return
+            inherited = await load_job_log_redaction_materials(
+                session, self._services.secrets, source.job_id
+            )
+            if inherited is None:
+                return
+            materials.extend(inherited)
+        for credential in (spec.credential, spec.judge_credential):
+            if credential is not None:
+                materials.extend(
+                    value
+                    for value in credential.env.values()
+                    if has_credential_shape(value)
+                )
+        if spec.gateway_runtime is not None:
+            materials.append(spec.gateway_runtime.key)
+        if spec.litellm_key and has_credential_shape(spec.litellm_key):
+            materials.append(spec.litellm_key)
+        await record_job_log_redaction_context(
+            session, self._services.secrets, job.job_id, materials
+        )
 
     async def _live_preview_scrubber(
         self, session: AsyncSession, job: JobSubmission

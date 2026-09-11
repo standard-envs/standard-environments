@@ -2597,3 +2597,169 @@ async def test_a_suspended_regrade_job_is_failed_at_the_grader_stage(
     assert job.failure_reason == "owner_inactive"
     assert job.failure_stage == "grader"
     assert runner.submissions == []
+
+
+async def test_log_redaction_context_is_committed_before_runner_submit(
+    isolated_engine, bundle_storage, tmp_path
+) -> None:
+    from ge_api.db.tables import Contributor
+    from ge_core.models.user import ContributorStatus
+
+    async with async_sessionmaker(isolated_engine, expire_on_commit=False)() as session:
+        session.add(User(user_id="dev-contributor", role=Role.CONTRIBUTOR))
+        await session.flush()
+        session.add(
+            Contributor(
+                user_id="dev-contributor",
+                handle="dev-contributor",
+                status=ContributorStatus.ACTIVE,
+            )
+        )
+        await session.flush()
+        ingested = await ingest_bundle(
+            session,
+            bundle_storage,
+            CONTRIBUTOR,
+            write_bundle(tmp_path / "capture-bundle"),
+        )
+        ingested_task = ingested.task
+        from ge_api.services.job_log_redaction import load_job_log_redaction_materials
+
+        injected = "sk-worker-capture-original-A9x_Kd3Qw8Ex2mQw8Ex2m"
+        checked = []
+
+        class ContextCheckingRunner(FakeRunner):
+            async def submit(self, spec):
+                assert spec.judge_credential is not None
+                assert injected in spec.judge_credential.env.values()
+                async with async_sessionmaker(isolated_engine)() as reader:
+                    assert injected in await load_job_log_redaction_materials(
+                        reader, service._services.secrets, spec.job_id
+                    )
+                    await service._services.secrets.delete(credential.secret_ref)
+                    assert injected in await load_job_log_redaction_materials(
+                        reader, service._services.secrets, spec.job_id
+                    )
+                checked.append(spec.job_id)
+                return await super().submit(spec)
+
+        runner = ContextCheckingRunner()
+        service = make_service(
+            session,
+            runner,
+            data_dir=tmp_path / "capture-before-submit",
+            storage=bundle_storage,
+        )
+        credential = await register_credential(
+            session,
+            service._services.secrets,
+            user_id="dev-contributor",
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.API_KEY,
+            label="capture judge",
+            secret=injected,
+            salt="capture-test",
+        )
+        job = await submit_task_job(
+            session,
+            ingested_task,
+            meter=service._services.meter,
+            bundle_root=service._services.settings.bundle_root,
+            model_catalogs=[],
+            agents=["nop"],
+            submitted_by="dev-contributor",
+            judge_credential_id=credential.credential_id,
+        )
+        await session.commit()
+
+        await service.tick()
+
+        assert checked == [job.job_id]
+        assert len(runner.submissions) == 1
+
+
+@pytest.mark.parametrize("previous_capture", [False, True])
+async def test_log_redaction_retry_does_not_certify_unknown_previous_output(
+    session, users, ingested_task, bundle_storage, tmp_path, previous_capture
+) -> None:
+    from ge_api.services.job_log_redaction import (
+        load_job_log_redaction_materials,
+        record_job_log_redaction_context,
+    )
+    from ge_core.models.credential import CredentialMaterial
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "capture-retry",
+        storage=bundle_storage,
+    )
+    job = await _harbor_job_with_trials(session, ingested_task, service, [])
+    job.attempts = 2
+    earlier = "sk-earlier-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    current = "sk-current-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    if previous_capture:
+        await record_job_log_redaction_context(
+            session, service._services.secrets, job.job_id, [earlier]
+        )
+    spec = JobSpec(
+        job_id=job.job_id,
+        harbor_job_config={},
+        credential=CredentialMaterial(env={"OPENAI_API_KEY": current}),
+    )
+
+    await service._capture_log_redaction_context(session, job, spec)
+
+    materials = await load_job_log_redaction_materials(
+        session, service._services.secrets, job.job_id
+    )
+    assert materials == (sorted([earlier, current]) if previous_capture else None)
+
+
+@pytest.mark.parametrize("source_capture", [False, True])
+async def test_log_redaction_regrade_inherits_source_capture_or_stays_uncertified(
+    session, users, ingested_task, bundle_storage, tmp_path, source_capture
+) -> None:
+    from ge_api.services.job_log_redaction import (
+        load_job_log_redaction_materials,
+        record_job_log_redaction_context,
+    )
+    from ge_core.models.credential import CredentialMaterial
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "capture-regrade",
+        storage=bundle_storage,
+    )
+    source = await _harbor_job_with_trials(
+        session, ingested_task, service, [JUDGE_FAILURE]
+    )
+    job = JobSubmission(
+        job_id=uuid4(), submitted_by="dev-contributor", harbor_job_config={}
+    )
+    session.add(job)
+    await session.flush()
+    job.retry_of_trial_id = await session.scalar(
+        sa.select(Trial.trial_id).where(Trial.job_id == source.job_id)
+    )
+    source_secret = "sk-source-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    judge_secret = "sk-regrade-capture-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    if source_capture:
+        await record_job_log_redaction_context(
+            session, service._services.secrets, source.job_id, [source_secret]
+        )
+    spec = JobSpec(
+        job_id=job.job_id,
+        harbor_job_config={},
+        judge_credential=CredentialMaterial(env={"OPENAI_API_KEY": judge_secret}),
+    )
+
+    await service._capture_log_redaction_context(session, job, spec)
+
+    materials = await load_job_log_redaction_materials(
+        session, service._services.secrets, job.job_id
+    )
+    assert materials == (
+        sorted([source_secret, judge_secret]) if source_capture else None
+    )

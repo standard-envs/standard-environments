@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T00:12:26.378628+00:00",
+    "extracted_at": "2026-09-11T16:59:25.726794+00:00",
     "root_path": ".",
     "node_count": 336,
     "edge_count": 830,
@@ -406,13 +406,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-10T13:47:30Z",
+      "timestamp": "2026-09-11T00:52:00Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ef834541745143d33e7e30e56c6be53eab71cf98b47daa73344dc20522475890",
-        "word_count": 2234,
+        "sha256": "4d6cb8f2dd9e3209cab4efa6a80201c7051a361d4a8790004af42a41ec60ff5c",
+        "word_count": 2297,
         "verified_count": 1
       }
     },
@@ -662,13 +662,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-10T21:17:33.415462Z",
+      "timestamp": "2026-09-11T00:45:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "990dc3a78e4f8e955656de7ea5b5717271012ad17b59fa3aaf58f5705a7f10b9",
-        "word_count": 2693,
+        "sha256": "fefdafc93999c3231d22a8171c2249a7c8a26be01ab175be60c27387fd7dc61c",
+        "word_count": 2925,
         "verified_count": 1
       }
     },
@@ -692,8 +692,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c5f873bd53550aa4eacc1b12e7c334993b981ecaae304a93a5ef2d7db92e5ef0",
-        "word_count": 2077,
+        "sha256": "1967b451fdede2a5c4adea262feeb239a78007b2fb313f71a214189279f0bb96",
+        "word_count": 2220,
         "verified_count": 1
       }
     },
@@ -10027,7 +10027,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 218,
+        "line_number": 225,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -10041,7 +10041,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 232,
+        "line_number": 239,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -10055,7 +10055,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Compose merge reference",
-        "line_number": 275,
+        "line_number": 282,
         "raw_target": "https://docs.docker.com/reference/compose-file/merge/"
       }
     },
@@ -10069,7 +10069,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker recovery",
-        "line_number": 293,
+        "line_number": 300,
         "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
@@ -11769,7 +11769,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 138,
+        "line_number": 143,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -11783,7 +11783,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 139,
+        "line_number": 144,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -11798,7 +11798,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 140,
+        "line_number": 145,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -11812,7 +11812,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 140,
+        "line_number": 145,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -11826,7 +11826,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 150,
+        "line_number": 155,
         "raw_target": "aws-batch.md"
       }
     },
@@ -11840,7 +11840,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 212,
+        "line_number": 217,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

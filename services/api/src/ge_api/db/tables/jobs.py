@@ -85,6 +85,22 @@ class JobEnv(Base):
     job: Mapped[JobSubmission] = relationship(back_populates="env")
 
 
+class JobLogRedactionContext(Base):
+    """One immutable capture's scrub inputs, stored only in the secret store."""
+
+    __tablename__ = "job_log_redaction_contexts"
+
+    context_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    created_at: Mapped[datetime] = created_at()
+
+
 class JobCredential(Base):
     """One credential bound to one job, in one role (ticket 101).
 

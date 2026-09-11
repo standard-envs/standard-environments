@@ -1,0 +1,95 @@
+"""Per-capture secret-store copies preserve exact scrubbing inputs after rotation."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import JobLogRedactionContext
+from ge_api.services.credentials import lock_secret_registry
+from ge_core.ports.secrets import SecretStore
+
+MAX_CONTEXT_BYTES = 1024 * 1024
+MAX_CONTEXTS = 128
+MAX_JOB_CONTEXT_BYTES = 16 * 1024 * 1024
+
+
+class JobLogRedactionUnavailable(ValueError):
+    """A recorded capture cannot supply its complete redaction context."""
+
+
+def _encode_materials(materials: Sequence[str]) -> str:
+    if isinstance(materials, str) or not all(
+        isinstance(item, str) for item in materials
+    ):
+        raise ValueError("redaction materials must be a sequence of strings")
+    payload = json.dumps(sorted(set(materials)), ensure_ascii=True)
+    if len(payload.encode()) > MAX_CONTEXT_BYTES:
+        raise ValueError("redaction context exceeds size limit")
+    return payload
+
+
+async def record_job_log_redaction_context(
+    session: AsyncSession,
+    secret_store: SecretStore,
+    job_id: UUID,
+    materials: Sequence[str],
+) -> JobLogRedactionContext:
+    """Append a capture before launch; the caller commits before starting execution."""
+    payload = _encode_materials(materials)
+    await lock_secret_registry(session)
+    count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(JobLogRedactionContext)
+        .where(JobLogRedactionContext.job_id == job_id)
+    )
+    if count is not None and count >= MAX_CONTEXTS:
+        raise ValueError("job redaction context count exceeds limit")
+    # A rolled-back insert leaves only an orphan; the serialized GC reclaims it.
+    ref = await secret_store.put(payload)
+    context = JobLogRedactionContext(context_id=uuid4(), job_id=job_id, secret_ref=ref)
+    session.add(context)
+    await session.flush()
+    return context
+
+
+async def load_job_log_redaction_materials(
+    session: AsyncSession, secret_store: SecretStore, job_id: UUID
+) -> list[str] | None:
+    """Return every recorded capture, or None when this job has no capture context."""
+    refs = list(
+        await session.scalars(
+            sa.select(JobLogRedactionContext.secret_ref)
+            .where(JobLogRedactionContext.job_id == job_id)
+            .order_by(JobLogRedactionContext.context_id)
+            .limit(MAX_CONTEXTS + 1)
+        )
+    )
+    if not refs:
+        return None
+    if len(refs) > MAX_CONTEXTS:
+        raise JobLogRedactionUnavailable("job redaction context count exceeds limit")
+    materials: set[str] = set()
+    total_bytes = 0
+    for ref in refs:
+        try:
+            payload = await secret_store.get(ref)
+            size = len(payload.encode())
+            total_bytes += size
+            if size > MAX_CONTEXT_BYTES or total_bytes > MAX_JOB_CONTEXT_BYTES:
+                raise ValueError("redaction context exceeds size limit")
+            values = json.loads(payload)
+            if not isinstance(values, list) or not all(
+                isinstance(item, str) for item in values
+            ):
+                raise ValueError("invalid redaction context")
+        except Exception:
+            raise JobLogRedactionUnavailable(
+                "recorded log redaction context is unavailable"
+            ) from None
+        materials.update(values)
+    return sorted(materials)
