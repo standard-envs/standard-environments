@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T18:54:59.807647+00:00",
+    "extracted_at": "2026-09-11T19:03:47.083312+00:00",
     "root_path": ".",
     "node_count": 345,
     "edge_count": 852,
@@ -274,12 +274,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-10T01:44:20Z",
+      "timestamp": "2026-09-11T19:02:59Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "98354465aa2a4291ca4aceb1c345f82f5ddc2f5a31e71d48d2b38657cf98f5b4",
+        "sha256": "4fbd3a3841ab35e1ee2444314af0793a7bb005d7a435dae0fc32cbd4ba299146",
         "word_count": 690,
         "verified_count": 1
       }
@@ -300,12 +300,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-10T15:59:52Z",
+      "timestamp": "2026-09-11T19:02:59Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "af19efc21819657c2b741117b7f7742a00d70b0e3e2d18c5b299799053afd0a9",
+        "sha256": "e70cfd9a983e8e70b7e023557e2a8727de380b7138b06a0194ab2d54f249098b",
         "word_count": 814,
         "verified_count": 1
       }
@@ -669,13 +669,13 @@
       ],
       "description": "Multi-tenant OIDC authentication, Bring-Your-Own-Key (BYOK) credential vaulting, and runtime token isolation architecture.",
       "resource": "packages/ge-core/src/ge_core/models/credential.py",
-      "timestamp": "2026-09-08T00:35:08Z",
+      "timestamp": "2026-09-11T19:02:59Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "506bfa6f901b37fecfa976d65b67abe5d605912cbd9a0d5e1bc9cecc3deafd26",
-        "word_count": 402,
+        "sha256": "06a8bbd3d1b51a042b766d7e5bf7da6b004058c75bb68d2d18ea746b9c58a760",
+        "word_count": 448,
         "verified_count": 1
       }
     },
@@ -1782,17 +1782,17 @@
       ],
       "description": "Formal data models for GraphNode, GraphEdge, KnowledgeGraph, and multi-format exporters (JSON, JSONL, GraphML).",
       "resource": "packages/ge-okf/src/ge_okf/graph.py",
-      "timestamp": "2026-09-04T12:57:00-04:00",
+      "timestamp": "2026-09-11T19:02:59Z",
       "stale_after": "2027-08-29T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7af6f07c7d231481fa32e983d6baf6c017f8098af8af33dc5f50a005a783701d",
-        "word_count": 308,
+        "sha256": "af24a751a580a342318c4960af45ea66d1a4b98f7e7e540f58ebb6fac2b87550",
+        "word_count": 338,
         "verified_count": 1,
         "generated": {
           "by": "process:okf-protocol-sync",
-          "at": "2026-09-04T12:57:00-04:00",
+          "at": "2026-09-11T19:02:59Z",
           "tool": null,
           "metadata": {}
         }
@@ -11747,7 +11747,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-VM boundary",
-        "line_number": 84,
+        "line_number": 89,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -11761,7 +11761,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 84,
+        "line_number": 89,
         "raw_target": "security-threat-model.md"
       }
     },
@@ -11775,7 +11775,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "ADR-0008",
-        "line_number": 93,
+        "line_number": 98,
         "raw_target": "../adrs/adr-0008-platform-owned-subscription-refresh.md"
       }
     },
@@ -11789,7 +11789,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "platform gateway",
-        "line_number": 99,
+        "line_number": 104,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -11803,7 +11803,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcome classification",
-        "line_number": 99,
+        "line_number": 104,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -11817,7 +11817,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "control-plane architecture",
-        "line_number": 106,
+        "line_number": 111,
         "raw_target": "gcp-control-plane.md"
       }
     },
