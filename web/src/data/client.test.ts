@@ -560,6 +560,34 @@ describe("fetchCriteria / fetchTrials", () => {
   });
 });
 
+function agentRosterWire(name: string) {
+  return {
+    name,
+    state: "available",
+    credential_provider: null,
+    credential_kinds: [],
+    satisfying_credential_id: null,
+    satisfying_credential_source: null,
+    reason: null,
+    model_catalog: { state: "unknown", choices: [] },
+    routing: {
+      classification: "credentialless",
+      routing_mechanism: "credentialless",
+      accepted_providers: [],
+      model_name_separator: null,
+      credential_channel: "undetermined",
+      source_sha256: null,
+      gateway_blocker: null,
+      gateway_smoke_proven: false,
+      gateway_smoke_model: null,
+      self_hosted_smoke_proven: false,
+      self_hosted_smoke_model: null,
+      evidence_freshness: "fresh",
+      evidence_error: null,
+    },
+  };
+}
+
 describe("fetchAgentRoster", () => {
   it("maps credential-scoped BYOK routes without exposing a deployment alias", async () => {
     const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
@@ -791,10 +819,108 @@ describe("fetchAgentRoster", () => {
     for (const agent of page.items) {
       expect(() => agentRosterSchema.parse(agent)).not.toThrow();
     }
-    expect(fetch).toHaveBeenCalledWith(apiUrl("/agents"), {
+    expect(fetch).toHaveBeenCalledWith(apiUrl("/agents?limit=500"), {
       method: "GET",
       signal: undefined,
     });
+  });
+
+  it("requests the largest roster page and continues from the returned page limit", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          items: [agentRosterWire("one"), agentRosterWire("two")],
+          total: 3,
+          limit: 2,
+          offset: 0,
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          items: [agentRosterWire("three")],
+          total: 3,
+          limit: 2,
+          offset: 2,
+        }),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    const page = await client.fetchAgentRoster();
+
+    expect(page.items.map((agent) => agent.name)).toEqual([
+      "one",
+      "two",
+      "three",
+    ]);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      apiUrl("/agents?limit=500"),
+      apiUrl("/agents?offset=2&limit=2"),
+    ]);
+  });
+
+  it("rejects duplicate names on the first roster page", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({
+          items: [agentRosterWire("same"), agentRosterWire("same")],
+          total: 2,
+          limit: 500,
+          offset: 0,
+        }),
+      ),
+    );
+
+    await expect(client.fetchAgentRoster()).rejects.toThrow(
+      "invalid first page",
+    );
+  });
+
+  it.each([
+    [
+      "changed offset",
+      { items: [agentRosterWire("three")], total: 3, limit: 2, offset: 1 },
+    ],
+    [
+      "changed total",
+      { items: [agentRosterWire("three")], total: 4, limit: 2, offset: 2 },
+    ],
+    [
+      "changed limit",
+      { items: [agentRosterWire("three")], total: 3, limit: 3, offset: 2 },
+    ],
+    ["empty page", { items: [], total: 3, limit: 2, offset: 2 }],
+    [
+      "total overrun",
+      {
+        items: [agentRosterWire("three"), agentRosterWire("four")],
+        total: 3,
+        limit: 2,
+        offset: 2,
+      },
+    ],
+    [
+      "duplicate on a later page",
+      { items: [agentRosterWire("two")], total: 3, limit: 2, offset: 2 },
+    ],
+  ])("rejects a %s during roster pagination", async (_name, nextPage) => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          items: [agentRosterWire("one"), agentRosterWire("two")],
+          total: 3,
+          limit: 2,
+          offset: 0,
+        }),
+      )
+      .mockResolvedValueOnce(Response.json(nextPage));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(client.fetchAgentRoster()).rejects.toThrow(
+      /changed during pagination|duplicate names/,
+    );
   });
 
   it("still loads the roster when the operator's key was rejected (PR 262)", async () => {
