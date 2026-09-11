@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -240,10 +242,85 @@ class _AnalysisIndex:
     job_digest: str
     reports: Mapping[str, tuple[tuple[dict[str, Any], bytes], ...]]
     candidates: Mapping[tuple[str, str], tuple[tuple[str, _TrialCandidate], ...]]
+    legacy_targets: frozenset[str]
+
+
+def _analysis_report_core(value: object) -> str | None:
+    if not isinstance(value, Mapping):
+        return None
+    summary = value.get("summary")
+    checks = value.get("checks")
+    if not isinstance(summary, str) or not isinstance(checks, Mapping) or not checks:
+        return None
+    for check in checks.values():
+        outcome = check.get("outcome") if isinstance(check, Mapping) else None
+        if (
+            not isinstance(check, Mapping)
+            or not isinstance(outcome, str)
+            or outcome not in {"pass", "fail", "not_applicable"}
+            or not isinstance(check.get("explanation"), str)
+        ):
+            return None
+    return _report_core(value)
+
+
+def _assert_symlink_free_analysis_job(directory: Path) -> None:
+    """Keep generic result loading inside the retained analyzer job tree."""
+    for root, directory_names, file_names in os.walk(directory, followlinks=False):
+        root_path = Path(root)
+        for name in (*directory_names, *file_names):
+            child = root_path / name
+            if stat.S_ISLNK(child.lstat().st_mode):
+                raise ValueError("analysis job contains a symlinked evidence path")
+
+
+def _embedded_analysis_cores(path: Path) -> frozenset[str]:
+    """Find exact reports the analyzer wrote to its declared output path."""
+    try:
+        trajectory, _ = _read_json_object(path)
+    except (OSError, ValueError):
+        return frozenset()
+    steps = trajectory.get("steps")
+    if not isinstance(steps, list):
+        return frozenset()
+    cores: set[str] = set()
+    for step in steps:
+        if not isinstance(step, Mapping) or step.get("source") != "agent":
+            continue
+        tool_calls = step.get("tool_calls")
+        if not isinstance(tool_calls, list):
+            continue
+        for call in tool_calls:
+            if not isinstance(call, Mapping):
+                continue
+            arguments = call.get("arguments")
+            if not isinstance(arguments, Mapping):
+                continue
+            if call.get("function_name") == "write_to_file":
+                target = arguments.get("TargetFile")
+                content = arguments.get("CodeContent")
+            elif call.get("function_name") == "Write":
+                target = arguments.get("file_path")
+                content = arguments.get("content")
+            else:
+                continue
+            if target != "/app/analysis.json":
+                continue
+            if not isinstance(content, str):
+                continue
+            try:
+                decoded = json.loads(content)
+            except (json.JSONDecodeError, RecursionError):
+                continue
+            core = _analysis_report_core(decoded)
+            if core is not None:
+                cores.add(core)
+    return frozenset(cores)
 
 
 def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
     directory, job_ref = _job_directory(jobs_root, value)
+    _assert_symlink_free_analysis_job(directory)
     job_payload, job_raw = _read_json_object(directory / "result.json")
     job_id = _uuid(job_payload.get("id"))
     if job_id is None:
@@ -267,14 +344,8 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
     candidate_by_target_core: dict[
         tuple[str, str], list[tuple[str, _TrialCandidate]]
     ] = {}
+    legacy_targets: set[str] = set()
     for trial_name, candidate in _candidate_map(batch).items():
-        artifact_path = directory / trial_name / "artifacts/analysis.json"
-        if not artifact_path.is_file():
-            artifact_path = directory / trial_name / "analysis.json"
-        try:
-            artifact, _ = _read_json_object(artifact_path)
-        except (OSError, ValueError):
-            continue
         if not isinstance(candidate.result, Mapping):
             continue
         task_name = candidate.result.get("task_name")
@@ -283,10 +354,23 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
         target = task_name.removeprefix("analyze-")
         if not target:
             continue
-        core = _report_core(artifact)
-        candidate_by_target_core.setdefault((target, core), []).append(
-            (trial_name, candidate)
+        artifact_paths = (
+            directory / trial_name / "artifacts/analysis.json",
+            directory / trial_name / "analysis.json",
         )
+        artifact_path = next((path for path in artifact_paths if path.exists()), None)
+        if artifact_path is None:
+            legacy_targets.add(target)
+            cores = _embedded_analysis_cores(
+                directory / trial_name / "agent/trajectory.json"
+            )
+        else:
+            artifact, _ = _read_json_object(artifact_path)
+            cores = frozenset({_report_core(artifact)})
+        for core in cores:
+            candidate_by_target_core.setdefault((target, core), []).append(
+                (trial_name, candidate)
+            )
     return _AnalysisIndex(
         directory=directory,
         job_ref=job_ref,
@@ -298,6 +382,7 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
             key: tuple(candidates)
             for key, candidates in candidate_by_target_core.items()
         },
+        legacy_targets=frozenset(legacy_targets),
     )
 
 
@@ -435,6 +520,10 @@ def _analysis_for_trial(
             raise ValueError("retained analysis disagrees with the analyzer job")
         matches = index.candidates.get((source_trial_name, report_core))
         if matches is None:
+            if source_trial_name in index.legacy_targets:
+                raise ValueError(
+                    "legacy analyzer trajectory does not prove the aggregate result"
+                )
             raise ValueError("analysis result does not identify one analyzer trial")
         _, analysis_trial_name, candidate = _newest_non_errored_candidate(
             tuple(

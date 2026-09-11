@@ -2162,6 +2162,8 @@ async def test_a_job_whose_every_attempt_failed_is_failed_at_that_stage(
 
 
 AGENT_NO_MODEL_CALLS_FAILURE = {
+    "agent_result": {"n_input_tokens": 0, "n_cache_tokens": 0, "n_output_tokens": 0},
+    "agent_execution": {"finished_at": "2026-09-11T16:18:39Z"},
     "_ge_attempt_outcome": "failed",
     "_ge_attempt_failure": {
         "phase": "agent",
@@ -2199,6 +2201,63 @@ async def test_a_demoted_job_keeps_the_attempts_own_retryability(
     assert demoted is True
     assert job.failure_reason == "agent_no_model_calls"
     assert job.failure_retryable is True
+
+
+@pytest.mark.parametrize("ordinary_exception_first", [False, True])
+@pytest.mark.parametrize(
+    "exception_type", ["AgentAuthenticationError", "VerifierTimeoutError"]
+)
+async def test_mixed_attempt_failures_use_all_trials_to_decide_retryability(
+    session,
+    users,
+    ingested_task,
+    bundle_storage,
+    tmp_path,
+    ordinary_exception_first,
+    exception_type,
+) -> None:
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "mixed-failures",
+        storage=bundle_storage,
+    )
+    ordinary = {"exception_info": {"exception_type": exception_type}}
+    if exception_type == "VerifierTimeoutError":
+        ordinary["agent_result"] = {
+            "n_input_tokens": 10,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 5,
+        }
+    payloads = [AGENT_NO_MODEL_CALLS_FAILURE, ordinary]
+    if ordinary_exception_first:
+        payloads.reverse()
+    job = await _harbor_job_with_trials(session, ingested_task, service, payloads)
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(Trial.job_id == job.job_id)
+            .order_by(Trial.trial_name)
+        )
+    )
+    for index, trial in enumerate(trials):
+        trial.started_at = datetime(2026, 9, 11, tzinfo=UTC) + timedelta(seconds=index)
+        if "exception_info" in trial.harbor_payload:
+            trial.exception_type = exception_type
+    await session.flush()
+    handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
+
+    current = await service._demote_failed_attempts(session, job, handle)
+    await service._record_terminal_failure(session, job, current, demoted=True)
+
+    assert current.status is RunStatus.FAILED
+    assert job.failure_stage == "agent"
+    assert job.failure_reason == (
+        "agent_execution"
+        if exception_type == "VerifierTimeoutError"
+        else "agent_environment_error"
+    )
+    assert job.failure_retryable is (exception_type == "VerifierTimeoutError")
 
 
 async def test_a_registry_reason_stays_retryable_when_not_demoted(
@@ -2386,6 +2445,139 @@ async def test_a_job_with_one_graded_trial_keeps_harbor_success(
     handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
 
     assert await service._demote_failed_attempts(session, job, handle) is handle
+
+
+@pytest.mark.parametrize("graded_trial", [False, True])
+@pytest.mark.parametrize("exception_type", ["RuntimeError", ""])
+async def test_harbor_image_pull_error_cannot_make_an_all_errored_job_succeed(
+    session,
+    users,
+    ingested_task,
+    bundle_storage,
+    tmp_path,
+    graded_trial,
+    exception_type,
+) -> None:
+    failed = trial_result(
+        task_name=ingested_task.qualified_name,
+        agent_result=None,
+        verifier_result=None,
+        exception_info={
+            "exception_type": exception_type,
+            "exception_message": "pull access denied for apex-agents-env",
+            "exception_traceback": "Docker compose failed during environment startup",
+            "occurred_at": "2026-09-11T16:18:39Z",
+        },
+    )
+    trials = [failed]
+    if graded_trial:
+        trials.append(trial_result(task_name=ingested_task.qualified_name))
+    data_dir = tmp_path / "image-pull-error"
+    service = make_service(
+        session,
+        FakeRunner(job_result(trials)),
+        data_dir=data_dir,
+        storage=bundle_storage,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+
+    await service.tick()
+    await service.tick()
+
+    await session.refresh(job)
+    expected = RunStatus.SUCCEEDED if graded_trial else RunStatus.FAILED
+    assert job.status is expected
+    assert job.terminal_status is expected
+    if not graded_trial:
+        assert job.failure_stage == "agent"
+        assert job.failure_reason == "environment_image_unavailable"
+        assert job.failure_retryable is False
+    retained = list(
+        await session.scalars(sa.select(Trial).where(Trial.job_id == job.job_id))
+    )
+    assert len(retained) == len(trials)
+    assert any(trial.exception_type == exception_type for trial in retained)
+
+
+@pytest.mark.parametrize(
+    ("exception_type", "reason", "retryable"),
+    [
+        ("TaskImageBuildError", "task_image_build_failed", False),
+        ("TaskImageBuildSetupError", "task_image_build_setup_failed", True),
+    ],
+)
+@pytest.mark.parametrize("build_failure_first", [False, True])
+async def test_preagent_build_failure_keeps_classifier_policy_across_trial_order(
+    session,
+    users,
+    ingested_task,
+    bundle_storage,
+    tmp_path,
+    exception_type,
+    reason,
+    retryable,
+    build_failure_first,
+) -> None:
+    failed = trial_result(
+        task_name=ingested_task.qualified_name,
+        agent_result=None,
+        agent_execution=None,
+        verifier_result=None,
+        exception_info={
+            "exception_type": exception_type,
+            "exception_message": "environment: Docker build failed before agent start",
+            "exception_traceback": "environment image build failed",
+            "occurred_at": "2026-09-11T16:18:39Z",
+        },
+    )
+    no_calls = trial_result(
+        task_name=ingested_task.qualified_name,
+        agent_result=AGENT_NO_MODEL_CALLS_FAILURE["agent_result"],
+        agent_execution={
+            "started_at": "2026-09-11T16:18:33Z",
+            "finished_at": "2026-09-11T16:18:39Z",
+        },
+        verifier_result=None,
+        exception_info=None,
+    )
+    trials = [failed, no_calls] if build_failure_first else [no_calls, failed]
+    for index, trial in enumerate(trials):
+        trial["started_at"] = f"2026-09-11T16:18:3{index}Z"
+    service = make_service(
+        session,
+        FakeRunner(job_result(trials)),
+        data_dir=tmp_path / "build-failure",
+        storage=bundle_storage,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+
+    await service.tick()
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.terminal_status is RunStatus.FAILED
+    assert job.failure_stage == "agent"
+    assert job.failure_reason == reason
+    assert job.failure_retryable is retryable
 
 
 async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(

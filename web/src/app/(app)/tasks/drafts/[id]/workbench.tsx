@@ -24,7 +24,7 @@ import { useIdentity } from "@/lib/identity";
 import { ModuleHost } from "@/modules/host";
 import type { LayoutConfig } from "@/modules/types";
 
-import { JobLogs } from "../../[id]/job-logs";
+import { JobLogs } from "@/components/job-logs";
 
 import { AppSelector } from "./app-selector";
 import { HarborAuthoringEditor } from "./harbor-authoring-editor";
