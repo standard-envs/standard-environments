@@ -25,6 +25,25 @@ class StoredCliTrialArtifacts:
 
 
 _RETAINED_SYMLINKS_NAME = ".ge-retained-symlinks.json"
+_READ_EVIDENCE_PATHS = (
+    Path("result.json"),
+    Path("lock.json"),
+    Path("analysis.json"),
+    Path("artifacts/analysis.json"),
+    Path("agent/trajectory.json"),
+    Path("verifier/reward.json"),
+    Path("verifier/reward-details.json"),
+    Path("verifier/test-stdout.txt"),
+    Path("exception.txt"),
+)
+
+
+def _reject_evidence_symlink(source: Path, root: Path) -> None:
+    relative = source.relative_to(root)
+    if any(
+        relative == path or relative in path.parents for path in _READ_EVIDENCE_PATHS
+    ):
+        raise ValueError(f"historical evidence must be a regular path: {source}")
 
 
 def _retained_symlink(source: Path, root: Path) -> dict[str, str]:
@@ -73,6 +92,7 @@ def _copy_regular_tree(source: Path, target: Path) -> None:
             child = root_path / name
             child_stat = child.lstat()
             if stat.S_ISLNK(child_stat.st_mode):
+                _reject_evidence_symlink(child, source)
                 retained_symlinks.append(_retained_symlink(child, source))
                 directory_names.remove(name)
                 continue
@@ -83,6 +103,7 @@ def _copy_regular_tree(source: Path, target: Path) -> None:
             child = root_path / name
             child_stat = child.lstat()
             if stat.S_ISLNK(child_stat.st_mode):
+                _reject_evidence_symlink(child, source)
                 retained_symlinks.append(_retained_symlink(child, source))
                 continue
             if not stat.S_ISREG(child_stat.st_mode):

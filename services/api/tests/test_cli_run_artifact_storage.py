@@ -156,6 +156,41 @@ async def test_store_cli_trial_artifacts_preserves_symlinks_without_dereferencin
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "evidence_path",
+    [
+        "result.json",
+        "lock.json",
+        "analysis.json",
+        "artifacts/analysis.json",
+        "agent/trajectory.json",
+    ],
+)
+async def test_store_cli_trial_artifacts_refuses_symlinked_read_evidence(
+    tmp_path: Path,
+    evidence_path: str,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    evidence = source_trial / evidence_path
+    evidence.parent.mkdir(parents=True, exist_ok=True)
+    if evidence.exists():
+        evidence.unlink()
+    outside = tmp_path / "outside-evidence.json"
+    outside.write_text("{}\n")
+    evidence.symlink_to(outside)
+
+    with pytest.raises(ValueError, match="evidence must be a regular path"):
+        await store_cli_trial_artifacts(
+            LocalFileStorage(tmp_path / "object-store"),
+            tmp_path / "artifact-cache",
+            projected_job_id=uuid4(),
+            trial_name=trial_name,
+            source_job_dir=source_job,
+            source_trial_dir=source_trial,
+        )
+
+
+@pytest.mark.asyncio
 async def test_store_cli_trial_artifacts_still_refuses_special_files(
     tmp_path: Path,
 ) -> None:
