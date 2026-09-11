@@ -245,12 +245,12 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-10T13:47:30Z",
+      "timestamp": "2026-09-11T17:38:18Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6bcc03cd9111e76cc94ff088b114e1bfcc1070e1b4b951e16745f585b9f914c3",
+        "sha256": "5fbe8b559221eb1801b56eb888be8058450cdc8648cd2382fc4a7b41b99299ab",
         "word_count": 1175,
         "verified_count": 1
       }
@@ -274,12 +274,12 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-10T01:44:20Z",
+      "timestamp": "2026-09-11T17:38:18Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "98354465aa2a4291ca4aceb1c345f82f5ddc2f5a31e71d48d2b38657cf98f5b4",
+        "sha256": "673d2f6c29eb66015c110817dfca3ff445d4f9802b2de23badbfc1edbfb51828",
         "word_count": 690,
         "verified_count": 1
       }
@@ -390,12 +390,12 @@
       ],
       "description": "Review-only specification for production identity, private user credentials, explicit run authorization and replacement consent, vault custody, and LiteLLM isolation.",
       "resource": null,
-      "timestamp": "2026-09-10T03:42:14Z",
+      "timestamp": "2026-09-11T17:38:18Z",
       "stale_after": "2026-10-05T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "173a14e723a6aa95e16b0f09bd658232e99992cf11fbe5904a24bffeab8c70c9",
+        "sha256": "1273313792f58e2c1a9fc280d69bd61b58be5b032ee8ab173cb26c86127ffcec",
         "word_count": 4890,
         "verified_count": 1
       }
@@ -416,12 +416,12 @@
       ],
       "description": "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification.",
       "resource": null,
-      "timestamp": "2026-09-10T03:42:14Z",
+      "timestamp": "2026-09-11T16:46:47Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c518308843e03410647468ba8f1e84e4f903eecaa3b4e377104ae7f70e24f5e2",
+        "sha256": "a3247b7a016993ccdae56b080e13b7c0143e94ec9eabe65c397293da7cc24dc3",
         "word_count": 762,
         "verified_count": 1
       }
@@ -442,12 +442,12 @@
       ],
       "description": "Product-first walkthroughs for personal BYOK execution, credential recovery, billing clarity, and cancellation before implementation.",
       "resource": null,
-      "timestamp": "2026-09-10T03:42:14Z",
+      "timestamp": "2026-09-11T16:46:47Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7bcd4b87d7662100a769886803fb8c742afec0141068f8b75031913eff9df31a",
+        "sha256": "3c974dbce9e81c032d8c2df6f2cacd66fab31ecaa57513ba9eb5c369ccd4780d",
         "word_count": 1851,
         "verified_count": 1
       }
@@ -469,12 +469,12 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-11T00:52:00Z",
+      "timestamp": "2026-09-11T17:38:18Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4d6cb8f2dd9e3209cab4efa6a80201c7051a361d4a8790004af42a41ec60ff5c",
+        "sha256": "582d8f71b1b963ffe7b5d95418798533e2ff75ac62b72f7dfb6fc8c53c777ce4",
         "word_count": 2297,
         "verified_count": 1
       }
@@ -554,17 +554,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-10T01:54:21Z",
+      "timestamp": "2026-09-11T17:38:18Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "074d17afb51a144606072c89e9bf12849fcc37b2d62556690d9aa593eb56386e",
+        "sha256": "b6ea90258ebfc932c0eeb588bfa3b25a299b19875b723b4701f38220aa20511a",
         "word_count": 3777,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-10T01:54:21Z",
+          "at": "2026-09-11T17:38:18Z",
           "tool": null,
           "metadata": {}
         }
@@ -698,7 +698,7 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-11T00:04:00Z",
+      "timestamp": "2026-09-11T17:38:18Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
@@ -725,12 +725,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-11T16:30:00Z",
+      "timestamp": "2026-09-11T18:22:36Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f7dd23c98c8ccfc84af3eefe01fadc9d22b4b5c726417de9def4e915f996ebc4",
+        "sha256": "3eab1cb117f21d949f46ade7685f0ca8f86d6fa7d7b49c6a2b317c71e61b9bd9",
         "word_count": 3056,
         "verified_count": 1
       }
@@ -750,12 +750,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-10T21:17:33.415462Z",
+      "timestamp": "2026-09-11T17:38:18Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c5f873bd53550aa4eacc1b12e7c334993b981ecaae304a93a5ef2d7db92e5ef0",
+        "sha256": "b57aca086ccaa6b49f4b7b4726e004d92bbbea17e0ec323aed337a6dfde18ccb",
         "word_count": 2077,
         "verified_count": 1
       }
@@ -869,12 +869,12 @@
       ],
       "description": "Isolated two-phase evaluation architecture on GCP Batch running agent interaction and rubric verification across distinct virtual machines.",
       "resource": "packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py",
-      "timestamp": "2026-09-10T13:47:30Z",
+      "timestamp": "2026-09-11T17:38:19Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2e410cf25f614ec4e9b45553c34fa8428776799f8b4daa9042b3aa6caa200a73",
+        "sha256": "c33bb9fc45339e0c2da075c4c412a06455f136ffdd524bf90b725a25f3ac8211",
         "word_count": 1781,
         "verified_count": 1
       }
@@ -1535,12 +1535,12 @@
       ],
       "description": "How to verify a dataset's container images are live in the registry, publish them, and how the submit-time gate refuses a run whose images are missing instead of dying mid-trial.",
       "resource": "services/api/src/ge_api/services/dataset_images.py",
-      "timestamp": "2026-09-10T01:18:39Z",
+      "timestamp": "2026-09-11T17:38:19Z",
       "stale_after": "2027-09-05T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fdfec9fdfe8011e261e91bbc1e020be953d31fb59d080acb0d4910891201d17c",
+        "sha256": "d4814f6e8a589d0bca6708be73afbb26dbbf5fd254d893675b7e0ef9770132bc",
         "word_count": 1332,
         "verified_count": 1
       }
@@ -1648,7 +1648,7 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-10T21:37:24Z",
+      "timestamp": "2026-09-11T17:38:19Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
@@ -2714,6 +2714,44 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "../../packages/ge-core/src/ge_core/agent_catalog.py",
+      "label": "Agent Catalog",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "..",
+      "source_file": "../../packages/ge-core/src/ge_core/agent_catalog.py",
+      "status": "unverified",
+      "tags": [
+        ".."
+      ],
+      "description": "Referenced target: ../../packages/ge-core/src/ge_core/agent_catalog.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "../../packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+      "label": "Ports",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "..",
+      "source_file": "../../packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+      "status": "unverified",
+      "tags": [
+        ".."
+      ],
+      "description": "Referenced target: ../../packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -9632,7 +9670,7 @@
     },
     {
       "source": "okf/agents/README.md",
-      "target": "packages/ge-core/src/ge_core/agent_catalog.py",
+      "target": "../../packages/ge-core/src/ge_core/agent_catalog.py",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,
@@ -9646,7 +9684,7 @@
     },
     {
       "source": "okf/agents/README.md",
-      "target": "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
+      "target": "../../packages/ge-core/src/ge_core/benchmark_agents/PORTS.md",
       "relation": "references",
       "confidence": "EXTRACTED",
       "confidence_score": 0.8,

@@ -58,6 +58,7 @@ from ge_core.harbor.evidence import (
     EvidenceCleanupResult,
     gc_plugin_state_pass,
 )
+from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.harbor_runtime import (
@@ -997,11 +998,28 @@ class LocalHarborRunner:
                 os.replace(orphan, secrets_dir)
             raise
 
+    def _stage_frozen_images(self, spec: JobSpec) -> None:
+        """Docker lane: the daemon must hold every image the job froze at
+        submit, staged from the central registry, never from Docker Hub."""
+        images = frozen_images(spec.environment_kwargs)
+        if not images:
+            return
+        staged = stage_local_images(
+            images,
+            registry_host=self._source_build_gcp_registry_host,
+            registry_token_path=self._source_build_registry_token_path,
+        )
+        if staged:
+            logger.info(
+                "job %s staged %d image(s) from the registry", spec.job_id, len(staged)
+            )
+
     def _submit_sync(self, spec: JobSpec) -> RunHandle:
         # Freeze the executable and bootstrap environment before reading any
         # contributor-controlled job fields. Neither resolution input comes
         # from `spec`, and later ambient PATH changes cannot alter this runner.
         harbor_bin, _ = self._runtime()
+        self._stage_frozen_images(spec)
         job_dir = self.job_dir(spec.job_id)
         runtime_state_path = self._prepare_runtime_for_submit(spec.job_id)
         self._discard_orphaned_secrets_before_submit(spec.job_id)
@@ -1378,10 +1396,14 @@ class LocalHarborRunner:
 
         # No exit code and no process: the child was killed before its wrapper
         # could record anything. Report it rather than leaving the job RUNNING
-        # forever -- a stuck job nobody can see is worse than a failed one.
-        persisted.status = RunStatus.FAILED
+        # forever -- a stuck job nobody can see is worse than a failed one. A
+        # cancel marker means our own SIGTERM won that race: CANCELLED, not FAILED.
+        cancelled = (self.job_dir(handle.job_id) / _CANCEL_REQUESTED_FILE).exists()
+        persisted.status = RunStatus.CANCELLED if cancelled else RunStatus.FAILED
         persisted.finished_at = datetime.now(UTC)
-        persisted.error = "harbor process disappeared without an exit code"
+        persisted.error = (
+            None if cancelled else "harbor process disappeared without an exit code"
+        )
         self._write_handle(persisted)
         self._retire_completed_runtime_record(handle.job_id)
         return persisted

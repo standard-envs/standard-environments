@@ -21,6 +21,7 @@ from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
     isolated_engine,
     migrated_database,
     pass_gate,
+    published_corpus_images,
     session,
     users,
 )

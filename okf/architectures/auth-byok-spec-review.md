@@ -3,12 +3,12 @@ type: research
 title: "Identity and BYOK Specification Review Ledger"
 description: "Open decisions and two pending user review rounds for the draft identity, credential custody, and run authorization specification."
 status: draft
-timestamp: "2026-09-10T03:42:14Z"
+timestamp: "2026-09-11T16:46:47Z"
 tags: [security, byok, specification, review]
 verified:
   by: "controller"
-  at: "2026-09-10T03:42:14Z"
-  method: "Re-attested after 233c-2b launch-path hook and admission gate; then as before: Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: 229d follow-on: governed dependency re-attested after auth-byok-run-security-spec.md was refreshed for the accepts_drafts lane-registry column and the deployment-wide AWS running cap; no content change to this concept; then as before: source-inspection; re-attested only because ticket 402's identity-port addition (ApiKeyAuthenticator, durable hashed API keys) touched the sibling run-security-spec this ledger reviews -- no open decision or review round below changed"
+  at: "2026-09-11T16:46:47Z"
+  method: "Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Re-attested after 233c-2b launch-path hook and admission gate; then as before: Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: 229d follow-on: governed dependency re-attested after auth-byok-run-security-spec.md was refreshed for the accepts_drafts lane-registry column and the deployment-wide AWS running cap; no content change to this concept; then as before: source-inspection; re-attested only because ticket 402's identity-port addition (ApiKeyAuthenticator, durable hashed API keys) touched the sibling run-security-spec this ledger reviews -- no open decision or review round below changed"
   status: pass
 sources:
   - resource: "docs/plans/2026-09-05-001-feat-auth-byok-rollout-plan.md"
