@@ -1579,9 +1579,7 @@ describe("native route credential choice", () => {
     ]);
   });
 
-  it("moves every ordered gateway target to the selected native credential (Codex, PR 346)", async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
+  it("refuses a credential that would turn an ordered gateway run into unordered native targets (Codex, PR 346)", () => {
     const second: AgentRosterEntry = {
       ...claude,
       name: "claude-cli-2",
@@ -1602,25 +1600,16 @@ describe("native route credential choice", () => {
             gateway: "litellm",
           },
         ]}
-        onChange={onChange}
       />,
     );
 
-    await user.selectOptions(route(), CREDENTIAL_ID);
-    expect(onChange).toHaveBeenLastCalledWith([
-      {
-        harness: "claude-code",
-        providerModelId: "claude-sonnet-5",
-        credentialId: CREDENTIAL_ID,
-        credentialSource: "byo_oauth",
-      },
-      {
-        harness: "claude-cli-2",
-        providerModelId: "claude-sonnet-5",
-        credentialId: CREDENTIAL_ID,
-        credentialSource: "byo_oauth",
-      },
-    ]);
+    // Converting both to native would immediately fail runTargetRefusal's
+    // "Ordered multi-harness runs require live server models", so the
+    // option says so instead of offering a selection that cannot launch.
+    const option = within(route()).getByRole("option", {
+      name: /Anthropic 2 — Anthropic OAuth subscription \(ordered runs need live server models/,
+    });
+    expect(option).toBeDisabled();
   });
 
   it("falls back to the server's satisfying credential while the vault loads", () => {
@@ -1633,3 +1622,123 @@ describe("native route credential choice", () => {
     expect(route()).toHaveValue("credential");
   });
 });
+
+
+describe("credential picker repair and ordered-run rules (Codex, PR 346)", () => {
+  function credentialRow(id: string, label: string): Credential {
+    return {
+      id,
+      provider: "anthropic",
+      kind: "oauth_subscription",
+      label,
+      fingerprint: `fp-${id.slice(0, 8)}`,
+      hint: "sk-ant-…4wAA",
+      credentialSource: "byo_oauth",
+      health: "valid",
+      usable: true,
+      isDefault: false,
+      createdAt: "2026-09-11T16:25:35Z",
+    };
+  }
+  function nativeAgent(name: string, gatewaySmokeProven: boolean): AgentRosterEntry {
+    return {
+      name,
+      state: "available",
+      credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription", "api_key"],
+      satisfyingCredentialId: CREDENTIAL_ID,
+      satisfyingCredentialSource: "byo_oauth",
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["anthropic"],
+        modelNameSeparator: "/",
+        credentialChannel: "model_connection",
+        sourceSha256: `${name}-proof`,
+        gatewaySmokeProven,
+        ...(gatewaySmokeProven
+          ? { gatewaySmokeModel: "openrouter/anthropic/claude-sonnet-5" }
+          : {}),
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "credential_derived", choices: ["claude-sonnet-5"] },
+    };
+  }
+
+  it("shows the route picker when the current credential is gone and one replacement remains", () => {
+    const agent = nativeAgent("claude-code", false);
+    render(
+      <AgentSelector
+        agents={[agent]}
+        targets={[
+          {
+            harness: agent.name,
+            providerModelId: "claude-sonnet-5",
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_oauth",
+          },
+        ]}
+        onTargetsChange={vi.fn()}
+        credentials={[credentialRow(OTHER_CREDENTIAL_ID, "Main")]}
+      />,
+    );
+    const route = screen.getByRole("combobox", { name: "claude-code route" });
+    expect(
+      within(route).getByRole("option", {
+        name: "Main — Anthropic OAuth subscription",
+      }),
+    ).toBeVisible();
+  });
+
+  it("keeps the picker hidden for a single, still-valid credential with no gateway route", () => {
+    const agent = nativeAgent("claude-code", false);
+    render(
+      <AgentSelector
+        agents={[agent]}
+        targets={[
+          {
+            harness: agent.name,
+            providerModelId: "claude-sonnet-5",
+            credentialId: CREDENTIAL_ID,
+            credentialSource: "byo_oauth",
+          },
+        ]}
+        onTargetsChange={vi.fn()}
+        credentials={[credentialRow(CREDENTIAL_ID, "Anthropic 2")]}
+      />,
+    );
+    expect(
+      screen.queryByRole("combobox", { name: "claude-code route" }),
+    ).toBeNull();
+  });
+
+  it("disables a credential that would turn an ordered gateway run into unordered native targets", () => {
+    const alpha = nativeAgent("alpha", true);
+    const beta = nativeAgent("beta", true);
+    render(
+      <AgentSelector
+        agents={[alpha, beta]}
+        targets={[
+          {
+            harness: "alpha",
+            providerModelId: "anthropic/claude-sonnet-5",
+            gateway: "litellm",
+          },
+          {
+            harness: "beta",
+            providerModelId: "anthropic/claude-sonnet-5",
+            gateway: "litellm",
+          },
+        ]}
+        onTargetsChange={vi.fn()}
+        credentials={[credentialRow(CREDENTIAL_ID, "Anthropic 2")]}
+      />,
+    );
+    const route = screen.getByRole("combobox", { name: "alpha route" });
+    const option = within(route).getByRole("option", {
+      name: /Anthropic 2 — Anthropic OAuth subscription \(ordered runs need live server models/,
+    });
+    expect(option).toBeDisabled();
+  });
+});
+

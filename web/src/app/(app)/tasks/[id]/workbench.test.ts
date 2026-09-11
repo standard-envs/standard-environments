@@ -261,6 +261,50 @@ describe("shared run setup judge gating", () => {
     );
   });
 
+  it("keeps validating against cached vault rows after a refetch error (Codex, PR 346)", async () => {
+    const agent = liveAgent("aider", "9a9e3327-38ae-451e-a486-cebc7ce60ff5");
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [agent],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([runCredential()]);
+    const realUseVault = hooks.useVault;
+    // A successful snapshot (one row, not the target's) followed by a failed
+    // background refetch: TanStack keeps the rows, and so must the refusal.
+    vi.spyOn(hooks, "useVault").mockImplementation((id) => {
+      const vault = realUseVault(id);
+      return {
+        ...vault,
+        isLoading: false,
+        error: new Error("refetch failed"),
+        resources: { ...vault.resources, credentials: [runCredential()] },
+      };
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 0 } },
+    });
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(QueryClientProvider, { client: queryClient }, children);
+    const { result } = renderHook(
+      () => useRunSetupController("task-id", "dev-contributor"),
+      { wrapper },
+    );
+
+    await waitFor(() => expect(result.current.roster).toHaveLength(1));
+    act(() => {
+      result.current.pickAgent("aider", agent.modelCatalog.choices[0]);
+    });
+
+    expect(result.current.targetRefusal).toBe(
+      "The selected credential is no longer available.",
+    );
+  });
+
   it("refuses a selected judge without a usable credential before task launch", async () => {
     const agent = liveAgent("aider");
     vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue("task-id");

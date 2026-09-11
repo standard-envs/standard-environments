@@ -341,7 +341,25 @@ function credentialRouteRefusal(
     );
     return !targetAgent || !credentialSupportsAgent(credential, targetAgent);
   });
-  return incompatible ? `cannot run ${incompatible.harness}` : undefined;
+  if (incompatible) return `cannot run ${incompatible.harness}`;
+  // Picking a credential turns a gateway target native; an ordered run then
+  // needs each converted target ordered-capable, as runTargetRefusal requires.
+  if (targets.length > 1) {
+    const unordered = targets.find((target) => {
+      if (target.gateway !== "litellm") return false;
+      const targetAgent = agents.find(
+        (candidate) => candidate.name === target.harness,
+      );
+      return !agentUsesOrderedRoute(targetAgent, {
+        harness: target.harness,
+        providerModelId: target.providerModelId,
+      });
+    });
+    if (unordered) {
+      return `ordered runs need live server models (${unordered.harness})`;
+    }
+  }
+  return undefined;
 }
 
 /** OpenRouter discovery is platform-wide; native subscription catalogs may be
@@ -528,6 +546,13 @@ export function AgentSelector({
           const chosenCredential = routeChoices.find(
             (credential) => credential.id === target.credentialId,
           );
+          // A deleted or unusable current credential must stay repairable even
+          // when a single replacement remains (Codex, PR 346).
+          const currentCredentialGone =
+            credentials !== undefined &&
+            target.credentialId !== undefined &&
+            !target.gateway &&
+            (chosenCredential === undefined || !chosenCredential.usable);
           const models = agent.modelCatalog.models;
           const nativeModelIds = new Set(
             models?.map((model) => model.providerModelId) ??
@@ -766,7 +791,10 @@ export function AgentSelector({
                   Credential / route
                 </span>
                 {offersNativeRoute &&
-                (gatewayModel || selfHostedTarget || routeChoices.length > 1) ? (
+                (gatewayModel ||
+                  selfHostedTarget ||
+                  routeChoices.length > 1 ||
+                  currentCredentialGone) ? (
                   <>
                     <label
                       htmlFor={`target-${index}-route`}

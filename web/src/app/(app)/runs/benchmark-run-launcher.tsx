@@ -130,10 +130,9 @@ function BenchmarkRunLauncherIntent({
     roster,
     targets,
   );
-  // Undefined until GET /credentials has answered (see useRunSetupController).
-  const credentialSnapshot = judge.judgeCredentialsError
-    ? undefined
-    : judge.vaultCredentials;
+  // Undefined until GET /credentials has answered; cached rows survive a
+  // later refetch error (see useRunSetupController).
+  const credentialSnapshot = judge.vaultCredentials;
   const refusal =
     resolveRunTargetRefusal(
       roster,
