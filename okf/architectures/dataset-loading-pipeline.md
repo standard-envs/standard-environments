@@ -19,6 +19,7 @@ sources:
   - resource: "services/api/src/ge_api/services/dataset_catalog.py"
   - resource: "services/api/src/ge_api/services/dataset_admission.py"
   - resource: "services/api/src/ge_api/services/dataset_pipelines.py"
+  - resource: "services/api/src/ge_api/services/cli_run_import.py"
   - resource: "services/api/src/ge_api/routers/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/db/tables/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/cli.py"
@@ -57,7 +58,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-11T17:38:18Z"
+timestamp: "2026-09-11T22:55:00Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -210,6 +211,37 @@ submit -> queue -> run via JobRunner -> poll -> ingest -> ack
 - **Ingest**: `ge_worker.ingest` re-exports `ge_api.services.results.ingest_job_result` / `ingest_trial_result`, which write trial and reward rows; the job is then acked terminal.
 
 GCP estate for project `general-envs-poc-20260824` (buckets confirmed by listing on 2026-09-02): `-cas` (content-addressed `sha256` blobs), `-batch` (job staging and output), `-evidence`, `-quarantine`, `-staging`, and `-tfstate`. Topology detail is in [two-vm-gcp-batch.md](two-vm-gcp-batch.md) and [content-addressed-storage.md](content-addressed-storage.md).
+
+## Retained CLI Evidence Projection
+
+`ge-ingest cli-runs` projects accepted historical Harbor trials into the same
+task-run model without re-executing them. The command is dry-run by default and
+can select a retained validation run with `--run-id DATASET=RUN_ID`. When a
+catalog dataset has multiple published versions, repeatable
+`--publication-id DATASET=UUID` selectors pin each evidence set to one immutable
+publication instead of choosing the newest version implicitly.
+
+Each selected trial must resolve by Harbor task name or its recorded source-task
+identity, together with the executed task digest, to exactly one membership
+inside that publication. A canonical Harbor-name match is checked for agreement
+before source-task fallback or digest filtering. Every explicit run selector
+must match the selected entry through its catalog ID or dataset-root alias, and
+two aliases cannot select different runs for the same entry. One run selector
+also cannot match multiple selected catalog entries through overlapping aliases.
+Zero
+matches are reported as missing attribution; multiple matches are reported as
+non-unique attribution.
+Each publication selector must identify exactly one catalog entry, including
+when catalog IDs and dataset-root aliases overlap across accepted entries.
+Blocked entries count toward selector uniqueness before eligibility filtering.
+Both conditions fail closed before any run, analysis, or artifact snapshot is
+written. Apply mode stores only exact projections and content-addressed evidence;
+replaying the same import reports those rows as already present. An empty
+selected inventory retains its pinned publication identity so the dry-run and
+apply reports still count already-observed task runs for that publication. A
+non-empty plan resolves its publication once before resolving any trials, and
+observed counts join each task-run projection to its exact import-provenance
+publication rather than counting every publication that shares the task.
 
 ## Configuration Reference
 

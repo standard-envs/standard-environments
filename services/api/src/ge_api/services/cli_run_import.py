@@ -101,21 +101,32 @@ async def resolve_canonical_target(
     *,
     publication_dataset_id: UUID | None = None,
 ) -> CanonicalTarget:
-    statement = sa.select(CanonicalDatasetPublication).where(
-        CanonicalDatasetPublication.name == artifact.catalog_dataset_id
+    publication = await _resolve_canonical_publication(
+        session,
+        artifact.catalog_dataset_id,
+        publication_dataset_id=publication_dataset_id,
     )
-    if publication_dataset_id is None:
-        statement = statement.order_by(
-            CanonicalDatasetPublication.created_at.desc(),
-            CanonicalDatasetPublication.dataset_id.desc(),
-        ).limit(1)
-    else:
-        statement = statement.where(
-            CanonicalDatasetPublication.dataset_id == publication_dataset_id
+    if artifact.source_task_id_hint is not None:
+        named_source_ids = set(
+            (
+                await session.scalars(
+                    sa.select(CanonicalDatasetTask.source_task_id).where(
+                        CanonicalDatasetTask.dataset_id == publication.dataset_id,
+                        CanonicalDatasetTask.harbor_name == artifact.task_name,
+                    )
+                )
+            ).all()
         )
-    publication = await session.scalar(statement)
-    if publication is None:
-        raise CliRunImportConflict("canonical publication is missing")
+        if named_source_ids and named_source_ids != {artifact.source_task_id_hint}:
+            raise CliRunImportConflict(
+                "verification task id disagrees with canonical membership"
+            )
+    task_identity = CanonicalDatasetTask.harbor_name == artifact.task_name
+    if artifact.source_task_id_hint is not None:
+        task_identity = sa.or_(
+            task_identity,
+            CanonicalDatasetTask.source_task_id == artifact.source_task_id_hint,
+        )
     rows = list(
         (
             await session.execute(
@@ -129,13 +140,15 @@ async def resolve_canonical_target(
                 )
                 .where(
                     CanonicalDatasetTask.dataset_id == publication.dataset_id,
-                    CanonicalDatasetTask.harbor_name == artifact.task_name,
+                    task_identity,
                     CanonicalDatasetTask.task_digest == artifact.executed_task_digest,
                 )
             )
         ).all()
     )
-    if len(rows) != 1:
+    if not rows:
+        raise CliRunImportConflict("canonical task attribution is missing")
+    if len(rows) > 1:
         raise CliRunImportConflict("canonical task attribution is not unique")
     membership, task = rows[0]
     if (
@@ -146,6 +159,30 @@ async def resolve_canonical_target(
             "verification task id disagrees with canonical membership"
         )
     return CanonicalTarget(publication, membership, task)
+
+
+async def _resolve_canonical_publication(
+    session: AsyncSession,
+    catalog_dataset_id: str,
+    *,
+    publication_dataset_id: UUID | None = None,
+) -> CanonicalDatasetPublication:
+    statement = sa.select(CanonicalDatasetPublication).where(
+        CanonicalDatasetPublication.name == catalog_dataset_id
+    )
+    if publication_dataset_id is None:
+        statement = statement.order_by(
+            CanonicalDatasetPublication.created_at.desc(),
+            CanonicalDatasetPublication.dataset_id.desc(),
+        ).limit(1)
+    else:
+        statement = statement.where(
+            CanonicalDatasetPublication.dataset_id == publication_dataset_id
+        )
+    publication = await session.scalar(statement)
+    if publication is None:
+        raise CliRunImportConflict("canonical publication is missing")
+    return publication
 
 
 def _candidate_payload(artifact: CliTrialArtifact | CliAnalysisArtifact) -> dict:
@@ -312,7 +349,7 @@ async def _existing_projection(
 
 async def _plan(
     session: AsyncSession, inventory: DatasetRunInventory
-) -> tuple[list[_PlannedTrial], int]:
+) -> tuple[list[_PlannedTrial], int, UUID | None]:
     source_ids = [artifact.source_trial_id for artifact in inventory.trials]
     analysis_ids = [
         artifact.analysis.source_analysis_trial_id for artifact in inventory.trials
@@ -323,15 +360,27 @@ async def _plan(
         raise CliRunImportConflict("inventory contains duplicate source identities")
     if set(source_ids) & set(analysis_ids):
         raise CliRunImportConflict("run and analyzer source identities overlap")
+    publication_dataset_id: UUID | None = None
+    if inventory.trials or inventory.publication_dataset_id is not None:
+        publication = await _resolve_canonical_publication(
+            session,
+            inventory.catalog_dataset_id,
+            publication_dataset_id=inventory.publication_dataset_id,
+        )
+        publication_dataset_id = publication.dataset_id
 
     targets = [
         await resolve_canonical_target(
             session,
             artifact,
-            publication_dataset_id=inventory.publication_dataset_id,
+            publication_dataset_id=publication_dataset_id,
         )
         for artifact in inventory.trials
     ]
+    if any(
+        target.publication.dataset_id != publication_dataset_id for target in targets
+    ):
+        raise CliRunImportConflict("planned trials span canonical publications")
     planned: list[_PlannedTrial] = []
     already_present = 0
     for artifact, target in zip(inventory.trials, targets, strict=True):
@@ -380,7 +429,7 @@ async def _plan(
                 analysis_exists,
             )
         )
-    return planned, already_present
+    return planned, already_present, publication_dataset_id
 
 
 async def _observed_count(session: AsyncSession, dataset_id: UUID) -> int:
@@ -388,12 +437,13 @@ async def _observed_count(session: AsyncSession, dataset_id: UUID) -> int:
         sa.select(sa.func.count(sa.distinct(JobSubmission.job_id)))
         .select_from(JobSubmission)
         .join(
-            CanonicalDatasetTask,
-            CanonicalDatasetTask.task_id == JobSubmission.task_id,
+            CliJobImport,
+            CliJobImport.job_id == JobSubmission.job_id,
         )
         .where(
             JobSubmission.kind == HARBOR_RUN_KIND,
-            CanonicalDatasetTask.dataset_id == dataset_id,
+            CliJobImport.dataset_id == dataset_id,
+            CliJobImport.projection_kind == CLI_TASK_RUN,
         )
     )
     return int(value or 0)
@@ -437,9 +487,12 @@ async def plan_cli_run_import(
     del (
         principal
     )  # authorization happens at the CLI/API boundary; planning is read-only.
-    planned, already_present = await _plan(session, inventory)
-    dataset_id = planned[0].target.publication.dataset_id if planned else None
-    observed = await _observed_count(session, dataset_id) if dataset_id else 0
+    planned, already_present, publication_dataset_id = await _plan(session, inventory)
+    observed = (
+        await _observed_count(session, publication_dataset_id)
+        if publication_dataset_id
+        else 0
+    )
     return _report(
         inventory,
         dry_run=True,
@@ -784,7 +837,7 @@ async def apply_cli_run_import(
     artifact_cache_root: Path,
 ) -> CliRunImportReport:
     """Apply one dataset atomically inside a caller-owned transaction."""
-    planned, already_present = await _plan(session, inventory)
+    planned, already_present, publication_dataset_id = await _plan(session, inventory)
     created_runs = 0
     created_analyses = 0
     artifact_snapshots_attached = 0
@@ -837,8 +890,11 @@ async def apply_cli_run_import(
                     artifact_cache_root=artifact_cache_root,
                 )
             )
-    dataset_id = planned[0].target.publication.dataset_id if planned else None
-    observed = await _observed_count(session, dataset_id) if dataset_id else 0
+    observed = (
+        await _observed_count(session, publication_dataset_id)
+        if publication_dataset_id
+        else 0
+    )
     return _report(
         inventory,
         dry_run=False,

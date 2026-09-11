@@ -1011,6 +1011,153 @@ def test_inventory_preserves_the_exact_selected_publication_target(
     assert inventory.issues == ()
 
 
+def test_publication_aliases_cannot_select_two_versions_of_one_catalog_entry(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+
+    with pytest.raises(ValueError, match="multiple publication targets"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            publication_targets=(
+                DatasetPublicationTarget("example", uuid4()),
+                DatasetPublicationTarget("example/benchmark", uuid4()),
+            ),
+        )
+
+
+def test_publication_target_cannot_match_two_catalog_entries(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    path = catalog_root / "catalog.json"
+    catalog = json.loads(path.read_text())
+    duplicate = dict(catalog["datasets"][0])
+    duplicate.update(
+        {
+            "manifest_path": "other/tasks/dataset.toml",
+            "path": "other",
+            "task_index": "other/task-index.json",
+            "tasks_path": "other/tasks",
+        }
+    )
+    catalog["datasets"].append(duplicate)
+    path.write_text(json.dumps(catalog))
+
+    with pytest.raises(ValueError, match="selects multiple catalog entries"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            publication_targets=(
+                DatasetPublicationTarget("example/benchmark", uuid4()),
+            ),
+        )
+
+
+def test_blocked_catalog_entry_still_makes_publication_selector_ambiguous(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    path = catalog_root / "catalog.json"
+    catalog = json.loads(path.read_text())
+    blocked = dict(catalog["datasets"][0])
+    blocked.update(
+        {
+            "id": "blocked/benchmark",
+            "path": "example/benchmark",
+            "readiness": "blocked",
+            "manifest_path": "example/benchmark/tasks/dataset.toml",
+            "task_index": "example/benchmark/task-index.json",
+            "tasks_path": "example/benchmark/tasks",
+        }
+    )
+    catalog["datasets"].append(blocked)
+    path.write_text(json.dumps(catalog))
+
+    with pytest.raises(ValueError, match="selects multiple catalog entries"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            publication_targets=(
+                DatasetPublicationTarget("example/benchmark", uuid4()),
+            ),
+        )
+
+
+def test_run_selector_cannot_match_two_selected_catalog_entries(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    path = catalog_root / "catalog.json"
+    catalog = json.loads(path.read_text())
+    duplicate = dict(catalog["datasets"][0])
+    duplicate.update(
+        {
+            "id": "other/benchmark",
+            "path": "example/benchmark",
+            "manifest_path": "example/benchmark/tasks/dataset.toml",
+            "task_index": "example/benchmark/task-index.json",
+            "tasks_path": "example/benchmark/tasks",
+        }
+    )
+    catalog["datasets"].append(duplicate)
+    path.write_text(json.dumps(catalog))
+
+    with pytest.raises(ValueError, match="run selector selects multiple"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            run_ids={"example/benchmark": "old-run"},
+            publication_targets=(
+                DatasetPublicationTarget("example", uuid4()),
+                DatasetPublicationTarget("other/benchmark", uuid4()),
+            ),
+        )
+
+
+def test_publication_target_must_match_one_catalog_entry(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+
+    with pytest.raises(ValueError, match="selects no catalog entry"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            publication_targets=(DatasetPublicationTarget("missing", uuid4()),),
+        )
+
+
+def test_publication_target_rejects_an_unmatched_run_selector(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+
+    with pytest.raises(ValueError, match="run selector does not match"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            run_ids={"another-dataset": "accepted-run"},
+            publication_targets=(
+                DatasetPublicationTarget("example/benchmark", uuid4()),
+            ),
+        )
+
+
+def test_run_selector_aliases_cannot_select_two_runs_of_one_catalog_entry(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+
+    with pytest.raises(ValueError, match="multiple run selectors"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            run_ids={
+                "example": "accepted-run",
+                "example/benchmark": "another-run",
+            },
+            publication_targets=(
+                DatasetPublicationTarget("example/benchmark", uuid4()),
+            ),
+        )
+
+
 def test_two_exact_runs_require_explicit_run_selection(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, source_ref = _accepted_evidence(tmp_path)
     path = catalog_root / "example/verification.json"

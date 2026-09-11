@@ -927,7 +927,14 @@ async def test_plan_forwards_the_pinned_publication_identity(
     inventory = replace(
         _inventory(tmp_path), publication_dataset_id=publication_dataset_id
     )
+    expected_publication_dataset_id = publication_dataset_id
     selected: list[UUID | None] = []
+
+    async def resolve_publication(
+        session, catalog_dataset_id, *, publication_dataset_id=None
+    ):
+        assert publication_dataset_id == expected_publication_dataset_id
+        return type("Publication", (), {"dataset_id": publication_dataset_id})()
 
     async def resolve(session, artifact, *, publication_dataset_id=None):
         selected.append(publication_dataset_id)
@@ -951,15 +958,129 @@ async def test_plan_forwards_the_pinned_publication_identity(
             return None
 
     monkeypatch.setattr(cli_run_import, "resolve_canonical_target", resolve)
+    monkeypatch.setattr(
+        cli_run_import, "_resolve_canonical_publication", resolve_publication
+    )
 
-    planned, already_present = await cli_run_import._plan(  # type: ignore[attr-defined]
+    planned, already_present, resolved_publication_id = await cli_run_import._plan(  # type: ignore[attr-defined]
         Session(),
         inventory,  # type: ignore[arg-type]
     )
 
     assert len(planned) == 3
     assert already_present == 0
+    assert resolved_publication_id == publication_dataset_id
     assert selected == [publication_dataset_id] * 3
+
+
+async def test_plan_resolves_one_publication_for_all_unpinned_trials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inventory = _inventory(tmp_path)
+    resolved_publication_id = uuid4()
+    publication_resolutions = 0
+    selected: list[UUID | None] = []
+
+    async def resolve_publication(
+        session, catalog_dataset_id, *, publication_dataset_id=None
+    ):
+        nonlocal publication_resolutions
+        publication_resolutions += 1
+        assert publication_dataset_id is None
+        return type("Publication", (), {"dataset_id": resolved_publication_id})()
+
+    async def resolve(session, artifact, *, publication_dataset_id=None):
+        selected.append(publication_dataset_id)
+        return cli_run_import.CanonicalTarget(
+            publication=type(
+                "Publication", (), {"dataset_id": publication_dataset_id}
+            )(),
+            membership=type("Membership", (), {"source_task_id": None})(),
+            task=type(
+                "CanonicalTask",
+                (),
+                {"task_id": uuid4(), "digest": artifact.executed_task_digest},
+            )(),
+        )
+
+    class Session:
+        async def scalar(self, statement):
+            return None
+
+        async def get(self, model, identity):
+            return None
+
+    monkeypatch.setattr(
+        cli_run_import, "_resolve_canonical_publication", resolve_publication
+    )
+    monkeypatch.setattr(cli_run_import, "resolve_canonical_target", resolve)
+
+    planned, _, publication_dataset_id = await cli_run_import._plan(  # type: ignore[attr-defined]
+        Session(),
+        inventory,  # type: ignore[arg-type]
+    )
+
+    assert len(planned) == 3
+    assert publication_resolutions == 1
+    assert publication_dataset_id == resolved_publication_id
+    assert selected == [resolved_publication_id] * 3
+
+
+async def test_empty_inventory_still_validates_the_pinned_publication(
+    session, users, tmp_path: Path
+) -> None:
+    await _publication(session)
+    inventory = replace(
+        _inventory(tmp_path),
+        publication_dataset_id=uuid4(),
+        trials=(),
+    )
+
+    with pytest.raises(CliRunImportConflict, match="canonical publication is missing"):
+        await plan_cli_run_import(session, inventory, ADMIN)
+
+
+async def test_empty_inventory_counts_existing_runs_for_the_pinned_publication(
+    session, users, tmp_path: Path
+) -> None:
+    dataset_id, _ = await _publication(session)
+    inventory = replace(
+        _inventory(tmp_path),
+        publication_dataset_id=dataset_id,
+    )
+    await _apply(session, inventory, tmp_path)
+
+    report = await plan_cli_run_import(
+        session,
+        replace(inventory, trials=()),
+        ADMIN,
+    )
+
+    assert report.candidate_runs == 0
+    assert report.observed_task_run_count == 3
+
+
+async def test_observed_count_is_scoped_to_import_publication_provenance(
+    session, users, tmp_path: Path
+) -> None:
+    first_dataset_id, tasks = await _publication(session)
+    second_dataset_id = await _publication_sharing_tasks(session, tasks)
+    first = replace(
+        _inventory(tmp_path / "first"), publication_dataset_id=first_dataset_id
+    )
+    second = replace(
+        _inventory(tmp_path / "second"), publication_dataset_id=second_dataset_id
+    )
+    await _apply(session, first, tmp_path / "first")
+    await _apply(session, second, tmp_path / "second")
+
+    first_report = await plan_cli_run_import(session, replace(first, trials=()), ADMIN)
+    second_report = await plan_cli_run_import(
+        session, replace(second, trials=()), ADMIN
+    )
+
+    assert first_report.observed_task_run_count == 3
+    assert second_report.observed_task_run_count == 3
 
 
 async def test_changed_bytes_under_same_source_identity_are_a_conflict(
@@ -1017,11 +1138,17 @@ async def test_invalid_third_attribution_writes_nothing(
         inventory,
         trials=(
             *inventory.trials[:2],
-            replace(inventory.trials[2], task_name="example/missing"),
+            replace(
+                inventory.trials[2],
+                task_name="example/missing",
+                source_task_id_hint="missing",
+            ),
         ),
     )
 
-    with pytest.raises(CliRunImportConflict, match="canonical task attribution"):
+    with pytest.raises(
+        CliRunImportConflict, match="canonical task attribution is missing"
+    ):
         await _apply(session, broken, tmp_path)
 
     assert (
@@ -1047,8 +1174,77 @@ async def test_executed_task_digest_must_match_the_pinned_membership(
         ),
     )
 
-    with pytest.raises(CliRunImportConflict, match="canonical task attribution"):
+    with pytest.raises(
+        CliRunImportConflict, match="canonical task attribution is missing"
+    ):
         await _apply(session, mismatched, tmp_path)
+
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
+async def test_source_task_hint_resolves_prefixed_canonical_harbor_name(
+    session, users, tmp_path: Path
+) -> None:
+    publication_id, _ = await _publication(session)
+    inventory = _inventory(tmp_path)
+    source_named = replace(
+        inventory,
+        publication_dataset_id=publication_id,
+        trials=tuple(
+            replace(artifact, task_name=artifact.source_task_id_hint)
+            for artifact in inventory.trials
+        ),
+    )
+
+    planned = await plan_cli_run_import(session, source_named, ADMIN)
+
+    assert planned.would_create_runs == 3
+    assert planned.would_create_analyses == 3
+
+
+async def test_source_task_hint_must_agree_when_harbor_name_matches(
+    session, users, tmp_path: Path
+) -> None:
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    first = inventory.trials[0]
+    conflicting = replace(
+        inventory,
+        trials=(
+            replace(first, source_task_id_hint="different-source-task"),
+            *inventory.trials[1:],
+        ),
+    )
+
+    with pytest.raises(
+        CliRunImportConflict,
+        match="verification task id disagrees with canonical membership",
+    ):
+        await _apply(session, conflicting, tmp_path)
+
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
+async def test_source_task_hint_cannot_override_another_canonical_harbor_name(
+    session, users, tmp_path: Path
+) -> None:
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    first, second, third = inventory.trials
+    conflicting = replace(
+        inventory,
+        trials=(replace(first, task_name=second.task_name), second, third),
+    )
+
+    with pytest.raises(
+        CliRunImportConflict,
+        match="verification task id disagrees with canonical membership",
+    ):
+        await _apply(session, conflicting, tmp_path)
 
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0

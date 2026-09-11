@@ -368,6 +368,16 @@ def build_parser() -> argparse.ArgumentParser:
     cli_runs.add_argument(
         "--run-id", action="append", default=[], metavar="DATASET=RUN_ID"
     )
+    cli_runs.add_argument(
+        "--publication-id",
+        action="append",
+        default=[],
+        metavar="DATASET=UUID",
+        help=(
+            "Pin retained evidence to one canonical publication. Repeatable; "
+            "cannot be combined with --dataset or --follow-up."
+        ),
+    )
     cli_runs.add_argument("--as-user", default=DEFAULT_OWNER)
     cli_runs.add_argument("--report", type=Path, required=True)
     cli_runs.add_argument(
@@ -1767,6 +1777,28 @@ def _parse_run_ids(values: list[str]) -> dict[str, str]:
     return selected
 
 
+def _parse_publication_targets(
+    values: list[str],
+) -> tuple[DatasetPublicationTarget, ...]:
+    selected: dict[str, UUID] = {}
+    for value in values:
+        dataset, separator, raw_publication_id = value.partition("=")
+        if not separator or not dataset or not raw_publication_id:
+            raise ValueError("--publication-id expects DATASET=UUID")
+        try:
+            publication_id = UUID(raw_publication_id)
+        except ValueError as exc:
+            raise ValueError("--publication-id expects DATASET=UUID") from exc
+        previous = selected.get(dataset)
+        if previous is not None and previous != publication_id:
+            raise ValueError(f"--publication-id selects two publications for {dataset}")
+        selected[dataset] = publication_id
+    return tuple(
+        DatasetPublicationTarget(dataset, publication_id)
+        for dataset, publication_id in selected.items()
+    )
+
+
 async def _cli_run_principal(user_id: str) -> Principal:
     principal = await DevHeaderIdentity().principal_for(user_id)
     if principal is None or not principal.is_admin:
@@ -1825,9 +1857,16 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
     if args.concurrency < 1:
         print("error: --concurrency must be at least 1", file=sys.stderr)
         return 2
-    if args.follow_up and (args.dataset or args.run_id):
+    if args.follow_up and (args.dataset or args.run_id or args.publication_id):
         print(
-            "error: --follow-up cannot be combined with --dataset or --run-id",
+            "error: --follow-up cannot be combined with --dataset, --run-id, "
+            "or --publication-id",
+            file=sys.stderr,
+        )
+        return 2
+    if args.dataset and args.publication_id:
+        print(
+            "error: --dataset cannot be combined with --publication-id",
             file=sys.stderr,
         )
         return 2
@@ -1835,6 +1874,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
     follow_up_candidates: tuple[DatasetPublicationTarget, ...] = ()
     try:
         run_ids = _parse_run_ids(args.run_id)
+        publication_targets = _parse_publication_targets(args.publication_id)
         if args.follow_up:
             async with session_scope() as session:
                 follow_up_candidates = await list_cli_run_followup_candidates(session)
@@ -1848,7 +1888,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                 args.jobs_root,
                 dataset_ids=tuple(args.dataset),
                 run_ids=run_ids,
-                publication_targets=follow_up_candidates,
+                publication_targets=follow_up_candidates or publication_targets,
             )
     except (CatalogCheckoutRefused, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1977,6 +2017,13 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                 "publication_dataset_id": str(candidate.publication_dataset_id),
             }
             for candidate in follow_up_candidates
+        ],
+        "publication_targets": [
+            {
+                "catalog_dataset_id": candidate.catalog_dataset_id,
+                "publication_dataset_id": str(candidate.publication_dataset_id),
+            }
+            for candidate in (follow_up_candidates or publication_targets)
         ],
         "datasets": [asdict(report) for report in reports],
         "inventory_issues": [asdict(issue) for issue in inventory.issues],
