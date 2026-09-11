@@ -1378,10 +1378,14 @@ class LocalHarborRunner:
 
         # No exit code and no process: the child was killed before its wrapper
         # could record anything. Report it rather than leaving the job RUNNING
-        # forever -- a stuck job nobody can see is worse than a failed one.
-        persisted.status = RunStatus.FAILED
+        # forever -- a stuck job nobody can see is worse than a failed one. A
+        # cancel marker means our own SIGTERM won that race: CANCELLED, not FAILED.
+        cancelled = (self.job_dir(handle.job_id) / _CANCEL_REQUESTED_FILE).exists()
+        persisted.status = RunStatus.CANCELLED if cancelled else RunStatus.FAILED
         persisted.finished_at = datetime.now(UTC)
-        persisted.error = "harbor process disappeared without an exit code"
+        persisted.error = (
+            None if cancelled else "harbor process disappeared without an exit code"
+        )
         self._write_handle(persisted)
         self._retire_completed_runtime_record(handle.job_id)
         return persisted

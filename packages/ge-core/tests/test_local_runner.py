@@ -3535,6 +3535,40 @@ def test_submit_stages_the_frozen_images_before_harbor_starts(
     assert order == ["stage:['apex-agents-env:0.2.0']"]
 
 
+async def test_a_cancel_that_races_the_supervisor_records_cancelled_not_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR 345 CI: `test_stop_event_cancels_a_running_phase` cancelled before the
+    supervisor had separated its Harbor session, so the SIGTERM killed the
+    supervisor itself and the job surfaced as FAILED "disappeared" although
+    the cancel marker was on disk. The marker exists to tell those apart."""
+    import subprocess
+    import sys
+
+    harbor = _write_success_harbor(tmp_path / "harbor")
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    real_popen = subprocess.Popen
+
+    def hold_supervisor(
+        command: list[str], *args: object, **kwargs: object
+    ) -> subprocess.Popen[bytes]:
+        return real_popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"], *args, **kwargs
+        )
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", hold_supervisor
+    )
+    handle = await runner.submit(_spec())
+
+    cancelled = await runner.cancel(handle)
+    if cancelled.status is RunStatus.RUNNING:  # no exit code within cancel's wait
+        cancelled = await runner.status(handle)
+
+    assert cancelled.status is RunStatus.CANCELLED
+    assert cancelled.error is None
+
+
 def test_submit_without_frozen_images_never_touches_docker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
