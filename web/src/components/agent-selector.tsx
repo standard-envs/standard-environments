@@ -43,6 +43,34 @@ function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
   return agent.modelCatalog.choices[0] ?? firstSelfHostedModel(agent);
 }
 
+function firstSelectableNativeModel(
+  agent: AgentRosterEntry,
+): string | undefined {
+  const live = agent.modelCatalog.models;
+  if (live) {
+    if (agent.modelCatalog.freshness !== "fresh") return undefined;
+    return live.find((model) => model.available)?.providerModelId;
+  }
+  return agent.modelCatalog.choices[0];
+}
+
+function agentOffersNativeModel(
+  agent: AgentRosterEntry,
+  providerModelId: string | undefined,
+): boolean {
+  if (!providerModelId) return false;
+  const live = agent.modelCatalog.models;
+  if (live) {
+    return (
+      agent.modelCatalog.freshness === "fresh" &&
+      live.some(
+        (model) => model.providerModelId === providerModelId && model.available,
+      )
+    );
+  }
+  return agent.modelCatalog.choices.includes(providerModelId);
+}
+
 function targetFor(
   agent: AgentRosterEntry,
   preferredModel?: string,
@@ -311,15 +339,6 @@ function credentialRouteRefusal(
     const targetAgent = agents.find(
       (candidate) => candidate.name === target.harness,
     );
-    if (
-      agentUsesGatewayRoute(
-        targetAgent,
-        target.providerModelId,
-        target.gateway,
-      )
-    ) {
-      return false;
-    }
     return !targetAgent || !credentialSupportsAgent(credential, targetAgent);
   });
   return incompatible ? `cannot run ${incompatible.harness}` : undefined;
@@ -332,21 +351,25 @@ function targetForCredential(
   target: RunTargetSelection,
   credential: Credential,
 ): RunTargetSelection {
-  const stayingNative = !agentUsesGatewayRoute(
+  const leavingGateway = agentUsesGatewayRoute(
     agent,
     target.providerModelId,
     target.gateway,
   );
   const changedAccount = target.credentialId !== credential.id;
-  const canReuseCatalog = agent.credentialProvider === "openrouter";
-  const keepCurrentModel = stayingNative && (!changedAccount || canReuseCatalog);
+  const catalogMatchesCredential =
+    credential.id === agent.satisfyingCredentialId ||
+    agent.credentialProvider === "openrouter";
+  const keepCurrentModel =
+    catalogMatchesCredential &&
+    (!changedAccount || agent.credentialProvider === "openrouter") &&
+    (agentOffersNativeModel(agent, target.providerModelId) ||
+      (agent.credentialProvider === "openrouter" && !leavingGateway));
   const providerModelId = keepCurrentModel
     ? target.providerModelId
-    : stayingNative
-      ? undefined
-      : agentOffersModel(agent, target.providerModelId ?? "")
-        ? target.providerModelId
-        : firstSelectableModel(agent);
+    : catalogMatchesCredential
+      ? firstSelectableNativeModel(agent)
+      : undefined;
   return {
     harness: agent.name,
     ...(providerModelId ? { providerModelId } : {}),
@@ -777,19 +800,12 @@ export function AgentSelector({
                           targets.map((item, itemIndex) => {
                             if (itemIndex !== index) {
                               // One credential per run (runTargetRefusal):
-                              // the pick travels to every native target.
+                              // the pick moves every target to its native route.
                               const itemAgent = agents.find(
                                 (candidate) => candidate.name === item.harness,
                               );
-                              return chosen &&
-                                !agentUsesGatewayRoute(
-                                  itemAgent,
-                                  item.providerModelId,
-                                  item.gateway,
-                                )
-                                ? itemAgent
-                                  ? targetForCredential(itemAgent, item, chosen)
-                                  : item
+                              return chosen && itemAgent
+                                ? targetForCredential(itemAgent, item, chosen)
                                 : item;
                             }
                             if (event.target.value === "litellm") {

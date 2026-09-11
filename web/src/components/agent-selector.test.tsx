@@ -1495,6 +1495,105 @@ describe("native route credential choice", () => {
     ).toBeVisible();
   });
 
+  it("replaces a self-hosted model when the run moves to a native credential (Codex, PR 346)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const alias = "sh-0123abcd-qwen";
+    const goose: AgentRosterEntry = {
+      ...claude,
+      name: "goose",
+      routing: {
+        ...claude.routing,
+        gatewaySmokeProven: false,
+        gatewaySmokeModel: undefined,
+        selfHostedSmokeProven: true,
+        selfHostedSmokeModel: alias,
+      },
+      selfHostedModels: {
+        state: "gateway_proven",
+        freshness: "fresh",
+        choices: [alias],
+        models: [
+          {
+            ...model(alias, { free: true }),
+            harborModelName: `openai/${alias}`,
+          },
+        ],
+      },
+    };
+    render(
+      <Stateful
+        credentials={two}
+        agents={[goose]}
+        initial={[
+          {
+            harness: "goose",
+            providerModelId: alias,
+            gateway: "litellm",
+          },
+        ]}
+        onChange={onChange}
+      />,
+    );
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "goose route" }),
+      CREDENTIAL_ID,
+    );
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        harness: "goose",
+        providerModelId: "claude-sonnet-5",
+        credentialId: CREDENTIAL_ID,
+        credentialSource: "byo_oauth",
+      },
+    ]);
+  });
+
+  it("moves every ordered gateway target to the selected native credential (Codex, PR 346)", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const second: AgentRosterEntry = {
+      ...claude,
+      name: "claude-cli-2",
+    };
+    render(
+      <Stateful
+        credentials={two}
+        agents={[claude, second]}
+        initial={[
+          {
+            harness: "claude-code",
+            providerModelId: "openrouter/anthropic/claude-sonnet-5",
+            gateway: "litellm",
+          },
+          {
+            harness: "claude-cli-2",
+            providerModelId: "openrouter/anthropic/claude-sonnet-5",
+            gateway: "litellm",
+          },
+        ]}
+        onChange={onChange}
+      />,
+    );
+
+    await user.selectOptions(route(), CREDENTIAL_ID);
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        harness: "claude-code",
+        providerModelId: "claude-sonnet-5",
+        credentialId: CREDENTIAL_ID,
+        credentialSource: "byo_oauth",
+      },
+      {
+        harness: "claude-cli-2",
+        providerModelId: "claude-sonnet-5",
+        credentialId: CREDENTIAL_ID,
+        credentialSource: "byo_oauth",
+      },
+    ]);
+  });
+
   it("falls back to the server's satisfying credential while the vault loads", () => {
     render(<Stateful credentials={[]} />);
     expect(
