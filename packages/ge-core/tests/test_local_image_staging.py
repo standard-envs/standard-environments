@@ -90,7 +90,7 @@ def test_a_failed_pull_names_the_registry_reference_and_never_tries_the_bare_tag
     with pytest.raises(LocalImageUnavailable, match=f"pull of {REMOTE}"):
         stage_local_images({LOCAL: REMOTE}, run=docker)
     assert [c for c in docker.calls if c[1] == "pull"] == [
-        ["docker", "pull", "--quiet", REMOTE]
+        ["docker", "pull", "--quiet", "--platform", "linux/amd64", REMOTE]
     ]
 
 
