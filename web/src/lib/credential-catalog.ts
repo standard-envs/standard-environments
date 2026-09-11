@@ -110,6 +110,11 @@ export const PROVIDER_DESCRIPTORS: Record<
     glyph: "OR",
     secrets: { api_key: { hint: "sk-or-v1-…", entry: "paste" } },
   },
+  cheaperinference: {
+    label: "CheaperInference",
+    glyph: "CI",
+    secrets: { api_key: { hint: "Paste your CheaperInference API key", entry: "paste" } },
+  },
 };
 
 export const KIND_LABEL: Record<CredentialKind, string> = {
@@ -151,6 +156,16 @@ export interface ProviderOption {
   readonly label: string;
   /** The kinds the server says satisfy some harness, in a stable order. */
   readonly kinds: readonly CredentialKind[];
+}
+
+/** Apply deployment narrowing to the server-authored credential options. */
+export function filterProviderOptions(
+  options: readonly ProviderOption[],
+  allowed: readonly CredentialProvider[] = [],
+): readonly ProviderOption[] {
+  return options.filter(
+    (option) => allowed.length === 0 || allowed.includes(option.provider),
+  );
 }
 
 const KIND_ORDER: readonly CredentialKind[] = ["oauth_subscription", "api_key"];

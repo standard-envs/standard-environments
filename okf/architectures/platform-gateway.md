@@ -153,6 +153,24 @@ cannot erase the retained roster. Display names use the model ID rather than
 provider-authored labels, and the decoded response is rejected if any field
 reflects the known operator key.
 
+CheaperInference also has a user-funded route. An authenticated user registers an
+API key in Stored Credentials; the credential-scoped `/v1/models` response is
+normalized by the same bounded parser as the platform sync. Admission freezes the
+selected canonical model, observed prices, credential UUID, and one deterministic
+opaque deployment alias on `job_gateway_routes`. The worker resolves the upstream
+key only while preparing the run, creates one transient LiteLLM model registration
+and one job-budgeted virtual key, and gives Harbor only that virtual key, gateway
+URL, and opaque alias. Terminal ingest maps the alias back to
+`cheaperinference/<model>` and exact-scrubs both provider and virtual keys before
+retaining evidence. Cleanup revokes the key, deletes the transient model and GE
+secret, and remains sweepable after partial failure.
+
+Platform and BYOK rows are separate funding choices even when their canonical
+model matches. A user-funded route is offered only to harnesses with retained
+LiteLLM delivery proof. Automatic replacement retries are refused because they
+would reuse a stale credential catalog and price snapshot; a new user submission
+performs fresh admission.
+
 A digest-pinned `catalogsync` image runs the same operation as a Cloud Run Job
 every six hours. Its execution identity reads only the LiteLLM master key and
 CheaperInference key; a separate Scheduler identity has only `run.invoker` on
@@ -206,6 +224,11 @@ eligibility still depends on the
 [registry and retained proof](harbor-harness-matrix.md). Job/trial/phase usage
 attribution limitations remain documented in [outcomes](run-outcome-classification.md)
 and private Ticket 177.
+
+The user-funded implementation is code- and migration-tested but is not production
+acceptance evidence. Public enablement remains blocked on GW-05's LiteLLM database
+backup/PITR and encryption-key restore rehearsal; the existing operator-funded
+canary does not satisfy that user-key custody gate.
 
 The first direct scheduled-job execution completed in 40.45 seconds. A second
 execution triggered through Cloud Scheduler OAuth completed in 32.56 seconds,

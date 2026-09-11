@@ -32,6 +32,7 @@ from uuid import UUID
 
 import httpx
 import sqlalchemy as sa
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from ge_api.adapters.harbor_roster import (
@@ -39,7 +40,13 @@ from ge_api.adapters.harbor_roster import (
     credential_requirement_for_agent,
     native_agent_definitions,
 )
-from ge_api.db.tables import JobGatewayRoute, ModelEndpoint, UserCredential
+from ge_api.db.tables import (
+    JobGatewayRoute,
+    JobSubmission,
+    ModelEndpoint,
+    UserCredential,
+)
+from ge_core.adapters.provider_http_catalogs import CheaperInferenceModelsCatalog
 from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
 from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
@@ -62,6 +69,13 @@ from ge_core.models.credential import (
     reject_kind_without_a_path,
     reject_wrong_antigravity_token,
 )
+from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogUnavailableReason,
+    FreshnessRequirement,
+)
+from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.scrubber import (
     CredentialTooShort,
@@ -84,6 +98,7 @@ __all__ = [
     "CredentialRolesConflict",
     "CredentialSelectionAmbiguous",
     "resolve_job_credentials",
+    "resolve_gateway_api_key",
     "runnable_credentials_for_agent",
     "select_credentials_for_job",
     "credential_health",
@@ -91,16 +106,47 @@ __all__ = [
     "CredentialForbidden",
     "CredentialNotFound",
     "CredentialUnusable",
+    "CredentialValidationUnavailable",
     "list_credentials",
     "live_secrets",
     "preferred_credential",
     "read_credential",
     "register_credential",
+    "validate_credential_material",
     "rename_credential",
     "set_default_credential",
     "resolve_for_run",
     "revoke_credential",
 ]
+
+
+async def validate_credential_material(
+    provider: CredentialProvider,
+    kind: CredentialKind,
+    secret: str,
+    store: SecretStore,
+    *,
+    http: httpx.AsyncClient | None = None,
+) -> None:
+    """Require a positive live verdict where registration mandates a probe."""
+    if provider is not CredentialProvider.CHEAPERINFERENCE:
+        return
+    catalog = await CheaperInferenceModelsCatalog(
+        MODEL_PROVIDERS["cheaperinference"],
+        store,
+        transport=http,
+        platform_key=secret,
+    ).list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+    if catalog.freshness is CatalogFreshness.FRESH and catalog.models:
+        return
+    if catalog.reason in {
+        CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+        CatalogUnavailableReason.PLATFORM_KEY_UNUSABLE,
+    }:
+        raise CredentialUnusable("CheaperInference rejected this API key")
+    raise CredentialValidationUnavailable(
+        "CheaperInference validation is temporarily unavailable"
+    )
 
 
 #: Harbor agents that spend nothing themselves.
@@ -189,6 +235,10 @@ class CredentialUnusable(Exception):
     types, because every caller does the same thing with it -- refuse the run
     and show the reason -- and the reason is what differs.
     """
+
+
+class CredentialValidationUnavailable(Exception):
+    """A mandatory provider validation could not reach an authoritative result."""
 
 
 def preferred_credential(
@@ -984,6 +1034,21 @@ async def read_credential(
     return credential
 
 
+async def _read_credential_for_update(
+    session: AsyncSession, *, credential_id: UUID, user_id: str
+) -> UserCredential:
+    credential = await session.scalar(
+        sa.select(UserCredential)
+        .where(UserCredential.credential_id == credential_id)
+        .with_for_update()
+    )
+    if credential is None:
+        raise CredentialNotFound(str(credential_id))
+    if credential.user_id != user_id:
+        raise CredentialForbidden(str(credential_id))
+    return credential
+
+
 async def rename_credential(
     session: AsyncSession,
     *,
@@ -1048,7 +1113,27 @@ async def revoke_credential(
     caller retrying after a timeout must not get an error for the state they
     asked for.
     """
-    credential = await read_credential(
+    # Establish ownership before taking locks on jobs that name this credential.
+    # Activation already owns its JobSubmission row before it locks the
+    # credential. Revoke must use the same job -> credential order or the two
+    # transactions can deadlock while a queued job is starting.
+    await read_credential(session, credential_id=credential_id, user_id=user_id)
+    active_route_jobs = sa.select(JobGatewayRoute.job_id).where(
+        JobGatewayRoute.credential_id == credential_id,
+        JobGatewayRoute.released_at.is_(None),
+    )
+    active_jobs = list(
+        await session.scalars(
+            sa.select(JobSubmission)
+            .where(
+                JobSubmission.job_id.in_(active_route_jobs),
+                JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
+            )
+            .order_by(JobSubmission.job_id)
+            .with_for_update()
+        )
+    )
+    credential = await _read_credential_for_update(
         session, credential_id=credential_id, user_id=user_id
     )
     if credential.revoked_at is not None:
@@ -1056,7 +1141,10 @@ async def revoke_credential(
 
     await store.delete(credential.secret_ref)
     credential.is_default = False
-    credential.revoked_at = datetime.now(UTC)
+    revoked_at = datetime.now(UTC)
+    credential.revoked_at = revoked_at
+    for job in active_jobs:
+        job.cancel_requested_at = job.cancel_requested_at or revoked_at
     await session.flush()
     return credential
 
@@ -1166,6 +1254,35 @@ async def resolve_for_run(
     credential.last_used_at = moment
     await session.flush()
     return material
+
+
+async def resolve_gateway_api_key(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    now: datetime | None = None,
+) -> SecretStr:
+    """Resolve a CheaperInference key for LiteLLM without materializing Harbor env."""
+    credential = await _read_credential_for_update(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    moment = now or datetime.now(UTC)
+    health = credential_health(credential, now=moment)
+    if (
+        credential.provider is not CredentialProvider.CHEAPERINFERENCE
+        or credential.kind is not CredentialKind.API_KEY
+        or health not in RUNNABLE_HEALTH
+    ):
+        raise CredentialUnusable("gateway credential is not runnable")
+    try:
+        secret = await store.get(credential.secret_ref)
+    except SecretNotFound as exc:
+        raise CredentialUnusable("gateway credential material is unavailable") from exc
+    credential.last_used_at = moment
+    await session.flush()
+    return SecretStr(secret)
 
 
 async def live_secrets(

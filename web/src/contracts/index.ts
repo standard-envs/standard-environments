@@ -34,7 +34,8 @@ export type KnownCredentialProvider =
   | "openai"
   | "google"
   | "openrouter"
-  | "antigravity";
+  | "antigravity"
+  | "cheaperinference";
 
 export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
   "anthropic",
@@ -42,6 +43,7 @@ export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
   "google",
   "openrouter",
   "antigravity",
+  "cheaperinference",
 ];
 
 /**
@@ -59,6 +61,14 @@ export type CredentialProvider = KnownCredentialProvider | (string & {});
  *  cheaper than API billing for Gemini, Claude, and Codex. R27 has users
  *  supplying both, so this is per-credential rather than per-user. */
 export type CredentialKind = "oauth_subscription" | "api_key";
+
+/** One server-authored credential path offered by this deployment. */
+export interface CredentialOption {
+  readonly provider: CredentialProvider;
+  readonly label: string;
+  readonly kinds: readonly CredentialKind[];
+  readonly delivery: string;
+}
 
 /**
  * Whether this credential will work right now, and if not, why not.
@@ -406,6 +416,16 @@ export interface AgentRosterEntry {
   /** The caller's connected self-hosted models this harness can run through the
    *  gateway. Absent without a retained proof or a connected server. */
   readonly selfHostedModels?: AgentModelCatalog;
+  /** Additive funding routes; equal canonical models remain separate picks. */
+  readonly modelRoutes?: readonly AgentModelRoute[];
+}
+
+export interface AgentModelRoute {
+  readonly fundingRoute: "platform" | "byo_api_key";
+  readonly provider?: CredentialProvider;
+  readonly credentialId?: string;
+  readonly gateway: "litellm";
+  readonly catalog: AgentModelCatalog;
 }
 
 export interface Page<T> {

@@ -45,18 +45,28 @@ function targetFor(
   agent: AgentRosterEntry,
   preferredModel?: string,
   gateway?: "litellm",
+  credentialId?: string,
 ): RunTargetSelection | null {
   if (agent.state !== "available") return null;
   const providerModelId =
-    preferredModel && agentOffersModel(agent, preferredModel, gateway)
+    preferredModel && agentOffersModel(agent, preferredModel, gateway, credentialId)
       ? preferredModel
       : firstSelectableModel(agent);
   if (agent.modelCatalog.models && !providerModelId) return null;
-  const gatewayRouted = agentUsesGatewayRoute(agent, providerModelId, gateway);
+  const gatewayRouted = agentUsesGatewayRoute(
+    agent,
+    providerModelId,
+    gateway,
+    credentialId,
+  );
   return {
     harness: agent.name,
     ...(providerModelId ? { providerModelId } : {}),
     ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
+    ...(gatewayRouted && credentialId ? { credentialId } : {}),
+    ...(gatewayRouted && credentialId
+      ? { credentialSource: "byo_api_key" as const }
+      : {}),
     ...(!gatewayRouted && agent.satisfyingCredentialId
       ? { credentialId: agent.satisfyingCredentialId }
       : {}),
@@ -103,6 +113,7 @@ function harnessReason(
       candidate,
       targets[index]?.providerModelId,
       targets[index]?.gateway,
+      targets[index]?.credentialId,
     ),
   );
   if (
@@ -112,6 +123,7 @@ function harnessReason(
         agent,
         targets[0]?.providerModelId,
         targets[0]?.gateway,
+        targets[0]?.credentialId,
       )
   ) {
     return "different routing path";
@@ -119,7 +131,12 @@ function harnessReason(
   if (
     selectedUsesGateway &&
     targets[0]?.providerModelId &&
-    !agentOffersModel(agent, targets[0].providerModelId, "litellm")
+    !agentOffersModel(
+      agent,
+      targets[0].providerModelId,
+      "litellm",
+      targets[0].credentialId,
+    )
   ) {
     return `${agent.name} does not offer ${targets[0].providerModelId}.`;
   }
@@ -239,11 +256,20 @@ function targetForSelectedOption(
   return {
     harness: agent.name,
     providerModelId,
-    ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
-    ...(!gatewayRouted && agent.satisfyingCredentialId
+    ...(option.credentialId
+      ? {
+          gateway: "litellm" as const,
+          credentialId: option.credentialId,
+          credentialSource: "byo_api_key" as const,
+        }
+      : {}),
+    ...(!option.credentialId && gatewayRouted
+      ? { gateway: "litellm" as const }
+      : {}),
+    ...(!option.credentialId && !gatewayRouted && agent.satisfyingCredentialId
       ? { credentialId: agent.satisfyingCredentialId }
       : {}),
-    ...(!gatewayRouted && agent.satisfyingCredentialSource
+    ...(!option.credentialId && !gatewayRouted && agent.satisfyingCredentialSource
       ? { credentialSource: agent.satisfyingCredentialSource }
       : {}),
     ...(option.sourceFreshness ? { modelFreshness: option.sourceFreshness } : {}),
@@ -288,11 +314,13 @@ export function AgentSelector({
       selectedAgent,
       selected?.providerModelId,
       selected?.gateway,
+      selected?.credentialId,
     );
     const target = targetFor(
       agent,
       joiningGateway ? selected?.providerModelId : undefined,
       joiningGateway ? "litellm" : undefined,
+      joiningGateway ? selected?.credentialId : undefined,
     );
     if (!target) return;
     const routed = agentUsesOrderedRoute;
@@ -444,6 +472,7 @@ export function AgentSelector({
                       label={`${target.harness} model`}
                       agent={agent}
                       value={target.providerModelId ?? ""}
+                      credentialId={target.credentialId}
                       disabled={nothingSelectable}
                       devUserId={devUserId}
                       onSelect={(option: OpenRouterModelOption) =>

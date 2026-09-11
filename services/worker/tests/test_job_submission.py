@@ -50,7 +50,12 @@ from ge_api.db.tables import (
 from ge_api.services.authored_runs import authored_revision_run_status
 from ge_api.services.authoring import create_or_resume_new_draft
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.credentials import register_credential
+from ge_api.services.credentials import (
+    CredentialForbidden,
+    CredentialUnusable,
+    register_credential,
+    revoke_credential,
+)
 from ge_api.services.gate import bundle_path, digest_from_bundle_path
 from ge_api.services.jobs import (
     HARBOR_RUN_KIND,
@@ -232,6 +237,7 @@ class RecordingGatewayRoutes:
             key_alias=f"ge-job-{request.job_id}",
             token_id="hashed-token-id",
             secret_ref=self.secret_ref(request.job_id),
+            deployment_alias=request.deployment_alias,
         )
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
@@ -455,6 +461,428 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
     )
     assert stored_trial is not None
     assert stored_trial.credential_source is CredentialSource.PLATFORM
+
+
+async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "ci-byok-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
+        f"gateway-test:{job_id}"
+    )
+    raw_key = "ci-private-key-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="CheaperInference",
+        secret=raw_key,
+        salt="ci-byok-test",
+    )
+    job_id = uuid4()
+    alias = f"ge-ci-{job_id.hex}"
+    job = JobSubmission(
+        job_id=job_id,
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
+        lease_token=uuid4(),
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        gateway_route=JobGatewayRoute(
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job_id}",
+            model=alias,
+            max_budget_usd=1.0,
+            secret_ref=lifecycle.secret_ref(job_id),
+            funding_route="byo_api_key",
+            credential_id=credential.credential_id,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            upstream_model="openai/gpt-4.1-nano",
+            deployment_alias=alias,
+            input_cost_per_token=0.000000085,
+            output_cost_per_token=0.00000034,
+            catalog_endpoint="https://api.cheaperinference.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+        ),
+    )
+    session.add(job)
+    await session.flush()
+
+    runtime = await service._gateway_runtime(session, job)
+
+    assert runtime is not None and runtime.key == "sk-runtime-only"
+    request = lifecycle.prepared[0]
+    assert request.upstream_api_key is not None
+    assert request.upstream_api_key.get_secret_value() == raw_key
+    assert raw_key not in repr(request)
+    assert raw_key not in repr(job.gateway_route)
+    assert raw_key not in str(job.harbor_job_config)
+    assert job.gateway_route.token_id == "hashed-token-id"
+    virtual_key = "sk-runtime-only"
+    await service._services.secrets.put_at(job.gateway_route.secret_ref, virtual_key)
+    _, terminal_scrub, _ = await service._credential_provenance(session, job)
+    preview_scrub = await service._live_preview_scrubber(session, job)
+
+    assert virtual_key not in terminal_scrub(f"provider echoed {virtual_key}")
+    assert preview_scrub is not None
+    assert virtual_key not in preview_scrub(f"provider echoed {virtual_key}")
+
+
+async def test_revoked_cheaperinference_credential_cannot_activate_its_route(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "ci-revoked-activation-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
+        f"gateway-test:{job_id}"
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="CheaperInference",
+        secret="ci-private-key-revoked-before-activation-A9x_Kd3",
+        salt="ci-revoked-activation-test",
+    )
+    job_id = uuid4()
+    alias = f"ge-ci-{job_id.hex}"
+    job = JobSubmission(
+        job_id=job_id,
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
+        lease_token=uuid4(),
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        gateway_route=JobGatewayRoute(
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job_id}",
+            model=alias,
+            max_budget_usd=1.0,
+            secret_ref=lifecycle.secret_ref(job_id),
+            funding_route="byo_api_key",
+            credential_id=credential.credential_id,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            upstream_model="openai/gpt-4.1-nano",
+            deployment_alias=alias,
+            input_cost_per_token=0.000000085,
+            output_cost_per_token=0.00000034,
+            catalog_endpoint="https://api.cheaperinference.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+        ),
+    )
+    session.add(job)
+    await session.flush()
+    await revoke_credential(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+    )
+
+    with pytest.raises(CredentialUnusable, match="not runnable"):
+        await service._gateway_runtime(session, job)
+
+    assert job.cancel_requested_at is not None
+    assert lifecycle.prepared == []
+
+
+async def test_cheaperinference_admission_freezes_user_route_without_key(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+        ModelPrice,
+        ModelTarget,
+    )
+
+    lifecycle = RecordingGatewayRoutes()
+    runner = FakeRunner()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "ci-admission-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
+        f"gateway-test:{job_id}"
+    )
+    raw_key = "ci-private-key-admission-A9x_Kd3Qw8Ex2m"
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="CheaperInference",
+        secret=raw_key,
+        salt="ci-admission-test",
+    )
+    observed = datetime.now(UTC)
+
+    class Catalog:
+        async def list_models(self, selected, freshness):
+            assert selected is not None
+            assert selected.credential_id == credential.credential_id
+            return ModelCatalog(
+                provider=CredentialProvider.CHEAPERINFERENCE,
+                credential_id=credential.credential_id,
+                endpoint="https://api.cheaperinference.com/v1/models",
+                freshness=CatalogFreshness.FRESH,
+                models=(
+                    CatalogModel(
+                        provider_model_id="gpt-4.1-nano",
+                        harbor_model_name="cheaperinference/gpt-4.1-nano",
+                        display_name="gpt-4.1-nano",
+                        price=ModelPrice(
+                            input_usd_per_token=Decimal("0.000000085"),
+                            output_usd_per_token=Decimal("0.00000034"),
+                            observed_at=observed,
+                        ),
+                    ),
+                ),
+                observed_at=observed,
+                fresh_until=observed + timedelta(minutes=5),
+                stale_until=None,
+                provider_total=1,
+            )
+
+    catalogs = ModelCatalogService(
+        {"cheaperinference": Catalog()},
+        {"cheaperinference": MODEL_PROVIDERS["cheaperinference"]},
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "cheaperinference/gpt-4.1-nano")],
+        submitted_by="dev-contributor",
+        credential_id=credential.credential_id,
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+        catalogs=catalogs,
+    )
+    await session.flush()
+
+    route = job.gateway_route
+    assert route is not None
+    assert route.funding_route == "byo_api_key"
+    assert route.credential_id == credential.credential_id
+    assert route.provider is CredentialProvider.CHEAPERINFERENCE
+    assert route.upstream_model == "openai/gpt-4.1-nano"
+    assert route.catalog_observed_at == observed
+    assert route.deployment_alias == f"ge-ci-{job.job_id.hex}"
+    assert raw_key not in repr(route)
+    assert job.credentials == []
+    assert job.harbor_job_config["agents"][0]["model_name"].endswith(
+        route.deployment_alias
+    )
+    admitted_job_id = job.job_id
+    deployment_alias = route.deployment_alias
+    route_secret_ref = route.secret_ref
+    assert deployment_alias is not None
+    virtual_key = "sk-runtime-only"
+    runner.result = job_result(
+        [
+            rung_trial(
+                "goose",
+                0.0,
+                task_name=ingested_task.qualified_name,
+                agent_info={
+                    "name": "goose",
+                    "version": "1.0",
+                    "model_info": {
+                        "name": deployment_alias,
+                        "provider": "openai",
+                    },
+                },
+                agent_result={
+                    "n_input_tokens": 1,
+                    "n_cache_tokens": 0,
+                    "n_output_tokens": 1,
+                    "cost_usd": 0.0,
+                    "provider_echo": virtual_key,
+                },
+            )
+        ]
+    )
+    runner.status_value = RunStatus.RUNNING
+
+    await service.tick()
+
+    assert len(runner.submissions) == 1
+    spec = runner.submissions[0]
+    assert spec.credential is None
+    assert spec.gateway_credential_source is CredentialSource.BYO_API_KEY
+    assert spec.gateway_runtime is not None
+    assert spec.gateway_runtime.key == "sk-runtime-only"
+    assert raw_key not in repr(spec)
+    assert raw_key not in str(spec.harbor_job_config)
+    await service._services.secrets.put_at(route_secret_ref, virtual_key)
+    active_job = await session.get(
+        JobSubmission, admitted_job_id, populate_existing=True
+    )
+    assert active_job is not None and active_job.gateway_route is not None
+    assert active_job.gateway_route.token_id == "hashed-token-id"
+    _, ingest_scrub, _ = await service._credential_provenance(session, active_job)
+    assert virtual_key not in ingest_scrub(f"authorization={virtual_key}")
+    runner.status_value = RunStatus.SUCCEEDED
+    await service.tick()
+
+    stored_trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == admitted_job_id)
+    )
+    assert stored_trial is not None
+    assert stored_trial.model_name == "cheaperinference/gpt-4.1-nano"
+    assert stored_trial.resolved_model_name == "cheaperinference/gpt-4.1-nano"
+    assert deployment_alias not in str(stored_trial.harbor_payload)
+    assert virtual_key not in str(stored_trial.harbor_payload)
+
+
+async def test_cheaperinference_admission_refuses_a_foreign_credential(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.ports.model_gateway import ModelTarget
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "ci-foreign-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=RecordingGatewayRoutes(),
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-reviewer",
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="Reviewer CI",
+        secret="ci-reviewer-private-key-A9x_Kd3Qw8Ex2m",
+        salt="ci-foreign-test",
+    )
+
+    with pytest.raises(CredentialForbidden):
+        await submit_task_job(
+            session,
+            ingested_task,
+            meter=service._services.meter,
+            bundle_root=service._services.settings.bundle_root,
+            model_catalogs=[],
+            agents=[],
+            targets=[ModelTarget("goose", "cheaperinference/gpt-4.1-nano")],
+            submitted_by="dev-contributor",
+            credential_id=credential.credential_id,
+            platform_gateway=service._services.gateway_route_lifecycle,
+            harness_registry=_smoke_proven_gateway_registry(),
+            catalogs=object(),
+        )
+
+
+async def test_cheaperinference_admission_refuses_a_revoked_credential(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.ports.model_gateway import ModelTarget
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "ci-revoked-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=RecordingGatewayRoutes(),
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="Revoked CI",
+        secret="ci-revoked-private-key-A9x_Kd3Qw8Ex2m",
+        salt="ci-revoked-test",
+    )
+    credential.revoked_at = datetime.now(UTC)
+    await session.flush()
+
+    with pytest.raises(JobSubmissionRefused, match="not runnable"):
+        await submit_task_job(
+            session,
+            ingested_task,
+            meter=service._services.meter,
+            bundle_root=service._services.settings.bundle_root,
+            model_catalogs=[],
+            agents=[],
+            targets=[ModelTarget("goose", "cheaperinference/gpt-4.1-nano")],
+            submitted_by="dev-contributor",
+            credential_id=credential.credential_id,
+            platform_gateway=service._services.gateway_route_lifecycle,
+            harness_registry=_smoke_proven_gateway_registry(),
+            catalogs=object(),
+        )
+
+
+async def test_cheaperinference_admission_refuses_a_wrong_provider_credential(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.ports.model_gateway import ModelTarget
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "ci-wrong-provider-data",
+        storage=bundle_storage,
+        gateway_route_lifecycle=RecordingGatewayRoutes(),
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        label="OpenRouter",
+        secret="sk-or-v1-wrong-provider-A9x_Kd3Qw8Ex2m",
+        salt="ci-wrong-provider-test",
+    )
+
+    with pytest.raises(JobSubmissionRefused, match="cannot be combined"):
+        await submit_task_job(
+            session,
+            ingested_task,
+            meter=service._services.meter,
+            bundle_root=service._services.settings.bundle_root,
+            model_catalogs=[],
+            agents=[],
+            targets=[ModelTarget("goose", "cheaperinference/gpt-4.1-nano")],
+            submitted_by="dev-contributor",
+            credential_id=credential.credential_id,
+            platform_gateway=service._services.gateway_route_lifecycle,
+            harness_registry=_smoke_proven_gateway_registry(),
+            catalogs=object(),
+        )
 
 
 async def test_gateway_activation_refuses_a_replaced_job_lease(

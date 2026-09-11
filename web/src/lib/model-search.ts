@@ -1,7 +1,7 @@
 import type { AgentCatalogModel, AgentRosterEntry, CatalogFreshness } from "@/contracts";
 import { gatewayModelId } from "@/lib/harness-routing";
 
-export type ModelRoute = "direct" | "platform";
+export type ModelRoute = "direct" | "platform" | "byo_api_key";
 
 /** One OpenRouter model id, deduplicated across every route that offers it
  *  (ticket 169 §4) — never a separate row per route. */
@@ -17,6 +17,9 @@ export interface OpenRouterModelOption {
   readonly available: boolean;
   readonly availabilityReason?: string;
   readonly routes: readonly ModelRoute[];
+  /** Present only for a user-funded gateway route. */
+  readonly credentialId?: string;
+  readonly credentialProvider?: string;
   /** The freshest catalog that actually offered this option (PR 236,
    *  Greptile P1) -- carried through to the launch target as proof. */
   readonly sourceFreshness?: CatalogFreshness;
@@ -121,6 +124,32 @@ export function platformModelOptions(
   return options;
 }
 
+/** User-funded LiteLLM rows remain distinct from an equal Platform model. */
+export function byokModelOptions(
+  agent: AgentRosterEntry,
+): readonly OpenRouterModelOption[] {
+  if (agent.state !== "available") return [];
+  return (agent.modelRoutes ?? []).flatMap((route) => {
+    if (
+      route.fundingRoute !== "byo_api_key" ||
+      !route.credentialId ||
+      route.catalog.freshness === "unavailable"
+    ) {
+      return [];
+    }
+    const options = route.catalog.models
+      ? route.catalog.models.map((model) =>
+          catalogModelToOption(model, "byo_api_key", route.catalog.freshness),
+        )
+      : route.catalog.choices.map((id) => idOnlyOption(id, "byo_api_key"));
+    return options.map((option) => ({
+      ...option,
+      credentialId: route.credentialId,
+      ...(route.provider ? { credentialProvider: route.provider } : {}),
+    }));
+  });
+}
+
 /** Whether an option carries real metadata, not just its id echoed back as
  *  a display name (`idOnlyOption`'s shape). */
 function hasMetadata(option: OpenRouterModelOption): boolean {
@@ -135,13 +164,17 @@ export function mergeModelOptions(
   const byId = new Map<string, OpenRouterModelOption>();
   for (const group of groups) {
     for (const option of group) {
-      const existing = byId.get(option.providerModelId);
+      const routeIdentity = option.credentialId
+        ? `\u0000byok:${option.credentialId}`
+        : "";
+      const key = `${option.providerModelId}${routeIdentity}`;
+      const existing = byId.get(key);
       if (!existing) {
-        byId.set(option.providerModelId, option);
+        byId.set(key, option);
         continue;
       }
       const base = hasMetadata(option) ? option : existing;
-      byId.set(option.providerModelId, {
+      byId.set(key, {
         ...base,
         available: existing.available || option.available,
         routes: [...new Set([...existing.routes, ...option.routes])],

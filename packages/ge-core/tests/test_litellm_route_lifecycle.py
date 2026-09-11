@@ -6,6 +6,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from pydantic import SecretStr
 
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.litellm_route_lifecycle import LiteLlmRouteLifecycle
@@ -23,6 +24,22 @@ from ge_core.ports.runner import JobSpec
 from ge_core.ports.secrets import SecretNotFound
 
 JOB_ID = UUID("11111111-1111-1111-1111-111111111111")
+
+
+def _byok_request() -> GatewayRouteRequest:
+    return GatewayRouteRequest(
+        job_id=JOB_ID,
+        user_id="user-a",
+        model="cheaperinference/gpt-4.1-nano",
+        max_budget_usd=1.0,
+        deployment_alias="ge-ci-11111111111111111111111111111111",
+        upstream_model="openai/gpt-4.1-nano",
+        upstream_api_base="https://api.cheaperinference.com/v1",
+        upstream_api_key=SecretStr("ci-private-key"),
+        credential_id=UUID("22222222-2222-2222-2222-222222222222"),
+        input_cost_per_token=0.000000085,
+        output_cost_per_token=0.00000034,
+    )
 
 
 def _missing_key_response() -> httpx.Response:
@@ -70,6 +87,175 @@ async def test_first_activation_mints_after_absent_alias_cleanup(
 
     assert route.token_id == "hashed-token-id"
     assert calls == ["/key/delete", "/key/generate"]
+
+
+async def test_byok_activation_registers_one_model_and_cleans_every_artifact(
+    tmp_path: Path,
+) -> None:
+    calls: list[tuple[str, bytes]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, request.read()))
+        if request.url.path == "/key/generate":
+            return httpx.Response(
+                200, json={"key": "sk-virtual", "token_id": "token-id"}
+            )
+        if request.url.path == "/model/update":
+            return httpx.Response(
+                404,
+                json={"error": {"message": "Authentication Error, model not found"}},
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    secrets = LocalFileSecretStore(tmp_path / "secrets")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=secrets,
+        )
+        route = await lifecycle.prepare(_byok_request())
+        runtime = await lifecycle.runtime(route)
+        await lifecycle.release(route)
+
+    paths = [path for path, _ in calls]
+    assert paths == [
+        "/key/delete",
+        "/model/delete",
+        "/model/update",
+        "/model/new",
+        "/key/generate",
+        "/key/delete",
+        "/model/delete",
+    ]
+    registration = next(body for path, body in calls if path == "/model/new")
+    key_request = next(body for path, body in calls if path == "/key/generate")
+    assert b"ci-private-key" in registration
+    assert b"ci-private-key" not in key_request
+    assert runtime.key == "sk-virtual"
+    assert "ci-private-key" not in repr(route)
+    with pytest.raises(SecretNotFound):
+        await secrets.get(route.secret_ref)
+
+
+async def test_byok_registration_failure_never_mints_or_stores_a_key(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/model/update":
+            return httpx.Response(
+                404,
+                json={"error": {"message": "Authentication Error, model not found"}},
+            )
+        if request.url.path == "/model/new":
+            return httpx.Response(503, json={"error": {"message": "unavailable"}})
+        return httpx.Response(200, json={"ok": True})
+
+    secret_root = tmp_path / "secrets"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=LocalFileSecretStore(secret_root),
+        )
+        with pytest.raises(Exception, match="503"):
+            await lifecycle.prepare(_byok_request())
+
+    assert calls == [
+        "/key/delete",
+        "/model/delete",
+        "/model/update",
+        "/model/new",
+        "/model/delete",
+    ]
+    assert "/key/generate" not in calls
+    assert not secret_root.exists() or not list(secret_root.iterdir())
+
+
+async def test_byok_key_mint_failure_deletes_the_transient_model(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        calls.append(request.url.path)
+        if request.url.path == "/model/update":
+            return httpx.Response(
+                404,
+                json={"error": {"message": "Authentication Error, model not found"}},
+            )
+        if request.url.path == "/key/generate":
+            return httpx.Response(503, json={"error": {"message": "unavailable"}})
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        )
+        with pytest.raises(Exception, match="503"):
+            await lifecycle.prepare(_byok_request())
+
+    assert calls[-2:] == ["/key/generate", "/model/delete"]
+
+
+async def test_byok_release_retries_after_partial_remote_cleanup(
+    tmp_path: Path,
+) -> None:
+    calls: list[str] = []
+    model_deletes = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal model_deletes
+        calls.append(request.url.path)
+        if request.url.path == "/key/delete":
+            return (
+                httpx.Response(200, json={"deleted_keys": ["token-id"]})
+                if calls.count("/key/delete") == 1
+                else _missing_key_response()
+            )
+        model_deletes += 1
+        if model_deletes == 1:
+            return httpx.Response(503, json={"error": {"message": "unavailable"}})
+        return httpx.Response(200, json={"ok": True})
+
+    secrets = LocalFileSecretStore(tmp_path / "secrets")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=secrets,
+        )
+        route = GatewayRoute(
+            job_id=JOB_ID,
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{JOB_ID}",
+            token_id="token-id",
+            secret_ref=lifecycle.secret_ref(JOB_ID),
+            deployment_alias="ge-ci-11111111111111111111111111111111",
+        )
+        await secrets.put_at(route.secret_ref, "sk-virtual")
+        with pytest.raises(Exception, match="503"):
+            await lifecycle.release(route)
+        assert await secrets.get(route.secret_ref) == "sk-virtual"
+        await lifecycle.release(route)
+
+    assert calls == [
+        "/key/delete",
+        "/model/delete",
+        "/key/delete",
+        "/model/delete",
+    ]
+    with pytest.raises(SecretNotFound):
+        await secrets.get(route.secret_ref)
 
 
 async def test_job_route_persists_only_opaque_identity_and_materializes_runtime(

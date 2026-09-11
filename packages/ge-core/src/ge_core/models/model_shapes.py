@@ -11,6 +11,7 @@ __all__ = [
     "CLAUDE_JUDGE_MODEL_PATTERN",
     "CODEX_JUDGE_MODEL_PATTERN",
     "GOOGLE_MODEL_ID_PATTERN",
+    "CHEAPERINFERENCE_MODEL_ID_PATTERN",
     "OPENAI_MODEL_ID_PATTERN",
     "OPENROUTER_JUDGE_ROUTE_PATTERN",
     "SELF_HOSTED_ALIAS_PATTERN",
@@ -18,6 +19,7 @@ __all__ = [
     "is_claude_judge_model",
     "is_codex_judge_model",
     "is_google_model_id",
+    "is_cheaperinference_model_id",
     "is_openai_model_id",
     "is_openrouter_judge_route",
     "is_self_hosted_alias",
@@ -55,6 +57,7 @@ OPENAI_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
 #: One bounded lowercase slug after Google strips its ``models/`` prefix
 #: (``gemini-3.1-pro``).
 GOOGLE_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
+CHEAPERINFERENCE_MODEL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
 
 _CODEX_JUDGE_MODEL = re.compile(CODEX_JUDGE_MODEL_PATTERN)
 _CLAUDE_JUDGE_MODEL = re.compile(CLAUDE_JUDGE_MODEL_PATTERN)
@@ -63,6 +66,7 @@ _SELF_HOSTED_ALIAS = re.compile(SELF_HOSTED_ALIAS_PATTERN)
 _SELF_HOSTED_JUDGE_ROUTE = re.compile(SELF_HOSTED_JUDGE_ROUTE_PATTERN)
 _OPENAI_MODEL_ID = re.compile(OPENAI_MODEL_ID_PATTERN)
 _GOOGLE_MODEL_ID = re.compile(GOOGLE_MODEL_ID_PATTERN)
+_CHEAPERINFERENCE_MODEL_ID = re.compile(CHEAPERINFERENCE_MODEL_ID_PATTERN)
 
 
 def is_codex_judge_model(value: str) -> bool:
@@ -102,3 +106,8 @@ def is_openai_model_id(value: str) -> bool:
 def is_google_model_id(value: str) -> bool:
     """Admissible Google model id from its live `/v1beta/models` catalog."""
     return bool(_GOOGLE_MODEL_ID.fullmatch(value)) and "sk-" not in value
+
+
+def is_cheaperinference_model_id(value: str) -> bool:
+    """Admissible model id from CheaperInference's reviewed live catalog."""
+    return bool(_CHEAPERINFERENCE_MODEL_ID.fullmatch(value)) and "sk-" not in value

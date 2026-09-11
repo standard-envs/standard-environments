@@ -33,6 +33,7 @@ from ge_api.db.tables import (
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialUnusable,
+    CredentialValidationUnavailable,
     live_secrets,
     register_credential,
     resolve_for_run,
@@ -100,6 +101,137 @@ def _body(**overrides) -> dict:
         "label": "claude-code subscription",
         "secret": FAKE_ANTHROPIC_OAUTH,
     } | overrides
+
+
+async def test_credential_options_are_server_authored_and_include_cheaperinference(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    response = await client.get(
+        "/settings/credential-options", headers=as_user(users["contributor"])
+    )
+    assert response.status_code == 200
+    cheaper = next(
+        item for item in response.json() if item["provider"] == "cheaperinference"
+    )
+    assert cheaper == {
+        "provider": "cheaperinference",
+        "label": "CheaperInference",
+        "kinds": ["api_key"],
+        "delivery": "litellm_byok",
+    }
+
+
+async def test_cheaperinference_registration_probes_before_storing(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[CredentialProvider, CredentialKind, str]] = []
+
+    async def validate(provider, kind, secret, store):
+        assert store is not None
+        seen.append((provider, kind, secret))
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", validate
+    )
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="cheaperinference",
+            kind="api_key",
+            label=None,
+            secret="ci-private-key-for-test",
+        ),
+        headers=as_user(users["contributor"]),
+    )
+    assert response.status_code == 201, response.text
+    assert seen == [
+        (
+            CredentialProvider.CHEAPERINFERENCE,
+            CredentialKind.API_KEY,
+            "ci-private-key-for-test",
+        )
+    ]
+    assert response.json()["label"] == "CheaperInference"
+    assert "ci-private-key-for-test" not in response.text
+
+
+async def test_cheaperinference_failed_validation_never_stores_material(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    secret_store: LocalFileSecretStore,
+    tmp_path: Path,
+) -> None:
+    raw_key = "ci-private-key-that-must-not-be-stored"
+
+    async def reject(*args, **kwargs):
+        raise CredentialUnusable("credential could not be validated by the provider")
+
+    async def must_not_register(*args, **kwargs):
+        raise AssertionError("registration ran after validation failed")
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", reject)
+    monkeypatch.setattr(
+        "ge_api.routers.settings.register_credential", must_not_register
+    )
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="cheaperinference",
+            kind="api_key",
+            label="CI",
+            secret=raw_key,
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 422
+    assert raw_key not in response.text
+    assert secret_store is not None
+    secret_root = tmp_path / "secrets"
+    assert not secret_root.exists() or not list(secret_root.iterdir())
+
+
+async def test_cheaperinference_validation_outage_is_retryable_and_stores_nothing(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    raw_key = "ci-private-key-blocked-by-provider-outage"
+
+    async def unavailable(*args, **kwargs):
+        raise CredentialValidationUnavailable(
+            "CheaperInference validation is temporarily unavailable"
+        )
+
+    async def must_not_register(*args, **kwargs):
+        raise AssertionError("registration ran without authoritative validation")
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", unavailable
+    )
+    monkeypatch.setattr(
+        "ge_api.routers.settings.register_credential", must_not_register
+    )
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="cheaperinference",
+            kind="api_key",
+            label="CI",
+            secret=raw_key,
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 503
+    assert "temporarily unavailable" in response.json()["detail"]
+    assert raw_key not in response.text
+    secret_root = tmp_path / "secrets"
+    assert not secret_root.exists() or not list(secret_root.iterdir())
 
 
 # ── the write-only property ────────────────────────────────────────────────
@@ -670,6 +802,61 @@ async def test_revocation_destroys_the_material(
 
     with pytest.raises(SecretNotFound):
         await secret_store.get(ref)
+
+
+async def test_revoking_cheaperinference_requests_active_route_cancellation(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="active CI",
+        secret="ci-active-private-key-A9x_Kd3Qw8Ex2m",
+        salt="ci-active-revocation",
+    )
+    job_id = uuid4()
+    alias = f"ge-ci-{job_id.hex}"
+    job = JobSubmission(
+        job_id=job_id,
+        submitted_by=users["contributor"],
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
+        gateway_route=JobGatewayRoute(
+            gateway_id="https://gateway.test",
+            key_alias=f"ge-job-{job_id}",
+            model=alias,
+            max_budget_usd=1.0,
+            token_id="gateway-token-id",
+            secret_ref=secret_store.reference_for(
+                f"gateway:https://gateway.test:{job_id}"
+            ),
+            funding_route="byo_api_key",
+            credential_id=credential.credential_id,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            upstream_model="openai/gpt-4.1-nano",
+            deployment_alias=alias,
+            input_cost_per_token=0.000000085,
+            output_cost_per_token=0.00000034,
+            catalog_endpoint="https://api.cheaperinference.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+        ),
+    )
+    session.add(job)
+    await session.flush()
+
+    await revoke_credential(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+    )
+    await session.refresh(job)
+
+    assert credential.revoked_at is not None
+    assert job.cancel_requested_at is not None
 
 
 # ── the consumption path ───────────────────────────────────────────────────

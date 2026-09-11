@@ -30,6 +30,7 @@ import {
 } from "@/data/run-setup";
 import {
   agentOffersGatewayModel,
+  agentOffersByokModel,
   agentOffersModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
@@ -95,10 +96,12 @@ function targetIsCurrent(
     agent,
     target.providerModelId,
     target.gateway,
+    target.credentialId,
   );
   if (
     gatewayRouted
-      ? target.credentialId !== undefined
+      ? target.credentialId !== undefined &&
+        !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
       : agent.satisfyingCredentialId !== target.credentialId
   ) {
     return false;
@@ -106,6 +109,7 @@ function targetIsCurrent(
   if (agentOffersSelfHostedModel(agent, target.providerModelId)) return true;
   if (gatewayRouted) {
     return (
+      agentOffersByokModel(agent, target.providerModelId, target.credentialId) ||
       agentOffersGatewayModel(agent, target.providerModelId) ||
       gatewayModelId(agent) === target.providerModelId
     );
@@ -223,6 +227,7 @@ export function runTargetRefusal(
       roster.find((entry) => entry.name === target.harness),
       target.providerModelId,
       target.gateway,
+      target.credentialId,
     ),
   );
   if (gatewayTargets.length > 0 && gatewayTargets.length !== chosenTargets.length) {
@@ -242,10 +247,12 @@ export function runTargetRefusal(
       agent,
       target.providerModelId,
       target.gateway,
+      target.credentialId,
     );
     if (
       gatewayRouted
-        ? target.credentialId !== undefined
+        ? target.credentialId !== undefined &&
+          !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
         : agent.satisfyingCredentialId !== target.credentialId
     ) {
       return "All ordered targets must use one credential.";
@@ -443,7 +450,11 @@ export function useRunSetupController(
     [roster],
   );
   const pickModel = useCallback(
-    (providerModelId: string, gateway?: "litellm") =>
+    (
+      providerModelId: string,
+      gateway?: "litellm",
+      credentialId?: string,
+    ) =>
       setChosenTargets((current) =>
         (current ?? selectedTargets).map((target, index) => {
           if (index !== 0) return target;
@@ -455,11 +466,16 @@ export function useRunSetupController(
             agent,
             providerModelId,
             gateway,
+            credentialId,
           );
           return {
             harness: target.harness,
             providerModelId,
             ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
+            ...(gatewayRouted && credentialId ? { credentialId } : {}),
+            ...(gatewayRouted && credentialId
+              ? { credentialSource: "byo_api_key" as const }
+              : {}),
             ...(!gatewayRouted && agent.satisfyingCredentialId
               ? { credentialId: agent.satisfyingCredentialId }
               : {}),
@@ -891,7 +907,11 @@ export function EmptyRun({
     providerModelId?: string,
     gateway?: "litellm",
   ) => void;
-  onPickModel: (providerModelId: string, gateway?: "litellm") => void;
+  onPickModel: (
+    providerModelId: string,
+    gateway?: "litellm",
+    credentialId?: string,
+  ) => void;
   sandboxProvider: SandboxProvider;
   onPickSandbox: (provider: SandboxProvider) => void;
   /** The server's lane registry; the select offers exactly these. */
@@ -926,8 +946,23 @@ export function EmptyRun({
   const running = status === "pending" || status === "running";
   const selectedAgent = agents.find((agent) => agent.name === target?.harness);
   const selectedGatewayModel = gatewayModelId(selectedAgent);
-  const modelChoices = modelDiscoveryOptions(agents);
   const selectedModel = target?.providerModelId ?? pendingModel;
+  const selectedByokRoutes = (selectedAgent?.modelRoutes ?? []).filter(
+    (route) =>
+      route.fundingRoute === "byo_api_key" &&
+      route.credentialId &&
+      (route.catalog.models
+        ? route.catalog.models.some(
+            (model) =>
+              model.providerModelId === selectedModel && model.available,
+          )
+        : route.catalog.choices.includes(selectedModel)),
+  );
+  const selectedPlatformAvailable = agentOffersGatewayModel(
+    selectedAgent,
+    selectedModel,
+  );
+  const modelChoices = modelDiscoveryOptions(agents);
 
   const selectedLane = lanes.find((lane) => lane.provider === sandboxProvider);
   // Missing readiness (pending or failed query) must block Run, not read as
@@ -1065,6 +1100,39 @@ export function EmptyRun({
               >
                 <option value="credential">{nativeRouteLabel(selectedAgent)}</option>
                 <option value="litellm">Platform LiteLLM</option>
+              </select>
+            </label>
+          ) : null}
+          {selectedAgent && selectedModel && selectedByokRoutes.length > 0 ? (
+            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+              funding route
+              <select
+                className="input"
+                value={
+                  target?.credentialSource === "byo_api_key" && target.credentialId
+                    ? `byok:${target.credentialId}`
+                    : "platform"
+                }
+                onChange={(event) => {
+                  const credentialId = event.target.value.replace(/^byok:/, "");
+                  onPickModel(
+                    selectedModel,
+                    "litellm",
+                    event.target.value === "platform" ? undefined : credentialId,
+                  );
+                }}
+              >
+                {selectedPlatformAvailable ? (
+                  <option value="platform">Platform LiteLLM</option>
+                ) : null}
+                {selectedByokRoutes.map((route) => (
+                  <option
+                    key={route.credentialId}
+                    value={`byok:${route.credentialId}`}
+                  >
+                    CheaperInference · Your API key
+                  </option>
+                ))}
               </select>
             </label>
           ) : null}

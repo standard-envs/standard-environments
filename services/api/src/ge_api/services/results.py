@@ -703,6 +703,7 @@ async def ingest_job_result(
     _record_harbor_job_id: bool = True,
     _task_id_overrides: Mapping[UUID, UUID] | None = None,
     gateway_usage: GatewayUsage | None = None,
+    canonical_model_name: str | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
 
@@ -861,6 +862,7 @@ async def ingest_job_result(
                     _evidence=candidate.evidence,
                     _gateway_usage=gateway_usage,
                     _trials_in_job=len(trial_candidates),
+                    _canonical_model_name=canonical_model_name,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -933,6 +935,7 @@ async def ingest_trial_result(
     _evidence: _TrialEvidence | None = None,
     _gateway_usage: GatewayUsage | None = None,
     _trials_in_job: int = 1,
+    _canonical_model_name: str | None = None,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -1011,6 +1014,10 @@ async def ingest_trial_result(
     model_info = agent_info.get("model_info") or {}
     if not isinstance(model_info, dict):
         model_info = {}
+    if _canonical_model_name is not None:
+        model_info = {**model_info, "name": _canonical_model_name, "provider": "openai"}
+        agent_info = {**agent_info, "model_info": model_info}
+        scrubbed_trial = {**scrubbed_trial, "agent_info": agent_info}
     exception_info = scrubbed_trial.get("exception_info") or {}
     if not isinstance(exception_info, dict):
         exception_info = {
@@ -1114,7 +1121,8 @@ async def ingest_trial_result(
         "model_id": model_id,
         "model_name": model_info.get("name"),
         "model_provider": model_info.get("provider"),
-        "resolved_model_name": _credential_free(evidence.resolved_model_name, scrub),
+        "resolved_model_name": _canonical_model_name
+        or _credential_free(evidence.resolved_model_name, scrub),
         "verifier_environment_mode": scrubbed_trial.get("verifier_environment_mode"),
         "exception_type": exception_info.get("exception_type"),
         "started_at": _timestamp(scrubbed_trial.get("started_at")),

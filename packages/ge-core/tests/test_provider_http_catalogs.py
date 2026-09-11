@@ -15,6 +15,7 @@ import httpx
 
 from ge_core.adapters.provider_http_catalogs import (
     AnthropicModelsCatalog,
+    CheaperInferenceModelsCatalog,
     GoogleModelsCatalog,
     OpenAIModelsCatalog,
 )
@@ -68,6 +69,30 @@ def _credential(
 
 def _client(handler) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+def _cheaperinference_body(model_ids: list[str]) -> bytes:
+    return json.dumps(
+        {
+            "pricing_version": "2026-09-11",
+            "pricing_checked_at": "2026-09-11T12:00:00Z",
+            "data": [
+                {
+                    "id": model_id,
+                    "type": "text",
+                    "endpoint": "/v1/chat/completions",
+                    "context_length": 128_000,
+                    "capabilities": {"streaming": True},
+                    "pricing": {
+                        "currency": "USD",
+                        "input_per_million": "0.085",
+                        "output_per_million": "0.34",
+                    },
+                }
+                for model_id in model_ids
+            ],
+        }
+    ).encode()
 
 
 #: 192: a real recorded `GET /v1/models` response, obtained with the Claude
@@ -683,3 +708,214 @@ async def test_openai_adapter_still_refuses_an_oauth_credential() -> None:
 
     assert result.reason is CatalogUnavailableReason.PLATFORM_KEY_MISSING
     assert calls == 0
+
+
+async def test_cheaperinference_catalog_cache_is_scoped_to_the_credential() -> None:
+    class PerCredentialSecrets(_SecretStore):
+        async def get(self, ref: str) -> str:
+            return {"vault/a": "ci-key-a", "vault/b": "ci-key-b"}[ref]
+
+    requests: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        key = request.headers["authorization"].removeprefix("Bearer ")
+        requests.append(key)
+        suffix = "a" if key == "ci-key-a" else "b"
+        return httpx.Response(200, content=_cheaperinference_body([f"model-{suffix}"]))
+
+    provider = MODEL_PROVIDERS["cheaperinference"]
+    catalog = CheaperInferenceModelsCatalog(
+        provider, PerCredentialSecrets(), transport=_client(handler)
+    )
+    credential_a = ModelCredentialRef(
+        credential_id=uuid4(),
+        owner_id="user-a",
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        secret_ref="vault/a",
+        health=CredentialHealth.VALID,
+        source=CredentialSource.BYO_API_KEY,
+    )
+    credential_b = ModelCredentialRef(
+        credential_id=uuid4(),
+        owner_id="user-b",
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        secret_ref="vault/b",
+        health=CredentialHealth.VALID,
+        source=CredentialSource.BYO_API_KEY,
+    )
+
+    first = await catalog.list_models(
+        credential_a, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+    second = await catalog.list_models(
+        credential_b, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+    cached = await catalog.list_models(
+        credential_a, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert requests == ["ci-key-a", "ci-key-b"]
+    assert first.credential_id == cached.credential_id == credential_a.credential_id
+    assert second.credential_id == credential_b.credential_id
+    assert [model.provider_model_id for model in first.models] == ["model-a"]
+    assert [model.provider_model_id for model in second.models] == ["model-b"]
+
+
+async def test_different_cheaperinference_credentials_fetch_concurrently() -> None:
+    import asyncio
+
+    class PerCredentialSecrets(_SecretStore):
+        async def get(self, ref: str) -> str:
+            return {"vault/a": "ci-key-a", "vault/b": "ci-key-b"}[ref]
+
+    entered = {"ci-key-a": asyncio.Event(), "ci-key-b": asyncio.Event()}
+    release = asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        key = request.headers["authorization"].removeprefix("Bearer ")
+        entered[key].set()
+        await release.wait()
+        return httpx.Response(200, content=_cheaperinference_body([f"model-{key[-1]}"]))
+
+    catalog = CheaperInferenceModelsCatalog(
+        MODEL_PROVIDERS["cheaperinference"],
+        PerCredentialSecrets(),
+        transport=_client(handler),
+    )
+
+    def credential(ref: str, owner: str) -> ModelCredentialRef:
+        return ModelCredentialRef(
+            credential_id=uuid4(),
+            owner_id=owner,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            kind=CredentialKind.API_KEY,
+            secret_ref=ref,
+            health=CredentialHealth.VALID,
+            source=CredentialSource.BYO_API_KEY,
+        )
+
+    credential_a = credential("vault/a", "user-a")
+    credential_b = credential("vault/b", "user-b")
+    first = asyncio.create_task(
+        catalog.list_models(
+            credential_a,
+            FreshnessRequirement.DISPLAY_ALLOW_STALE,
+        )
+    )
+    second = asyncio.create_task(
+        catalog.list_models(
+            credential_b,
+            FreshnessRequirement.DISPLAY_ALLOW_STALE,
+        )
+    )
+    await asyncio.wait_for(
+        asyncio.gather(entered["ci-key-a"].wait(), entered["ci-key-b"].wait()),
+        timeout=1,
+    )
+    release.set()
+    results = await asyncio.gather(first, second)
+
+    assert [result.credential_id for result in results] == [
+        credential_a.credential_id,
+        credential_b.credential_id,
+    ]
+
+
+async def test_same_cheaperinference_credential_fetch_is_single_flight() -> None:
+    import asyncio
+
+    calls = 0
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        entered.set()
+        await release.wait()
+        return httpx.Response(200, content=_cheaperinference_body(["model-a"]))
+
+    catalog = CheaperInferenceModelsCatalog(
+        MODEL_PROVIDERS["cheaperinference"],
+        _SecretStore(),
+        transport=_client(handler),
+    )
+    selected = _credential(CredentialProvider.CHEAPERINFERENCE)
+    first = asyncio.create_task(
+        catalog.list_models(selected, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    )
+    second = asyncio.create_task(
+        catalog.list_models(selected, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+    )
+    await asyncio.wait_for(entered.wait(), timeout=1)
+    await asyncio.sleep(0)
+
+    assert calls == 1
+    release.set()
+    first_result, second_result = await asyncio.gather(first, second)
+    assert calls == 1
+    assert first_result is second_result
+
+
+async def test_cheaperinference_catalog_rejects_secret_reflection() -> None:
+    secret = "ci-private-reflected-key"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=_cheaperinference_body([secret]))
+
+    catalog = CheaperInferenceModelsCatalog(
+        MODEL_PROVIDERS["cheaperinference"],
+        _SecretStore(secret),
+        transport=_client(handler),
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.CHEAPERINFERENCE),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert result.models == ()
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    assert secret not in repr(result)
+
+
+async def test_cheaperinference_catalog_bounds_the_usable_roster() -> None:
+    from ge_core.adapters.cheaperinference_catalog import MAX_USABLE_MODELS
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        models = [f"model-{index}" for index in range(MAX_USABLE_MODELS + 1)]
+        return httpx.Response(200, content=_cheaperinference_body(models))
+
+    catalog = CheaperInferenceModelsCatalog(
+        MODEL_PROVIDERS["cheaperinference"],
+        _SecretStore(),
+        transport=_client(handler),
+    )
+    result = await catalog.list_models(
+        _credential(CredentialProvider.CHEAPERINFERENCE),
+        FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert result.models == ()
+    assert result.reason is CatalogUnavailableReason.RESPONSE_TOO_LARGE
+
+
+async def test_cheaperinference_catalog_distinguishes_auth_from_outage() -> None:
+    provider = MODEL_PROVIDERS["cheaperinference"]
+    credential = _credential(CredentialProvider.CHEAPERINFERENCE)
+
+    for status, expected in [
+        (401, CatalogUnavailableReason.CREDENTIAL_UNUSABLE),
+        (403, CatalogUnavailableReason.CREDENTIAL_UNUSABLE),
+        (503, CatalogUnavailableReason.PROVIDER_UNAVAILABLE),
+    ]:
+        catalog = CheaperInferenceModelsCatalog(
+            provider,
+            _SecretStore(),
+            transport=_client(lambda request, status=status: httpx.Response(status)),
+        )
+        result = await catalog.list_models(
+            credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
+        )
+        assert result.reason is expected

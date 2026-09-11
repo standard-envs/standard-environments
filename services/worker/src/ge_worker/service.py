@@ -65,6 +65,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     live_secrets,
     refresh_expiring_subscription_credentials,
+    resolve_gateway_api_key,
     resolve_job_credentials,
 )
 from ge_api.services.dataset_images import image_liveness_from_settings
@@ -107,9 +108,11 @@ from ge_core.layer_manifest import LayerManifestError
 from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
     CredentialMaterial,
+    CredentialProvider,
     CredentialRole,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
@@ -514,6 +517,7 @@ class JobService:
             key_alias=row.key_alias,
             token_id=row.token_id,
             secret_ref=row.secret_ref,
+            deployment_alias=row.deployment_alias,
         )
 
     async def _gateway_runtime(
@@ -563,6 +567,14 @@ class JobService:
         if row.token_id is None:
             if job.submitted_by is None:
                 raise RuntimeError("gateway route requires a submitter")
+            upstream_api_key = None
+            if row.credential_id is not None:
+                upstream_api_key = await resolve_gateway_api_key(
+                    session,
+                    self._services.secrets,
+                    credential_id=row.credential_id,
+                    user_id=job.submitted_by,
+                )
             activated = await lifecycle.prepare(
                 GatewayRouteRequest(
                     job_id=job.job_id,
@@ -570,6 +582,17 @@ class JobService:
                     model=row.model,
                     max_budget_usd=row.max_budget_usd,
                     extra_models=(row.judge_model,) if row.judge_model else (),
+                    deployment_alias=row.deployment_alias,
+                    upstream_model=row.upstream_model,
+                    upstream_api_base=(
+                        PLATFORM_GATEWAY_PROVIDERS["cheaperinference"].api_base
+                        if row.credential_id is not None
+                        else None
+                    ),
+                    upstream_api_key=upstream_api_key,
+                    credential_id=row.credential_id,
+                    input_cost_per_token=row.input_cost_per_token,
+                    output_cost_per_token=row.output_cost_per_token,
                 )
             )
             if (
@@ -577,6 +600,7 @@ class JobService:
                 or activated.key_alias != row.key_alias
                 or activated.token_id is None
                 or activated.secret_ref != row.secret_ref
+                or activated.deployment_alias != row.deployment_alias
             ):
                 try:
                     await lifecycle.release(activated)
@@ -1446,6 +1470,12 @@ class JobService:
             submitted_by=job.submitted_by,
             litellm_key=job.litellm_key,
             gateway_runtime=gateway_runtime,
+            gateway_credential_source=(
+                CredentialSource.BYO_API_KEY
+                if job.gateway_route is not None
+                and job.gateway_route.funding_route == "byo_api_key"
+                else None
+            ),
             # Non-secret selectors like `REWARDKIT_JUDGE`. Submission validates
             # exact registered pairs, and the runner repeats the check at the
             # process boundary so even a raw insert cannot smuggle a credential.
@@ -2023,7 +2053,13 @@ class JobService:
         secret_owner_id = agent_credential_id or job.credential_for(
             CredentialRole.JUDGE
         )
-        provenance_id = None if job.gateway_route is not None else secret_owner_id
+        route_credential_id = (
+            job.gateway_route.credential_id if job.gateway_route is not None else None
+        )
+        provenance_id = route_credential_id or (
+            None if job.gateway_route is not None else secret_owner_id
+        )
+        secret_owner_id = secret_owner_id or route_credential_id
         if secret_owner_id is None or job.submitted_by is None:
             source = job.credential_source or CredentialSource.UNKNOWN
             return source, shape_scrub, None
@@ -2035,6 +2071,11 @@ class JobService:
             user_id=job.submitted_by,
             include_revoked=True,
         )
+        if job.gateway_route is not None:
+            with contextlib.suppress(SecretNotFound):
+                secrets.append(
+                    await self._services.secrets.get(job.gateway_route.secret_ref)
+                )
         return source, (Scrubber(secrets) if secrets else shape_scrub), provenance_id
 
     async def _reconcile_model_usage(
@@ -2223,6 +2264,14 @@ class JobService:
                 output_dir=job.output_dir,
                 resolve_task_by_digest=resolve_task_by_digest,
                 gateway_usage=await self._gateway_usage(job),
+                canonical_model_name=(
+                    f"cheaperinference/{job.gateway_route.upstream_model.removeprefix('openai/')}"
+                    if job.gateway_route is not None
+                    and job.gateway_route.provider
+                    is CredentialProvider.CHEAPERINFERENCE
+                    and job.gateway_route.upstream_model is not None
+                    else None
+                ),
             )
         except FileNotFoundError as exc:
             if current.status is RunStatus.SUCCEEDED:
@@ -2722,6 +2771,11 @@ class JobService:
             for role in CredentialRole
             if (credential_id := job.credential_for(role)) is not None
         }
+        if (
+            job.gateway_route is not None
+            and job.gateway_route.credential_id is not None
+        ):
+            credential_ids.add(job.gateway_route.credential_id)
         if not credential_ids:
             return shape_scrub
         if job.submitted_by is None:
@@ -2733,6 +2787,13 @@ class JobService:
                 return None
             try:
                 secrets.append(await self._services.secrets.get(credential.secret_ref))
+            except SecretNotFound:
+                return None
+        if job.gateway_route is not None:
+            try:
+                secrets.append(
+                    await self._services.secrets.get(job.gateway_route.secret_ref)
+                )
             except SecretNotFound:
                 return None
         return Scrubber(secrets)

@@ -9,7 +9,8 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from ge_api.db.base import Base, Timestamp, created_at
+from ge_api.db.base import Base, Timestamp, created_at, pg_enum
+from ge_core.models.credential import CredentialProvider
 from ge_core.ports.gateway_route import GatewayProtocol
 
 if TYPE_CHECKING:
@@ -63,6 +64,19 @@ class JobGatewayRoute(Base):
             "(released_at IS NULL) OR (release_error IS NULL)",
             name="released_has_no_error",
         ),
+        sa.CheckConstraint(
+            "(funding_route = 'platform' AND credential_id IS NULL AND "
+            "provider IS NULL AND upstream_model IS NULL AND "
+            "deployment_alias IS NULL AND input_cost_per_token IS NULL AND "
+            "output_cost_per_token IS NULL AND catalog_endpoint IS NULL AND "
+            "catalog_observed_at IS NULL) OR "
+            "(funding_route = 'byo_api_key' AND credential_id IS NOT NULL AND "
+            "provider::text = 'cheaperinference' AND upstream_model IS NOT NULL "
+            "AND deployment_alias IS NOT NULL AND input_cost_per_token >= 0 AND "
+            "output_cost_per_token >= 0 AND catalog_endpoint IS NOT NULL AND "
+            "catalog_observed_at IS NOT NULL)",
+            name="funding_route_coherent",
+        ),
         sa.Index(
             "ix_job_gateway_routes_unreleased",
             "created_at",
@@ -88,6 +102,22 @@ class JobGatewayRoute(Base):
     max_budget_usd: Mapped[float] = mapped_column(sa.Float, nullable=False)
     token_id: Mapped[str | None] = mapped_column(sa.Text, unique=True)
     secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
+    funding_route: Mapped[str] = mapped_column(
+        sa.Text, nullable=False, default="platform", server_default="platform"
+    )
+    credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="RESTRICT"),
+    )
+    provider: Mapped[CredentialProvider | None] = mapped_column(
+        pg_enum(CredentialProvider, "credential_provider"),
+    )
+    upstream_model: Mapped[str | None] = mapped_column(sa.Text)
+    deployment_alias: Mapped[str | None] = mapped_column(sa.Text, unique=True)
+    input_cost_per_token: Mapped[float | None] = mapped_column(sa.Float)
+    output_cost_per_token: Mapped[float | None] = mapped_column(sa.Float)
+    catalog_endpoint: Mapped[str | None] = mapped_column(sa.Text)
+    catalog_observed_at: Mapped[datetime | None] = mapped_column(Timestamp)
     created_at: Mapped[datetime] = created_at()
     released_at: Mapped[datetime | None] = mapped_column(Timestamp)
     release_attempts: Mapped[int] = mapped_column(

@@ -561,6 +561,71 @@ describe("fetchCriteria / fetchTrials", () => {
 });
 
 describe("fetchAgentRoster", () => {
+  it("maps credential-scoped BYOK routes without exposing a deployment alias", async () => {
+    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    const row = {
+      name: "goose",
+      state: "available",
+      credential_provider: null,
+      credential_kinds: [],
+      satisfying_credential_id: null,
+      satisfying_credential_source: null,
+      reason: null,
+      routing: {
+        classification: "shared-routing",
+        routing_mechanism: "resolved_model_connection",
+        accepted_providers: ["openai"],
+        model_name_separator: "/",
+        credential_channel: "model_connection",
+        source_sha256: "proof",
+        gateway_blocker: null,
+        gateway_smoke_proven: true,
+        gateway_smoke_model: "openrouter/acme/platform",
+        evidence_freshness: "fresh",
+        evidence_error: null,
+      },
+      model_catalog: { state: "gateway_proven", choices: ["acme/platform"] },
+      model_routes: [
+        {
+          funding_route: "byo_api_key",
+          provider: "cheaperinference",
+          credential_id: credentialId,
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            choices: ["cheaperinference/acme/model"],
+            freshness: "fresh",
+          },
+        },
+      ],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ items: [row], total: 1, limit: 50, offset: 0 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    const item = (await client.fetchAgentRoster()).items[0];
+    expect(item.modelRoutes).toEqual([
+      {
+        fundingRoute: "byo_api_key",
+        provider: "cheaperinference",
+        credentialId,
+        gateway: "litellm",
+        catalog: {
+          state: "gateway_proven",
+          choices: ["cheaperinference/acme/model"],
+          freshness: "fresh",
+        },
+      },
+    ]);
+    expect(JSON.stringify(item)).not.toContain("deployment");
+  });
+
   it("loads and maps the caller-specific server roster", async () => {
     const fetch = vi.fn().mockResolvedValue(
       new Response(
@@ -1032,6 +1097,36 @@ describe("fetchAgentRoster", () => {
     const after = await client.fetchTrials(fixtures.TASK_ID);
 
     expect(after).toEqual(before);
+  });
+});
+
+describe("fetchCredentialOptions", () => {
+  it("loads server-authored CheaperInference API-key support", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify([
+            {
+              provider: "cheaperinference",
+              label: "CheaperInference",
+              kinds: ["api_key"],
+              delivery: "litellm_byok",
+            },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    await expect(client.fetchCredentialOptions()).resolves.toEqual([
+      {
+        provider: "cheaperinference",
+        label: "CheaperInference",
+        kinds: ["api_key"],
+        delivery: "litellm_byok",
+      },
+    ]);
   });
 });
 
@@ -1992,6 +2087,7 @@ describe("credentials", () => {
       "addCredential",
       "credentialFromWire",
       "credentialWireSchema",
+      "fetchCredentialOptions",
       "fetchCredentials",
       "revokeCredential",
       "setDefaultCredential",

@@ -24,6 +24,7 @@ from ge_core.ports.model_gateway import (
     CatalogUnavailableReason,
     ModelPrice,
 )
+from ge_core.scrubber import CredentialTooShort, require_credential_shape
 
 logger = logging.getLogger(__name__)
 # Observed on 1.97.0: delete -> "Model with id=<x> not found in db",
@@ -85,6 +86,32 @@ class ModelRegistration(BaseModel):
                 "ge_user_id": self.user_id,
                 "ge_endpoint_id": str(self.endpoint_id),
                 "ge_provenance": "self_hosted",
+            },
+        }
+
+
+class ByokModelRegistration(BaseModel):
+    alias: str = Field(min_length=1, max_length=120)
+    upstream_model: str = Field(min_length=1, max_length=500)
+    api_base: str = Field(min_length=1, max_length=2048)
+    api_key: SecretStr
+    input_cost_per_token: float = Field(ge=0, allow_inf_nan=False)
+    output_cost_per_token: float = Field(ge=0, allow_inf_nan=False)
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "model_name": self.alias,
+            "litellm_params": {
+                "model": self.upstream_model,
+                "api_base": self.api_base,
+                "api_key": self.api_key.get_secret_value(),
+                "drop_params": True,
+                "input_cost_per_token": self.input_cost_per_token,
+                "output_cost_per_token": self.output_cost_per_token,
+            },
+            "model_info": {
+                "id": self.alias,
+                "ge_provenance": "byo_api_key",
             },
         }
 
@@ -207,6 +234,13 @@ class LiteLlmProxyClient:
                 await self._best_effort_revoke(cleanup_identifier, alias=alias)
             raise LiteLlmProxyContractError(contract_error)
         assert secret is not None and token_id is not None
+        try:
+            require_credential_shape(secret)
+        except CredentialTooShort:
+            await self._best_effort_revoke(token_id, alias=alias)
+            raise LiteLlmProxyContractError(
+                "LiteLLM /key/generate returned an unsafe runtime key"
+            ) from None
         return VirtualKeyGrant(
             secret=SecretStr(secret),
             token_id=token_id,
@@ -214,7 +248,9 @@ class LiteLlmProxyClient:
             max_budget_usd=max_budget_usd,
         )
 
-    async def add_model(self, registration: ModelRegistration) -> None:
+    async def add_model(
+        self, registration: ModelRegistration | ByokModelRegistration
+    ) -> None:
         """Upsert one deployment without a delete window (live 1.97.0: a second
         /model/new on one id is a 500; /model/update on a missing id says so)."""
         payload = registration.payload()

@@ -27,7 +27,7 @@
  *    marketplace delivery rules are not settled. Copy here states the funding
  *    and metering facts and leaves unsettled policy unstated.
  *
- * Provider and kind options come from the agent roster, not a table here —
+ * Provider and kind options come from the server registry, not a table here —
  * see `lib/credential-catalog.ts`.
  */
 
@@ -48,7 +48,7 @@ import {
   healthPresentation,
   providerGlyph,
   providerLabel,
-  providerOptionsFromRoster,
+  filterProviderOptions,
   secretDescriptor,
   type ProviderOption,
 } from "@/lib/credential-catalog";
@@ -59,7 +59,7 @@ import type { CredentialVaultConfig } from "./manifest";
 
 type Props = ModuleProps<
   CredentialVaultConfig,
-  "credentials" | "agentRoster",
+  "credentials" | "credentialOptions",
   "credentials.add" | "credentials.revoke" | "credentials.setDefault"
 >;
 
@@ -72,8 +72,8 @@ export default function CredentialVault({
   const [adding, setAdding] = useState(false);
   const [showRevoked, setShowRevoked] = useState(false);
   const options = useMemo(
-    () => providerOptionsFromRoster(data.agentRoster, config.providers),
-    [config.providers, data.agentRoster],
+    () => filterProviderOptions(data.credentialOptions, config.providers),
+    [config.providers, data.credentialOptions],
   );
 
   const live = data.credentials.filter((credential) => !credential.revokedAt);
@@ -296,8 +296,8 @@ function AddCredentialForm({
         {/* Deliberately not a hardcoded fallback list: offering a provider the
             server would refuse is worse than offering none. */}
         <p className="mt-1 text-[11px] leading-relaxed text-faint">
-          Provider options come from the agent roster. If this is unexpected,
-          check that <code className="font-mono">GET /agents</code> is reachable.
+          Provider options come from the server registry. If this is unexpected,
+          check that <code className="font-mono">GET /settings/credential-options</code> is reachable.
         </p>
         <Button className="mt-2.5" variant="ghost" size="sm" onClick={onCancel}>
           Cancel

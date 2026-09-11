@@ -19,6 +19,7 @@ import type {
   CatalogUnavailableReason,
   Credential,
   CredentialDraft,
+  CredentialOption,
   EndpointCreated,
   EndpointDraft,
   ModelEndpoint,
@@ -322,6 +323,17 @@ const agentRosterWireSchema = z
     routing: harnessRoutingWireSchema,
     gateway_models: agentModelCatalogWireSchema.nullable().optional(),
     self_hosted_models: agentModelCatalogWireSchema.nullable().optional(),
+    model_routes: z
+      .array(
+        z.object({
+          funding_route: z.enum(["platform", "byo_api_key"]),
+          provider: credentialProviderWireSchema.nullable().optional(),
+          credential_id: z.string().uuid().nullable().optional(),
+          gateway: z.literal("litellm"),
+          catalog: agentModelCatalogWireSchema,
+        }),
+      )
+      .default([]),
   })
   .superRefine((agent, context) => {
     if (agent.credential_provider !== "openrouter") return;
@@ -918,6 +930,19 @@ export async function fetchAgentRoster(
       ...(agent.self_hosted_models
         ? { selfHostedModels: modelCatalogFromWire(agent.self_hosted_models) }
         : {}),
+      ...(agent.model_routes.length > 0
+        ? {
+            modelRoutes: agent.model_routes.map((route) => ({
+              fundingRoute: route.funding_route,
+              ...(route.provider ? { provider: route.provider } : {}),
+              ...(route.credential_id
+                ? { credentialId: route.credential_id }
+                : {}),
+              gateway: route.gateway,
+              catalog: modelCatalogFromWire(route.catalog),
+            })),
+          }
+        : {}),
     })),
   };
 }
@@ -1237,6 +1262,30 @@ export async function fetchCredentials(
     );
   }
   return z.array(credentialWireSchema).parse(payload).map(credentialFromWire);
+}
+
+const credentialOptionWireSchema = z.object({
+  provider: credentialProviderWireSchema,
+  label: z.string().min(1),
+  kinds: z.array(credentialKindWireSchema).min(1),
+  delivery: z.string().min(1),
+});
+
+export async function fetchCredentialOptions(
+  signal?: AbortSignal,
+): Promise<readonly CredentialOption[]> {
+  const response = await fetch(`${API_BASE_URL}/settings/credential-options`, {
+    method: "GET",
+    signal,
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiRequestError(
+      requestErrorDetail(payload, response.status, "Credential"),
+      response.status,
+    );
+  }
+  return z.array(credentialOptionWireSchema).parse(payload);
 }
 
 export async function addCredential(

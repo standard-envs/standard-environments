@@ -718,6 +718,11 @@ def _clone_gateway_route(
         return None
     if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
         raise RunGroupRefused("retry replacement gateway route is unavailable")
+    if source.funding_route == "byo_api_key":
+        raise RunGroupRefused(
+            "CheaperInference BYOK retries require a fresh model admission; "
+            "submit a new run"
+        )
     return JobGatewayRoute(
         gateway_id=source.gateway_id,
         key_alias=f"ge-job-{replacement_job_id}",
@@ -729,6 +734,19 @@ def _clone_gateway_route(
         max_budget_usd=slot_estimate or source.max_budget_usd,
         token_id=None,
         secret_ref=lifecycle.secret_ref(replacement_job_id),
+        funding_route=source.funding_route,
+        credential_id=source.credential_id,
+        provider=source.provider,
+        upstream_model=source.upstream_model,
+        deployment_alias=(
+            f"ge-ci-{replacement_job_id.hex}"
+            if source.funding_route == "byo_api_key"
+            else None
+        ),
+        input_cost_per_token=source.input_cost_per_token,
+        output_cost_per_token=source.output_cost_per_token,
+        catalog_endpoint=source.catalog_endpoint,
+        catalog_observed_at=source.catalog_observed_at,
     )
 
 

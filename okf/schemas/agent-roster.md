@@ -70,6 +70,12 @@ otherwise valid registered model.
 missing gateway lifecycle configuration, stale evidence, or a moved source
 proof keeps the harness unavailable outright.
 
+`model_routes` is additive to the legacy singular catalog fields. Each route
+names its funding route and LiteLLM delivery, and a BYOK route also carries the
+provider and the caller-owned credential UUID. Equal canonical models on
+Platform and BYOK routes remain separate choices; clients must preserve the
+route tuple instead of deduplicating by model string alone.
+
 ## Example Gateway-Proven Item
 
 ```json

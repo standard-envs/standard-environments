@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T00:12:26.378628+00:00",
+    "extracted_at": "2026-09-11T17:41:39.207406+00:00",
     "root_path": ".",
     "node_count": 336,
     "edge_count": 830,
@@ -406,13 +406,13 @@
       ],
       "description": "Instant EC2 acquisition and unmanaged AWS Batch execution beside GCP, with explicit partial-capacity refusal and durable recovery.",
       "resource": "packages/ge-core/src/ge_core/adapters/aws_batch_runner.py",
-      "timestamp": "2026-09-10T13:47:30Z",
+      "timestamp": "2026-09-11T00:52:00Z",
       "stale_after": "2027-03-08T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ef834541745143d33e7e30e56c6be53eab71cf98b47daa73344dc20522475890",
-        "word_count": 2234,
+        "sha256": "4d6cb8f2dd9e3209cab4efa6a80201c7051a361d4a8790004af42a41ec60ff5c",
+        "word_count": 2297,
         "verified_count": 1
       }
     },
@@ -640,8 +640,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "173c9359bbf3b4f8265bc0f0bd816814321a0676f9016dff2f3c78f246c57524",
-        "word_count": 1496,
+        "sha256": "17035478ce5322522126f070eb8faf8c1e33ca61cfe58d16350c6a7ec7d8c68b",
+        "word_count": 1701,
         "verified_count": 1
       }
     },
@@ -662,13 +662,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-10T21:17:33.415462Z",
+      "timestamp": "2026-09-11T00:45:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "990dc3a78e4f8e955656de7ea5b5717271012ad17b59fa3aaf58f5705a7f10b9",
-        "word_count": 2693,
+        "sha256": "fefdafc93999c3231d22a8171c2249a7c8a26be01ab175be60c27387fd7dc61c",
+        "word_count": 2925,
         "verified_count": 1
       }
     },
@@ -692,8 +692,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c5f873bd53550aa4eacc1b12e7c334993b981ecaae304a93a5ef2d7db92e5ef0",
-        "word_count": 2077,
+        "sha256": "91aae6bcc13da29310cf7bedee735273839e9164b81398e9399e2ae1bc8f1b08",
+        "word_count": 2196,
         "verified_count": 1
       }
     },
@@ -1669,8 +1669,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6d5ccfff3abae6e9e948664757f87c5cea78e75a2a58f43b4a4c3c631bfce4d0",
-        "word_count": 827,
+        "sha256": "92a134c032726977ceda68913c3e77ebf1b6180fda22defa44e65b8dbaf061d4",
+        "word_count": 882,
         "verified_count": 1
       }
     },
@@ -10027,7 +10027,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 218,
+        "line_number": 225,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -10041,7 +10041,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 232,
+        "line_number": 239,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -10055,7 +10055,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Compose merge reference",
-        "line_number": 275,
+        "line_number": 282,
         "raw_target": "https://docs.docker.com/reference/compose-file/merge/"
       }
     },
@@ -10069,7 +10069,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker recovery",
-        "line_number": 293,
+        "line_number": 300,
         "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
@@ -11583,7 +11583,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 201,
+        "line_number": 219,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -11597,7 +11597,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 201,
+        "line_number": 219,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -11611,7 +11611,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 235,
+        "line_number": 258,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

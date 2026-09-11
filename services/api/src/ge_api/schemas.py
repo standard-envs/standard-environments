@@ -652,8 +652,6 @@ class JobSubmitRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a job needs agents or an exact target matrix")
-        if self.gateway is not None and self.credential_id is not None:
-            raise ValueError("platform gateway cannot use an agent credential")
         return self
 
 
@@ -740,8 +738,6 @@ class RunGroupLaunchRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a run group needs agents or an exact target matrix")
-        if self.gateway is not None and self.credential_id is not None:
-            raise ValueError("platform gateway cannot use an agent credential")
         return self
 
 
@@ -1937,13 +1933,24 @@ class UserCredentialCreate(BaseModel):
     expires_at: datetime | None = None
 
     @model_validator(mode="after")
-    def openrouter_is_api_key_only(self) -> UserCredentialCreate:
+    def api_key_only_providers(self) -> UserCredentialCreate:
         if (
-            self.provider is CredentialProvider.OPENROUTER
+            self.provider
+            in {
+                CredentialProvider.OPENROUTER,
+                CredentialProvider.CHEAPERINFERENCE,
+            }
             and self.kind is not CredentialKind.API_KEY
         ):
-            raise ValueError("OpenRouter supports API-key credentials only")
+            raise ValueError(f"{self.provider.value} supports API-key credentials only")
         return self
+
+
+class CredentialOptionRead(BaseModel):
+    provider: CredentialProvider
+    label: str
+    kinds: list[CredentialKind]
+    delivery: str
 
 
 class UserCredentialRead(ORMModel):
@@ -2115,6 +2122,15 @@ class AgentRosterRead(BaseModel):
     #: The caller's connected self-hosted models this harness can run through
     #: the platform gateway; None when unproven or none are connected.
     self_hosted_models: AgentModelCatalogRead | None = None
+    model_routes: list[AgentModelRouteRead] = Field(default_factory=list)
+
+
+class AgentModelRouteRead(BaseModel):
+    funding_route: Literal["platform", "byo_api_key"]
+    provider: CredentialProvider | None = None
+    credential_id: UUID | None = None
+    gateway: Literal["litellm"]
+    catalog: AgentModelCatalogRead
 
 
 # --------------------------------------------------------------------------

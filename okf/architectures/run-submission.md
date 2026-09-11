@@ -304,3 +304,19 @@ reinterpret a CheaperInference choice as OpenRouter.
 The run-setup credential selector delegates that comparison to the shared
 `gatewayModelId` helper, keeping the retained smoke fallback consistent with
 the provider-qualified choices returned by the roster.
+
+## User-funded CheaperInference intent — 2026-09-11
+
+The roster may expose two choices for the same `cheaperinference/<model>`: the
+operator-funded Platform route and a `byo_api_key` route keyed by the caller's
+CheaperInference credential UUID. The browser preserves the funding route,
+`gateway: "litellm"`, and credential UUID together. Admission rejects mixed
+funding routes, credentials, providers, or canonical models within one physical
+job.
+
+BYOK admission requires a fresh credential-scoped catalog price and retained
+LiteLLM proof for every selected harness. It persists an opaque per-job alias but
+never the upstream key. The worker creates the transient LiteLLM deployment and
+virtual key immediately before launch. Harbor sees neither the CheaperInference
+key nor a provider-specific environment variable; retained results replace the
+opaque alias with the canonical model identity.

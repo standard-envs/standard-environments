@@ -83,3 +83,43 @@ async def test_unregistered_pairs_have_no_probe() -> None:
             )
             is None
         )
+
+
+async def test_cheaperinference_probe_uses_bearer_header_without_echo() -> None:
+    seen: list[httpx.Request] = []
+    async with _client(200, seen) as http:
+        result = await probe_credential(
+            CredentialProvider.CHEAPERINFERENCE,
+            CredentialKind.API_KEY,
+            "ci-private-key",
+            http=http,
+        )
+    assert result is not None and result.verdict is ProbeVerdict.ACCEPTED
+    assert seen[0].url == "https://api.cheaperinference.com/v1/models"
+    assert seen[0].headers["authorization"] == "Bearer ci-private-key"
+    assert "ci-private-key" not in repr(result)
+
+
+@pytest.mark.parametrize(
+    ("status", "verdict"),
+    [
+        (200, ProbeVerdict.ACCEPTED),
+        (401, ProbeVerdict.REJECTED),
+        (403, ProbeVerdict.REJECTED),
+        (429, ProbeVerdict.UNAVAILABLE),
+        (503, ProbeVerdict.UNAVAILABLE),
+    ],
+)
+async def test_cheaperinference_probe_distinguishes_auth_rejection_from_outage(
+    status: int, verdict: ProbeVerdict
+) -> None:
+    seen: list[httpx.Request] = []
+    async with _client(status, seen) as http:
+        result = await probe_credential(
+            CredentialProvider.CHEAPERINFERENCE,
+            CredentialKind.API_KEY,
+            "ci-private-key",
+            http=http,
+        )
+
+    assert result is not None and result.verdict is verdict

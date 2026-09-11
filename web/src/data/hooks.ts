@@ -70,6 +70,8 @@ export const queryKeys = {
   trialTask: (trialId: string, devUserId: string) =>
     ["trial", trialId, devUserId, "task"] as const,
   credentials: (devUserId: string) => ["credentials", devUserId] as const,
+  credentialOptions: (devUserId: string) =>
+    ["credential-options", devUserId] as const,
   endpoints: (devUserId: string) => ["endpoints", devUserId] as const,
   judgeCatalog: (devUserId: string) => ["judge-catalog", devUserId] as const,
   agents: (devUserId: string) => ["agents", devUserId] as const,
@@ -1856,7 +1858,10 @@ export interface Vault {
  * mutation cache because it retains variables, and credential drafts contain a
  * write-only secret.
  */
-export function useVault(devUserId: string): Vault {
+export function useVault(
+  devUserId: string,
+  { credentialOptions: loadCredentialOptions = false } = {},
+): Vault {
   const queryClient = useQueryClient();
   const credentialKey = useMemo(
     () => queryKeys.credentials(devUserId),
@@ -1866,6 +1871,12 @@ export function useVault(devUserId: string): Vault {
   const credentials = useQuery({
     queryKey: credentialKey,
     queryFn: ({ signal }) => api.fetchCredentials(signal),
+  });
+
+  const credentialOptions = useQuery({
+    queryKey: queryKeys.credentialOptions(devUserId),
+    queryFn: ({ signal }) => api.fetchCredentialOptions(signal),
+    enabled: loadCredentialOptions,
   });
 
   const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
@@ -1949,32 +1960,27 @@ export function useVault(devUserId: string): Vault {
     [invalidatePrivateMetadata],
   );
 
-  /**
-   * The roster, for the add form's provider options.
-   *
-   * Not gating `isLoading`: the credential list is the page, and a roster that
-   * is slow or failing must not hide credentials the user already stored. The
-   * form renders its own "no providers advertised" state from an empty array,
-   * which is also what a roster error leaves it with.
-   */
-  const roster = useQuery({
-    queryKey: queryKeys.agents(devUserId),
-    queryFn: ({ signal }) => api.fetchAgentRoster(signal),
-    select: (page) => page.items,
-  });
-
   const resources: ResourceEnvelope = useMemo(
     () => ({
       credentials: credentials.data,
-      agentRoster: roster.data ?? [],
+      credentialOptions: credentialOptions.data ?? [],
       endpoints: endpoints.data,
     }),
-    [credentials.data, endpoints.data, roster.data],
+    [credentialOptions.data, credentials.data, endpoints.data],
   );
 
   return {
-    isLoading: credentials.isPending && credentials.fetchStatus !== "idle",
-    error: (credentials.error as Error | null) ?? null,
+    isLoading:
+      (credentials.isPending && credentials.fetchStatus !== "idle") ||
+      (loadCredentialOptions &&
+        credentialOptions.isPending &&
+        credentialOptions.fetchStatus !== "idle"),
+    error:
+      (credentials.error as Error | null) ??
+      (loadCredentialOptions
+        ? (credentialOptions.error as Error | null)
+        : null) ??
+      null,
     endpointsLoading: endpoints.isPending && endpoints.fetchStatus !== "idle",
     endpointsError: (endpoints.error as Error | null) ?? null,
     resources,

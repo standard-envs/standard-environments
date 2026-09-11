@@ -39,14 +39,16 @@ export function agentOffersModel(
   agent: AgentRosterEntry,
   providerModelId: string,
   gateway?: "litellm",
+  credentialId?: string,
 ): boolean {
   if (agent.state !== "available") return false;
+  if (agentOffersByokModel(agent, providerModelId, credentialId)) return true;
   if (
     agentOffersGatewayModel(agent, providerModelId) &&
     (gateway === "litellm" || !agent?.satisfyingCredentialId)
   )
     return true;
-  if (agentUsesGatewayRoute(agent, providerModelId, gateway)) return true;
+  if (agentUsesGatewayRoute(agent, providerModelId, gateway, credentialId)) return true;
   const models = agent.modelCatalog.models;
   if (models) {
     return (
@@ -57,6 +59,28 @@ export function agentOffersModel(
     );
   }
   return agent.modelCatalog.choices.includes(providerModelId);
+}
+
+export function agentOffersByokModel(
+  agent: AgentRosterEntry | undefined,
+  providerModelId: string | undefined,
+  credentialId: string | undefined,
+): boolean {
+  if (!agent || !providerModelId || !credentialId || agent.state !== "available") {
+    return false;
+  }
+  const route = (agent.modelRoutes ?? []).find(
+    (candidate) =>
+      candidate.fundingRoute === "byo_api_key" &&
+      candidate.credentialId === credentialId &&
+      candidate.catalog.freshness !== "unavailable",
+  );
+  if (!route) return false;
+  return route.catalog.models
+    ? route.catalog.models.some(
+        (model) => model.providerModelId === providerModelId && model.available,
+      )
+    : route.catalog.choices.includes(providerModelId);
 }
 
 export function agentOffersGatewayModel(
@@ -112,6 +136,21 @@ export function modelDiscoveryOptions(
     }
   };
   for (const agent of agents) {
+    for (const route of agent.modelRoutes ?? []) {
+      if (route.fundingRoute !== "byo_api_key") continue;
+      for (const model of route.catalog.models ?? []) {
+        retain(
+          model.providerModelId,
+          agent.state === "available" && model.available,
+          model.availabilityReason ?? route.catalog.reason ?? agent.reason,
+        );
+      }
+      if (!route.catalog.models) {
+        for (const model of route.catalog.choices) {
+          retain(model, agent.state === "available", route.catalog.reason);
+        }
+      }
+    }
     for (const model of agent.gatewayModels?.models ?? []) {
       retain(
         model.providerModelId,
@@ -159,7 +198,12 @@ export function agentUsesOrderedRoute(
   target?: RunTargetSelection,
 ): boolean {
   return Boolean(
-    agentUsesGatewayRoute(agent, target?.providerModelId, target?.gateway) ||
+    agentUsesGatewayRoute(
+      agent,
+      target?.providerModelId,
+      target?.gateway,
+      target?.credentialId,
+    ) ||
     (agent?.credentialProvider === "openrouter" && agent.modelCatalog.models),
   );
 }
@@ -173,7 +217,11 @@ export function agentUsesGatewayRoute(
   agent?: AgentRosterEntry,
   providerModelId?: string,
   gateway?: "litellm",
+  credentialId?: string,
 ): boolean {
+  if (gateway === "litellm" && agentOffersByokModel(agent, providerModelId, credentialId)) {
+    return true;
+  }
   // A self-hosted alias has no credential route to fall back to: picking one
   // is picking the platform gateway, whatever `gateway` says.
   if (agentOffersSelfHostedModel(agent, providerModelId)) return true;

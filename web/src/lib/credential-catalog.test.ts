@@ -119,6 +119,7 @@ describe("descriptors", () => {
     expect(providerLabel("novaprov")).toBe("novaprov");
     expect(providerGlyph("novaprov")).toBe("NO");
     expect(providerGlyph("openrouter")).toBe("OR");
+    expect(providerGlyph("cheaperinference")).toBe("CI");
   });
 
   it("names both kinds", () => {

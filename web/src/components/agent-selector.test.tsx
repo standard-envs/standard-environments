@@ -143,6 +143,59 @@ function renderSelector(
 }
 
 describe("AgentSelector", () => {
+  it("turns a CheaperInference BYOK model choice into a gateway target with its credential", async () => {
+    const providerModelId = "cheaperinference/acme/model";
+    const upstream = model(providerModelId);
+    const onTargetsChange = vi.fn();
+    const routed: AgentRosterEntry = {
+      ...openRouterAgent("goose", []),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [upstream],
+      },
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId: OTHER_CREDENTIAL_ID,
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "fresh",
+            models: [upstream],
+          },
+        },
+      ],
+    };
+    renderSelector(
+      [routed],
+      [{ harness: "goose", providerModelId, gateway: "litellm" }],
+      onTargetsChange,
+    );
+
+    await userEvent.click(
+      screen.getByRole("option", { name: /Acme.*Your API key/i }),
+    );
+
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      {
+        harness: "goose",
+        providerModelId,
+        gateway: "litellm",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+        modelFreshness: "fresh",
+      },
+    ]);
+  });
+
   it("offers another harness after the first target is selected", async () => {
     const agents = [openRouterAgent("aider")];
     const onTargetsChange = vi.fn();

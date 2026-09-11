@@ -31,6 +31,7 @@ from ge_api.db.tables import UserCredential
 from ge_api.deps import Admin, CoreServices, CurrentUser, DbSession, ModelCatalogs
 from ge_api.schemas import (
     CatalogRefreshRead,
+    CredentialOptionRead,
     UserCredentialCreate,
     UserCredentialRead,
     UserCredentialRename,
@@ -40,6 +41,7 @@ from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
     CredentialUnusable,
+    CredentialValidationUnavailable,
     credential_health,
     list_credentials,
     read_credential,
@@ -48,16 +50,47 @@ from ge_api.services.credentials import (
     revoke_credential,
     set_default_credential,
     unusable_reason,
+    validate_credential_material,
 )
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialHealth,
     CredentialShapeRejected,
     credential_source_for,
+    provider_display_name,
 )
+from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.scrubber import CredentialTooShort
 
 router = APIRouter(prefix="/settings", tags=["settings"])
+
+
+@router.get(
+    "/credential-options",
+    response_model=list[CredentialOptionRead],
+    summary="List credential paths supported by the server",
+)
+async def credential_options(_principal: CurrentUser) -> list[CredentialOptionRead]:
+    by_provider: dict[str, CredentialOptionRead] = {}
+    for provider in MODEL_PROVIDERS.values():
+        if not provider.credential_kinds:
+            continue
+        current = by_provider.get(provider.credential_provider.value)
+        kinds = list(
+            dict.fromkeys(
+                (*((current.kinds) if current else ()), *provider.credential_kinds)
+            )
+        )
+        delivery = provider.delivery.value
+        if current is not None and current.delivery != delivery:
+            delivery = "multiple"
+        by_provider[provider.credential_provider.value] = CredentialOptionRead(
+            provider=provider.credential_provider,
+            label=provider_display_name(provider.credential_provider),
+            kinds=kinds,
+            delivery=delivery,
+        )
+    return sorted(by_provider.values(), key=lambda option: option.label.lower())
 
 
 def _usability(credential: UserCredential) -> tuple[CredentialHealth, str | None]:
@@ -151,6 +184,9 @@ async def create_user_credential(
     same thing.
     """
     try:
+        await validate_credential_material(
+            body.provider, body.kind, body.secret, services.secrets
+        )
         credential = await register_credential(
             session,
             services.secrets,
@@ -172,6 +208,14 @@ async def create_user_credential(
         # they reached for and which one to mint instead.
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except CredentialUnusable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+    except CredentialValidationUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
     except CredentialConflict as exc:
         raise HTTPException(

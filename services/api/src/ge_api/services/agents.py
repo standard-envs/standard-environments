@@ -15,6 +15,7 @@ from ge_api.adapters.harbor_roster import (
 from ge_api.schemas import (
     AgentCatalogModelRead,
     AgentModelCatalogRead,
+    AgentModelRouteRead,
     AgentRosterRead,
     HarnessRoutingRead,
 )
@@ -341,6 +342,7 @@ async def list_agent_roster(
         alternate_gateway_proof = native_credential_path and gateway_model is not None
         gateway_proven = platform_gateway_available and retained_gateway_proof
         gateway_models: AgentModelCatalogRead | None = None
+        model_routes: list[AgentModelRouteRead] = []
         if (
             definition.error is None
             and platform_gateway_available
@@ -354,6 +356,35 @@ async def list_agent_roster(
                 state=ModelCatalogState.GATEWAY_PROVEN,
                 choices=[_gateway_selection_id(gateway_model)],
             )
+            if gateway_models is not None:
+                model_routes.append(
+                    AgentModelRouteRead(
+                        funding_route="platform",
+                        gateway="litellm",
+                        catalog=gateway_models,
+                    )
+                )
+            cheaper = served.get("cheaperinference")
+            cheaper_credential = scope.held.get("cheaperinference")
+            if (
+                cheaper is not None
+                and cheaper_credential is not None
+                and cheaper.freshness is CatalogFreshness.FRESH
+                and cheaper.models
+            ):
+                model_routes.append(
+                    AgentModelRouteRead(
+                        funding_route="byo_api_key",
+                        provider=CredentialProvider.CHEAPERINFERENCE,
+                        credential_id=cheaper_credential.credential_id,
+                        gateway="litellm",
+                        catalog=_live_catalog(
+                            cheaper,
+                            list(cheaper.models),
+                            state=ModelCatalogState.GATEWAY_PROVEN,
+                        ),
+                    )
+                )
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
         elif gateway_proven:
@@ -511,6 +542,7 @@ async def list_agent_roster(
         rows.append(
             AgentRosterRead(
                 gateway_models=gateway_models,
+                model_routes=model_routes,
                 self_hosted_models=self_hosted_models,
                 name=definition.name,
                 state=state,
