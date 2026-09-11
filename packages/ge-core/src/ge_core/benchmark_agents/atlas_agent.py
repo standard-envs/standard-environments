@@ -22,7 +22,7 @@ from harbor.models.task.config import MCPServerConfig
 
 from ge_core.benchmark_agents.artifacts import write_port_artifacts
 from ge_core.benchmark_agents.atlas_messages import (
-    cap_tool_content,
+    cap_tool_result,
     compact_messages,
     request_messages,
     request_tools,
@@ -302,8 +302,6 @@ class AtlasAgent(BaseAgent):
             and isinstance(function.get("name"), str)
         }
         for turn in range(self.max_turns):
-            if attempted_tool_calls[0] >= self.max_tool_calls:
-                raise RuntimeError("MCP Atlas exhausted its tool call limit")
             active = (
                 compact_messages(messages, turn)
                 if self.context_window_management == "compact"
@@ -313,15 +311,16 @@ class AtlasAgent(BaseAgent):
             transformed_tools = request_tools(catalog, self.model_name)
             model_kwargs = self._model_kwargs()
             decision_count[0] += 1
+            usage.begin_call()
             response = await atlas_completion(
                 partial(
                     self._request_once,
                     request_history,
                     transformed_tools,
                     model_kwargs,
-                    usage,
                 )
             )
+            usage.record(response)
             response_message = self._assistant_message(response)
             messages.append(response_message)
             tool_calls = response_message.get("tool_calls")
@@ -346,10 +345,8 @@ class AtlasAgent(BaseAgent):
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
         model_kwargs: dict[str, Any],
-        usage: Usage,
     ) -> Any:
-        usage.begin_call()
-        response = await litellm.acompletion(
+        return await litellm.acompletion(
             model=self.model_name,
             messages=messages,
             tools=tools,
@@ -358,8 +355,6 @@ class AtlasAgent(BaseAgent):
             **model_kwargs,
             **self.orchestrator_extra_args,
         )
-        usage.record(response)
-        return response
 
     async def _handle_calls(
         self,
@@ -391,6 +386,9 @@ class AtlasAgent(BaseAgent):
         if not isinstance(call, dict):
             self._append_tool_error(call, messages, "Tool call must be an object")
             return []
+        call_id = self._call_id(call)
+        if not call_id:
+            raise RuntimeError("MCP Atlas tool call requires a nonempty string id")
         function = call.get("function")
         if not isinstance(function, dict):
             self._append_tool_error(
@@ -424,12 +422,11 @@ class AtlasAgent(BaseAgent):
             arguments["returnImage"] = False
         result = await client.call_tool(name, arguments)
         result_copy = deepcopy(result)
-        content = result_copy.get("content")
-        if self.tool_output_cap is not None and isinstance(content, list):
-            result_copy["content"] = cap_tool_content(content, self.tool_output_cap)
+        if self.tool_output_cap is not None:
+            result_copy = cap_tool_result(result_copy, self.tool_output_cap)
         immediate, deferred = mcp_result_messages(
             result_copy,
-            self._call_id(call),
+            call_id,
             name,
             self.model_name,
         )

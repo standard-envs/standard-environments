@@ -1,6 +1,9 @@
 import copy
 import json
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import format_datetime
+from types import SimpleNamespace
 
 import litellm
 import pytest
@@ -227,3 +230,219 @@ async def test_catalog_and_history_stay_raw_while_request_copies_are_transformed
         {"role": "user", "content": "work"},
         {"role": "assistant", "content": "done"},
     ]
+
+
+async def test_exact_tool_limit_allows_one_final_model_decision(atlas_run):
+    result = await atlas_run(
+        config={"max_tool_calls": 1},
+        responses=[
+            _response(
+                {"role": "assistant", "tool_calls": [_call(call_id="only-call")]}
+            ),
+            _response({"role": "assistant", "content": "done"}),
+        ],
+    )
+
+    assert result.error is None
+    assert len(result.model_requests) == 2
+    assert result.tool_calls == [("read", {})]
+    assert result.transcript["status"] == "completed"
+
+
+async def test_successful_retry_keeps_usage_complete(atlas_run, monkeypatch):
+    from ge_core.benchmark_agents import atlas_retry
+
+    async def no_sleep(delay):
+        return None
+
+    monkeypatch.setattr(atlas_retry.asyncio, "sleep", no_sleep)
+    result = await atlas_run(
+        responses=[
+            TimeoutError("try again"),
+            _response(
+                {"role": "assistant", "content": "done"},
+                usage={"prompt_tokens": 7, "completion_tokens": 3},
+            ),
+        ]
+    )
+
+    assert result.error is None
+    assert result.context.n_input_tokens == 7
+    assert result.context.n_output_tokens == 3
+    assert result.transcript["usage"]["complete"] is True
+
+
+async def test_missing_tool_call_id_fails_before_side_effect(atlas_run):
+    result = await atlas_run(
+        responses=[_response({"role": "assistant", "tool_calls": [_call(call_id="")]})]
+    )
+
+    assert isinstance(result.error, RuntimeError)
+    assert "nonempty string id" in str(result.error)
+    assert result.tool_calls == []
+
+
+async def test_malformed_tool_content_remains_a_safe_observation(atlas_run):
+    result = await atlas_run(
+        config={"tool_output_cap": 100},
+        responses=[
+            _response({"role": "assistant", "tool_calls": [_call()]}),
+            _response({"role": "assistant", "content": "done"}),
+        ],
+        results=[{"content": ["bad"]}],
+    )
+
+    assert result.error is None
+    tool_message = next(
+        message
+        for message in result.transcript["messages"]
+        if message["role"] == "tool"
+    )
+    assert tool_message["content"] == [
+        {"type": "text", "text": "Unable to parse tool call response"}
+    ]
+
+
+async def test_output_cap_includes_structured_content(atlas_run):
+    result = await atlas_run(
+        config={"tool_output_cap": 80},
+        responses=[
+            _response({"role": "assistant", "tool_calls": [_call()]}),
+            _response({"role": "assistant", "content": "done"}),
+        ],
+        results=[{"content": [], "structuredContent": {"payload": "x" * 500}}],
+    )
+
+    assert result.error is None
+    tool_message = next(
+        message
+        for message in result.transcript["messages"]
+        if message["role"] == "tool"
+    )
+    text = tool_message["content"][0]["text"]
+    assert len(text) <= 80
+    assert "truncated" in text
+
+
+async def test_output_cap_includes_serialized_resource_content(atlas_run):
+    result = await atlas_run(
+        config={"tool_output_cap": 80},
+        responses=[
+            _response({"role": "assistant", "tool_calls": [_call()]}),
+            _response({"role": "assistant", "content": "done"}),
+        ],
+        results=[
+            {
+                "content": [
+                    {
+                        "type": "resource_link",
+                        "uri": "https://example.com/" + "x" * 500,
+                    }
+                ]
+            }
+        ],
+    )
+
+    assert result.error is None
+    tool_message = next(
+        message
+        for message in result.transcript["messages"]
+        if message["role"] == "tool"
+    )
+    text = tool_message["content"][0]["text"]
+    assert len(text) <= 80
+    assert "truncated" in text
+    assert "example.com" not in text
+
+
+def test_cap_notice_is_included_within_the_cap():
+    from ge_core.benchmark_agents.atlas_messages import cap_tool_content
+
+    capped = cap_tool_content([{"type": "text", "text": "x" * 500}], 80)
+
+    assert len(capped[0]["text"]) <= 80
+    assert "truncated" in capped[0]["text"]
+
+
+def test_cap_remains_bounded_when_only_part_of_the_separator_fits():
+    from ge_core.benchmark_agents.atlas_messages import cap_tool_content
+
+    capped = cap_tool_content([{"type": "text", "text": "x" * 500}], 49)
+
+    assert len(capped[0]["text"]) <= 49
+
+
+def test_compaction_removes_deferred_images_from_old_turns():
+    from ge_core.benchmark_agents.atlas_messages import compact_messages
+
+    def turn(call_id, image):
+        return [
+            {"role": "assistant", "tool_calls": [_call(call_id=call_id)]},
+            {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "content": [{"type": "text", "text": "image returned"}],
+            },
+            {
+                "role": "user",
+                "content": [{"type": "image_url", "image_url": {"url": image}}],
+            },
+        ]
+
+    messages = [
+        {"role": "user", "content": "work"},
+        *turn("one", "data:image/png;base64,old"),
+        *turn("two", "data:image/png;base64,middle"),
+        *turn("three", "data:image/png;base64,recent"),
+    ]
+
+    compacted = compact_messages(messages, current_turn=3)
+    serialized = json.dumps(compacted)
+    assert "base64,old" not in serialized
+    assert "base64,middle" in serialized
+    assert "base64,recent" in serialized
+
+
+def test_compaction_removes_images_from_old_anthropic_tool_messages():
+    from ge_core.benchmark_agents.atlas_messages import compact_messages
+
+    def turn(call_id, image):
+        return [
+            {"role": "assistant", "tool_calls": [_call(call_id=call_id)]},
+            {
+                "role": "tool",
+                "tool_call_id": call_id,
+                "content": [
+                    {"type": "text", "text": f"evidence-{call_id}"},
+                    {"type": "image_url", "image_url": {"url": image}},
+                ],
+            },
+        ]
+
+    messages = [
+        {"role": "user", "content": "work"},
+        *turn("one", "data:image/png;base64,old"),
+        *turn("two", "data:image/png;base64,middle"),
+        *turn("three", "data:image/png;base64,recent"),
+    ]
+
+    compacted = compact_messages(messages, current_turn=3)
+    serialized = json.dumps(compacted)
+    assert "base64,old" not in serialized
+    assert "evidence-one" in serialized
+    assert "image omitted" in serialized.lower()
+    assert "base64,middle" in serialized
+    assert "base64,recent" in serialized
+
+
+def test_retry_after_http_date_is_honored(monkeypatch):
+    from ge_core.benchmark_agents import atlas_retry
+
+    now = 1_800_000_000.0
+    retry_at = format_datetime(datetime.fromtimestamp(now + 10, UTC), usegmt=True)
+    error = RuntimeError("rate limited")
+    error.status_code = 429
+    error.response = SimpleNamespace(headers={"Retry-After": retry_at})
+    monkeypatch.setattr(atlas_retry.time, "time", lambda: now)
+
+    assert atlas_retry._inner_delay(error, 0) == pytest.approx(10)

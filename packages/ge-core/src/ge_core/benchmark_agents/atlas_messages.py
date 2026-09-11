@@ -4,29 +4,74 @@ See ``PORTS.md`` for attribution and intentional Python differences.
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
-from typing import Any, cast
+from typing import Any
 
 TOOL_RESULT_TRUNCATE_THRESHOLD = 1500
 COMPACT_KEEP_FULL_TURNS = 2
 
 
-def _joined_text(content: list[dict[str, Any]]) -> str:
+def _joined_text(content: list[Any]) -> str:
     return "".join(
-        text if isinstance(text := block.get("text"), str) else "" for block in content
+        text
+        if isinstance(block, dict) and isinstance(text := block.get("text"), str)
+        else ""
+        for block in content
     )
 
 
-def cap_tool_content(content: list[dict[str, Any]], cap: int) -> list[dict[str, Any]]:
+def _serialized_content_text(content: list[Any]) -> str:
+    parts: list[str] = []
+    for block in content:
+        if isinstance(block, dict) and isinstance(block.get("text"), str):
+            parts.append(block["text"])
+        elif isinstance(block, dict):
+            parts.append(json.dumps(block, ensure_ascii=False))
+        else:
+            parts.append("Unable to parse tool call response")
+    return "".join(parts)
+
+
+def _truncate_text(full_text: str, cap: int, label: str) -> str:
+    notice = f"[{label} truncated. Original was {len(full_text)} chars.]"
+    separator = "\n\n"
+    if len(notice) + len(separator) >= cap:
+        return notice[:cap]
+    prefix_length = cap - len(separator) - len(notice)
+    return full_text[:prefix_length] + separator + notice
+
+
+def cap_tool_content(content: list[Any], cap: int) -> list[Any]:
     copied = deepcopy(content)
-    full_text = _joined_text(copied)
+    full_text = _serialized_content_text(copied)
     if len(full_text) <= cap:
         return copied
-    suffix = (
-        f"\n\n[Tool output truncated to {cap} chars. "
-        f"Original was {len(full_text)} chars.]"
-    )
-    return [{"type": "text", "text": full_text[:cap] + suffix}]
+    return [{"type": "text", "text": _truncate_text(full_text, cap, "Tool output")}]
+
+
+def cap_tool_result(result: dict[str, Any], cap: int) -> dict[str, Any]:
+    """Cap the textual observation, including structured MCP output."""
+    copied = deepcopy(result)
+    content = copied.get("content")
+    if not isinstance(content, list):
+        return copied
+    combined = deepcopy(content)
+    structured = copied.get("structuredContent")
+    if isinstance(structured, dict):
+        combined.append(
+            {
+                "type": "text",
+                "text": json.dumps(
+                    {"structuredContent": structured}, ensure_ascii=False
+                ),
+            }
+        )
+    if len(_serialized_content_text(combined)) <= cap:
+        return copied
+    copied["content"] = cap_tool_content(combined, cap)
+    copied.pop("structuredContent", None)
+    return copied
 
 
 def compact_messages(
@@ -47,22 +92,53 @@ def compact_messages(
     truncate_before = turn_starts[turns_to_truncate]
 
     for message in copied[:truncate_before]:
+        content = message.get("content")
+        if (
+            message.get("role") == "user"
+            and isinstance(content, list)
+            and any(
+                isinstance(part, dict) and part.get("type") == "image_url"
+                for part in content
+            )
+        ):
+            message["content"] = [
+                {
+                    "type": "text",
+                    "text": "[Deferred tool image omitted from compacted history]",
+                }
+            ]
+            continue
         if message.get("role") != "tool":
             continue
-        content = message.get("content")
-        multipart = isinstance(content, list)
-        content_text = (
-            _joined_text(cast(list[dict[str, Any]], content))
-            if multipart
-            else str(content or "")
-        )
+        if isinstance(content, list):
+            multipart = True
+            if any(
+                isinstance(part, dict) and part.get("type") == "image_url"
+                for part in content
+            ):
+                content = [
+                    part
+                    for part in content
+                    if not (isinstance(part, dict) and part.get("type") == "image_url")
+                ]
+                content.append(
+                    {
+                        "type": "text",
+                        "text": "[Tool image omitted from compacted history]",
+                    }
+                )
+                message["content"] = content
+            content_text = _joined_text(content)
+        else:
+            multipart = False
+            content_text = str(content or "")
         if len(content_text) <= TOOL_RESULT_TRUNCATE_THRESHOLD:
             continue
-        suffix = (
-            "\n\n[Tool call output too large, truncated to 1500 chars. "
-            f"Original was {len(content_text)} chars.]"
+        truncated = _truncate_text(
+            content_text,
+            TOOL_RESULT_TRUNCATE_THRESHOLD,
+            "Tool call output",
         )
-        truncated = content_text[:TOOL_RESULT_TRUNCATE_THRESHOLD] + suffix
         message["content"] = (
             [{"type": "text", "text": truncated}] if multipart else truncated
         )

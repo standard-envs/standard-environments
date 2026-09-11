@@ -113,6 +113,14 @@ def _inner_delay(error: Exception, inner_attempt: int) -> float:
         retry_after = _nonnegative_finite_number(raw_retry_after)
         if retry_after is not None:
             return retry_after
+        if isinstance(raw_retry_after, str):
+            try:
+                retry_at = parsedate_to_datetime(raw_retry_after)
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=UTC)
+                return max(retry_at.timestamp() - time.time(), 0.0)
+            except (TypeError, ValueError, OverflowError, OSError):
+                pass
         return _fallback_delay(inner_attempt)
     reset_delay = _reset_delay(error)
     return reset_delay if reset_delay is not None else _fallback_delay(inner_attempt)
