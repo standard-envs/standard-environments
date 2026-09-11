@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T19:03:47.083312+00:00",
+    "extracted_at": "2026-09-11T19:12:11.616185+00:00",
     "root_path": ".",
-    "node_count": 345,
-    "edge_count": 852,
-    "density": 0.007179,
+    "node_count": 346,
+    "edge_count": 853,
+    "density": 0.007146,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -554,17 +554,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-10T01:54:21Z",
+      "timestamp": "2026-09-11T19:10:00Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "074d17afb51a144606072c89e9bf12849fcc37b2d62556690d9aa593eb56386e",
-        "word_count": 3777,
+        "sha256": "a27784cfa31882a4586aa98001964bfc6f50931fba14b20b2f8aa0866a53823d",
+        "word_count": 3806,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-10T01:54:21Z",
+          "at": "2026-09-11T19:10:00Z",
           "tool": null,
           "metadata": {}
         }
@@ -616,13 +616,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-10T21:37:24Z",
+      "timestamp": "2026-09-11T19:10:00Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dd6bd1f8f3b452885a6f11362683b26e0e593aebaa195f787765f6506b94bf3e",
-        "word_count": 1937,
+        "sha256": "7ad2e8df72529cd313a82fb82f11747d7e95956adda57deafd1e036ae7126094",
+        "word_count": 1997,
         "verified_count": 1
       }
     },
@@ -725,13 +725,13 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-11T16:30:00Z",
+      "timestamp": "2026-09-11T19:10:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f7dd23c98c8ccfc84af3eefe01fadc9d22b4b5c726417de9def4e915f996ebc4",
-        "word_count": 3056,
+        "sha256": "dbc8906964b8cee54e83888ca68f5ebb2c5248c6b0621e1ba8a2b9d1e8180386",
+        "word_count": 3105,
         "verified_count": 1
       }
     },
@@ -979,13 +979,13 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-10T20:05:00Z",
+      "timestamp": "2026-09-11T19:10:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6279b09be6b1a359204d78e2e36a0d51319a767e6a4020487339e0040b80bf2a",
-        "word_count": 666,
+        "sha256": "fb9c5ed912e6259281de68e53f27ac10b41ea2a3036254345d05f3fafcdbc0b3",
+        "word_count": 697,
         "verified_count": 1
       }
     },
@@ -1700,13 +1700,13 @@
       ],
       "description": "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates.",
       "resource": null,
-      "timestamp": "2026-09-10T20:05:00Z",
+      "timestamp": "2026-09-11T19:10:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3ba5ab40cacb00454a712e457dacad95b62c9b83444940b0e4fa5ce830210185",
-        "word_count": 856,
+        "sha256": "24e2587323382f6a9aee9c42b826a8571c0dde55babefb57bfcfd6ac92857e9f",
+        "word_count": 908,
         "verified_count": 1
       }
     },
@@ -6978,6 +6978,25 @@
       "metadata": {}
     },
     {
+      "id": "services/api/migrations/versions/20260911_cheaperinference_user_byok.py",
+      "label": "20260911 Cheaperinference User Byok",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/migrations/versions/20260911_cheaperinference_user_byok.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/migrations/versions/20260911_cheaperinference_user_byok.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "services/api/scripts/migrate_workos_identities.py",
       "label": "Migrate Workos Identities",
       "concept_type": "SourceCode",
@@ -11226,7 +11245,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-vm-gcp-batch.md",
-        "line_number": 208,
+        "line_number": 212,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -11240,7 +11259,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "content-addressed-storage.md",
-        "line_number": 208,
+        "line_number": 212,
         "raw_target": "content-addressed-storage.md"
       }
     },
@@ -11254,7 +11273,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 281,
+        "line_number": 285,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },
@@ -11546,7 +11565,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 114,
+        "line_number": 121,
         "raw_target": "../research/harbor-gateway-route-matrix.md",
         "reference_count": 2
       }
@@ -11561,7 +11580,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 114,
+        "line_number": 121,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -17236,6 +17255,18 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "services/api/migrations/versions/20260908_0100_api_keys.py"
+      }
+    },
+    {
+      "source": "okf/runbooks/workos-identity-lifecycle.md",
+      "target": "services/api/migrations/versions/20260911_cheaperinference_user_byok.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/migrations/versions/20260911_cheaperinference_user_byok.py"
       }
     },
     {

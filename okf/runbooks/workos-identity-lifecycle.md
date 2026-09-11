@@ -3,12 +3,12 @@ type: runbook
 title: "Runbook: WorkOS Identity Lifecycle Preparation"
 description: "Bounded deletion reconciliation and explicit dry-run owner mapping; remaining session and recovery gates."
 status: draft
-timestamp: "2026-09-10T20:05:00Z"
+timestamp: "2026-09-11T19:10:00Z"
 tags: [workos, identity, security, migrations]
 verified:
   by: "controller"
-  at: "2026-09-10T20:05:00Z"
-  method: "Re-attested after the self-hosted metadata migration advanced the single Alembic head from 98bf4c72d1a0 to b3e52d479c10; WorkOS identity lifecycle behavior is unchanged. Migration round-trip, schema parity, single-head, and runtime revision checks passed. Prior evidence: Re-attested after 233c-2b launch-path hook and admission gate; then as before: Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed. Incoming AWS journal migration a5b4c3d2e106 retained; GE-265 now follows it. Prior incoming evidence: 229b follow-on: AwsAllocation.errors persisted (test_settle_persists_the_rejection_code_across_a_mirror_crash), one active slot per job+phase via partial unique index and migration a5b4c3d2e106 (test_migration_resolves_existing_fallback_duplicates_before_the_new_index), S3 marker rollback (test_failed_sibling_marker_does_not_poison_a_slot_this_call_won), RegionalCapacity.error; then as before: PR 248: ALEMBIC_HEAD advances to a5b4c3d2e105 (five AWS Batch migrations rebased onto 4c7f9ede62a2); identity schema unchanged; then as before: source-inspection; re-attested for ticket 402, which added the api_keys table and its migration to the identity schema this runbook documents, bumping ALEMBIC_HEAD -- the reconciliation, dry-run mapping and lifecycle behavior described below is unchanged"
+  at: "2026-09-11T19:10:00Z"
+  method: "Re-attested after the CheaperInference user-funded route migration advanced the single Alembic head from b3e52d479c10 to c1b90f44d720; WorkOS identity lifecycle behavior is unchanged. Migration round-trip, schema parity, single-head, and runtime revision checks passed."
   status: pass
 sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
@@ -19,6 +19,7 @@ sources:
   - resource: "services/api/src/ge_api/db/schema_revision.py"
   - resource: "services/api/migrations/versions/20260905_0100_workos_identity_lifecycle.py"
   - resource: "services/api/migrations/versions/20260908_0100_api_keys.py"
+  - resource: "services/api/migrations/versions/20260911_cheaperinference_user_byok.py"
   - resource: "services/api/scripts/migrate_workos_identities.py"
   - resource: "services/api/scripts/reconcile_workos_identities.py"
   - resource: "https://workos.com/docs/events/data-syncing/events-api"
@@ -143,3 +144,11 @@ or owner-mapping behavior; existing lifecycle deployment gates remain outstandin
 The schema readiness head advances to `98bf4c72d1a0` for provider-scoped
 runner image builds. Apply it before restarting API and workers. Identity
 tables, tombstones and owner mapping retain their existing contracts.
+
+## CheaperInference gateway-route schema follow-up (2026-09-11)
+
+The schema readiness head advances to `c1b90f44d720`. The migration adds the
+CheaperInference credential provider, the user-funded LiteLLM gateway kind, and
+durable upstream-route metadata with complete non-negative price snapshots.
+Apply it before the matching API and worker build. Identity tables, tombstones,
+and WorkOS owner mapping are unchanged.

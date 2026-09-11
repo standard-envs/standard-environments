@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-10T21:37:24Z"
+timestamp: "2026-09-11T19:10:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "codex/ge-265-gcp-auth-host"
-  at: "2026-09-10T21:37:24Z"
-  method: "PR303 main-conflict integration: mechanical Ruff line wrapping in API settings and dataset activities preserves identical Python ASTs; import sorting only in the dataset import test. Ruff passes. Prior evidence: source-bound registry tests, scoped credential tests, local gateway and MCP canaries; per-route evidence and remaining blockers in the route matrix. ticket 403: removed the OpenAPI-only x_dev_user parameter from get_current_user and the dead devUserId argument from every web data client; DevHeaderIdentity still reads request.headers directly and identity now travels via the ge-dev-user cookie through the /api/ge bridge, so harness/roster routing through this dependency is unaffected."
+  at: "2026-09-11T19:10:00Z"
+  method: "Re-attested for CheaperInference user BYOK: server-advertised credential options, credential-bound model routes, catalog freshness, and harness selection were verified by API and web regressions plus the full affected gates. Prior route-matrix evidence remains applicable."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -81,6 +81,13 @@ The Harbor roster adapter derives native definitions and credential/provider
 compatibility from the pinned runtime. The frontend `harness-routing.ts` helper
 uses the served roster and catalog freshness to determine offered models and
 native, platform-gateway, or self-hosted route selection.
+
+CheaperInference adds a credential-bound `byo_api_key` route without adding a
+new Harbor credential channel. The API advertises the provider only while the
+rollout switch is enabled, validates its catalog with the selected vault key,
+and returns route catalogs keyed by credential identity. The selector preserves
+that identity from model discovery through every compatible harness; Harbor
+receives only the job-scoped LiteLLM key.
 
 The API `model_catalogs.py` service supplies both agent and judge catalogs. It
 selects runnable credentials by provider and skips live CLI enumeration when the
