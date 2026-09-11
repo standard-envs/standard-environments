@@ -1027,6 +1027,43 @@ def test_publication_aliases_cannot_select_two_versions_of_one_catalog_entry(
         )
 
 
+def test_publication_target_cannot_match_two_catalog_entries(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    path = catalog_root / "catalog.json"
+    catalog = json.loads(path.read_text())
+    duplicate = dict(catalog["datasets"][0])
+    duplicate.update(
+        {
+            "manifest_path": "other/tasks/dataset.toml",
+            "path": "other",
+            "task_index": "other/task-index.json",
+            "tasks_path": "other/tasks",
+        }
+    )
+    catalog["datasets"].append(duplicate)
+    path.write_text(json.dumps(catalog))
+
+    with pytest.raises(ValueError, match="selects multiple catalog entries"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            publication_targets=(
+                DatasetPublicationTarget("example/benchmark", uuid4()),
+            ),
+        )
+
+
+def test_publication_target_must_match_one_catalog_entry(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+
+    with pytest.raises(ValueError, match="selects no catalog entry"):
+        inventory_cli_runs(
+            catalog_root,
+            jobs_root,
+            publication_targets=(DatasetPublicationTarget("missing", uuid4()),),
+        )
+
+
 def test_publication_target_rejects_an_unmatched_run_selector(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
 

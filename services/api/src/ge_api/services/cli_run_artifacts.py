@@ -747,6 +747,7 @@ def inventory_cli_runs(
     issues: list[InventoryIssue] = []
     seen_selectors: set[str] = set()
     seen_run_selectors: set[str] = set()
+    publication_match_counts = {target: 0 for target in publication_targets}
     for entry in snapshot.entries:
         dataset_id = entry.definition.catalog_dataset_id
         dataset_root = entry.definition.dataset_root.as_posix()
@@ -779,6 +780,13 @@ def inventory_cli_runs(
             for target in publication_targets
             if target.catalog_dataset_id in selectors
         )
+        for target in matching_publications:
+            publication_match_counts[target] += 1
+            if publication_match_counts[target] > 1:
+                raise ValueError(
+                    "publication target selects multiple catalog entries: "
+                    f"{target.catalog_dataset_id}"
+                )
         if len(matching_publications) > 1:
             raise ValueError(
                 f"multiple publication targets select catalog entry {dataset_id}"
@@ -806,6 +814,16 @@ def inventory_cli_runs(
             )
         )
     if publication_targets:
+        unmatched_publication_targets = [
+            target.catalog_dataset_id
+            for target, count in publication_match_counts.items()
+            if count == 0
+        ]
+        if unmatched_publication_targets:
+            unmatched = ", ".join(sorted(unmatched_publication_targets))
+            raise ValueError(
+                f"publication target selects no catalog entry: {unmatched}"
+            )
         unused_run_selectors = set(run_ids or {}) - seen_run_selectors
         if unused_run_selectors:
             unused = ", ".join(sorted(unused_run_selectors))
