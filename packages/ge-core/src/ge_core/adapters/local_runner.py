@@ -40,10 +40,12 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
+from copy import deepcopy
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import yaml
@@ -57,6 +59,7 @@ from ge_core.harbor.evidence import (
     EvidenceCleanupResult,
     gc_plugin_state_pass,
 )
+from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.harbor_runtime import (
@@ -224,6 +227,34 @@ class EvidenceCleanupIncomplete(RuntimeError):
         self.cleanup = cleanup
 
 
+async def _run_daemon_call[T](call: Callable[[], T], *, name: str) -> T:
+    """Await synchronous work without enrolling it in loop executor shutdown."""
+    loop = asyncio.get_running_loop()
+    completion: asyncio.Future[T] = loop.create_future()
+
+    def finish(result: T | None, error: BaseException | None) -> None:
+        if completion.done():
+            return
+        if error is not None:
+            completion.set_exception(error)
+        else:
+            completion.set_result(cast(T, result))
+
+    def run() -> None:
+        result: T | None = None
+        error: BaseException | None = None
+        try:
+            result = call()
+        except BaseException as exc:
+            error = exc
+        # The operator loop may already have closed after rollback.
+        with contextlib.suppress(RuntimeError):
+            loop.call_soon_threadsafe(finish, result, error)
+
+    threading.Thread(target=run, name=name, daemon=True).start()
+    return await completion
+
+
 class _HandleReplaced(ValueError):
     """The durable handle was atomically replaced between stat and read."""
 
@@ -266,6 +297,12 @@ class LocalHarborRunner:
         self._source_build_registry_token_path = source_build_registry_token_path
         self._bootstrap_env: dict[str, str] | None = None
         self._runtime_lock = threading.Lock()
+        # ``asyncio.to_thread`` cannot stop ``_submit_sync`` when its awaiting
+        # task is cancelled.  Serialize the final launch boundary with
+        # ``rollback_submission`` so callers can prove that a timed-out submit
+        # either published a handle or can no longer start a process.
+        self._submission_gate = threading.Lock()
+        self._rolled_back_submissions: set[UUID] = set()
         self._environment = environment
         self._n_concurrent_trials = n_concurrent_trials
         self._launch_intent_timeout_seconds = launch_intent_timeout_seconds
@@ -419,7 +456,12 @@ class LocalHarborRunner:
     # -- submit ----------------------------------------------------------
 
     def _render_config(self, spec: JobSpec) -> dict[str, Any]:
-        config = dict(spec.harbor_job_config)
+        from ge_core.harbor.custom_agents import (
+            custom_agent_binding,
+            load_custom_agent_class,
+        )
+
+        config = deepcopy(spec.harbor_job_config)
         if spec.model_route is not None:
             expected_agents = [
                 {"name": target.harness, "model_name": target.harbor_model_name}
@@ -429,6 +471,18 @@ class LocalHarborRunner:
                 raise UnsafeModelRoute(
                     "Harbor config does not match the immutable admitted model route"
                 )
+        agents = config.get("agents", [])
+        if not isinstance(agents, list):
+            raise UnsafeModelRoute("Harbor agents must be a list")
+        for agent in agents:
+            if not isinstance(agent, dict) or not isinstance(agent.get("name"), str):
+                raise UnsafeModelRoute("Harbor agent entry must name a harness")
+            if ":" in agent["name"] or agent.get("import_path") is not None:
+                raise UnsafeModelRoute("User-supplied agent imports are not permitted")
+            binding = custom_agent_binding(agent["name"])
+            if binding is not None:
+                load_custom_agent_class(binding)
+                agent["import_path"] = binding.import_path
         config["job_name"] = str(spec.job_id)
         config["jobs_dir"] = _JOBS_SUBDIR
         environment = dict(config.get("environment") or {})
@@ -979,11 +1033,28 @@ class LocalHarborRunner:
                 os.replace(orphan, secrets_dir)
             raise
 
+    def _stage_frozen_images(self, spec: JobSpec) -> None:
+        """Docker lane: the daemon must hold every image the job froze at
+        submit, staged from the central registry, never from Docker Hub."""
+        images = frozen_images(spec.environment_kwargs)
+        if not images:
+            return
+        staged = stage_local_images(
+            images,
+            registry_host=self._source_build_gcp_registry_host,
+            registry_token_path=self._source_build_registry_token_path,
+        )
+        if staged:
+            logger.info(
+                "job %s staged %d image(s) from the registry", spec.job_id, len(staged)
+            )
+
     def _submit_sync(self, spec: JobSpec) -> RunHandle:
         # Freeze the executable and bootstrap environment before reading any
         # contributor-controlled job fields. Neither resolution input comes
         # from `spec`, and later ambient PATH changes cannot alter this runner.
         harbor_bin, _ = self._runtime()
+        self._stage_frozen_images(spec)
         job_dir = self.job_dir(spec.job_id)
         runtime_state_path = self._prepare_runtime_for_submit(spec.job_id)
         self._discard_orphaned_secrets_before_submit(spec.job_id)
@@ -1092,25 +1163,28 @@ class LocalHarborRunner:
                 command.extend(("--agent-channel", str(agent_channel)))
             if verifier_channel is not None:
                 command.extend(("--verifier-channel", str(verifier_channel)))
-            process = subprocess.Popen(
-                command,
-                cwd=job_dir,
-                env=self._child_env(spec, job_dir, plugin_root=plugin_root),
-                # Own session: the job outlives the API process that started it.
-                start_new_session=True,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            with self._submission_gate:
+                if spec.job_id in self._rolled_back_submissions:
+                    raise RuntimeError("submission was rolled back before launch")
+                process = subprocess.Popen(
+                    command,
+                    cwd=job_dir,
+                    env=self._child_env(spec, job_dir, plugin_root=plugin_root),
+                    # Own session: the job outlives the API process that started it.
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
 
-            handle = RunHandle(
-                job_id=spec.job_id,
-                status=RunStatus.RUNNING,
-                external_ref=str(process.pid),
-                output_dir=self._harbor_output_dir(spec.job_id),
-                started_at=datetime.now(UTC),
-            )
-            self._write_handle(handle)
+                handle = RunHandle(
+                    job_id=spec.job_id,
+                    status=RunStatus.RUNNING,
+                    external_ref=str(process.pid),
+                    output_dir=self._harbor_output_dir(spec.job_id),
+                    started_at=datetime.now(UTC),
+                )
+                self._write_handle(handle)
             return handle
         except BaseException:
             # No durable handle means the worker will retry. Do not leave a
@@ -1142,6 +1216,32 @@ class LocalHarborRunner:
 
     async def submit(self, spec: JobSpec) -> RunHandle:
         return await asyncio.to_thread(self._submit_sync, spec)
+
+    async def submit_abandonable(self, spec: JobSpec) -> RunHandle:
+        """Submit on a daemon thread that does not delay event-loop shutdown.
+
+        Callers must invoke ``rollback_submission`` before abandoning this
+        awaitable. The rollback gate ensures the worker can no longer launch a
+        process; making the worker a daemon then lets a short-lived operator CLI
+        exit even if earlier synchronous preparation remains blocked.
+        """
+        return await _run_daemon_call(
+            lambda: self._submit_sync(spec),
+            name=f"harbor-submit-{spec.job_id}",
+        )
+
+    def _rollback_submission_sync(self, job_id: UUID) -> RunHandle | None:
+        """Fence a pending launch, returning the handle if launch won the race."""
+        with self._submission_gate:
+            self._rolled_back_submissions.add(job_id)
+            return self.read_handle(job_id)
+
+    async def rollback_submission(self, job_id: UUID) -> RunHandle | None:
+        """Ensure a cancelled submission cannot later launch without a handle."""
+        return await _run_daemon_call(
+            lambda: self._rollback_submission_sync(job_id),
+            name=f"harbor-rollback-{job_id}",
+        )
 
     # -- status ----------------------------------------------------------
 
@@ -1360,10 +1460,14 @@ class LocalHarborRunner:
 
         # No exit code and no process: the child was killed before its wrapper
         # could record anything. Report it rather than leaving the job RUNNING
-        # forever -- a stuck job nobody can see is worse than a failed one.
-        persisted.status = RunStatus.FAILED
+        # forever -- a stuck job nobody can see is worse than a failed one. A
+        # cancel marker means our own SIGTERM won that race: CANCELLED, not FAILED.
+        cancelled = (self.job_dir(handle.job_id) / _CANCEL_REQUESTED_FILE).exists()
+        persisted.status = RunStatus.CANCELLED if cancelled else RunStatus.FAILED
         persisted.finished_at = datetime.now(UTC)
-        persisted.error = "harbor process disappeared without an exit code"
+        persisted.error = (
+            None if cancelled else "harbor process disappeared without an exit code"
+        )
         self._write_handle(persisted)
         self._retire_completed_runtime_record(handle.job_id)
         return persisted

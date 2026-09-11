@@ -338,6 +338,87 @@ async def test_submit_writes_a_config_harbor_can_read(tmp_path: Path) -> None:
     assert handle.status is RunStatus.RUNNING
 
 
+async def test_rollback_submission_fences_a_later_process_launch(
+    tmp_path: Path,
+) -> None:
+    runner = LocalHarborRunner(
+        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
+    )
+    spec = _spec()
+
+    assert await runner.rollback_submission(spec.job_id) is None
+
+    with pytest.raises(RuntimeError, match="rolled back before launch"):
+        await runner.submit(spec)
+
+    assert runner.read_handle(spec.job_id) is None
+
+
+def test_abandonable_submission_does_not_delay_asyncio_run_shutdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def blocked_submit(spec: JobSpec) -> RunHandle:
+        started.set()
+        release.wait()
+        finished.set()
+        raise RuntimeError("submission fenced")
+
+    monkeypatch.setattr(runner, "_submit_sync", blocked_submit)
+
+    async def cancel_after_start() -> None:
+        operation = asyncio.create_task(runner.submit_abandonable(_spec()))
+        while not started.is_set():
+            await asyncio.sleep(0)
+        operation.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await operation
+
+    asyncio.run(cancel_after_start())
+
+    assert finished.is_set() is False
+    release.set()
+    assert finished.wait(timeout=2)
+
+
+def test_stalled_rollback_does_not_delay_asyncio_run_shutdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    spec = _spec()
+    started = threading.Event()
+    finished = threading.Event()
+    original_rollback = runner._rollback_submission_sync
+
+    def observed_rollback(job_id: UUID) -> RunHandle | None:
+        started.set()
+        result = original_rollback(job_id)
+        finished.set()
+        return result
+
+    monkeypatch.setattr(runner, "_rollback_submission_sync", observed_rollback)
+    runner._submission_gate.acquire()
+
+    async def cancel_after_start() -> None:
+        operation = asyncio.create_task(runner.rollback_submission(spec.job_id))
+        while not started.is_set():
+            await asyncio.sleep(0)
+        operation.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await operation
+
+    try:
+        asyncio.run(cancel_after_start())
+        assert finished.is_set() is False
+    finally:
+        runner._submission_gate.release()
+    assert finished.wait(timeout=2)
+
+
 async def test_submit_makes_the_platform_job_directory_owner_only(
     tmp_path: Path,
 ) -> None:
@@ -3506,3 +3587,78 @@ def test_read_handle_retries_when_the_old_inode_was_unlinked_before_fstat(
     monkeypatch.setattr(os, "fstat", unlinked_once)
     persisted = runner.read_handle(handle.job_id)
     assert persisted is not None and persisted.job_id == handle.job_id
+
+
+def test_submit_stages_the_frozen_images_before_harbor_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression for the Docker Hub fallback: a job that froze
+    `apex-agents-env:0.2.0` at submit stages it from the registry first."""
+    from ge_core.adapters import local_runner as module
+
+    order: list[str] = []
+    remote = (
+        "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/apex-agents-env@sha256:"
+        + "2" * 64
+    )
+
+    def fake_stage(images, **kwargs):  # noqa: ANN001,ANN003
+        order.append(f"stage:{sorted(images)}")
+        return list(images)
+
+    monkeypatch.setattr(module, "stage_local_images", fake_stage)
+    harbor = _write_success_harbor(tmp_path / "harbor")
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
+    spec = _spec(environment_kwargs={"images": {"apex-agents-env:0.2.0": remote}})
+
+    runner._submit_sync(spec)
+
+    assert order == ["stage:['apex-agents-env:0.2.0']"]
+
+
+async def test_a_cancel_that_races_the_supervisor_records_cancelled_not_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR 345 CI: `test_stop_event_cancels_a_running_phase` cancelled before the
+    supervisor had separated its Harbor session, so the SIGTERM killed the
+    supervisor itself and the job surfaced as FAILED "disappeared" although
+    the cancel marker was on disk. The marker exists to tell those apart."""
+    import subprocess
+    import sys
+
+    harbor = _write_success_harbor(tmp_path / "harbor")
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin=str(harbor))
+    real_popen = subprocess.Popen
+
+    def hold_supervisor(
+        command: list[str], *args: object, **kwargs: object
+    ) -> subprocess.Popen[bytes]:
+        return real_popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"], *args, **kwargs
+        )
+
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.subprocess.Popen", hold_supervisor
+    )
+    handle = await runner.submit(_spec())
+
+    cancelled = await runner.cancel(handle)
+    if cancelled.status is RunStatus.RUNNING:  # no exit code within cancel's wait
+        cancelled = await runner.status(handle)
+
+    assert cancelled.status is RunStatus.CANCELLED
+    assert cancelled.error is None
+
+
+def test_submit_without_frozen_images_never_touches_docker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_core.adapters import local_runner as module
+
+    def boom(*_a, **_k):  # noqa: ANN002,ANN003
+        raise AssertionError("staging must not run for a job with no frozen images")
+
+    monkeypatch.setattr(module, "stage_local_images", boom)
+    harbor = _write_success_harbor(tmp_path / "harbor")
+    runner = LocalHarborRunner(tmp_path / "runs", harbor_bin=str(harbor))
+    runner._submit_sync(_spec())

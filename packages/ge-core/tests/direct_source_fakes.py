@@ -29,6 +29,7 @@ def bind_source(
         gateway_protocol=GatewayProtocol.OPENAI_COMPATIBLE,
         gateway_channel=gateway_protocol_definition(GatewayProtocol.OPENAI_COMPATIBLE),
         admission_blocker="test-only blocked binding",
+        routing_symbol="scoped_model_kwargs",
     )
     probe.binding = binding
     monkeypatch.setattr(custom_agents, "CUSTOM_AGENT_BINDINGS", (binding,))

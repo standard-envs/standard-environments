@@ -130,8 +130,16 @@ function BenchmarkRunLauncherIntent({
     roster,
     targets,
   );
+  // Undefined until GET /credentials has answered; cached rows survive a
+  // later refetch error (see useRunSetupController).
+  const credentialSnapshot = judge.vaultCredentials;
   const refusal =
-    resolveRunTargetRefusal(roster, targets, confirmedDelisted) ??
+    resolveRunTargetRefusal(
+      roster,
+      targets,
+      confirmedDelisted,
+      credentialSnapshot,
+    ) ??
     judge.judgeCatalogRefusal ??
     judgeConfigurationRefusal(
       judge.judgeSources,
@@ -416,6 +424,7 @@ function BenchmarkRunLauncherIntent({
           onTargetsChange={(next) => changeIntent(() => setTargets(next))}
           isLoading={agents.isPending || agents.isError || isSubmitting}
           devUserId={devUserId}
+          credentials={credentialSnapshot}
         />
         <div data-launch-step="judge" className="grid gap-1">
           <JudgeControls

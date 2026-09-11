@@ -170,6 +170,7 @@ RUN test -n "${REWARDKIT_WHEEL}" \
 # platform ingestion and grading cannot drift. Both local packages are copied
 # from this exact source tree; --no-deps keeps the externally pinned set fixed.
 COPY packages/ge-core /src/ge-core
+COPY okf/agents/catalog.json /src/ge-core/src/ge_core/data/agent_catalog.json
 COPY packages/ge-criteria /src/ge-criteria
 RUN uv pip install --no-cache --no-deps /src/ge-core /src/ge-criteria \
     && rm -rf /src/ge-core /src/ge-criteria /usr/local/bin/uv

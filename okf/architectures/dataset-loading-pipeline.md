@@ -37,11 +37,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-10T01:54:21Z"
+  at: "2026-09-11T17:38:18Z"
 verified:
   by: "codex/cli-publication-selector"
-  at: "2026-09-11T18:31:00Z"
-  method: "Re-attested after adding exact publication selection and source-task identity fallback to retained CLI evidence imports. Canonical-name/source-ID disagreements, publication selectors that do not match exactly one catalog entry, and unused or conflicting run selectors now fail before planning; 85 focused inventory, importer, and CLI tests passed. Live dry runs pinned AgencyBench v1.0.0 independently of v1.0.1 and proved DS1000's retained digests match the publication despite its prefixed Harbor names. Prior evidence: Reviewed shared Settings diff for AWS-only schema isolation; dataset loading and workflow settings are unchanged. Focused config regressions passed. No workflow or deployment acceptance claimed. Prior evidence: Re-attested after merging main into 233c-2a; then as before: PR303 main-conflict integration: mechanical Ruff line wrapping in API settings and dataset activities preserves identical Python ASTs; import sorting only in the dataset import test. Ruff passes. Prior evidence: Re-attested after 233c-1 runner-contract digest and the 232/289 main merge; runner code unchanged in behaviour; then as before: 233a round one: one image-config fetch per digest, BotoCoreError fails open, per-digest warning gate, per-region provenance, cached off-loop git probes; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  at: "2026-09-11T22:34:30Z"
+  method: "PR349 main reconciliation preserves both exact publication selection/source-task identity fallback for retained CLI imports and main's Docker image staging contract. Canonical-name/source-ID disagreements, non-unique publication selectors, and conflicting run selectors fail before planning; Docker admission still requires resolved linux/amd64 images. Prior focused CLI evidence tests and current main CI passed; no new live deployment acceptance is claimed."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -58,7 +58,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-10T13:47:30Z"
+timestamp: "2026-09-11T22:34:30Z"
 ---
 
 # Dataset Loading Pipeline Architecture

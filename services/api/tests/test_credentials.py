@@ -3472,3 +3472,203 @@ async def test_refresh_now_reports_only_providers_that_had_a_cache(
     assert named.status_code == 409, named.text
     assert everything.status_code == 200, everything.text
     assert everything.json() == {"cleared": ["claude-code"]}
+
+
+async def test_rotation_preserves_log_context_but_revocation_prevents_refresh(
+    session, secret_store, users
+) -> None:
+    from ge_api.services.credentials import (
+        refresh_subscription_credential,
+        revoke_credential,
+    )
+    from ge_api.services.job_log_redaction import (
+        JobLogRedactionUncertified,
+        load_job_log_redaction_materials,
+        record_job_log_redaction_context,
+    )
+
+    now = int(datetime.now(UTC).timestamp())
+    credential = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 900
+    )
+    original = await secret_store.get(credential.secret_ref)
+    job = JobSubmission(
+        job_id=uuid4(), submitted_by=users["contributor"], harbor_job_config={}
+    )
+    session.add(job)
+    await session.flush()
+    await record_job_log_redaction_context(
+        session,
+        secret_store,
+        job.job_id,
+        [original],
+        credential_ids=[credential.credential_id],
+    )
+    async with _token_endpoint(exp=now + 10 * 86_400) as http:
+        await refresh_subscription_credential(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+            http=http,
+        )
+        assert await load_job_log_redaction_materials(
+            session, secret_store, job.job_id
+        ) == [original]
+        await revoke_credential(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+        )
+        with pytest.raises(CredentialUnusable):
+            await refresh_subscription_credential(
+                session,
+                secret_store,
+                credential_id=credential.credential_id,
+                user_id=users["contributor"],
+                http=http,
+            )
+    with pytest.raises(JobLogRedactionUncertified):
+        await load_job_log_redaction_materials(session, secret_store, job.job_id)
+
+
+@pytest.mark.parametrize("batch_kind", ["preflight", "preflight-refused", "sweep"])
+async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
+    isolated_engine, tmp_path, batch_kind
+) -> None:
+    from ge_api.services.credentials import (
+        preflight_refresh,
+        refresh_expiring_subscription_credentials,
+        revoke_credential,
+    )
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    store = LocalFileSecretStore(tmp_path / "network-locks")
+    user_id = "refresh-lock-owner"
+    now = int(datetime.now(UTC).timestamp())
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.flush()
+        credentials = [
+            await _codex_credential(
+                setup, store, user_id=user_id, exp=now + 900 + index
+            )
+            for index in range(2)
+        ]
+        not_due = await _codex_credential(
+            setup, store, user_id=user_id, exp=now + 86400 * 10
+        )
+        await setup.commit()
+    credentials.sort(key=lambda credential: credential.credential_id)
+    ids = [credential.credential_id for credential in credentials]
+    revoked = credentials[-1]
+    calls = 0
+
+    async def respond(_request):
+        nonlocal calls
+        calls += 1
+        async with factory() as observer:
+            if batch_kind.startswith("preflight"):
+                # This caller already holds its outer lease. A busy refresher
+                # must refuse without acquiring another connection or waiting.
+                await observer.execute(sa.select(1))
+                checkouts = []
+
+                def checked_out(*_args):
+                    checkouts.append(True)
+
+                sa.event.listen(isolated_engine.sync_engine, "checkout", checked_out)
+                try:
+                    with pytest.raises(CredentialUnusable, match="retry.*shortly"):
+                        await preflight_refresh(
+                            observer,
+                            store,
+                            user_id=user_id,
+                            credential_ids=ids,
+                            http=http,
+                        )
+                    assert (
+                        await preflight_refresh(
+                            observer,
+                            store,
+                            user_id=user_id,
+                            credential_ids=[not_due.credential_id],
+                            http=http,
+                        )
+                        == []
+                    )
+                    assert checkouts == []
+                finally:
+                    sa.event.remove(
+                        isolated_engine.sync_engine, "checkout", checked_out
+                    )
+            assert (
+                await observer.scalar(
+                    sa.text(
+                        "SELECT pg_try_advisory_xact_lock("
+                        "hashtextextended('ge:secret-reference-registry', 0))"
+                    )
+                )
+                is True
+            )
+            await observer.execute(
+                sa.select(UserCredential.credential_id)
+                .where(UserCredential.credential_id.in_(ids))
+                .with_for_update(nowait=True)
+            )
+            await observer.commit()
+        if calls == 2 and batch_kind == "preflight-refused":
+            return httpx.Response(400, json={"error": "invalid_grant"})
+        if calls == 2:
+            async with factory() as revoker:
+                await revoke_credential(
+                    revoker, store, credential_id=revoked.credential_id, user_id=user_id
+                )
+                await revoker.commit()
+        return httpx.Response(
+            200,
+            json={
+                "access_token": _codex_jwt(now + 86400 * 10),
+                "refresh_token": f"rotated-{calls}",
+                "id_token": "id-new",
+            },
+        )
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http,
+        factory() as writer,
+    ):
+        if batch_kind.startswith("preflight"):
+            cached = await writer.get(UserCredential, ids[0])
+            writer.add(User(user_id="unrelated-refresh-write", role=Role.CONTRIBUTOR))
+            refusal = (
+                "could not be refreshed"
+                if batch_kind == "preflight-refused"
+                else "revoked during refresh"
+            )
+            with pytest.raises(CredentialUnusable, match=refusal):
+                await preflight_refresh(
+                    writer,
+                    store,
+                    user_id=user_id,
+                    credential_ids=list(reversed(ids)),
+                    http=http,
+                )
+            assert cached.secret_ref != credentials[0].secret_ref
+            await writer.rollback()
+        else:
+            result = await refresh_expiring_subscription_credentials(
+                writer, store, within=timedelta(hours=6), http=http
+            )
+            assert result.refreshed == 1 and result.unavailable == 1
+        await writer.commit()
+    assert calls == 2
+    async with factory() as reader:
+        current = await reader.get(UserCredential, revoked.credential_id)
+        assert (current.revoked_at is None) == (batch_kind == "preflight-refused")
+        assert current.secret_ref == revoked.secret_ref
+        rotated = await reader.get(UserCredential, ids[0])
+        assert rotated.secret_ref != credentials[0].secret_ref
+        assert "rotated-1" in await store.get(rotated.secret_ref)
+        assert await reader.get(User, "unrelated-refresh-write") is None

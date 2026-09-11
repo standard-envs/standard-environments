@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-11T00:04:00Z"
+timestamp: "2026-09-11T17:38:18Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-11T00:04:00Z"
-  method: "Registered CheaperInference as a provider-qualified route, synchronized 60 rows, and completed a paid canary. Added the scheduled catalog job with an 8-add-only apply; direct and Scheduler OAuth executions passed. Security-hardened image ffead06c then passed execution dfwwb with 60 upserts and 0 retirements. No Harbor task or execution-lane acceptance is claimed."
+  at: "2026-09-11T17:38:18Z"
+  method: "PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Registered CheaperInference as a provider-qualified route, synchronized 60 rows, and completed a paid canary. Added the scheduled catalog job with an 8-add-only apply; direct and Scheduler OAuth executions passed. Security-hardened image ffead06c then passed execution dfwwb with 60 upserts and 0 retirements. No Harbor task or execution-lane acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -57,6 +57,18 @@ The platform gateway is a LiteLLM proxy that turns operator upstream provider
 credentials (OpenRouter and CheaperInference today, plus self-hosted servers through the relay) into one
 budgeted virtual key per job. This document is about the addresses: who dials
 the gateway, from where, and what happens when a lane cannot.
+
+## Direct policy admission
+
+The twelve maintained direct policies declare an OpenAI-compatible gateway
+channel and the `scoped_model_kwargs` routing symbol. Registry refresh parses
+their declared source closure to confirm that the policy calls that symbol;
+the source identity also includes the binding's admission blocker. Cold
+admission imports run against LiteLLM's local cost map so catalog construction
+cannot trigger a remote refresh. The retained ledger contains fourteen real-run
+records bound to the current hashes of all twelve policies. Their roster rows
+map to the caller's OpenRouter API-key credential, which is then selected for
+job submission through the ordinary gateway path.
 
 ## Two addresses, one gateway
 

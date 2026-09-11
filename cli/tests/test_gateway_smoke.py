@@ -5,15 +5,44 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from pydantic import SecretStr
 
 from ge_cli import _gateway_smoke
 from ge_core.config import MeterSettings, Settings
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.ports.runner import RunHandle, RunStatus
+
+
+@pytest.fixture(autouse=True)
+def scoped_gateway_key(monkeypatch: pytest.MonkeyPatch):
+    mint = AsyncMock(
+        return_value=SimpleNamespace(
+            secret=SecretStr("sk-test-scoped-smoke"),
+            token_id="test-scoped-token-id",
+        )
+    )
+    revoke = AsyncMock()
+    revoke_alias = AsyncMock()
+    monkeypatch.setattr(_gateway_smoke.LiteLlmProxyClient, "mint_scoped_key", mint)
+    monkeypatch.setattr(_gateway_smoke.LiteLlmProxyClient, "revoke_virtual_key", revoke)
+    monkeypatch.setattr(
+        _gateway_smoke.LiteLlmProxyClient,
+        "revoke_virtual_key_alias",
+        revoke_alias,
+    )
+    yield SimpleNamespace(mint=mint, revoke=revoke, revoke_alias=revoke_alias)
+    if mint.await_count:
+        mint.assert_awaited_once()
+        assert revoke.await_count + revoke_alias.await_count == 1
+    else:
+        revoke.assert_not_awaited()
+        revoke_alias.assert_not_awaited()
 
 
 def _trial_result() -> dict:
@@ -47,6 +76,7 @@ class _Runner:
         self.cleanup_complete = True
         self.cancelled = False
         self.cancel_calls = 0
+        self.submission_rolled_back = False
 
     async def submit(self, spec):
         self.spec = spec
@@ -56,6 +86,9 @@ class _Runner:
             output_dir=self.output,
             error=("agent failed" if self.initial_status is RunStatus.FAILED else None),
         )
+
+    async def submit_abandonable(self, spec):
+        return await self.submit(spec)
 
     async def status(self, handle):
         return handle
@@ -67,6 +100,10 @@ class _Runner:
 
     async def collect(self, handle):
         return json.loads((self.output / "result.json").read_text())
+
+    async def rollback_submission(self, job_id):
+        self.submission_rolled_back = True
+        return None
 
     def discard_secrets(self, job_id):
         self.cleaned = True
@@ -157,7 +194,7 @@ async def test_operator_smoke_requires_both_litellm_settings(
 
 @pytest.mark.asyncio
 async def test_operator_smoke_records_only_a_successful_sanitized_trial(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scoped_gateway_key
 ) -> None:
     task = tmp_path / "task"
     task.mkdir()
@@ -192,6 +229,17 @@ async def test_operator_smoke_records_only_a_successful_sanitized_trial(
 
     assert proof.harness == "goose"
     assert runner.cleaned is True
+    assert runner.spec.gateway_runtime.key == "sk-test-scoped-smoke"
+    assert scoped_gateway_key.mint.await_args.kwargs == {
+        "alias": f"ge-smoke-{runner.spec.job_id}",
+        "models": ("openrouter/inclusionai/ling-3.0-flash-fin:free",),
+        "max_budget_usd": 0.10,
+        "duration": "70s",
+        "metadata": {
+            "purpose": "operator-harness-smoke",
+            "job_id": str(runner.spec.job_id),
+        },
+    }
     assert runner.spec.harbor_job_config["agents"] == [
         {
             "name": "goose",
@@ -200,6 +248,7 @@ async def test_operator_smoke_records_only_a_successful_sanitized_trial(
     ]
     retained = proof_path.read_text()
     assert "sk-test-gateway-secret" not in retained
+    assert "sk-test-scoped-smoke" not in retained
     assert proof.trial_result_sha256 in retained
 
 
@@ -363,8 +412,257 @@ async def test_submit_cancellation_waits_for_handle_then_terminates(
 
 
 @pytest.mark.asyncio
-async def test_operator_smoke_routes_a_self_hosted_judge_through_the_gateway(
+async def test_submit_timeout_stops_waiting_after_grace_and_revokes_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scoped_gateway_key
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    runner = _Runner(tmp_path / "run", status=RunStatus.RUNNING)
+    submit_cancelled = asyncio.Event()
+    release_submit = asyncio.Event()
+
+    async def stuck_submit(spec):
+        runner.spec = spec
+        try:
+            await release_submit.wait()
+        finally:
+            submit_cancelled.set()
+
+    runner.submit = stuck_submit
+
+    async def rollback_submission(job_id):
+        runner.submission_rolled_back = True
+        release_submit.set()
+        return None
+
+    runner.rollback_submission = rollback_submission
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(_gateway_smoke, "_SUBMIT_SETTLEMENT_GRACE_SECONDS", 0.01)
+
+    with pytest.raises(ValueError, match="gateway smoke timed out after 0.01s"):
+        await asyncio.wait_for(
+            _gateway_smoke.run_gateway_smoke(
+                settings=_settings(tmp_path),
+                task=task,
+                harness="goose",
+                gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+                proof_path=tmp_path / "gateway-smokes.json",
+                registry_path=tmp_path / "harnesses.json",
+                timeout_seconds=0.01,
+            ),
+            timeout=2.0,
+        )
+
+    await asyncio.wait_for(submit_cancelled.wait(), timeout=2.0)
+    scoped_gateway_key.revoke.assert_awaited_once_with("test-scoped-token-id")
+    assert runner.submission_rolled_back is True
+    assert runner.cleaned is True
+
+
+@pytest.mark.asyncio
+async def test_submit_timeout_bounds_a_stalled_rollback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scoped_gateway_key
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    runner = _Runner(tmp_path / "run", status=RunStatus.RUNNING)
+    rollback_started = asyncio.Event()
+
+    async def stuck_submit(spec):
+        runner.spec = spec
+        await asyncio.Event().wait()
+
+    async def stuck_rollback(job_id):
+        rollback_started.set()
+        await asyncio.Event().wait()
+
+    runner.submit = stuck_submit
+    runner.rollback_submission = stuck_rollback
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(_gateway_smoke, "_SUBMIT_SETTLEMENT_GRACE_SECONDS", 0.01)
+    monkeypatch.setattr(_gateway_smoke, "_ROLLBACK_SETTLEMENT_GRACE_SECONDS", 0.01)
+
+    with pytest.raises(ValueError, match="gateway smoke timed out after 0.01s"):
+        await asyncio.wait_for(
+            _gateway_smoke.run_gateway_smoke(
+                settings=_settings(tmp_path),
+                task=task,
+                harness="goose",
+                gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+                proof_path=tmp_path / "gateway-smokes.json",
+                registry_path=tmp_path / "harnesses.json",
+                timeout_seconds=0.01,
+            ),
+            timeout=2.0,
+        )
+
+    assert rollback_started.is_set()
+    scoped_gateway_key.revoke.assert_awaited_once_with("test-scoped-token-id")
+    assert runner.cleaned is True
+
+
+@pytest.mark.asyncio
+async def test_indeterminate_mint_revokes_its_known_alias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scoped_gateway_key
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    runner = _Runner(tmp_path / "run")
+    scoped_gateway_key.mint.side_effect = RuntimeError("mint response lost")
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+
+    with pytest.raises(RuntimeError, match="mint response lost"):
+        await _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=tmp_path / "gateway-smokes.json",
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=10,
+        )
+
+    alias = scoped_gateway_key.mint.await_args.kwargs["alias"]
+    scoped_gateway_key.revoke_alias.assert_awaited_once_with(alias)
+    scoped_gateway_key.revoke.assert_not_awaited()
+    assert runner.cleaned is True
+
+
+@pytest.mark.asyncio
+async def test_mint_cancellation_captures_and_revokes_the_created_grant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scoped_gateway_key
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    runner = _Runner(tmp_path / "run")
+    mint_started = asyncio.Event()
+    release_mint = asyncio.Event()
+    grant = scoped_gateway_key.mint.return_value
+
+    async def delayed_mint(**kwargs):
+        mint_started.set()
+        await release_mint.wait()
+        return grant
+
+    scoped_gateway_key.mint.side_effect = delayed_mint
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    execution = asyncio.create_task(
+        _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=tmp_path / "gateway-smokes.json",
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=10,
+        )
+    )
+    await mint_started.wait()
+    execution.cancel()
+    await asyncio.sleep(0)
+    assert execution.done() is False
+    release_mint.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await execution
+
+    scoped_gateway_key.revoke.assert_awaited_once_with("test-scoped-token-id")
+    assert runner.spec is None
+    assert runner.cleaned is True
+
+
+@pytest.mark.asyncio
+async def test_smoke_timeout_includes_submission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    runner = _Runner(tmp_path / "run", status=RunStatus.RUNNING)
+
+    async def delayed_submit(spec):
+        runner.spec = spec
+        await asyncio.sleep(0.05)
+        return RunHandle(
+            job_id=spec.job_id,
+            status=RunStatus.RUNNING,
+            output_dir=runner.output,
+        )
+
+    runner.submit = delayed_submit
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+
+    with pytest.raises(ValueError, match="gateway smoke timed out after 0.01s"):
+        await _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=tmp_path / "gateway-smokes.json",
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=0.01,
+        )
+
+    assert runner.cancelled is True
+    assert runner.cleaned is True
+
+
+@pytest.mark.asyncio
+async def test_revoke_cancellation_finishes_revocation_then_propagates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scoped_gateway_key
+) -> None:
+    task = tmp_path / "task"
+    task.mkdir()
+    (task / "task.toml").write_text("schema_version = '1.4'\n")
+    output = tmp_path / "run"
+    trial = output / "trial"
+    trial.mkdir(parents=True)
+    (output / "result.json").write_text("{}")
+    (trial / "result.json").write_text(json.dumps(_trial_result()))
+    runner = _Runner(output)
+    revoke_started = asyncio.Event()
+    release_revoke = asyncio.Event()
+
+    async def delayed_revoke(token_id):
+        revoke_started.set()
+        await release_revoke.wait()
+
+    scoped_gateway_key.revoke.side_effect = delayed_revoke
+    monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
+    monkeypatch.setattr(
+        _gateway_smoke, "refresh_harness_registry", lambda *a, **k: None
+    )
+    execution = asyncio.create_task(
+        _gateway_smoke.run_gateway_smoke(
+            settings=_settings(tmp_path),
+            task=task,
+            harness="goose",
+            gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
+            proof_path=tmp_path / "gateway-smokes.json",
+            registry_path=tmp_path / "harnesses.json",
+            timeout_seconds=10,
+        )
+    )
+    await revoke_started.wait()
+    execution.cancel()
+    await asyncio.sleep(0)
+    assert execution.done() is False
+    release_revoke.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await execution
+
+    scoped_gateway_key.revoke.assert_awaited_once_with("test-scoped-token-id")
+    assert runner.cleaned is True
+
+
+@pytest.mark.asyncio
+async def test_operator_smoke_routes_a_self_hosted_judge_through_the_gateway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scoped_gateway_key
 ) -> None:
     task = tmp_path / "task"
     task.mkdir()
@@ -402,6 +700,10 @@ async def test_operator_smoke_routes_a_self_hosted_judge_through_the_gateway(
         judge="sh-0123abcd-qwen",
     )
     assert runner.spec.extra_env == {"REWARDKIT_JUDGE": "openai/sh-0123abcd-qwen"}
+    assert scoped_gateway_key.mint.await_args.kwargs["models"] == (
+        "openrouter/inclusionai/ling-3.0-flash-fin:free",
+        "sh-0123abcd-qwen",
+    )
 
 
 @pytest.mark.asyncio
@@ -417,12 +719,17 @@ async def test_operator_smoke_records_the_job_in_a_dated_jobs_folder(
     (output / "result.json").write_text("{}")
     (trial / "result.json").write_text(json.dumps(_trial_result()))
     key = "sk-test-gateway-secret"
+    scoped_key = "sk-test-scoped-smoke"
     channels = output / "secrets"
     channels.mkdir()
     (channels / "agent-channel.json").write_text(json.dumps({"OPENAI_API_KEY": key}))
     (trial / "agent").mkdir()
-    (trial / "agent" / "log.txt").write_text(f"Authorization: Bearer {key}\nok\n")
-    (trial / "agent" / "state.db").write_bytes(b"\x00\xff" + key.encode() + b"\x00")
+    (trial / "agent" / "log.txt").write_text(
+        f"Authorization: Bearer {key}\nscoped={scoped_key}\nok\n"
+    )
+    (trial / "agent" / "state.db").write_bytes(
+        b"\x00\xff" + key.encode() + b"\x00" + scoped_key.encode()
+    )
     runner = _Runner(output)
     monkeypatch.setattr(_gateway_smoke, "LocalHarborRunner", lambda *a, **k: runner)
     monkeypatch.setattr(
@@ -453,11 +760,15 @@ async def test_operator_smoke_records_the_job_in_a_dated_jobs_folder(
     # redacted, a binary holding it dropped and named in the provenance.
     assert not (recorded / "secrets").exists()
     log = (recorded / "trial" / "agent" / "log.txt").read_text()
-    assert key not in log and "[redacted-gateway-key]" in log
+    assert key not in log and scoped_key not in log
+    assert "[redacted-gateway-key]" in log
     assert not (recorded / "trial" / "agent" / "state.db").exists()
     assert "Dropped (held gateway key material): `trial/agent/state.db`" in provenance
     assert not any(
-        key.encode() in p.read_bytes() for p in recorded.rglob("*") if p.is_file()
+        secret.encode() in p.read_bytes()
+        for p in recorded.rglob("*")
+        if p.is_file()
+        for secret in (key, scoped_key)
     )
 
 

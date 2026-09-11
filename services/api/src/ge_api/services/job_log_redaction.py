@@ -1,0 +1,242 @@
+"""Per-capture secret-store copies preserve exact scrubbing inputs after rotation."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.selectable import Exists
+
+from ge_api.db.tables import (
+    JobLogRedactionContext,
+    JobLogRedactionCredential,
+    UserCredential,
+)
+from ge_api.services.credentials import lock_secret_registry
+from ge_core.ports.secrets import SecretStore
+
+MAX_CONTEXT_BYTES = 1024 * 1024
+MAX_CONTEXTS = 128
+MAX_JOB_CONTEXT_BYTES = 16 * 1024 * 1024
+_UNAVAILABLE_CONTEXT = {"format": "ge-log-redaction-unavailable/v1"}
+
+
+class JobLogRedactionUnavailable(ValueError):
+    """A recorded capture cannot supply its complete redaction context."""
+
+
+class JobLogRedactionUncertified(JobLogRedactionUnavailable):
+    """Uncertified diagnostics stay hidden while execution may continue."""
+
+
+def _encode_materials(materials: Sequence[str]) -> str:
+    if isinstance(materials, str) or not all(
+        isinstance(item, str) for item in materials
+    ):
+        raise ValueError("redaction materials must be a sequence of strings")
+    unique: set[str] = set()
+    minimum_bytes = 2
+    for material in materials:
+        if len(material) > MAX_CONTEXT_BYTES:
+            return json.dumps(_UNAVAILABLE_CONTEXT)
+        if material in unique:
+            continue
+        minimum_bytes += len(material) + 2 + (2 if unique else 0)
+        if minimum_bytes > MAX_CONTEXT_BYTES:
+            return json.dumps(_UNAVAILABLE_CONTEXT)
+        unique.add(material)
+    payload = json.dumps(sorted(unique), ensure_ascii=True)
+    if len(payload.encode()) > MAX_CONTEXT_BYTES:
+        return json.dumps(_UNAVAILABLE_CONTEXT)
+    return payload
+
+
+async def record_job_log_redaction_context(
+    session: AsyncSession,
+    secret_store: SecretStore,
+    job_id: UUID,
+    materials: Sequence[str],
+    *,
+    diagnostics_unavailable: bool = False,
+    credential_ids: Sequence[UUID] = (),
+) -> JobLogRedactionContext:
+    """Append a capture before launch; the caller commits before starting execution."""
+    payload = (
+        json.dumps(_UNAVAILABLE_CONTEXT)
+        if diagnostics_unavailable
+        else _encode_materials(materials)
+    )
+    await lock_secret_registry(session)
+    ids = set(credential_ids)
+    usable_ids = set(
+        await session.scalars(
+            sa.select(UserCredential.credential_id).where(
+                UserCredential.credential_id.in_(ids),
+                UserCredential.revoked_at.is_(None),
+            )
+        )
+    )
+    if usable_ids != ids:
+        raise JobLogRedactionUnavailable("injected credential is no longer available")
+    count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(JobLogRedactionContext)
+        .where(JobLogRedactionContext.job_id == job_id)
+    )
+    if count is not None and count > MAX_CONTEXTS:
+        # An overflow row already makes this job permanently unreadable.
+        previous = await session.scalar(
+            sa.select(JobLogRedactionContext)
+            .where(JobLogRedactionContext.job_id == job_id)
+            .limit(1)
+        )
+        assert previous is not None
+        return previous
+    if count == MAX_CONTEXTS:
+        payload = json.dumps(_UNAVAILABLE_CONTEXT)
+    # A rolled-back insert leaves only an orphan; the serialized GC reclaims it.
+    ref = await secret_store.put(payload)
+    context = JobLogRedactionContext(context_id=uuid4(), job_id=job_id, secret_ref=ref)
+    session.add(context)
+    await session.flush()
+    session.add_all(
+        JobLogRedactionCredential(
+            context_id=context.context_id, credential_id=credential_id
+        )
+        for credential_id in ids
+    )
+    await session.flush()
+    return context
+
+
+async def load_job_log_redaction_materials(
+    session: AsyncSession, secret_store: SecretStore, job_id: UUID
+) -> list[str] | None:
+    """Return every recorded capture, or None when this job has no capture context."""
+    invalid = await session.scalar(
+        sa.select(sa.literal(True))
+        .select_from(JobLogRedactionContext)
+        .where(
+            JobLogRedactionContext.job_id == job_id,
+            _revoked_context(),
+        )
+        .limit(1)
+    )
+    if invalid:
+        raise JobLogRedactionUncertified("capture credential was revoked or erased")
+    records = list(
+        await session.execute(
+            sa.select(
+                JobLogRedactionContext.secret_ref, JobLogRedactionContext.invalidated_at
+            )
+            .where(JobLogRedactionContext.job_id == job_id)
+            .order_by(JobLogRedactionContext.context_id)
+            .limit(MAX_CONTEXTS + 1)
+        )
+    )
+    if not records:
+        return None
+    if any(invalidated_at is not None for _, invalidated_at in records):
+        raise JobLogRedactionUncertified("capture material was revoked")
+    if len(records) > MAX_CONTEXTS:
+        raise JobLogRedactionUncertified("job redaction context count exceeds limit")
+    materials: set[str] = set()
+    total_bytes = 0
+    for ref, _ in records:
+        try:
+            payload = await secret_store.get(ref)
+            size = len(payload.encode())
+            total_bytes += size
+            if size > MAX_CONTEXT_BYTES:
+                raise ValueError("redaction context exceeds size limit")
+            if total_bytes > MAX_JOB_CONTEXT_BYTES:
+                raise JobLogRedactionUncertified(
+                    "job redaction context size exceeds limit"
+                )
+            values = json.loads(payload)
+            if values == _UNAVAILABLE_CONTEXT:
+                raise JobLogRedactionUncertified(
+                    "capture is not certified for diagnostic previews"
+                )
+            if not isinstance(values, list) or not all(
+                isinstance(item, str) for item in values
+            ):
+                raise ValueError("invalid redaction context")
+        except JobLogRedactionUncertified:
+            raise
+        except Exception:
+            raise JobLogRedactionUnavailable(
+                "recorded log redaction context is unavailable"
+            ) from None
+        materials.update(values)
+    return sorted(materials)
+
+
+async def load_job_log_redaction_credential_ids(
+    session: AsyncSession, job_id: UUID
+) -> set[UUID]:
+    """Carry source identities with inherited material under the registry lock."""
+    ids = await session.scalars(
+        sa.select(JobLogRedactionCredential.credential_id)
+        .join(JobLogRedactionContext)
+        .where(
+            JobLogRedactionContext.job_id == job_id,
+            JobLogRedactionCredential.credential_id.is_not(None),
+        )
+    )
+    return {credential_id for credential_id in ids if credential_id is not None}
+
+
+def _revoked_context() -> Exists:
+    return sa.exists(
+        sa.select(JobLogRedactionCredential.association_id)
+        .outerjoin(UserCredential)
+        .where(
+            JobLogRedactionCredential.context_id == JobLogRedactionContext.context_id,
+            sa.or_(
+                JobLogRedactionCredential.credential_id.is_(None),
+                UserCredential.revoked_at.is_not(None),
+            ),
+        )
+    )
+
+
+async def purge_revoked_job_log_contexts(
+    session: AsyncSession, secret_store: SecretStore, *, limit: int = 32
+) -> int:
+    """Delete a bounded batch; failed refs rotate behind unattempted work."""
+    contexts = list(
+        await session.scalars(
+            sa.select(JobLogRedactionContext)
+            .where(
+                JobLogRedactionContext.purged_at.is_(None),
+                sa.or_(
+                    JobLogRedactionContext.invalidated_at.is_not(None),
+                    _revoked_context(),
+                ),
+            )
+            .order_by(
+                JobLogRedactionContext.purge_attempted_at.asc().nulls_first(),
+                JobLogRedactionContext.context_id,
+            )
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+    )
+    purged = 0
+    for context in contexts:
+        moment = datetime.now(UTC)
+        context.invalidated_at = context.invalidated_at or moment
+        context.purge_attempted_at = moment
+        try:
+            await secret_store.delete(context.secret_ref)
+        except Exception:
+            continue
+        context.purged_at = moment
+        purged += 1
+    await session.flush()
+    return purged

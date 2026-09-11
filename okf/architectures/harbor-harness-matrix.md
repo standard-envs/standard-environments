@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-10T21:37:24Z"
+timestamp: "2026-09-11T19:35:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "codex/ge-265-gcp-auth-host"
-  at: "2026-09-10T21:37:24Z"
-  method: "PR303 main-conflict integration: mechanical Ruff line wrapping in API settings and dataset activities preserves identical Python ASTs; import sorting only in the dataset import test. Ruff passes. Prior evidence: source-bound registry tests, scoped credential tests, local gateway and MCP canaries; per-route evidence and remaining blockers in the route matrix. ticket 403: removed the OpenAPI-only x_dev_user parameter from get_current_user and the dead devUserId argument from every web data client; DevHeaderIdentity still reads request.headers directly and identity now travels via the ge-dev-user cookie through the /api/ge bridge, so harness/roster routing through this dependency is unaffected."
+  by: "controller"
+  at: "2026-09-11T19:35:00Z"
+  method: "PR330 registered twelve direct policies from maintained bindings and verified source-bound admission, routing-symbol rederivation, credential selection, retained proof hashes, runner-contract closure, and API roster/catalog behavior. PR346 then verified vault-derived native credential selection, ordered-route refusal, deleted-credential repair, cached-snapshot validation, and launch propagation with focused web tests."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -55,6 +55,19 @@ covers:
 
 # Harbor Harness and Provider Matrix Architecture
 
+## Direct benchmark policies (2026-09-10)
+
+The [agent catalog](../agents/README.md) supplies twelve maintained direct
+`BaseAgent` bindings. The factory-derived registry includes them in the runtime
+roster and local runner, and the API serves them through `GET /agents`. Their
+source identities cover the policy closure, declared routing symbol, gateway
+channel and admission blocker. Admission rederives evidence that each policy
+calls `scoped_model_kwargs`, while cold imports use the local LiteLLM cost map.
+Fourteen retained real-run records bind all twelve policies to their current
+source hashes. The runner image contract covers the complete declared source
+closure. Harbor still owns execution and environments; GUI select-to-results
+acceptance remains a separate gate.
+
 ## Implemented contract (source checked 2026-09-05)
 
 Harbor's installed factory, pinned revision, provider declarations, and retained
@@ -73,6 +86,11 @@ The Harbor roster adapter derives native definitions and credential/provider
 compatibility from the pinned runtime. The frontend `harness-routing.ts` helper
 uses the served roster and catalog freshness to determine offered models and
 native, platform-gateway, or self-hosted route selection.
+When the vault holds more than one usable credential for the agent's provider
+and kinds, the launch form's route select lists each one (the same
+`GET /credentials` rows the judge picker reads) and the chosen `credential_id`
+travels on the launch; with no list it falls back to the server's preferred
+credential (PR 346).
 
 The API `model_catalogs.py` service supplies both agent and judge catalogs. It
 selects runnable credentials by provider and skips live CLI enumeration when the

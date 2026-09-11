@@ -131,6 +131,11 @@ def _agent(tmp_path, **kwargs):
     return ArchipelagoLoopAgent(**values)
 
 
+def test_loop_rejects_trajectory_resume(tmp_path):
+    with pytest.raises(ValueError, match="does not support trajectory resume"):
+        _agent(tmp_path, load_trajectory="prior.json")
+
+
 def _response(message, usage=None, cost=None):
     values = {"choices": [{"message": message}]}
     if usage is not None:
