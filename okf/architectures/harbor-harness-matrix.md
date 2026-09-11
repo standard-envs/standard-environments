@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-11T19:10:00Z"
+timestamp: "2026-09-11T19:46:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "codex/ge-265-gcp-auth-host"
-  at: "2026-09-11T19:10:00Z"
-  method: "Re-attested for CheaperInference user BYOK: server-advertised credential options, credential-bound model routes, catalog freshness, and harness selection were verified by API and web regressions plus the full affected gates. Prior route-matrix evidence remains applicable."
+  by: "codex/pr348-currency"
+  at: "2026-09-11T19:46:00Z"
+  method: "Combined PR330 direct-policy registry evidence with PR348 CheaperInference BYOK routing. Source-bound admission, retained proof, API roster, credential-bound routes, catalog freshness, and harness selection passed their focused suites and the PR348 touched-surface gate."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -57,11 +57,16 @@ covers:
 
 ## Direct benchmark policies (2026-09-10)
 
-The [agent catalog](../agents/README.md) adds twelve exact `BaseAgent` bindings
-as provenance candidates. This catalog layer does not add them to the roster,
-runner or gateway support matrix. Registration and source-bound gateway proofs
-belong to the following registry layer; short-lived smoke credentials belong to
-the subsequent smoke-runner layer. Harbor still owns execution and environments.
+The [agent catalog](../agents/README.md) supplies twelve maintained direct
+`BaseAgent` bindings. The factory-derived registry includes them in the runtime
+roster and local runner, and the API serves them through `GET /agents`. Their
+source identities cover the policy closure, declared routing symbol, gateway
+channel and admission blocker. Admission rederives evidence that each policy
+calls `scoped_model_kwargs`, while cold imports use the local LiteLLM cost map.
+Fourteen retained real-run records bind all twelve policies to their current
+source hashes. The runner image contract covers the complete declared source
+closure. Harbor still owns execution and environments; GUI select-to-results
+acceptance remains a separate gate.
 
 ## Implemented contract (source checked 2026-09-05)
 

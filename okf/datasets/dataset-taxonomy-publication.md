@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-11T19:10:00Z"
+timestamp: "2026-09-11T19:47:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -20,8 +20,8 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "controller"
-  at: "2026-09-11T19:10:00Z"
-  method: "Re-attested after additive credential-bound model-route fields and credential-option schemas in the shared API/OpenAPI contract; dataset taxonomy and publication behavior are unchanged. Contract generation, focused API/web regressions, and the full affected gates passed."
+  at: "2026-09-11T19:47:00Z"
+  method: "Re-attested after the shared web hook separated stored-credential authority from optional provider discovery. Dataset taxonomy, filters, and publication behavior are unchanged; the PR348 touched-surface gate passed 6,393 Python and 1,416 web tests."
   status: pass
 stale_after: "2027-08-29"
 related:

@@ -39,9 +39,19 @@ supersedes:
 
 ## Contract Overview
 
-`GET /agents` resolves every native Harbor 0.21 harness against the caller's
-credential metadata and the retained harness registry. It returns availability,
-an actionable refusal reason, a model catalog, and source-backed routing facts.
+`GET /agents` resolves every native Harbor 0.22 harness and twelve maintained
+direct policies against the caller's credential metadata and the retained
+harness registry. It returns availability, an actionable refusal reason, a
+model catalog, and source-backed routing facts. The default page size is 100,
+which includes all 53 current roster rows; explicit `limit` and `offset` remain
+bounded pagination controls.
+
+Direct policies use the OpenRouter API-key credential path. Their binding,
+source identity, retained gateway proof and declared provider/routing facts all
+have to agree before the roster admits a route. `GET /agents/catalog` combines
+pinned native discovery with all 26 maintained provenance entries and preserves
+a failed direct import as a blocked item instead of hiding it. The GUI does not
+yet provide select-to-results acceptance for these policies.
 
 The shared vocabulary in `ge_core.models.agent_roster` includes:
 

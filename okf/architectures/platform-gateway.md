@@ -58,6 +58,18 @@ credentials (OpenRouter and CheaperInference today, plus self-hosted servers thr
 budgeted virtual key per job. This document is about the addresses: who dials
 the gateway, from where, and what happens when a lane cannot.
 
+## Direct policy admission
+
+The twelve maintained direct policies declare an OpenAI-compatible gateway
+channel and the `scoped_model_kwargs` routing symbol. Registry refresh parses
+their declared source closure to confirm that the policy calls that symbol;
+the source identity also includes the binding's admission blocker. Cold
+admission imports run against LiteLLM's local cost map so catalog construction
+cannot trigger a remote refresh. The retained ledger contains fourteen real-run
+records bound to the current hashes of all twelve policies. Their roster rows
+map to the caller's OpenRouter API-key credential, which is then selected for
+job submission through the ordinary gateway path.
+
 ## Two addresses, one gateway
 
 | Address | Who dials it | Setting |

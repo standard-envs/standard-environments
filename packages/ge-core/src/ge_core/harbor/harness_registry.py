@@ -14,6 +14,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from ge_core.harbor.custom_agents import (
+    CUSTOM_AGENT_BINDINGS,
+    custom_agent_binding,
+    custom_agent_source_sha256,
+    load_custom_agent_class,
+)
 from ge_core.harbor.import_environment import (
     local_litellm_model_cost_map,
     serialized_harbor_imports,
@@ -43,7 +49,7 @@ from ge_core.ports.gateway_route import (
     gateway_protocol_definition,
 )
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 SMOKE_PROOF_SCHEMA_VERSION = 1
 SOURCE_COMMAND = "ge registry refresh-harnesses"
 MAX_SNAPSHOT_AGE_SECONDS = 24 * 60 * 60
@@ -375,6 +381,12 @@ class HarnessRegistryView:
             row = rows.get(harness)
             if row is None:
                 raise ValueError(f"{harness} has no retained Harbor routing evidence")
+            binding = custom_agent_binding(harness)
+            if binding is not None:
+                with local_litellm_model_cost_map():
+                    load_custom_agent_class(binding)
+                if row.source_sha256 != custom_agent_source_sha256(binding):
+                    raise ValueError(f"{harness} direct agent source has changed")
             if row.gateway_blocker is not None:
                 raise ValueError(row.gateway_blocker)
             if row.gateway_protocol is GatewayProtocol.UNPROVEN and (
@@ -598,10 +610,35 @@ def gateway_smoke_proof_from_trial_result(
     trial_id = trial.get("id")
     if not isinstance(trial_id, str) or not trial_id:
         raise ValueError("gateway smoke trial identity is missing")
+    binding = custom_agent_binding(harness)
+    source_sha256 = support.source_sha256
+    if binding is not None:
+        load_custom_agent_class(binding)
+        source_sha256 = custom_agent_source_sha256(binding)
+        metadata = trial["agent_result"].get("metadata")
+        recorded = (
+            metadata.get("direct_port_source") if isinstance(metadata, dict) else None
+        )
+        if (
+            not isinstance(recorded, dict)
+            or type(recorded.get("schema_version")) is not int
+            or recorded
+            != {
+                "schema_version": 1,
+                "harness_source_sha256": source_sha256,
+                "harbor_source": _current_source(),
+                "finalized": True,
+            }
+            or recorded.get("finalized") is not True
+            or configured.get("import_path") != binding.import_path
+        ):
+            raise ValueError(
+                "gateway smoke lacks finalized direct agent source evidence"
+            )
     return GatewaySmokeProof(
         recorded_at=_utcnow(),
         harness=harness,
-        harness_source_sha256=support.source_sha256,
+        harness_source_sha256=source_sha256,
         provider=smoke_provider_for(gateway_model),
         gateway_model=gateway_model,
         harbor_model=expected_harbor_model,
@@ -660,13 +697,19 @@ def discover_harness_registry(
         from harbor.agents.factory import AgentFactory
         from harbor.agents.installed.base import BaseInstalledAgent
 
-        for name in AgentFactory._AGENT_MAP:
-            harness = name.value
+        entries = [(name.value, name) for name in AgentFactory._AGENT_MAP]
+        entries.extend((binding.name, None) for binding in CUSTOM_AGENT_BINDINGS)
+        for harness, name in entries:
             load_error: str | None = None
             default_provider: str | None = None
             external_cli = False
             try:
-                agent_class = AgentFactory.get_agent_class(name)
+                binding = custom_agent_binding(harness)
+                agent_class = (
+                    load_custom_agent_class(binding)
+                    if binding is not None
+                    else AgentFactory.get_agent_class(name)
+                )
                 connection = getattr(agent_class, "MODEL_CONNECTION", None)
                 provider = getattr(connection, "default_provider", None)
                 default_provider = str(provider) if provider is not None else None
@@ -769,6 +812,15 @@ def _read_current_snapshot(
         return None
     if snapshot.get("source") != _current_source():
         return None
+    rows = {
+        row.get("name"): row for row in snapshot["harnesses"] if isinstance(row, dict)
+    }
+    for binding in CUSTOM_AGENT_BINDINGS:
+        row = rows.get(binding.name)
+        if row is None or row.get("source_sha256") != custom_agent_source_sha256(
+            binding
+        ):
+            return None
     if snapshot.get("smoke_proofs_digest") != smoke_proofs_digest:
         return None
     return snapshot

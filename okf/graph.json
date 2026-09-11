@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T19:41:51.554609+00:00",
+    "extracted_at": "2026-09-11T19:48:00.558610+00:00",
     "root_path": ".",
-    "node_count": 346,
-    "edge_count": 853,
-    "density": 0.007146,
+    "node_count": 347,
+    "edge_count": 856,
+    "density": 0.00713,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -330,8 +330,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "10639090e8bd68e85d6306c9244956ae0ccaaf5ab5d64606cd0bba7efd8e178b",
-        "word_count": 287,
+        "sha256": "d5feac6a7b661a7920878a112f34d59233ece697454f58dd3785fa1e34c44b3d",
+        "word_count": 309,
         "verified_count": 0,
         "generated": {
           "by": "process:harbor-direct-catalog-reconstruction",
@@ -361,8 +361,8 @@
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "852e6a1e740d6a48fa6dd67b7c9db0756f07c841e54fc8a53b6c6e37ef398bd6",
-        "word_count": 690,
+        "sha256": "9d1a011e9c59ac2bdc50c73aa524f3f5328cb42b03e87bf7127d39afe854d10d",
+        "word_count": 700,
         "verified_count": 0,
         "generated": {
           "by": "process:direct-harbor-functional-runs",
@@ -616,13 +616,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-11T19:10:00Z",
+      "timestamp": "2026-09-11T19:46:00Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7ad2e8df72529cd313a82fb82f11747d7e95956adda57deafd1e036ae7126094",
-        "word_count": 1997,
+        "sha256": "eeb13852b55975fd987912d2cf0fd3b364f022e9e4aecff74ae96f6582cc9af6",
+        "word_count": 2042,
         "verified_count": 1
       }
     },
@@ -703,8 +703,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "eff06c273e12ab809f59a351caa67c089a1f36dd5770b1e7a8670ed46ef5aa80",
-        "word_count": 1829,
+        "sha256": "9412d72bc238456122330a0d24420390c2eaf15321576b7b46ff5cd029ce6c61",
+        "word_count": 1927,
         "verified_count": 1
       }
     },
@@ -725,12 +725,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-11T19:10:00Z",
+      "timestamp": "2026-09-11T19:47:00Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "dbc8906964b8cee54e83888ca68f5ebb2c5248c6b0621e1ba8a2b9d1e8180386",
+        "sha256": "7973e93e4c3b2e91ec08112de62cbdb7139c3da8809239ed62171a752db52076",
         "word_count": 3105,
         "verified_count": 1
       }
@@ -979,12 +979,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-11T19:10:00Z",
+      "timestamp": "2026-09-11T19:47:00Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fb9c5ed912e6259281de68e53f27ac10b41ea2a3036254345d05f3fafcdbc0b3",
+        "sha256": "d950e9580823e0ccdac341cb00e2993c58ee48d2593cefef45f7f070d2d47b56",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1308,12 +1308,12 @@
       ],
       "description": "Exact-pin local image receipts, gateway canary evidence, review scope, and production release boundaries.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-09T17:55:00Z",
+      "timestamp": "2026-09-11T19:05:00Z",
       "stale_after": "2027-03-09T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6663d068b8dceca6580d8f1e1def9966858cbb213b16036f5d13ce32d5890fc5",
+        "sha256": "33cca22b68d15a30fadda44cce22b9584a8dad4cf6a9623bae0df6a7ac9a6f08",
         "word_count": 727,
         "verified_count": 1
       }
@@ -1653,8 +1653,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "561bca0129fd17b19945dcc800929fe38abf00a29527d7189d4a8c9be3de015a",
-        "word_count": 2318,
+        "sha256": "2537783de6365c61c2767dd441aeb1fb5ea41c12bee742547e4536ffd990612e",
+        "word_count": 2340,
         "verified_count": 1
       }
     },
@@ -1732,8 +1732,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "143a5909de6e0cc2befa516a01e49ed4d31eb31ec0d0e98732e65ac7d508e370",
-        "word_count": 945,
+        "sha256": "80399eb74f5bd893d44ec63f9dd9b3bdb1689e79371104015f64afc46094dbc2",
+        "word_count": 1037,
         "verified_count": 1
       }
     },
@@ -2665,6 +2665,25 @@
       "metadata": {}
     },
     {
+      "id": "okf/research/gateway-smokes.json",
+      "label": "Gateway Smokes",
+      "concept_type": "UnresolvedReference",
+      "file_type": "unresolved_reference",
+      "domain": "research",
+      "source_file": "okf/research/gateway-smokes.json",
+      "status": "unverified",
+      "tags": [
+        "research"
+      ],
+      "description": "Referenced target: okf/research/gateway-smokes.json",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "packages/ge-core/src/ge_core/agent_catalog.py",
       "label": "Agent Catalog",
       "concept_type": "SourceCode",
@@ -2771,6 +2790,25 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/harbor/custom_agents.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/agent_catalog.py",
+      "label": "Agent Catalog",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/agent_catalog.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/agent_catalog.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -3759,25 +3797,6 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "okf/research/gateway-smokes.json",
-      "label": "Gateway Smokes",
-      "concept_type": "UnresolvedReference",
-      "file_type": "unresolved_reference",
-      "domain": "research",
-      "source_file": "okf/research/gateway-smokes.json",
-      "status": "unverified",
-      "tags": [
-        "research"
-      ],
-      "description": "Referenced target: okf/research/gateway-smokes.json",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -9572,6 +9591,18 @@
     },
     {
       "source": "okf/agents/README.md",
+      "target": "okf/research/gateway-smokes.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/research/gateway-smokes.json"
+      }
+    },
+    {
+      "source": "okf/agents/README.md",
       "target": "packages/ge-core/src/ge_core/agent_catalog.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -9652,7 +9683,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "catalog",
-        "line_number": 34,
+        "line_number": 35,
         "raw_target": "catalog.json"
       }
     },
@@ -9666,7 +9697,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "catalog loader",
-        "line_number": 40,
+        "line_number": 41,
         "raw_target": "../../packages/ge-core/src/ge_core/agent_catalog.py"
       }
     },
@@ -9680,7 +9711,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "direct-port notes",
-        "line_number": 40,
+        "line_number": 41,
         "raw_target": "../../packages/ge-core/src/ge_core/benchmark_agents/PORTS.md"
       }
     },
@@ -9694,7 +9725,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "qualification record",
-        "line_number": 56,
+        "line_number": 57,
         "raw_target": "qualification-2026-09-10.md"
       }
     },
@@ -9708,7 +9739,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Harbor harness matrix",
-        "line_number": 78,
+        "line_number": 82,
         "raw_target": "../architectures/harbor-harness-matrix.md"
       }
     },
@@ -9722,7 +9753,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "agent-roster contract",
-        "line_number": 78,
+        "line_number": 82,
         "raw_target": "../schemas/agent-roster.md"
       }
     },
@@ -9740,6 +9771,18 @@
     },
     {
       "source": "okf/agents/qualification-2026-09-10.md",
+      "target": "okf/research/gateway-smokes.json",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "okf/research/gateway-smokes.json"
+      }
+    },
+    {
+      "source": "okf/agents/qualification-2026-09-10.md",
       "target": "packages/ge-core/src/ge_core/harbor/custom_agents.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -9748,6 +9791,18 @@
       "weight": 0.9,
       "metadata": {
         "raw_target": "packages/ge-core/src/ge_core/harbor/custom_agents.py"
+      }
+    },
+    {
+      "source": "okf/agents/qualification-2026-09-10.md",
+      "target": "services/api/src/ge_api/services/agent_catalog.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/agent_catalog.py"
       }
     },
     {
@@ -11565,7 +11620,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "retained route matrix",
-        "line_number": 121,
+        "line_number": 126,
         "raw_target": "../research/harbor-gateway-route-matrix.md",
         "reference_count": 2
       }
@@ -11580,7 +11635,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway proof ledger",
-        "line_number": 121,
+        "line_number": 126,
         "raw_target": "../research/gateway-smokes.json"
       }
     },
@@ -12066,7 +12121,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 234,
+        "line_number": 246,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -12080,7 +12135,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 234,
+        "line_number": 246,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12094,7 +12149,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 273,
+        "line_number": 285,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -16901,7 +16956,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "isolated development stack runbook",
-        "line_number": 86,
+        "line_number": 88,
         "raw_target": "isolated-worktree-dev-stack.md"
       }
     },
@@ -16915,7 +16970,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 176,
+        "line_number": 178,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -16929,7 +16984,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 239,
+        "line_number": 241,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
