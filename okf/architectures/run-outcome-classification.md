@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-11T18:22:36Z"
+timestamp: "2026-09-11T20:37:00Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-11T18:22:36Z"
-  method: "PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: PR342 regression tests cover subscription-CLI trajectories with unreported usage, explicit gateway-zero precedence, and idempotent replay of an existing CLI import. A transactionally rolled-back replay of the retained APEX Agents v1.1 source job projected three completed scored runs without persisting live changes."
+  at: "2026-09-11T20:37:00Z"
+  method: "PR348 late-review re-attestation: transient BYOK aliases are canonicalized in job aggregates before replay authentication and persistence. Trial outcome authority is unchanged; the focused API check passed."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -113,6 +113,11 @@ Rules that keep it honest:
   count as evidence that a model was reached (so a multi-round job with
   zero-counter harnesses is not failed wholesale), but tokens and spend are
   merged into a trial only when the job has exactly one.
+- **Canonical model identity survives ephemeral routes.** User-funded gateway
+  jobs execute through a transient LiteLLM deployment alias, but ingest replaces
+  that alias with the admitted provider model in `agent_info`, `model_name`, and
+  `resolved_model_name`. Results remain comparable across repeated submissions
+  and never expose the internal route alias as the evaluated model.
 - **A failed attempt's numbers are retained, not scored.** The verifier's
   values stay in the document; the reward rows become `errored` with kind
   `agent_failed`, and an aggregate reward-error sidecar for the same

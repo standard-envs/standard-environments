@@ -57,7 +57,8 @@ def _drop_isolated_database(database_url: str) -> None:
     with psycopg.connect(admin_url, autocommit=True) as connection:
         connection.execute(
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
-            "WHERE datname = %s AND pid <> pg_backend_pid()",
+            "WHERE datname = %s AND backend_type = 'client backend' "
+            "AND pid <> pg_backend_pid()",
             (DATABASE_NAME,),
         )
         connection.execute(

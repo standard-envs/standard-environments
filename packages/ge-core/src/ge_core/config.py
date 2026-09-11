@@ -604,6 +604,11 @@ class Settings(BaseSettings):
     #: Operator authority only. ``None`` reads the default from the exactly
     #: pinned Harbor provider declaration when the gateway is built.
     openrouter_base_url: str | None = None
+    #: Dark until OKF GW-05's LiteLLM recovery and encryption restore gates
+    #: have live evidence. API and worker share this kill switch so disabling
+    #: it hides discovery, refuses new custody/admission and prevents new route
+    #: activation while existing route cleanup remains available.
+    cheaperinference_byok_enabled: bool = False
 
     @field_validator("awsbatch", mode="wrap")
     @classmethod

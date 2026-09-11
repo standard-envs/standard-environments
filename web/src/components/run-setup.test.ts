@@ -376,6 +376,52 @@ describe("runTargetRefusal with a picked vault credential (PR 346)", () => {
   });
 });
 
+describe("runTargetRefusal with CheaperInference funding routes", () => {
+  const model = "cheaperinference/acme/model";
+  const roster = [
+    agent({
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelRoutes: ["ci-1", "ci-2"].map((credentialId) => ({
+        fundingRoute: "byo_api_key" as const,
+        provider: "cheaperinference" as const,
+        credentialId,
+        credentialLabel: credentialId,
+        gateway: "litellm" as const,
+        catalog: {
+          state: "gateway_proven" as const,
+          choices: [model],
+          freshness: "fresh" as const,
+        },
+      })),
+    }),
+  ];
+
+  it("blocks an ambiguous BYOK model until a matching credential is selected", () => {
+    const ambiguous = [{ harness: "aider", providerModelId: model }];
+
+    expect(runTargetRefusal(roster, ambiguous)).toBe(
+      "Select a CheaperInference credential for this model.",
+    );
+    expect(resolveRunTargets(roster, ambiguous)).toEqual([]);
+  });
+
+  it("accepts the same model after an offered credential is selected", () => {
+    const selected = [
+      {
+        harness: "aider",
+        providerModelId: model,
+        gateway: "litellm" as const,
+        credentialId: "ci-2",
+        credentialSource: "byo_api_key" as const,
+      },
+    ];
+
+    expect(runTargetRefusal(roster, selected)).toBeNull();
+    expect(resolveRunTargets(roster, selected)).toEqual(selected);
+  });
+});
+
 describe("useDelistedTargetConfirmation", () => {
   const roster = [agent()];
   const chosen = [

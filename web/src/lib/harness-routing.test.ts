@@ -105,6 +105,55 @@ describe("self-hosted aliases on the roster", () => {
 });
 
 describe("gateway targets", () => {
+  it("retains every BYOK credential identity for a discovery model", () => {
+    const providerModelId = "cheaperinference/acme/model";
+    const first = "d13b3791-bba3-4ba8-a328-ad21f0696510";
+    const second = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    const route = (credentialId: string) => ({
+      fundingRoute: "byo_api_key" as const,
+      provider: "cheaperinference" as const,
+      credentialId,
+      gateway: "litellm" as const,
+      catalog: {
+        state: "gateway_proven" as const,
+        freshness: "fresh" as const,
+        choices: [providerModelId],
+      },
+    });
+    const routed = agent({
+      modelRoutes: [route(first), route(second)],
+    });
+
+    expect(modelDiscoveryOptions([routed])).toContainEqual({
+      id: providerModelId,
+      available: true,
+      byokCredentialIds: [first, second],
+    });
+  });
+
+  it("does not advertise an unavailable BYOK catalog as selectable", () => {
+    const providerModelId = "cheaperinference/acme/model";
+    const routed = agent({
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            freshness: "unavailable",
+            choices: [providerModelId],
+          },
+        },
+      ],
+    });
+
+    expect(modelDiscoveryOptions([routed])).toContainEqual(
+      expect.objectContaining({ id: providerModelId, available: false }),
+    );
+  });
+
   it("offers every live OpenRouter model through a proven transport", () => {
     const routed = agent({
       gatewayModels: {

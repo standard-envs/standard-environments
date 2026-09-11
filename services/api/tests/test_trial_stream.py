@@ -1306,30 +1306,33 @@ async def test_running_stream_reads_files_only_when_they_change(
     assert running is not None
     complete = running.model_copy(update={"state": LiveStreamState.COMPLETE})
     reads = 0
+    initial_read = asyncio.Event()
     original_read_meta = trials_router.read_meta
 
     def counted_read_meta(path):
         nonlocal reads
         reads += 1
-        return original_read_meta(path)
+        meta = original_read_meta(path)
+        if reads == 1:
+            initial_read.set()
+        return meta
 
     monkeypatch.setattr(trials_router, "read_meta", counted_read_meta)
 
-    async def finish_stream() -> None:
-        await asyncio.sleep(1.1)
+    async def changed_files(*_args, **_kwargs):
+        await initial_read.wait()
         write_meta(trial, complete)
+        yield {(object(), "meta.json")}
 
-    finish = asyncio.create_task(finish_stream())
-    try:
-        response = await client.get(
-            f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
-        )
-    finally:
-        await finish
+    monkeypatch.setattr(trials_router, "awatch", changed_files)
+
+    response = await client.get(
+        f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
+    )
 
     assert response.status_code == 200, response.text
     assert "event: complete" in response.text
-    assert reads <= 2
+    assert reads == 2
 
 
 def test_stream_openapi_declares_only_sse_response(api_app) -> None:

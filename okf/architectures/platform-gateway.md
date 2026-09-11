@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-11T17:38:18Z"
+timestamp: "2026-09-11T22:13:23Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-11T17:38:18Z"
-  method: "PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Registered CheaperInference as a provider-qualified route, synchronized 60 rows, and completed a paid canary. Added the scheduled catalog job with an 8-add-only apply; direct and Scheduler OAuth executions passed. Security-hardened image ffead06c then passed execution dfwwb with 60 upserts and 0 retirements. No Harbor task or execution-lane acceptance is claimed."
+  at: "2026-09-11T22:13:23Z"
+  method: "PR348 review closure: registration validation is bounded; terminal cleanup is independent; catalog timestamps require explicit timezones; credential-scoped admission locks serialize route persistence with revocation. Focused regressions pass; no new live acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -165,6 +165,83 @@ cannot erase the retained roster. Display names use the model ID rather than
 provider-authored labels, and the decoded response is rejected if any field
 reflects the known operator key.
 
+CheaperInference also has a user-funded route. An authenticated user registers an
+API key in Stored Credentials; the credential-scoped `/v1/models` response is
+normalized by the same bounded parser as the platform sync. Admission freezes the
+selected canonical model, observed input/output/cache prices, credential UUID,
+and one deterministic opaque deployment alias on `job_gateway_routes`. The worker resolves the upstream
+key only while preparing the run, creates one transient LiteLLM model registration
+and one job-budgeted virtual key, and gives Harbor only that virtual key, gateway
+URL, and opaque alias. Terminal ingest maps the alias back to
+`cheaperinference/<model>` and exact-scrubs both provider and virtual keys before
+retaining evidence. Cleanup revokes the key, deletes the transient model and GE
+secret, and remains sweepable after partial failure. Failed preparation attempts
+virtual-key and model cleanup independently so one unavailable LiteLLM cleanup
+endpoint cannot suppress the other. Terminal release has the same independence:
+a key-revocation failure still attempts transient model deletion while preserving
+the original error for the durable cleanup retry loop.
+Locally invalid short keys are rejected by the scrubber shape rule before any
+provider request. Provider failures retain the bounded failure-cache TTL even for
+paid-admission callers, preventing a serialized retry storm during an outage.
+Registration checks an existing credential fingerprint before provider I/O,
+coalesces repeated validation per tenant and key for 15 seconds, permits only one
+validation at a time per tenant, and caps process-wide provider validation at four
+concurrent requests.
+Credential revocation refreshes the locked row before its idempotency check so a
+concurrent completed revoke never repeats secret deletion.
+
+The transient model registration carries every available cache-read and
+cache-creation token rate. Admission budgets the conservative highest applicable
+normal/cache input rate plus the output rate; cache prices remain optional because
+not every provider model publishes them.
+Paid admission bypasses the normal seven-day display cache once any retained
+CheaperInference price exceeds its 24-hour proof window and refreshes the
+credential-scoped catalog before deciding whether to accept the job.
+Provider price timestamps without an explicit timezone are rejected rather than
+reinterpreted as UTC. Submission and revocation share a credential-scoped
+transaction lock: submission revalidates health while holding it, and revocation
+cannot snapshot active routes until a concurrent route insert is committed.
+Queued jobs recheck the retained price timestamp immediately before resolving the
+upstream key; an expired snapshot is refused before any LiteLLM model is registered.
+
+Platform and BYOK rows are separate funding choices even when their canonical
+model matches. Every runnable CheaperInference credential produces its own labeled
+route and credential-scoped catalog so the user can select any stored key, not only
+a designated default. If more than one key can fund a model and the platform route
+is absent, the launch UI clears any prior route and requires an explicit matching
+credential instead of silently falling back. A user-funded route is offered only to harnesses with retained
+LiteLLM delivery proof. Automatic replacement retries are refused because they
+would reuse a stale credential catalog and price snapshot; a new user submission
+performs fresh admission.
+
+An identical active-job submission is not a replacement retry. It rehydrates
+the retained gateway alias, upstream model, credential UUID, prices, and catalog
+provenance before contacting the provider, then runs the ordinary full intent
+comparison. A temporary catalog outage therefore cannot hide the already-active
+job, while any changed request is still refused as incompatible. The active row
+is looked up again under the submission lock; if it changed while admission was
+running, the gateway intent is rehydrated from that locked result or receives a
+new job-scoped alias. Replayed prices must also pass the normal age/skew predicate.
+New work
+requires a credential-scoped price timestamp within the same 24-hour age and
+five-minute future-skew bounds used by the platform catalog.
+
+Terminal ingest rewrites both the opaque alias and its provider identity to the
+canonical CheaperInference values. Recursive result rewriting rejects mapping-key
+collisions instead of silently discarding one value after alias canonicalization.
+
+The worker rechecks durable cancellation immediately after the prepared route and
+log-redaction context are committed and before `runner.submit`. A request that
+lands in that window releases the virtual key and transient model and terminalizes
+the never-launched job instead of spending through the prepared runtime.
+
+`GE_CHEAPERINFERENCE_BYOK_ENABLED` is the shared API/worker containment switch
+and defaults off. Disabled means no credential option, new credential custody,
+BYOK roster route, admission, or new worker activation; cleanup of existing
+routes remains available. The repeated per-harness BYOK route carries compact
+canonical choice IDs while the full credential-scoped price catalog stays on the
+server for admission.
+
 A digest-pinned `catalogsync` image runs the same operation as a Cloud Run Job
 every six hours. Its execution identity reads only the LiteLLM master key and
 CheaperInference key; a separate Scheduler identity has only `run.invoker` on
@@ -218,6 +295,11 @@ eligibility still depends on the
 [registry and retained proof](harbor-harness-matrix.md). Job/trial/phase usage
 attribution limitations remain documented in [outcomes](run-outcome-classification.md)
 and private Ticket 177.
+
+The user-funded implementation is code- and migration-tested but is not production
+acceptance evidence. Public enablement remains blocked on GW-05's LiteLLM database
+backup/PITR and encryption-key restore rehearsal; the existing operator-funded
+canary does not satisfy that user-key custody gate.
 
 The first direct scheduled-job execution completed in 40.45 seconds. A second
 execution triggered through Cloud Scheduler OAuth completed in 32.56 seconds,

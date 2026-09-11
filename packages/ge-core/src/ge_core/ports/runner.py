@@ -96,6 +96,7 @@ class JobSpec(BaseModel):
     #: Ephemeral, route-manager-produced provider channels. Never persisted in
     #: Postgres; remote runners carry it only in their private secret payload.
     gateway_runtime: GatewayRuntime | None = Field(default=None, repr=False)
+    gateway_credential_source: CredentialSource | None = None
     #: The reviewed per-job selectors (persisted as `job_env`). The API and
     #: runner accept only exact name/value pairs from the shared registry;
     #: credentials have dedicated platform/vault layers.
@@ -137,6 +138,8 @@ class JobSpec(BaseModel):
         """
         if self.credential is not None:
             return self.credential.source
+        if self.gateway_credential_source is not None:
+            return self.gateway_credential_source
         if self.gateway_runtime or self.litellm_key:
             return CredentialSource.PLATFORM
         if self.judge_credential is not None:

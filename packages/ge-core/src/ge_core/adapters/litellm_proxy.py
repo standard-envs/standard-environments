@@ -6,7 +6,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from ipaddress import ip_address
 from time import monotonic
@@ -17,6 +17,9 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field, SecretStr
 
+from ge_core.adapters.cheaperinference_catalog import (
+    cheaperinference_price_is_fresh,
+)
 from ge_core.models.platform_gateway_providers import PlatformGatewayProvider
 from ge_core.ports.gateway_route import GatewayRuntime, GatewayUsage
 from ge_core.ports.model_gateway import (
@@ -24,13 +27,13 @@ from ge_core.ports.model_gateway import (
     CatalogUnavailableReason,
     ModelPrice,
 )
+from ge_core.scrubber import CredentialTooShort, require_credential_shape
 
 logger = logging.getLogger(__name__)
 # Observed on 1.97.0: delete -> "Model with id=<x> not found in db",
 # update -> "Authentication Error, model not found".
 _MISSING_MODEL = re.compile(r"(Model with id=\S+ not found in db|, model not found$)")
 _PLATFORM_CATALOG_CACHE_SECONDS = 30.0
-_PLATFORM_CATALOG_FRESH_SECONDS = 24 * 60 * 60
 
 
 class LiteLlmProxyError(RuntimeError):
@@ -85,6 +88,45 @@ class ModelRegistration(BaseModel):
                 "ge_user_id": self.user_id,
                 "ge_endpoint_id": str(self.endpoint_id),
                 "ge_provenance": "self_hosted",
+            },
+        }
+
+
+class ByokModelRegistration(BaseModel):
+    alias: str = Field(min_length=1, max_length=120)
+    upstream_model: str = Field(min_length=1, max_length=500)
+    api_base: str = Field(min_length=1, max_length=2048)
+    api_key: SecretStr
+    input_cost_per_token: float = Field(ge=0, allow_inf_nan=False)
+    output_cost_per_token: float = Field(ge=0, allow_inf_nan=False)
+    cache_read_input_token_cost: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
+    cache_creation_input_token_cost: float | None = Field(
+        default=None, ge=0, allow_inf_nan=False
+    )
+
+    def payload(self) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "model": self.upstream_model,
+            "api_base": self.api_base,
+            "api_key": self.api_key.get_secret_value(),
+            "drop_params": True,
+            "input_cost_per_token": self.input_cost_per_token,
+            "output_cost_per_token": self.output_cost_per_token,
+        }
+        if self.cache_read_input_token_cost is not None:
+            params["cache_read_input_token_cost"] = self.cache_read_input_token_cost
+        if self.cache_creation_input_token_cost is not None:
+            params["cache_creation_input_token_cost"] = (
+                self.cache_creation_input_token_cost
+            )
+        return {
+            "model_name": self.alias,
+            "litellm_params": params,
+            "model_info": {
+                "id": self.alias,
+                "ge_provenance": "byo_api_key",
             },
         }
 
@@ -207,6 +249,13 @@ class LiteLlmProxyClient:
                 await self._best_effort_revoke(cleanup_identifier, alias=alias)
             raise LiteLlmProxyContractError(contract_error)
         assert secret is not None and token_id is not None
+        try:
+            require_credential_shape(secret)
+        except CredentialTooShort:
+            await self._best_effort_revoke(token_id, alias=alias)
+            raise LiteLlmProxyContractError(
+                "LiteLLM /key/generate returned an unsafe runtime key"
+            ) from None
         return VirtualKeyGrant(
             secret=SecretStr(secret),
             token_id=token_id,
@@ -214,7 +263,9 @@ class LiteLlmProxyClient:
             max_budget_usd=max_budget_usd,
         )
 
-    async def add_model(self, registration: ModelRegistration) -> None:
+    async def add_model(
+        self, registration: ModelRegistration | ByokModelRegistration
+    ) -> None:
         """Upsert one deployment without a delete window (live 1.97.0: a second
         /model/new on one id is a 500; /model/update on a missing id says so)."""
         payload = registration.payload()
@@ -301,12 +352,7 @@ class LiteLlmProxyClient:
                 continue
             observed_at = self._datetime(info.get("pricing_checked_at"))
             price = self._model_price(info, observed_at)
-            age = (
-                (datetime.now(UTC) - observed_at).total_seconds()
-                if observed_at is not None
-                else None
-            )
-            if age is None or not -300 <= age < _PLATFORM_CATALOG_FRESH_SECONDS:
+            if observed_at is None or not cheaperinference_price_is_fresh(observed_at):
                 availability_reason = CatalogUnavailableReason.CACHE_EXPIRED
             elif price is None:
                 availability_reason = CatalogUnavailableReason.INVALID_RESPONSE

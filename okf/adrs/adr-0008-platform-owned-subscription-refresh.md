@@ -11,7 +11,7 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-09-11T18:34:13.296294Z"
+timestamp: "2026-09-11T20:37:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
@@ -21,8 +21,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-11T19:33:12.213389Z"
-  method: "PR347 refresh admission follow-up: eight focused credential tests passed, including zero nested checkouts for busy contenders, unaffected non-due credentials, and durable rotations after later refusal and caller rollback. Ruff and mypy passed. Prior 3afc4ccb passed 4180 tests and static checks. The merged PR345 source retains its Docker registry staging and linux/amd64 checks; conflicting verification metadata keeps this later attestation. No live migration or deployment claimed."
+  at: "2026-09-11T20:37:00Z"
+  method: "Combined PR347 refresh admission and PR348 CheaperInference cache-price routing. Refresh locking, durable rotations, vault-only gateway activation, and focused credential/core/API/worker checks passed. No live migration or deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"

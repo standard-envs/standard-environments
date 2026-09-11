@@ -324,6 +324,9 @@ async def create_run_group(
                         environment_kwargs=child_kwargs,
                         run_group_id=prepared.group_id,
                         runner_contract_digest=wanted_runner_contract_digest,
+                        cheaperinference_byok_enabled=(
+                            services.settings.cheaperinference_byok_enabled
+                        ),
                     )
                     jobs.append(job)
                     job_slots.append((target_ordinal, sample_ordinal))

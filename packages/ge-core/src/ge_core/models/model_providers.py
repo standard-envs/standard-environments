@@ -15,6 +15,7 @@ from types import MappingProxyType
 from ge_core.harbor.agy_models import AGY_MODELS, ANTIGRAVITY_ROUTE_PREFIX
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
+    is_cheaperinference_model_id,
     is_claude_judge_model,
     is_codex_judge_model,
     is_google_model_id,
@@ -28,6 +29,7 @@ __all__ = [
     "CODEX_MODEL_EFFORTS",
     "AccessMode",
     "CatalogSource",
+    "DeliveryMode",
     "JudgeSelector",
     "ModelProvider",
     "ModelSurface",
@@ -47,6 +49,12 @@ class AccessMode(StrEnum):
     API_KEY = "api_key"
     #: The user's own model server, registered as an endpoint (ticket 144).
     USER_ENDPOINT = "user_endpoint"
+
+
+class DeliveryMode(StrEnum):
+    NATIVE = "native"
+    DIRECT = "direct"
+    LITELLM_BYOK = "litellm_byok"
 
 
 class CatalogSource(StrEnum):
@@ -111,6 +119,7 @@ class ModelProvider:
     #: Whether a catalog model that names an effort tier requires the selector.
     effort_required: bool = False
     disabled_reason: str | None = None
+    delivery: DeliveryMode = DeliveryMode.NATIVE
 
     def __post_init__(self) -> None:
         if not self.id or not self.id.isascii():
@@ -180,6 +189,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 harbor_model_prefix=CredentialProvider.OPENROUTER.value,
                 admits=is_openrouter_judge_route,
                 catalog_public=True,
+                delivery=DeliveryMode.DIRECT,
             ),
             ModelProvider(
                 id="codex",
@@ -256,6 +266,20 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
             ),
             # 191: direct-API-key catalogs -- codex/claude-code already
             # enumerate live via a pinned CLI; these authenticate by key alone.
+            ModelProvider(
+                id="cheaperinference",
+                label="CheaperInference",
+                access_mode=AccessMode.API_KEY,
+                credential_provider=CredentialProvider.CHEAPERINFERENCE,
+                credential_kinds=(CredentialKind.API_KEY,),
+                catalog_credential_kinds=(CredentialKind.API_KEY,),
+                catalog_source=CatalogSource.LIVE_ENUMERATED,
+                surfaces=_RUN_ONLY,
+                judge_selector=JudgeSelector.PROVIDER_ROUTE,
+                harbor_model_prefix=CredentialProvider.CHEAPERINFERENCE.value,
+                admits=is_cheaperinference_model_id,
+                delivery=DeliveryMode.LITELLM_BYOK,
+            ),
             ModelProvider(
                 id="openai",
                 label="openai — direct API key",

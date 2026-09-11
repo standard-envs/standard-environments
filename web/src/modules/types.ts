@@ -34,6 +34,7 @@ import type {
   AtifTrajectory,
   AuthoringDocument,
   Credential,
+  CredentialOption,
   CredentialDraft,
   CriteriaSet,
   EndpointCreated,
@@ -91,6 +92,8 @@ export interface ResourceMap {
    *  endpoint that would populate one, so a module cannot render a token even
    *  by mistake. */
   credentials: readonly Credential[];
+  /** Server-authored provider and credential-kind options. */
+  credentialOptions: readonly CredentialOption[];
   /** The native harness roster. The vault declares it because the roster is
    *  what the server uses to advertise which provider/kind pairs satisfy a
    *  harness, so the add form's options follow the server instead of a table

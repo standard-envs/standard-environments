@@ -24,6 +24,12 @@ from ge_okf.parser import OKFParser
 from ge_okf.validator import find_repo_root
 
 
+def _as_utc(value: datetime | date) -> datetime:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    return datetime.combine(value, datetime.min.time(), tzinfo=UTC)
+
+
 class KnowledgeGraphBuilder:
     """Constructs, queries, and exports Graphify structural knowledge graphs."""
 
@@ -42,6 +48,7 @@ class KnowledgeGraphBuilder:
         self._nodes: dict[str, GraphNode] = {}
         self._edges: list[GraphEdge] = []
         self._edge_keys: set[tuple[str, str, str]] = set()
+        self._extracted_at: datetime | None = None
 
         # Adjacency indices
         self._out_adj: dict[str, list[GraphEdge]] = {}
@@ -79,6 +86,8 @@ class KnowledgeGraphBuilder:
         self, documents: list[OKFDocument] | tuple[OKFDocument, ...]
     ) -> KnowledgeGraph:
         """Construct knowledge graph from pre-parsed OKF documents."""
+        extracted_at = datetime.now(UTC)
+        self._extracted_at = extracted_at
         self._nodes.clear()
         self._edges.clear()
         self._edge_keys.clear()
@@ -93,7 +102,7 @@ class KnowledgeGraphBuilder:
 
         # 1. First Pass: Create all primary concept nodes
         for doc in doc_list:
-            node = self._create_node_from_doc(doc)
+            node = self._create_node_from_doc(doc, as_of=extracted_at)
             self._add_node(node)
 
         # 2. Second Pass: Extract domain hierarchy / index containment edges
@@ -104,7 +113,7 @@ class KnowledgeGraphBuilder:
             self._extract_edges_from_doc(doc)
 
         # 4. Fourth Pass: Calculate graph metadata and metrics
-        metadata = self._compute_metadata()
+        metadata = self._compute_metadata(extracted_at=extracted_at)
 
         return KnowledgeGraph(
             graph=metadata,
@@ -143,7 +152,7 @@ class KnowledgeGraphBuilder:
         self._out_adj.setdefault(edge.source, []).append(edge)
         self._in_adj.setdefault(edge.target, []).append(edge)
 
-    def _create_node_from_doc(self, doc: OKFDocument) -> GraphNode:
+    def _create_node_from_doc(self, doc: OKFDocument, *, as_of: datetime) -> GraphNode:
         fm = doc.frontmatter
         rel_path = self._to_rel_path(doc.path)
         is_index = doc.path.name.lower() in ("index.md", "readme.md")
@@ -216,7 +225,9 @@ class KnowledgeGraphBuilder:
                 fm.generated.at if fm.generated and fm.generated.at else fm.timestamp
             ),
             stale_after=fm.stale_after,
-            is_stale=False,
+            is_stale=(
+                as_of > _as_utc(fm.stale_after) if fm.stale_after is not None else False
+            ),
             trust_tier=trust_tier,
             metadata=metadata,
         )
@@ -566,7 +577,10 @@ class KnowledgeGraphBuilder:
                 )
             )
 
-    def _compute_metadata(self) -> KnowledgeGraphMetadata:
+    def _compute_metadata(
+        self, *, extracted_at: datetime | None = None
+    ) -> KnowledgeGraphMetadata:
+        extracted_at = extracted_at or self._extracted_at or datetime.now(UTC)
         node_count = len(self._nodes)
         edge_count = len(self._edges)
         possible_edges = node_count * (node_count - 1) if node_count > 1 else 1
@@ -584,7 +598,7 @@ class KnowledgeGraphBuilder:
         return KnowledgeGraphMetadata(
             name=self.name,
             version=self.version,
-            extracted_at=datetime.now(UTC).isoformat(),
+            extracted_at=extracted_at.isoformat(),
             root_path=root_str,
             node_count=node_count,
             edge_count=edge_count,
@@ -1030,6 +1044,7 @@ def export_all(
     out_p = Path(output_dir).resolve()
     ws = Path(workspace_root).resolve() if workspace_root else find_repo_root(out_p)
     builder = KnowledgeGraphBuilder(workspace_root=ws, name=kg.graph.name)
+    builder._extracted_at = datetime.fromisoformat(kg.graph.extracted_at)
     builder._nodes = {n.id: n for n in kg.nodes}
     builder._edges = list(kg.edges)
     for edge in kg.edges:

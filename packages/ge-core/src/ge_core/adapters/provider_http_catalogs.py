@@ -11,9 +11,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 import httpx
 
+from ge_core.adapters.cheaperinference_catalog import (
+    cheaperinference_price_is_fresh,
+    normalize_cheaperinference_catalog,
+)
 from ge_core.models.credential import CredentialKind
 from ge_core.models.model_providers import ModelProvider
 from ge_core.ports.model_gateway import (
@@ -28,6 +33,7 @@ from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 __all__ = [
     "AnthropicModelsCatalog",
+    "CheaperInferenceModelsCatalog",
     "DEFAULT_REFRESH_SECONDS",
     "GoogleModelsCatalog",
     "HTTP_CATALOG_ADAPTERS",
@@ -45,6 +51,7 @@ _DEADLINE_SECONDS = 30.0
 #: Above any real catalog size; a breach fails closed rather than truncating.
 _SAFETY_CEILING = 4096
 _MAX_PAGES = 20
+_MAX_CREDENTIAL_CACHE_ENTRIES = 256
 
 
 class _Failure(Exception):
@@ -82,6 +89,7 @@ class _CachedHttpCatalog:
 
     ENDPOINT: str
     _PLATFORM_CACHE_KEY = "platform"
+    _PREFER_SUPPLIED_CREDENTIAL = False
 
     def __init__(
         self,
@@ -98,7 +106,7 @@ class _CachedHttpCatalog:
         self._transport = transport
         self._platform_key = platform_key
         self._cache: dict[str, _Cached] = {}
-        self._flight: asyncio.Lock | None = None
+        self._flights: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._generation = 0
 
     @property
@@ -110,22 +118,25 @@ class _CachedHttpCatalog:
         self._generation += 1
         self._cache.clear()
 
+    def _admission_cache_is_fresh(self, catalog: ModelCatalog) -> bool:
+        """Whether a successful cached listing still proves paid admission safety."""
+        del catalog
+        return True
+
     async def list_models(
         self,
         credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
-        del freshness  # a weekly wholesale fetch has no stale-but-usable tier
         # The provider row says which credential kinds may enumerate (192).
         accepted_kinds = self._provider.catalog_credential_kinds
-        if self._platform_key is not None:
-            key, secret, credential_id, kind = (
-                self._PLATFORM_CACHE_KEY,
-                self._platform_key,
-                None,
-                CredentialKind.API_KEY,
-            )
-        elif credential is not None and credential.kind in accepted_kinds:
+        use_credential = (
+            credential is not None
+            and credential.kind in accepted_kinds
+            and (self._platform_key is None or self._PREFER_SUPPLIED_CREDENTIAL)
+        )
+        if use_credential:
+            assert credential is not None
             key, credential_id, kind = (
                 str(credential.credential_id),
                 credential.credential_id,
@@ -135,11 +146,17 @@ class _CachedHttpCatalog:
                 secret = await self._store.get(credential.secret_ref)
             except SecretNotFound:
                 return self._unavailable(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
+        elif self._platform_key is not None:
+            key, secret, credential_id, kind = (
+                self._PLATFORM_CACHE_KEY,
+                self._platform_key,
+                None,
+                CredentialKind.API_KEY,
+            )
         else:
             return self._unavailable(CatalogUnavailableReason.PLATFORM_KEY_MISSING)
-        if self._flight is None:
-            self._flight = asyncio.Lock()
-        async with self._flight:
+        flight = self._flights.setdefault(key, asyncio.Lock())
+        async with flight:
             cached = self._cache.get(key)
             if cached is not None:
                 ttl = (
@@ -147,12 +164,22 @@ class _CachedHttpCatalog:
                     if cached.catalog.freshness is CatalogFreshness.FRESH
                     else _FAILURE_TTL_SECONDS
                 )
-                if time.monotonic() - cached.at < ttl:
+                admission_cache_is_fresh = (
+                    cached.catalog.freshness is CatalogFreshness.UNAVAILABLE
+                    or freshness is not FreshnessRequirement.ADMISSION_FRESH
+                    or self._admission_cache_is_fresh(cached.catalog)
+                )
+                if time.monotonic() - cached.at < ttl and admission_cache_is_fresh:
+                    self._cache.pop(key)
+                    self._cache[key] = cached
                     return cached.catalog
             generation = self._generation
             catalog = await self._enumerate(secret, credential_id, kind)
             if generation == self._generation:
+                self._cache.pop(key, None)
                 self._cache[key] = _Cached(at=time.monotonic(), catalog=catalog)
+                while len(self._cache) > _MAX_CREDENTIAL_CACHE_ENTRIES:
+                    self._cache.pop(next(iter(self._cache)))
             return catalog
 
     async def _enumerate(
@@ -402,10 +429,41 @@ class GoogleModelsCatalog(_CachedHttpCatalog):
         raise _Failure(CatalogUnavailableReason.RESPONSE_TOO_LARGE)
 
 
+class CheaperInferenceModelsCatalog(_CachedHttpCatalog):
+    ENDPOINT = "https://api.cheaperinference.com/v1/models"
+    _PREFER_SUPPLIED_CREDENTIAL = True
+
+    def _admission_cache_is_fresh(self, catalog: ModelCatalog) -> bool:
+        return bool(catalog.models) and all(
+            model.price is not None
+            and cheaperinference_price_is_fresh(model.price.observed_at)
+            for model in catalog.models
+        )
+
+    async def _fetch(
+        self, secret: str, kind: CredentialKind
+    ) -> tuple[CatalogModel, ...]:
+        del kind
+        body = await self._get(
+            self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
+        )
+        document = _parse_json(body)
+        try:
+            return normalize_cheaperinference_catalog(document, secret=secret).models
+        except ValueError as exc:
+            reason = (
+                CatalogUnavailableReason.RESPONSE_TOO_LARGE
+                if "too large" in str(exc) or "roster page limit" in str(exc)
+                else CatalogUnavailableReason.INVALID_RESPONSE
+            )
+            raise _Failure(reason) from None
+
+
 #: Provider id -> HTTP catalog class; a new direct-key provider is one row
 #: plus one entry here (191, mirrors `CLI_CATALOG_ADAPTERS`).
 HTTP_CATALOG_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = {
     "claude-code": AnthropicModelsCatalog,
     "openai": OpenAIModelsCatalog,
     "google": GoogleModelsCatalog,
+    "cheaperinference": CheaperInferenceModelsCatalog,
 }

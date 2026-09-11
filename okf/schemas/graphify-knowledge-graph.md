@@ -16,11 +16,11 @@ sources:
   - resource: "packages/ge-okf/src/ge_okf/graph.py"
 generated:
   by: "process:okf-protocol-sync"
-  at: "2026-09-11T15:26:20-04:00"
+  at: "2026-09-11T20:35:00Z"
 verified:
   by: "ge-okf/0.1.0"
-  at: "2026-09-11T15:26:20-04:00"
-  method: "PR346 nested-worktree path-normalization regression plus deterministic graph regeneration and strict validation"
+  at: "2026-09-11T20:35:00Z"
+  method: "PR346 nested-worktree normalization plus PR348 deterministic graph regeneration, package tests, freshness, impact, and strict validation"
   status: pass
 stale_after: "2027-08-29T00:00:00Z"
 related:
@@ -39,6 +39,10 @@ enhancement over OKF v0.2. Canonical relationships remain untyped Markdown
 links; this profile additionally converts typed GE frontmatter relations into a
 rich topological graph. The core entities are defined in
 `packages/ge-okf/src/ge_okf/models.py`:
+
+One extraction timestamp is shared by graph metadata and node construction.
+Concepts whose `stale_after` precedes that timestamp serialize with
+`is_stale: true` consistently in JSON, JSONL, GraphML, and the Markdown report.
 
 ```python
 class GraphNode(BaseModel):

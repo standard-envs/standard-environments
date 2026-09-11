@@ -33,7 +33,9 @@ from ge_api.db.tables import (
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialUnusable,
+    CredentialValidationUnavailable,
     live_secrets,
+    lock_credential_admission_scope,
     register_credential,
     resolve_for_run,
     revoke_credential,
@@ -89,7 +91,12 @@ def secret_store(api_app, tmp_path):
     tree is a suite that has demonstrated the opposite of what it asserts.
     """
     store = LocalFileSecretStore(tmp_path / "secrets")
-    api_app.state.services = dataclasses.replace(api_app.state.services, secrets=store)
+    settings = api_app.state.services.settings.model_copy(
+        update={"cheaperinference_byok_enabled": True}
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, secrets=store, settings=settings
+    )
     return store
 
 
@@ -100,6 +107,261 @@ def _body(**overrides) -> dict:
         "label": "claude-code subscription",
         "secret": FAKE_ANTHROPIC_OAUTH,
     } | overrides
+
+
+async def test_credential_options_are_server_authored_and_include_cheaperinference(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    response = await client.get(
+        "/settings/credential-options", headers=as_user(users["contributor"])
+    )
+    assert response.status_code == 200
+    cheaper = next(
+        item for item in response.json() if item["provider"] == "cheaperinference"
+    )
+    assert cheaper == {
+        "provider": "cheaperinference",
+        "label": "CheaperInference",
+        "kinds": ["api_key"],
+        "delivery": "litellm_byok",
+    }
+
+
+async def test_cheaperinference_kill_switch_hides_and_refuses_new_custody(
+    client: httpx.AsyncClient,
+    api_app,
+    users: dict[str, str],
+) -> None:
+    enabled_services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        enabled_services,
+        settings=enabled_services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": False}
+        ),
+    )
+    try:
+        options = await client.get(
+            "/settings/credential-options", headers=as_user(users["contributor"])
+        )
+        refused = await client.post(
+            "/settings/credentials",
+            json=_body(
+                provider="cheaperinference",
+                kind="api_key",
+                secret="ci-private-key-disabled-A9x_Kd3Qw8Ex2m",
+            ),
+            headers=as_user(users["contributor"]),
+        )
+        credentials = await client.get(
+            "/settings/credentials", headers=as_user(users["contributor"])
+        )
+    finally:
+        api_app.state.services = enabled_services
+
+    assert options.status_code == 200
+    assert all(item["provider"] != "cheaperinference" for item in options.json())
+    assert refused.status_code == 409
+    assert "not enabled" in refused.json()["detail"]
+    assert credentials.status_code == 200
+    assert all(row["provider"] != "cheaperinference" for row in credentials.json())
+
+
+async def test_cheaperinference_registration_probes_before_storing(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[CredentialProvider, CredentialKind, str]] = []
+
+    async def validate(provider, kind, secret, store):
+        assert store is not None
+        seen.append((provider, kind, secret))
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", validate
+    )
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="cheaperinference",
+            kind="api_key",
+            label=None,
+            secret="ci-private-key-for-test",
+        ),
+        headers=as_user(users["contributor"]),
+    )
+    assert response.status_code == 201, response.text
+    assert seen == [
+        (
+            CredentialProvider.CHEAPERINFERENCE,
+            CredentialKind.API_KEY,
+            "ci-private-key-for-test",
+        )
+    ]
+    assert response.json()["label"] == "CheaperInference"
+    assert "ci-private-key-for-test" not in response.text
+
+
+async def test_cheaperinference_failed_validation_never_stores_material(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    secret_store: LocalFileSecretStore,
+    tmp_path: Path,
+) -> None:
+    raw_key = "ci-private-key-that-must-not-be-stored"
+
+    async def reject(*args, **kwargs):
+        raise CredentialUnusable("credential could not be validated by the provider")
+
+    async def must_not_register(*args, **kwargs):
+        raise AssertionError("registration ran after validation failed")
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", reject)
+    monkeypatch.setattr(
+        "ge_api.routers.settings.register_credential", must_not_register
+    )
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="cheaperinference",
+            kind="api_key",
+            label="CI",
+            secret=raw_key,
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 422
+    assert raw_key not in response.text
+    assert secret_store is not None
+    secret_root = tmp_path / "secrets"
+    assert not secret_root.exists() or not list(secret_root.iterdir())
+
+
+async def test_cheaperinference_validation_outage_is_retryable_and_stores_nothing(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    raw_key = "ci-private-key-blocked-by-provider-outage"
+
+    async def unavailable(*args, **kwargs):
+        raise CredentialValidationUnavailable(
+            "CheaperInference validation is temporarily unavailable"
+        )
+
+    async def must_not_register(*args, **kwargs):
+        raise AssertionError("registration ran without authoritative validation")
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", unavailable
+    )
+    monkeypatch.setattr(
+        "ge_api.routers.settings.register_credential", must_not_register
+    )
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="cheaperinference",
+            kind="api_key",
+            label="CI",
+            secret=raw_key,
+        ),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 503
+    assert "temporarily unavailable" in response.json()["detail"]
+    assert raw_key not in response.text
+    secret_root = tmp_path / "secrets"
+    assert not secret_root.exists() or not list(secret_root.iterdir())
+
+
+async def test_cheaperinference_duplicate_is_refused_before_provider_validation(
+    client: httpx.AsyncClient,
+    api_app,
+    session: AsyncSession,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "ci-duplicate-private-key-A9x_Kd3Qw8Ex2m"
+    await register_credential(
+        session,
+        api_app.state.services.secrets,
+        user_id=users["contributor"],
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="existing CI",
+        secret=secret,
+        salt=api_app.state.services.settings.secrets.fingerprint_salt,
+    )
+
+    async def must_not_validate(*args, **kwargs):
+        raise AssertionError("duplicate detection must precede provider I/O")
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", must_not_validate
+    )
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(provider="cheaperinference", kind="api_key", secret=secret),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 409, response.text
+
+
+async def test_cheaperinference_validation_is_coalesced_and_process_bounded(
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ge_api.routers.settings import _validate_registration_material
+
+    calls = 0
+    active = 0
+    max_active = 0
+
+    async def validate(*args, **kwargs):
+        nonlocal calls, active, max_active
+        calls += 1
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.02)
+        active -= 1
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", validate
+    )
+    common = {
+        "provider": CredentialProvider.CHEAPERINFERENCE,
+        "kind": CredentialKind.API_KEY,
+        "salt": "validation-limiter",
+        "store": api_app.state.services.secrets,
+    }
+    await asyncio.gather(
+        *(
+            _validate_registration_material(
+                user_id="same-user", secret="same-private-key-A9x_Kd3Qw8Ex2m", **common
+            )
+            for _ in range(8)
+        )
+    )
+    assert calls == 1
+
+    await asyncio.gather(
+        *(
+            _validate_registration_material(
+                user_id=f"user-{index}",
+                secret=f"private-key-{index}-A9x_Kd3Qw8Ex2m",
+                **common,
+            )
+            for index in range(8)
+        )
+    )
+    assert calls == 9
+    assert max_active == 4
 
 
 # ── the write-only property ────────────────────────────────────────────────
@@ -220,6 +482,27 @@ async def test_short_credential_is_refused(
     detail = response.json()["detail"].lower()
     assert "scrubber" in detail
     assert "8 characters" in detail
+
+
+async def test_short_cheaperinference_credential_never_reaches_provider_validation(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def must_not_validate(*args, **kwargs):
+        raise AssertionError("local shape rejection must precede provider I/O")
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", must_not_validate
+    )
+    response = await client.post(
+        "/settings/credentials",
+        json=_body(provider="cheaperinference", kind="api_key", secret="1"),
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == 422, response.text
+    assert "scrubber" in response.json()["detail"].lower()
 
 
 async def test_a_cloud_platform_scoped_google_token_is_accepted_for_antigravity(
@@ -670,6 +953,267 @@ async def test_revocation_destroys_the_material(
 
     with pytest.raises(SecretNotFound):
         await secret_store.get(ref)
+
+
+async def test_revoking_cheaperinference_requests_active_route_cancellation(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="active CI",
+        secret="ci-active-private-key-A9x_Kd3Qw8Ex2m",
+        salt="ci-active-revocation",
+    )
+    job_id = uuid4()
+    alias = f"ge-ci-{job_id.hex}"
+    job = JobSubmission(
+        job_id=job_id,
+        submitted_by=users["contributor"],
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
+        gateway_route=JobGatewayRoute(
+            gateway_id="https://gateway.test",
+            key_alias=f"ge-job-{job_id}",
+            model=alias,
+            max_budget_usd=1.0,
+            token_id=f"gateway-token-{job_id}",
+            secret_ref=secret_store.reference_for(
+                f"gateway:https://gateway.test:{job_id}"
+            ),
+            funding_route="byo_api_key",
+            credential_id=credential.credential_id,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            upstream_model="openai/gpt-4.1-nano",
+            deployment_alias=alias,
+            input_cost_per_token=0.000000085,
+            output_cost_per_token=0.00000034,
+            catalog_endpoint="https://api.cheaperinference.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+        ),
+    )
+    session.add(job)
+    await session.flush()
+
+    await revoke_credential(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+    )
+    await session.refresh(job)
+
+    assert credential.revoked_at is not None
+    assert job.cancel_requested_at is not None
+
+
+async def test_revocation_waits_for_a_concurrent_route_insert(engine, tmp_path) -> None:
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    # Recover synthetic rows if an interrupted prior run never reached teardown.
+    async with engine.begin() as connection:
+        stale_jobs = sa.select(JobSubmission.job_id).where(
+            JobSubmission.submitted_by.like("route-revoke-race-%")
+        )
+        await connection.execute(
+            sa.delete(JobGatewayRoute).where(JobGatewayRoute.job_id.in_(stale_jobs))
+        )
+        await connection.execute(
+            sa.delete(JobSubmission).where(
+                JobSubmission.submitted_by.like("route-revoke-race-%")
+            )
+        )
+        await connection.execute(
+            sa.delete(User).where(User.user_id.like("route-revoke-race-%"))
+        )
+    user_id = f"route-revoke-race-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "route-revoke-race")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+        credential = await register_credential(
+            setup,
+            store,
+            user_id=user_id,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            kind=CredentialKind.API_KEY,
+            secret="ci-concurrent-private-key-A9x_Kd3Qw8Ex2m",
+            salt="ci-concurrent-revocation",
+        )
+        await setup.commit()
+        credential_id = credential.credential_id
+
+    job_id = uuid4()
+    alias = f"ge-ci-{job_id.hex}"
+    try:
+        async with factory() as submitter:
+            await lock_credential_admission_scope(
+                submitter, credential_id=credential_id
+            )
+            submitter.add(
+                JobSubmission(
+                    job_id=job_id,
+                    submitted_by=user_id,
+                    status=RunStatus.PENDING,
+                    harbor_job_config={
+                        "agents": [{"name": "goose", "model_name": alias}]
+                    },
+                    gateway_route=JobGatewayRoute(
+                        gateway_id="https://gateway.test",
+                        key_alias=f"ge-job-{job_id}",
+                        model=alias,
+                        max_budget_usd=1.0,
+                        token_id=f"gateway-token-{job_id}",
+                        secret_ref=store.reference_for(
+                            f"gateway:https://gateway.test:{job_id}"
+                        ),
+                        funding_route="byo_api_key",
+                        credential_id=credential_id,
+                        provider=CredentialProvider.CHEAPERINFERENCE,
+                        upstream_model="openai/gpt-4.1-nano",
+                        deployment_alias=alias,
+                        input_cost_per_token=0.000000085,
+                        output_cost_per_token=0.00000034,
+                        catalog_endpoint="https://api.cheaperinference.com/v1/models",
+                        catalog_observed_at=datetime.now(UTC),
+                    ),
+                )
+            )
+            await submitter.flush()
+
+            async def revoke() -> None:
+                async with factory() as revoker:
+                    await revoke_credential(
+                        revoker,
+                        store,
+                        credential_id=credential_id,
+                        user_id=user_id,
+                    )
+                    await revoker.commit()
+
+            revocation = asyncio.create_task(revoke())
+            await asyncio.sleep(0.1)
+            assert not revocation.done()
+            await submitter.commit()
+            await revocation
+
+        async with factory() as observer:
+            job = await observer.get(JobSubmission, job_id)
+            credential = await observer.get(UserCredential, credential_id)
+            assert job is not None and job.cancel_requested_at is not None
+            assert credential is not None and credential.revoked_at is not None
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(JobGatewayRoute).where(JobGatewayRoute.job_id == job_id)
+            )
+            await connection.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+
+
+async def test_concurrent_revoke_refreshes_the_locked_identity_map_row(
+    engine, tmp_path
+) -> None:
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    user_id = f"revoke-race-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "revoke-race")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+        credential = await register_credential(
+            setup,
+            store,
+            user_id=user_id,
+            provider=CredentialProvider.ANTHROPIC,
+            kind=CredentialKind.API_KEY,
+            secret=FAKE_ANTHROPIC_KEY,
+            salt="revoke-race",
+        )
+        await setup.commit()
+        credential_id = credential.credential_id
+
+    try:
+        async with factory() as stale:
+            loaded = await stale.get(UserCredential, credential_id)
+            assert loaded is not None and loaded.revoked_at is None
+            async with factory() as winner:
+                won = await revoke_credential(
+                    winner,
+                    store,
+                    credential_id=credential_id,
+                    user_id=user_id,
+                )
+                await winner.commit()
+                won_at = won.revoked_at
+
+            replay = await revoke_credential(
+                stale,
+                store,
+                credential_id=credential_id,
+                user_id=user_id,
+            )
+            assert replay.revoked_at == won_at
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
+
+
+@pytest.mark.parametrize(
+    ("input_cost", "output_cost"),
+    [(None, 0.00000034), (0.000000085, None)],
+)
+async def test_cheaperinference_route_requires_a_complete_price_snapshot(
+    session: AsyncSession,
+    users: dict[str, str],
+    secret_store,
+    input_cost: float | None,
+    output_cost: float | None,
+) -> None:
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="priced CI",
+        secret="ci-priced-private-key-A9x_Kd3Qw8Ex2m",
+        salt="ci-complete-price",
+    )
+    job_id = uuid4()
+    alias = f"ge-ci-{job_id.hex}"
+    session.add(
+        JobSubmission(
+            job_id=job_id,
+            submitted_by=users["contributor"],
+            status=RunStatus.PENDING,
+            harbor_job_config={"agents": [{"name": "goose", "model_name": alias}]},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"ge-job-{job_id}",
+                model=alias,
+                max_budget_usd=1.0,
+                secret_ref=secret_store.reference_for(
+                    f"gateway:https://gateway.test:{job_id}"
+                ),
+                funding_route="byo_api_key",
+                credential_id=credential.credential_id,
+                provider=CredentialProvider.CHEAPERINFERENCE,
+                upstream_model="openai/gpt-4.1-nano",
+                deployment_alias=alias,
+                input_cost_per_token=input_cost,
+                output_cost_per_token=output_cost,
+                catalog_endpoint="https://api.cheaperinference.com/v1/models",
+                catalog_observed_at=datetime.now(UTC),
+            ),
+        )
+    )
+
+    with pytest.raises(sa.exc.IntegrityError, match="funding_route_coherent"):
+        await session.flush()
 
 
 # ── the consumption path ───────────────────────────────────────────────────

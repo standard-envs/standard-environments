@@ -36,11 +36,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-11T17:38:18Z"
+  at: "2026-09-11T20:37:00Z"
 verified:
-  by: "codex/ge-265-gcp-auth-host"
-  at: "2026-09-10T13:47:30Z"
-  method: "PR345 round 1: docker submit refuses unresolved/ambiguous registry images, stages on_demand approved bases, single-job route freezes too; staging classifies timeouts/missing binary as LocalImageUnavailable and requires linux/amd64 (staging 15, local_runner 2, preflight 28, run_groups 135, worker regrade 1 tests green); then as before: Re-attested after the Docker lane learned to freeze and stage central-registry images; then as before: Reviewed shared Settings diff for AWS-only schema isolation; dataset loading and workflow settings are unchanged. Focused config regressions passed. No workflow or deployment acceptance claimed. Prior evidence: Re-attested after merging main into 233c-2a; then as before: PR303 main-conflict integration: mechanical Ruff line wrapping in API settings and dataset activities preserves identical Python ASTs; import sorting only in the dataset import test. Ruff passes. Prior evidence: Re-attested after 233c-1 runner-contract digest and the 232/289 main merge; runner code unchanged in behaviour; then as before: 233a round one: one image-config fetch per digest, BotoCoreError fails open, per-digest warning gate, per-region provenance, cached off-loop git probes; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/pr348-currency"
+  at: "2026-09-11T20:37:00Z"
+  method: "PR348 late security review: worker gateway activation carries optional cache prices and refuses stale snapshots. Dataset loading and publication behavior are unchanged; the focused worker check passed."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -203,6 +203,10 @@ submit -> queue -> run via JobRunner -> poll -> ingest -> ack
 - **Startup** (`main.py`): asserts the database schema is current and that the verifier image can run the judge (`assert_verifier_parity`) before claiming anything, then runs `JobService.run_forever`.
 - **Claim and launch**: `store.claim` takes one job matching the worker's `kinds` and served environments under a lease; the runner handle (`external_ref`, `output_dir`) is persisted immediately after launch so a restart resumes polling instead of re-queueing.
 - **Runners** (`ge_core.ports.runner.JobRunner`): `LocalHarborRunner` starts `harbor run` in its own session on docker; `GcpBatchRunner` submits to GCP Batch (`GcpBatchSettings`: project, region, staging/output bucket, boot image families baked per dataset). Harbor owns fan-out, concurrency, attempts, and pass@k; the worker owns durability and pre-flight cost metering.
+- **Gateway provenance**: `JobSpec.gateway_credential_source` records whether a
+  gateway job is platform- or user-funded without carrying provider secret
+  material. Remote runners still receive only the private, job-scoped gateway
+  runtime payload.
 - **Ingest**: `ge_worker.ingest` re-exports `ge_api.services.results.ingest_job_result` / `ingest_trial_result`, which write trial and reward rows; the job is then acked terminal.
 
 GCP estate for project `general-envs-poc-20260824` (buckets confirmed by listing on 2026-09-02): `-cas` (content-addressed `sha256` blobs), `-batch` (job staging and output), `-evidence`, `-quarantine`, `-staging`, and `-tfstate`. Topology detail is in [two-vm-gcp-batch.md](two-vm-gcp-batch.md) and [content-addressed-storage.md](content-addressed-storage.md).
