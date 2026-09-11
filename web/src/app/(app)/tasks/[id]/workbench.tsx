@@ -79,6 +79,7 @@ export function Workbench({
     start,
   } = setup;
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
+  const trackedJobId = run.job?.id ?? initialJobId;
 
   /**
    * Navigation intents. Modules express "open this" and the host decides it
@@ -289,10 +290,10 @@ export function Workbench({
         <div className="hidden bg-border lg:block" />
 
         <section className="flex min-h-0 flex-col overflow-hidden border-t border-border lg:border-t-0">
-          {initialJobId && !activeTrial && !configuring ? (
+          {trackedJobId && !activeTrial && !configuring ? (
             <ExactRunPending
               lanes={lanes}
-              jobId={initialJobId}
+              jobId={trackedJobId}
               job={run.job ?? undefined}
               loading={run.isReentering}
               error={run.unavailableReason}

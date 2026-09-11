@@ -38,7 +38,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("workbench run actions", () => {
-  it("renders exact job diagnostics instead of run setup before a trial exists", async () => {
+  it.each([true, false])("renders pretrial diagnostics with a job URL supplied: %s", async (fromUrl) => {
     const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const jobId = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
     const task: Task = {
@@ -79,6 +79,11 @@ describe("workbench run actions", () => {
       trialIds: [],
       liveTrialIds: [],
     };
+    active.mockResolvedValue(pendingJob);
+    vi.mocked(api.fetchJobLogs).mockResolvedValue([{
+      phase: "execution", path: "harbor.log", status: "available",
+      content: "retained pretrial diagnostic", truncated: false,
+    }]);
     vi.spyOn(api, "fetchJob").mockResolvedValue(pendingJob);
     const cancel = vi
       .spyOn(api, "cancelRun")
@@ -100,7 +105,7 @@ describe("workbench run actions", () => {
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
 
-    render(<Workbench taskId={taskId} initialJobId={jobId} />, {
+    render(<Workbench taskId={taskId} initialJobId={fromUrl ? jobId : undefined} />, {
       wrapper: Wrapper,
     });
 
@@ -112,7 +117,10 @@ describe("workbench run actions", () => {
     expect(cancelButton).toBeEnabled();
     await userEvent.click(cancelButton);
     expect(cancel).toHaveBeenCalledWith(jobId);
-    expect(active).not.toHaveBeenCalled();
+    expect(await screen.findByText("retained pretrial diagnostic")).toBeInTheDocument();
+    expect(api.fetchJobLogs).toHaveBeenCalledWith(jobId);
+    if (fromUrl) expect(active).not.toHaveBeenCalled();
+    else expect(active).toHaveBeenCalled();
   });
 
   it("disables both run actions until the judge catalog loads", async () => {
