@@ -316,9 +316,15 @@ async def _docker_frozen_images(
     Docker lane stages them instead of letting Docker fall back to Docker Hub."""
     if storage is None or task.archive_digest is None:
         return {}
-    root = await materialise_bundle(
-        storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
-    )
+    try:
+        root = await materialise_bundle(
+            storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
+        )
+    except Exception as exc:  # noqa: BLE001 -- unreadable bundle stays unfrozen
+        logger.warning(
+            "docker image freeze skipped for %s: %s", task.org, type(exc).__name__
+        )
+        return {}
     if _admission_sources(root, "docker") is not None:
         return {}  # source-built images stage themselves (SourceDockerEnvironment)
     refs = local_image_references(root)

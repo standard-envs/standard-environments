@@ -625,6 +625,33 @@ async def test_docker_lane_leaves_a_source_built_task_unfrozen(
     assert resolved == [("docker", {})]
 
 
+async def test_docker_lane_leaves_a_task_without_a_stored_bundle_unfrozen(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """A bundle object missing from storage is the worker's failure to report,
+    not a reason to refuse the submission (CI api-2 on PR 345)."""
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    async def missing(_storage, digest, _root):
+        raise FileNotFoundError(f"no object for {digest}")
+
+    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", missing)
+    task = SimpleNamespace(task_id=None, archive_digest="sha256:absent", org="example")
+
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="docker"),
+        settings=Settings(),
+        tasks=[task],
+        session=AsyncMock(),
+        storage=object(),
+        bundle_root=tmp_path,
+    )
+
+    assert resolved == [("docker", {})]
+
+
 def test_docker_job_row_exposes_its_frozen_images() -> None:
     from ge_api.db.tables.jobs import JobSandboxImage, JobSubmission
 
