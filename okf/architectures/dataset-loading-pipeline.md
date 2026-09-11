@@ -19,6 +19,7 @@ sources:
   - resource: "services/api/src/ge_api/services/dataset_catalog.py"
   - resource: "services/api/src/ge_api/services/dataset_admission.py"
   - resource: "services/api/src/ge_api/services/dataset_pipelines.py"
+  - resource: "services/api/src/ge_api/services/cli_run_import.py"
   - resource: "services/api/src/ge_api/routers/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/db/tables/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/cli.py"
@@ -38,9 +39,9 @@ generated:
   by: "controller"
   at: "2026-09-10T01:54:21Z"
 verified:
-  by: "codex/ge-265-gcp-auth-host"
-  at: "2026-09-10T13:47:30Z"
-  method: "Reviewed shared Settings diff for AWS-only schema isolation; dataset loading and workflow settings are unchanged. Focused config regressions passed. No workflow or deployment acceptance claimed. Prior evidence: Re-attested after merging main into 233c-2a; then as before: PR303 main-conflict integration: mechanical Ruff line wrapping in API settings and dataset activities preserves identical Python ASTs; import sorting only in the dataset import test. Ruff passes. Prior evidence: Re-attested after 233c-1 runner-contract digest and the 232/289 main merge; runner code unchanged in behaviour; then as before: 233a round one: one image-config fetch per digest, BotoCoreError fails open, per-digest warning gate, per-region provenance, cached off-loop git probes; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
+  by: "codex/cli-publication-selector"
+  at: "2026-09-11T18:31:00Z"
+  method: "Re-attested after adding exact publication selection to retained CLI evidence imports. A live dry run pinned AgencyBench v1.0.0 independently of v1.0.1 and rejected its three drifted task digests without writes; 40 focused importer and CLI tests passed. Prior evidence: Reviewed shared Settings diff for AWS-only schema isolation; dataset loading and workflow settings are unchanged. Focused config regressions passed. No workflow or deployment acceptance claimed. Prior evidence: Re-attested after merging main into 233c-2a; then as before: PR303 main-conflict integration: mechanical Ruff line wrapping in API settings and dataset activities preserves identical Python ASTs; import sorting only in the dataset import test. Ruff passes. Prior evidence: Re-attested after 233c-1 runner-contract digest and the 232/289 main merge; runner code unchanged in behaviour; then as before: 233a round one: one image-config fetch per digest, BotoCoreError fails open, per-digest warning gate, per-region provenance, cached off-loop git probes; main merged after PRs 286 and 293; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -206,6 +207,22 @@ submit -> queue -> run via JobRunner -> poll -> ingest -> ack
 - **Ingest**: `ge_worker.ingest` re-exports `ge_api.services.results.ingest_job_result` / `ingest_trial_result`, which write trial and reward rows; the job is then acked terminal.
 
 GCP estate for project `general-envs-poc-20260824` (buckets confirmed by listing on 2026-09-02): `-cas` (content-addressed `sha256` blobs), `-batch` (job staging and output), `-evidence`, `-quarantine`, `-staging`, and `-tfstate`. Topology detail is in [two-vm-gcp-batch.md](two-vm-gcp-batch.md) and [content-addressed-storage.md](content-addressed-storage.md).
+
+## Retained CLI Evidence Projection
+
+`ge-ingest cli-runs` projects accepted historical Harbor trials into the same
+task-run model without re-executing them. The command is dry-run by default and
+can select a retained validation run with `--run-id DATASET=RUN_ID`. When a
+catalog dataset has multiple published versions, repeatable
+`--publication-id DATASET=UUID` selectors pin each evidence set to one immutable
+publication instead of choosing the newest version implicitly.
+
+Each selected trial must resolve by Harbor task name and executed task digest to
+exactly one membership inside that publication. Zero matches are reported as
+missing attribution; multiple matches are reported as non-unique attribution.
+Both conditions fail closed before any run, analysis, or artifact snapshot is
+written. Apply mode stores only exact projections and content-addressed evidence;
+replaying the same import reports those rows as already present.
 
 ## Configuration Reference
 
