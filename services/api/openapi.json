@@ -338,6 +338,55 @@
         "title": "AgentModelPriceRead",
         "type": "object"
       },
+      "AgentModelRouteRead": {
+        "properties": {
+          "catalog": {
+            "$ref": "#/components/schemas/AgentModelCatalogRead"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "funding_route": {
+            "enum": [
+              "platform",
+              "byo_api_key"
+            ],
+            "title": "Funding Route",
+            "type": "string"
+          },
+          "gateway": {
+            "const": "litellm",
+            "title": "Gateway",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CredentialProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "funding_route",
+          "gateway",
+          "catalog"
+        ],
+        "title": "AgentModelRouteRead",
+        "type": "object"
+      },
       "AgentRetryRequest": {
         "additionalProperties": false,
         "description": "Optional fresh credential choices for a linked agent replacement.",
@@ -402,6 +451,13 @@
           },
           "model_catalog": {
             "$ref": "#/components/schemas/AgentModelCatalogRead"
+          },
+          "model_routes": {
+            "items": {
+              "$ref": "#/components/schemas/AgentModelRouteRead"
+            },
+            "title": "Model Routes",
+            "type": "array"
           },
           "name": {
             "title": "Name",
@@ -2441,6 +2497,36 @@
         "title": "CredentialKind",
         "type": "string"
       },
+      "CredentialOptionRead": {
+        "properties": {
+          "delivery": {
+            "title": "Delivery",
+            "type": "string"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialKind"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/CredentialProvider"
+          }
+        },
+        "required": [
+          "provider",
+          "label",
+          "kinds",
+          "delivery"
+        ],
+        "title": "CredentialOptionRead",
+        "type": "object"
+      },
       "CredentialProvenanceRead": {
         "description": "Fail-closed commercial provenance for exact gate evidence.",
         "properties": {
@@ -2523,6 +2609,7 @@
           "openai",
           "google",
           "openrouter",
+          "cheaperinference",
           "antigravity",
           "self_hosted"
         ],
@@ -17358,6 +17445,31 @@
         "summary": "Runs in flight",
         "tags": [
           "runs"
+        ]
+      }
+    },
+    "/settings/credential-options": {
+      "get": {
+        "operationId": "credentialOptions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CredentialOptionRead"
+                  },
+                  "title": "Response Credentialoptions",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List credential paths supported by the server",
+        "tags": [
+          "settings"
         ]
       }
     },
