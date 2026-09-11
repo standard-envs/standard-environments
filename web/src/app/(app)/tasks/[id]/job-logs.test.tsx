@@ -53,3 +53,18 @@ it.each([
   render(<QueryClientProvider client={new QueryClient()}><JobLogs jobId="job" terminal /></QueryClientProvider>);
   expect(await screen.findByText(message)).toBeInTheDocument();
 });
+
+it.each([
+  ["available", "pull access denied for apex-agents-env"],
+  ["withheld", "Subscription-run logs are withheld until capture-time credential redaction is available."],
+] as const)("opens failure diagnostics immediately for %s logs", async (status, message) => {
+  vi.spyOn(api, "fetchJobLogs").mockResolvedValue([{
+    phase: "execution", path: "harbor.log", status,
+    content: status === "available" ? message : null, truncated: false,
+  }]);
+  render(<QueryClientProvider client={new QueryClient()}>
+    <JobLogsDisclosure jobId="failed-job" terminal initiallyOpen />
+  </QueryClientProvider>);
+  expect(await screen.findByText(message)).toBeInTheDocument();
+  expect(screen.getByRole("group")).toHaveAttribute("open");
+});

@@ -68,6 +68,11 @@ as "the agent answered and the grader judged it". Ticket 166 introduced one
 classification, decided once at ingest and read everywhere else, so the run
 list, the run-group panel, the trial page and the persisted rows all agree.
 
+The task workbench puts Execution logs above the transcript and opens them
+when either the job failed or the transcript reports an error. This also
+exposes a retained log's withholding or availability explanation when no agent
+trajectory exists; credential-redaction protections still apply.
+
 The published task file preview is catalog inspection only. Reading a bundle
 file creates no execution, trial evidence, grading event, or outcome projection.
 
@@ -112,9 +117,10 @@ Rules that keep it honest:
 - **Every failure detail is scrubbed** before it is persisted or shown.
 - **The job follows its trials.** A Harbor-succeeded job whose every retained
   trial has an attempt failure or a Harbor exception is demoted to `failed`.
-  The first trial by start time supplies an explicit attempt classification;
-  when it has only an ordinary Harbor exception, the existing terminal failure
-  classifier determines the stage and retry policy from the retained trials.
+  Pure GE attempt failures keep the first trial's explicit classification.
+  Any set containing an ordinary Harbor exception uses the existing aggregate
+  terminal failure classifier, so stage and retry policy do not depend on
+  whether a marked failure or an ordinary exception sorts first.
   This includes local Docker image-pull failures before agent startup, even
   when Harbor exits zero. The durable terminal checkpoint also becomes `failed`.
   Empty trial sets and mixed jobs containing a trial without failure evidence

@@ -2201,6 +2201,43 @@ async def test_a_demoted_job_keeps_the_attempts_own_retryability(
     assert job.failure_retryable is True
 
 
+@pytest.mark.parametrize("ordinary_exception_first", [False, True])
+async def test_mixed_attempt_failures_use_all_trials_to_decide_retryability(
+    session, users, ingested_task, bundle_storage, tmp_path, ordinary_exception_first
+) -> None:
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "mixed-failures",
+        storage=bundle_storage,
+    )
+    payloads = [AGENT_NO_MODEL_CALLS_FAILURE, {}]
+    if ordinary_exception_first:
+        payloads.reverse()
+    job = await _harbor_job_with_trials(session, ingested_task, service, payloads)
+    trials = list(
+        await session.scalars(
+            sa.select(Trial)
+            .where(Trial.job_id == job.job_id)
+            .order_by(Trial.trial_name)
+        )
+    )
+    for index, trial in enumerate(trials):
+        trial.started_at = datetime(2026, 9, 11, tzinfo=UTC) + timedelta(seconds=index)
+        if not trial.harbor_payload:
+            trial.exception_type = "AgentAuthenticationError"
+    await session.flush()
+    handle = RunHandle(job_id=job.job_id, status=RunStatus.SUCCEEDED)
+
+    current = await service._demote_failed_attempts(session, job, handle)
+    await service._record_terminal_failure(session, job, current, demoted=True)
+
+    assert current.status is RunStatus.FAILED
+    assert job.failure_stage == "agent"
+    assert job.failure_reason == "agent_execution"
+    assert job.failure_retryable is False
+
+
 async def test_a_registry_reason_stays_retryable_when_not_demoted(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
@@ -2389,15 +2426,22 @@ async def test_a_job_with_one_graded_trial_keeps_harbor_success(
 
 
 @pytest.mark.parametrize("graded_trial", [False, True])
+@pytest.mark.parametrize("exception_type", ["RuntimeError", ""])
 async def test_harbor_image_pull_error_cannot_make_an_all_errored_job_succeed(
-    session, users, ingested_task, bundle_storage, tmp_path, graded_trial
+    session,
+    users,
+    ingested_task,
+    bundle_storage,
+    tmp_path,
+    graded_trial,
+    exception_type,
 ) -> None:
     failed = trial_result(
         task_name=ingested_task.qualified_name,
         agent_result=None,
         verifier_result=None,
         exception_info={
-            "exception_type": "RuntimeError",
+            "exception_type": exception_type,
             "exception_message": "pull access denied for apex-agents-env",
             "exception_traceback": "Docker compose failed during environment startup",
             "occurred_at": "2026-09-11T16:18:39Z",
@@ -2438,7 +2482,7 @@ async def test_harbor_image_pull_error_cannot_make_an_all_errored_job_succeed(
         await session.scalars(sa.select(Trial).where(Trial.job_id == job.job_id))
     )
     assert len(retained) == len(trials)
-    assert any(trial.exception_type == "RuntimeError" for trial in retained)
+    assert any(trial.exception_type == exception_type for trial in retained)
 
 
 async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(

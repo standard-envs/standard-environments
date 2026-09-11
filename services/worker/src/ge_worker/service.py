@@ -2374,14 +2374,14 @@ class JobService:
             )
         )
         if not outcomes or not all(
-            isinstance(failure, dict) or exception_type
+            isinstance(failure, dict) or exception_type is not None
             for failure, exception_type in outcomes
         ):
             return current
-        first = outcomes[0][0]
-        if not isinstance(first, dict):
+        if not all(isinstance(failure, dict) for failure, _ in outcomes):
             # Ordinary Harbor exceptions use the existing terminal failure classifier.
             return current.model_copy(update={"status": RunStatus.FAILED})
+        first = outcomes[0][0]
         return current.model_copy(
             update={
                 "status": RunStatus.FAILED,

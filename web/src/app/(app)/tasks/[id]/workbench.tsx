@@ -112,6 +112,7 @@ export function Workbench({
   const [submitting, setSubmitting] = useState(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const task = resources.task;
+  const runHasError = run.job?.status === "failed" || resources.transcript?.status === "error";
   const startRun = useCallback(() => {
     setConfiguring(false);
     start();
@@ -288,6 +289,14 @@ export function Workbench({
         <div className="hidden bg-border lg:block" />
 
         <section className="flex min-h-0 flex-col overflow-hidden border-t border-border lg:border-t-0">
+          {run.job && !(initialJobId && !activeTrial && !configuring) ? (
+            <JobLogsDisclosure
+              key={`${run.job.id}:${runHasError}`}
+              jobId={run.job.id}
+              terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)}
+              initiallyOpen={runHasError}
+            />
+          ) : null}
           {initialJobId && !activeTrial && !configuring ? (
             <ExactRunPending
               lanes={lanes}
@@ -303,7 +312,7 @@ export function Workbench({
               resources={resources}
               actions={actions}
               capabilities={capabilities}
-              className="h-full"
+              className="min-h-0 flex-1"
               missingResourceFallback={(missing) => (
                 <RunDataPending missing={missing} />
               )}
@@ -366,9 +375,6 @@ export function Workbench({
               unavailableReason={targetRefusal ?? run.unavailableReason}
             />
           )}
-          {run.job && !(initialJobId && !activeTrial && !configuring) ? (
-            <JobLogsDisclosure jobId={run.job.id} terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)} />
-          ) : null}
         </section>
       </div>
 

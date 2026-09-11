@@ -37,10 +37,10 @@ export function JobLogs({ jobId, terminal }: { jobId: string; terminal: boolean 
   );
 }
 
-export function JobLogsDisclosure(props: { jobId: string; terminal: boolean }) {
-  const [open, setOpen] = useState(false);
+export function JobLogsDisclosure(props: { jobId: string; terminal: boolean; initiallyOpen?: boolean }) {
+  const [open, setOpen] = useState(props.initiallyOpen ?? false);
   return (
-    <details className="shrink-0 border-t border-border p-3" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details open={open} className="shrink-0 border-b border-border p-3" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer text-xs">Execution logs</summary>
       {open ? <div className="max-h-96 overflow-y-auto"><JobLogs {...props} /></div> : null}
     </details>
