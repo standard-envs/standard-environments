@@ -2364,16 +2364,24 @@ class JobService:
         trial failed its attempt (166) is failed at that attempt's stage."""
         if current.status is not RunStatus.SUCCEEDED or job.kind != HARBOR_RUN_KIND:
             return current
-        failures = list(
-            await session.scalars(
-                sa.select(Trial.harbor_payload[ATTEMPT_FAILURE_KEY])
+        outcomes = list(
+            await session.execute(
+                sa.select(
+                    Trial.harbor_payload[ATTEMPT_FAILURE_KEY], Trial.exception_type
+                )
                 .where(Trial.job_id == job.job_id)
                 .order_by(Trial.started_at, Trial.trial_id)
             )
         )
-        if not failures or not all(isinstance(item, dict) for item in failures):
+        if not outcomes or not all(
+            isinstance(failure, dict) or exception_type
+            for failure, exception_type in outcomes
+        ):
             return current
-        first = failures[0]
+        first = outcomes[0][0]
+        if not isinstance(first, dict):
+            # Ordinary Harbor exceptions use the existing terminal failure classifier.
+            return current.model_copy(update={"status": RunStatus.FAILED})
         return current.model_copy(
             update={
                 "status": RunStatus.FAILED,

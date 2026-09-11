@@ -2388,6 +2388,59 @@ async def test_a_job_with_one_graded_trial_keeps_harbor_success(
     assert await service._demote_failed_attempts(session, job, handle) is handle
 
 
+@pytest.mark.parametrize("graded_trial", [False, True])
+async def test_harbor_image_pull_error_cannot_make_an_all_errored_job_succeed(
+    session, users, ingested_task, bundle_storage, tmp_path, graded_trial
+) -> None:
+    failed = trial_result(
+        task_name=ingested_task.qualified_name,
+        agent_result=None,
+        verifier_result=None,
+        exception_info={
+            "exception_type": "RuntimeError",
+            "exception_message": "pull access denied for apex-agents-env",
+            "exception_traceback": "Docker compose failed during environment startup",
+            "occurred_at": "2026-09-11T16:18:39Z",
+        },
+    )
+    trials = [failed]
+    if graded_trial:
+        trials.append(trial_result(task_name=ingested_task.qualified_name))
+    data_dir = tmp_path / "image-pull-error"
+    service = make_service(
+        session,
+        FakeRunner(job_result(trials)),
+        data_dir=data_dir,
+        storage=bundle_storage,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=data_dir / "bundles",
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+
+    await service.tick()
+    await service.tick()
+
+    await session.refresh(job)
+    expected = RunStatus.SUCCEEDED if graded_trial else RunStatus.FAILED
+    assert job.status is expected
+    assert job.terminal_status is expected
+    if not graded_trial:
+        assert job.failure_stage == "agent"
+        assert job.failure_reason == "agent_execution"
+    retained = list(
+        await session.scalars(sa.select(Trial).where(Trial.job_id == job.job_id))
+    )
+    assert len(retained) == len(trials)
+    assert any(trial.exception_type == "RuntimeError" for trial in retained)
+
+
 async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
