@@ -9,6 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         unzip \
         ripgrep \
         poppler-utils \
+        tmux \
     && rm -rf /var/lib/apt/lists/*
 
 # Document toolchain: the workspace is xlsx / docx / pptx / pdf, so the agent

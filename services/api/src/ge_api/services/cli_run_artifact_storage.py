@@ -24,12 +24,83 @@ class StoredCliTrialArtifacts:
     output_dir: Path
 
 
+_RETAINED_SYMLINKS_NAME = ".ge-retained-symlinks.json"
+_READ_EVIDENCE_PATHS = (
+    Path("result.json"),
+    Path("lock.json"),
+    Path("analysis.json"),
+    Path("artifacts/analysis.json"),
+    Path("agent/trajectory.json"),
+    Path("verifier/reward.json"),
+    Path("verifier/reward-details.json"),
+    Path("verifier/reward-errors.json"),
+    Path("verifier/test-stdout.txt"),
+    Path("exception.txt"),
+)
+_STEP_READ_EVIDENCE_NAMES = frozenset({"reward-details.json", "reward-errors.json"})
+
+
+def _is_read_evidence_path(relative: Path) -> bool:
+    if any(
+        relative == path or relative in path.parents for path in _READ_EVIDENCE_PATHS
+    ):
+        return True
+    parts = relative.parts
+    if not parts or parts[0] != "steps":
+        return False
+    if len(parts) <= 2:
+        return True
+    if parts[2] != "verifier":
+        return False
+    return len(parts) == 3 or (
+        len(parts) == 4 and parts[3] in _STEP_READ_EVIDENCE_NAMES
+    )
+
+
+def _reject_evidence_symlink(source: Path, root: Path) -> None:
+    relative = source.relative_to(root)
+    if _is_read_evidence_path(relative):
+        raise ValueError(f"historical evidence must be a regular path: {source}")
+
+
+def _retained_symlink(source: Path, root: Path) -> dict[str, str]:
+    """Describe a link without resolving or opening its target."""
+    before = source.lstat()
+    if not stat.S_ISLNK(before.st_mode):
+        raise ValueError(f"historical artifacts require regular paths: {source}")
+    target = os.readlink(source)
+    after = source.lstat()
+    if (
+        before.st_dev,
+        before.st_ino,
+        before.st_mode,
+        before.st_mtime_ns,
+        before.st_size,
+    ) != (
+        after.st_dev,
+        after.st_ino,
+        after.st_mode,
+        after.st_mtime_ns,
+        after.st_size,
+    ) or os.readlink(source) != target:
+        raise ValueError(f"historical symlink changed while reading: {source}")
+    return {"path": source.relative_to(root).as_posix(), "target": target}
+
+
 def _copy_regular_tree(source: Path, target: Path) -> None:
-    """Copy one settled Harbor trial without following special paths."""
+    """Copy one settled Harbor trial without following special paths.
+
+    Symlinks become an inert manifest of path and raw link text. The snapshot
+    never recreates the link or reads through it.
+    """
     source = Path(source)
     if source.is_symlink() or not source.is_dir():
         raise ValueError(f"historical trial must be a regular directory: {source}")
+    reserved = source / _RETAINED_SYMLINKS_NAME
+    if reserved.is_symlink() or reserved.exists():
+        raise ValueError(f"historical trial uses reserved path: {reserved}")
     target.mkdir(mode=0o755, parents=True)
+    retained_symlinks: list[dict[str, str]] = []
     for root, directory_names, file_names in os.walk(source, followlinks=False):
         root_path = Path(root)
         relative = root_path.relative_to(source)
@@ -37,17 +108,41 @@ def _copy_regular_tree(source: Path, target: Path) -> None:
         for name in sorted(directory_names):
             child = root_path / name
             child_stat = child.lstat()
-            if not stat.S_ISDIR(child_stat.st_mode) or child.is_symlink():
+            if stat.S_ISLNK(child_stat.st_mode):
+                _reject_evidence_symlink(child, source)
+                retained_symlinks.append(_retained_symlink(child, source))
+                directory_names.remove(name)
+                continue
+            if not stat.S_ISDIR(child_stat.st_mode):
                 raise ValueError(f"historical artifacts require regular paths: {child}")
             (destination_root / name).mkdir(mode=0o755)
         for name in sorted(file_names):
             child = root_path / name
             child_stat = child.lstat()
-            if not stat.S_ISREG(child_stat.st_mode) or child.is_symlink():
+            if stat.S_ISLNK(child_stat.st_mode):
+                _reject_evidence_symlink(child, source)
+                retained_symlinks.append(_retained_symlink(child, source))
+                continue
+            if not stat.S_ISREG(child_stat.st_mode):
                 raise ValueError(f"historical artifacts require regular paths: {child}")
             destination = destination_root / name
             shutil.copyfile(child, destination, follow_symlinks=False)
             destination.chmod(0o644)
+    if retained_symlinks:
+        (target / _RETAINED_SYMLINKS_NAME).write_text(
+            json.dumps(
+                {
+                    "entries": sorted(
+                        retained_symlinks, key=lambda entry: entry["path"]
+                    ),
+                    "schema_version": "ge.retained-symlinks/v1",
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n"
+        )
+        (target / _RETAINED_SYMLINKS_NAME).chmod(0o644)
 
 
 def _copy_job_log(source_job_dir: Path, target: Path) -> None:

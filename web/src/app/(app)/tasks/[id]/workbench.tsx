@@ -9,7 +9,7 @@
  * could be swapped by editing `workbenchLayout` — no bespoke view code.
  */
 
-import { JobLogs, JobLogsDisclosure } from "./job-logs";
+import { JobLogs } from "@/components/job-logs";
 
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -79,6 +79,7 @@ export function Workbench({
     start,
   } = setup;
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
+  const trackedJobId = run.job?.id ?? initialJobId;
 
   /**
    * Navigation intents. Modules express "open this" and the host decides it
@@ -112,6 +113,7 @@ export function Workbench({
   const [submitting, setSubmitting] = useState(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const task = resources.task;
+  const runHasError = run.job?.status === "failed" || resources.transcript?.status === "error";
   const startRun = useCallback(() => {
     setConfiguring(false);
     start();
@@ -189,7 +191,7 @@ export function Workbench({
             </Chip>
           </div>
         ) : null}
-        {activeTrial && !configuring ? (
+        {(activeTrial || (trackedJobId && !runIsActive)) && !configuring ? (
           <Button
             variant="ghost"
             onClick={() => {
@@ -288,22 +290,30 @@ export function Workbench({
         <div className="hidden bg-border lg:block" />
 
         <section className="flex min-h-0 flex-col overflow-hidden border-t border-border lg:border-t-0">
-          {initialJobId && !activeTrial && !configuring ? (
+          {trackedJobId && !activeTrial && !configuring ? (
             <ExactRunPending
               lanes={lanes}
-              jobId={initialJobId}
+              jobId={trackedJobId}
               job={run.job ?? undefined}
               loading={run.isReentering}
               error={run.unavailableReason}
             />
           ) : activeTrial && !configuring ? (
             <ModuleHost
+              key={`${run.job?.id}:${runHasError}`}
+              initialTabId={runHasError ? "wb-logs" : undefined}
               layout={workbenchLayout}
               slot="run"
               resources={resources}
+              additionalTabs={run.job ? [{
+                id: "wb-logs",
+                title: "Logs",
+                content: <div className="p-3"><JobLogs jobId={run.job.id}
+                  terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)} /></div>,
+              }] : []}
               actions={actions}
               capabilities={capabilities}
-              className="h-full"
+              className="min-h-0 flex-1"
               missingResourceFallback={(missing) => (
                 <RunDataPending missing={missing} />
               )}
@@ -366,9 +376,6 @@ export function Workbench({
               unavailableReason={targetRefusal ?? run.unavailableReason}
             />
           )}
-          {run.job && !(initialJobId && !activeTrial && !configuring) ? (
-            <JobLogsDisclosure jobId={run.job.id} terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)} />
-          ) : null}
         </section>
       </div>
 

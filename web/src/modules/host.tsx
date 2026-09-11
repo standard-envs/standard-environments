@@ -228,6 +228,8 @@ export interface ModuleHostProps {
   className?: string;
   /** Rendered to the right of the tab strip, e.g. a model chip. */
   toolbar?: ReactNode;
+  initialTabId?: string;
+  additionalTabs?: readonly { id: string; title: string; content: ReactNode }[];
   missingResourceFallback?: (missing: readonly ResourceKey[]) => ReactNode;
 }
 
@@ -240,9 +242,11 @@ export function ModuleHost({
   className,
   toolbar,
   missingResourceFallback,
+  initialTabId,
+  additionalTabs = [],
 }: ModuleHostProps) {
   const slotConfig = layout.slots[slot];
-  const [activeTab, setActiveTab] = useState(0);
+  const [selectedTab, setSelectedTab] = useState(initialTabId);
 
   if (!slotConfig) {
     return (
@@ -257,28 +261,34 @@ export function ModuleHost({
     instance.title ?? MODULE_REGISTRY[instance.moduleId]?.name ?? instance.moduleId;
 
   if (slotConfig.presentation === "tabs") {
-    const active = slotConfig.instances[Math.min(activeTab, slotConfig.instances.length - 1)];
+    const tabs = [
+      ...slotConfig.instances.map((instance) => ({ id: instance.instanceId, title: titleFor(instance) })),
+      ...additionalTabs,
+    ];
+    const active = tabs.find((tab) => tab.id === selectedTab) ?? tabs[0];
+    const moduleInstance = slotConfig.instances.find((instance) => instance.instanceId === active.id);
+    const extra = additionalTabs.find((tab) => tab.id === active.id);
     return (
       <div className={cn("flex min-h-0 flex-col", className)}>
         <div className="flex h-[37px] shrink-0 items-center gap-1 border-b border-border bg-panel px-3">
           <div className="flex gap-0.5" role="tablist" aria-label={layout.name}>
-            {slotConfig.instances.map((instance, i) => (
+            {tabs.map((tab) => (
               <button
-                key={instance.instanceId}
+                key={tab.id}
                 type="button"
                 role="tab"
-                id={`${instance.instanceId}-tab`}
-                aria-selected={i === activeTab}
-                aria-controls={`${instance.instanceId}-panel`}
-                onClick={() => setActiveTab(i)}
+                id={`${tab.id}-tab`}
+                aria-selected={tab.id === active.id}
+                aria-controls={`${tab.id}-panel`}
+                onClick={() => setSelectedTab(tab.id)}
                 className={cn(
                   "rounded-md px-2.5 py-1 text-[12.5px] font-medium transition-colors duration-100",
-                  i === activeTab
+                  tab.id === active.id
                     ? "bg-elev2 text-text"
                     : "text-muted hover:bg-elev hover:text-text",
                 )}
               >
-                {titleFor(instance)}
+                {tab.title}
               </button>
             ))}
           </div>
@@ -288,17 +298,17 @@ export function ModuleHost({
         <div
           className="min-h-0 flex-1 overflow-y-auto"
           role="tabpanel"
-          id={`${active.instanceId}-panel`}
-          aria-labelledby={`${active.instanceId}-tab`}
+          id={`${active.id}-panel`}
+          aria-labelledby={`${active.id}-tab`}
         >
-          <ModuleInstance
-            key={active.instanceId}
-            instance={active}
+          {moduleInstance ? <ModuleInstance
+            key={moduleInstance.instanceId}
+            instance={moduleInstance}
             resources={resources}
             actions={actions}
             capabilities={capabilities}
             missingResourceFallback={missingResourceFallback}
-          />
+          /> : extra?.content}
         </div>
       </div>
     );
