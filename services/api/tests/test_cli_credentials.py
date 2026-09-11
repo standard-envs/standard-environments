@@ -119,6 +119,7 @@ async def test_job_submit_uses_the_configured_estimate_inputs(
                 qualified_name="acme/widget",
                 version="1",
                 digest="sha256:" + "a" * 64,
+                archive_digest=None,  # no stored bundle: nothing to freeze (PR 345)
             )
 
         async def rollback(self):  # pragma: no cover - refusal-only path
