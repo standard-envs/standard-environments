@@ -581,22 +581,22 @@ class JobService:
             if current_route is None:
                 raise RuntimeError("gateway route disappeared before activation")
             row = current_route
+        if row.credential_id is not None:
+            if not self._services.settings.cheaperinference_byok_enabled:
+                raise CredentialUnusable(
+                    "CheaperInference user-funded routing is not enabled"
+                )
+            if row.catalog_observed_at is None or not cheaperinference_price_is_fresh(
+                row.catalog_observed_at
+            ):
+                raise CredentialUnusable(
+                    "CheaperInference price expired before gateway launch"
+                )
         if row.token_id is None:
             if job.submitted_by is None:
                 raise RuntimeError("gateway route requires a submitter")
             upstream_api_key = None
             if row.credential_id is not None:
-                if not self._services.settings.cheaperinference_byok_enabled:
-                    raise CredentialUnusable(
-                        "CheaperInference user-funded routing is not enabled"
-                    )
-                if (
-                    row.catalog_observed_at is None
-                    or not cheaperinference_price_is_fresh(row.catalog_observed_at)
-                ):
-                    raise CredentialUnusable(
-                        "CheaperInference price expired before gateway activation"
-                    )
                 upstream_api_key = await resolve_gateway_api_key(
                     session,
                     self._services.secrets,

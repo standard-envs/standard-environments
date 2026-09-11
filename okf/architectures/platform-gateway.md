@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-11T22:13:23Z"
+timestamp: "2026-09-11T23:15:24Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-11T22:13:23Z"
-  method: "PR348 review closure: registration validation is bounded; terminal cleanup is independent; catalog timestamps require explicit timezones; credential-scoped admission locks serialize route persistence with revocation. Focused regressions pass; no new live acceptance is claimed."
+  at: "2026-09-11T23:15:24Z"
+  method: "Post-PR348 security follow-up: every CheaperInference BYOK launch attempt rechecks the containment switch and retained price freshness, including retries with an existing LiteLLM token. Focused worker regression and static checks pass; no new live acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -201,8 +201,9 @@ Provider price timestamps without an explicit timezone are rejected rather than
 reinterpreted as UTC. Submission and revocation share a credential-scoped
 transaction lock: submission revalidates health while holding it, and revocation
 cannot snapshot active routes until a concurrent route insert is committed.
-Queued jobs recheck the retained price timestamp immediately before resolving the
-upstream key; an expired snapshot is refused before any LiteLLM model is registered.
+Every worker launch attempt rechecks the containment switch and retained price
+timestamp, including retries that already hold a LiteLLM token. An expired
+snapshot is refused before the upstream key is resolved or a runner is submitted.
 
 Platform and BYOK rows are separate funding choices even when their canonical
 model matches. Every runnable CheaperInference credential produces its own labeled
