@@ -18,6 +18,7 @@ from harbor.agents.base import BaseAgent
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from harbor.models.task.config import MCPServerConfig
+from litellm.exceptions import Timeout as LiteLLMTimeout
 
 from ge_core.benchmark_agents.artifacts import write_port_artifacts
 from ge_core.benchmark_agents.exec_env import task_exec_scope
@@ -34,23 +35,83 @@ from ge_core.harbor.source_identity import (
     begin_direct_port_source,
     finish_direct_port_source,
 )
+from ge_core.models.model_shapes import is_self_hosted_alias
 
 UPSTREAM_REVISION = "5e39dbe398fefccd1590e4f8b2c71a47bca11ec1"
 
 
+def _is_self_hosted_model(model: str) -> bool:
+    provider, separator, model_id = model.partition("/")
+    return is_self_hosted_alias(model) or (
+        separator == "/" and provider == "openai" and is_self_hosted_alias(model_id)
+    )
+
+
 def _is_anthropic(model: str) -> bool:
+    if _is_self_hosted_model(model):
+        return False
     lowered = model.lower()
     return "anthropic/" in lowered or "claude" in lowered
 
 
-def _strip_additional_properties(value: Any) -> None:
+def _is_gemini(model: str) -> bool:
+    return not _is_self_hosted_model(model) and "gemini" in model.lower()
+
+
+def _strip_additional_properties(schema: Any) -> None:
+    if not isinstance(schema, dict):
+        return
+    schema.pop("additionalProperties", None)
+    for key in (
+        "additionalItems",
+        "contains",
+        "contentSchema",
+        "else",
+        "if",
+        "items",
+        "not",
+        "propertyNames",
+        "then",
+        "unevaluatedItems",
+        "unevaluatedProperties",
+    ):
+        child = schema.get(key)
+        if isinstance(child, dict):
+            _strip_additional_properties(child)
+        elif isinstance(child, list):
+            for item in child:
+                _strip_additional_properties(item)
+    for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
+        children = schema.get(key)
+        if isinstance(children, list):
+            for child in children:
+                _strip_additional_properties(child)
+    for key in (
+        "properties",
+        "patternProperties",
+        "$defs",
+        "definitions",
+        "dependencies",
+        "dependentSchemas",
+    ):
+        children = schema.get(key)
+        if isinstance(children, dict):
+            for child in children.values():
+                _strip_additional_properties(child)
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"Non-finite JSON constant: {value}")
+
+
+def _has_only_finite_numbers(value: Any) -> bool:
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, list):
+        return all(_has_only_finite_numbers(item) for item in value)
     if isinstance(value, dict):
-        value.pop("additionalProperties", None)
-        for child in value.values():
-            _strip_additional_properties(child)
-    elif isinstance(value, list):
-        for child in value:
-            _strip_additional_properties(child)
+        return all(_has_only_finite_numbers(item) for item in value.values())
+    return True
 
 
 def lhaw_request(
@@ -65,25 +126,43 @@ def lhaw_request(
             raise ValueError("Malformed Atlas LHAW tool definition")
         function["strict"] = False
 
-    if "gemini" in model.lower():
-        _strip_additional_properties(request_tools)
+    if _is_gemini(model):
+        for tool in request_tools:
+            parameters = tool["function"].get("parameters")
+            _strip_additional_properties(parameters)
 
     if _is_anthropic(model):
-        cacheable = [
-            index
-            for index, message in enumerate(request_messages)
-            if isinstance(message.get("content"), str) and message["content"]
-        ]
+        cacheable: list[tuple[int, int | None]] = []
+        for index, message in enumerate(request_messages):
+            content = message.get("content")
+            if isinstance(content, str) and content:
+                cacheable.append((index, None))
+                continue
+            if not isinstance(content, list):
+                continue
+            for part_index in range(len(content) - 1, -1, -1):
+                part = content[part_index]
+                if (
+                    isinstance(part, dict)
+                    and part.get("type") == "text"
+                    and isinstance(part.get("text"), str)
+                    and part["text"]
+                ):
+                    cacheable.append((index, part_index))
+                    break
         limit = 3 if request_tools else 4
-        for index in cacheable[-limit:]:
-            content = request_messages[index]["content"]
-            request_messages[index]["content"] = [
-                {
-                    "type": "text",
-                    "text": content,
-                    "cache_control": {"type": "ephemeral"},
-                }
-            ]
+        for message_index, cache_part_index in cacheable[-limit:]:
+            content = request_messages[message_index]["content"]
+            if cache_part_index is None:
+                request_messages[message_index]["content"] = [
+                    {
+                        "type": "text",
+                        "text": content,
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ]
+            else:
+                content[cache_part_index]["cache_control"] = {"type": "ephemeral"}
         if request_tools:
             request_tools[-1]["function"]["cache_control"] = {"type": "ephemeral"}
     return request_messages, request_tools
@@ -99,8 +178,11 @@ class AtlasLHAWAgent(BaseAgent):
         "timeout": 10800,
         "llm_response_timeout": 300,
         "tool_call_timeout": 60,
+        "max_tool_calls": 100,
+        "max_tool_output_bytes": 32 * 1024 * 1024,
         "enabled_tools": None,
     }
+    INTEGER_CONFIGS = {"max_turns", "max_tool_calls", "max_tool_output_bytes"}
     NUMBER_CONFIGS = {"timeout", "llm_response_timeout", "tool_call_timeout"}
 
     def __init__(
@@ -145,6 +227,8 @@ class AtlasLHAWAgent(BaseAgent):
         self.timeout = cast(float, config["timeout"])
         self.llm_response_timeout = cast(float, config["llm_response_timeout"])
         self.tool_call_timeout = cast(float, config["tool_call_timeout"])
+        self.max_tool_calls = cast(int, config["max_tool_calls"])
+        self.max_tool_output_bytes = cast(int, config["max_tool_output_bytes"])
         self.enabled_tools = cast(list[str] | None, config["enabled_tools"])
 
     @classmethod
@@ -158,11 +242,13 @@ class AtlasLHAWAgent(BaseAgent):
                 "Unsupported agent_config_values: " + ", ".join(unsupported)
             )
         result = dict(cls.CONFIG_DEFAULTS)
-        if "max_turns" in configured:
-            value = configured["max_turns"]
+        for name in cls.INTEGER_CONFIGS:
+            if name not in configured:
+                continue
+            value = configured[name]
             if type(value) is not int or value < 1:
-                raise ValueError("max_turns must be a positive integer")
-            result["max_turns"] = value
+                raise ValueError(f"{name} must be a positive integer")
+            result[name] = value
         for name in cls.NUMBER_CONFIGS:
             if name not in configured:
                 continue
@@ -213,6 +299,8 @@ class AtlasLHAWAgent(BaseAgent):
         messages.append({"role": "user", "content": instruction})
         usage = Usage()
         decision_count = [0]
+        attempted_tool_calls = [0]
+        retained_tool_output_bytes = [0]
         session = uuid4().hex
         selected_catalog: list[dict[str, Any]] | None = None
         selected_names: list[str] = []
@@ -254,13 +342,15 @@ class AtlasLHAWAgent(BaseAgent):
                             messages,
                             usage,
                             decision_count,
+                            attempted_tool_calls,
+                            retained_tool_output_bytes,
                         )
             status = "completed"
         except asyncio.CancelledError as error:
             status = "cancelled"
             primary = error
             raise
-        except TimeoutError as error:
+        except (TimeoutError, LiteLLMTimeout) as error:
             status = "error"
             primary = error
             raise
@@ -338,6 +428,8 @@ class AtlasLHAWAgent(BaseAgent):
         messages: list[dict[str, Any]],
         usage: Usage,
         decision_count: list[int],
+        attempted_tool_calls: list[int],
+        retained_tool_output_bytes: list[int],
     ) -> None:
         names = {tool["function"]["name"] for tool in catalog}
         for _ in range(self.max_turns):
@@ -367,7 +459,14 @@ class AtlasLHAWAgent(BaseAgent):
                 return
             if not isinstance(calls, list):
                 raise RuntimeError("Atlas LHAW tool_calls must be a list")
-            await self._handle_calls(client, calls, names, messages)
+            await self._handle_calls(
+                client,
+                calls,
+                names,
+                messages,
+                attempted_tool_calls,
+                retained_tool_output_bytes,
+            )
         raise RuntimeError("Atlas LHAW exhausted its turn limit")
 
     async def _handle_calls(
@@ -376,11 +475,24 @@ class AtlasLHAWAgent(BaseAgent):
         calls: list[Any],
         names: set[str],
         messages: list[dict[str, Any]],
+        attempted_tool_calls: list[int],
+        retained_tool_output_bytes: list[int],
     ) -> None:
         deferred: list[dict[str, Any]] = []
         try:
             for call in calls:
-                deferred.extend(await self._execute_tool(client, call, names, messages))
+                if attempted_tool_calls[0] >= self.max_tool_calls:
+                    raise RuntimeError("Atlas LHAW exhausted its tool call limit")
+                attempted_tool_calls[0] += 1
+                deferred.extend(
+                    await self._execute_tool(
+                        client,
+                        call,
+                        names,
+                        messages,
+                        retained_tool_output_bytes,
+                    )
+                )
         finally:
             messages.extend(deferred)
 
@@ -390,6 +502,7 @@ class AtlasLHAWAgent(BaseAgent):
         call: Any,
         names: set[str],
         messages: list[dict[str, Any]],
+        retained_tool_output_bytes: list[int],
     ) -> list[dict[str, Any]]:
         if not isinstance(call, dict):
             raise RuntimeError("Atlas LHAW tool call must be an object")
@@ -406,18 +519,32 @@ class AtlasLHAWAgent(BaseAgent):
         if not isinstance(raw_arguments, str):
             raise RuntimeError("Atlas LHAW tool arguments must be a valid JSON object")
         try:
-            arguments = json.loads(raw_arguments)
-        except json.JSONDecodeError:
+            arguments = json.loads(
+                raw_arguments,
+                parse_constant=_reject_json_constant,
+            )
+        except (json.JSONDecodeError, ValueError):
             raise RuntimeError(
                 "Atlas LHAW tool arguments must be a valid JSON object"
             ) from None
-        if not isinstance(arguments, dict):
+        if not isinstance(arguments, dict) or not _has_only_finite_numbers(arguments):
             raise RuntimeError("Atlas LHAW tool arguments must be a valid JSON object")
         result = await client.call_tool(name, arguments)
         image_model = (
             "anthropic/" if _is_anthropic(self.model_name) else self.model_name
         )
         immediate, deferred = mcp_result_messages(result, call_id, name, image_model)
+        message_bytes = len(
+            json.dumps(
+                [immediate, deferred],
+                ensure_ascii=False,
+                separators=(",", ":"),
+                default=repr,
+            ).encode("utf-8")
+        )
+        if retained_tool_output_bytes[0] + message_bytes > self.max_tool_output_bytes:
+            raise RuntimeError("Atlas LHAW exhausted its tool output byte limit")
+        retained_tool_output_bytes[0] += message_bytes
         messages.extend(immediate)
         return deferred
 
@@ -432,7 +559,7 @@ class AtlasLHAWAgent(BaseAgent):
             result = deepcopy(message)
         else:
             dump = getattr(message, "model_dump", None)
-            result = dump(exclude_none=True) if callable(dump) else None
+            result = dump() if callable(dump) else None
         if not isinstance(result, dict):
             raise RuntimeError("Atlas LHAW assistant message must be an object")
         result["role"] = "assistant"

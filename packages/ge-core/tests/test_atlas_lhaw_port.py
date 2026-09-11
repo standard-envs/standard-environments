@@ -239,3 +239,162 @@ async def test_selected_catalog_one_discovery_and_raw_provider_history(lhaw_run)
     assert result.trajectory.agent.tool_definitions == [_catalog("update")[0]]
     assert result.context.metadata["selected_tool_names"] == ["update"]
     assert result.context.metadata["decision_count"] == 2
+
+
+def test_model_objects_preserve_explicit_null_fields():
+    module = _module()
+
+    class ProviderMessage:
+        def model_dump(self, **kwargs):
+            assert kwargs == {}
+            return {"role": "assistant", "content": None, "tool_calls": [_call()]}
+
+    response = SimpleNamespace(choices=[SimpleNamespace(message=ProviderMessage())])
+
+    assert module.AtlasLHAWAgent._assistant_message(response)["content"] is None
+
+
+def test_self_hosted_alias_skips_anthropic_and_gemini_transforms():
+    module = _module()
+    messages = [{"role": "user", "content": "prompt"}]
+    tools = _catalog("inspect")
+
+    request_messages, request_tools = module.lhaw_request(
+        messages,
+        tools,
+        "openai/sh-deadbeef-claude-gemini-local",
+    )
+
+    assert request_messages == messages
+    parameters = request_tools[0]["function"]["parameters"]
+    assert parameters["additionalProperties"] is False
+    assert "cache_control" not in request_tools[0]["function"]
+
+
+def test_source_identity_includes_model_shape_policy():
+    from ge_core.harbor.custom_agents import custom_agent_binding
+
+    binding = custom_agent_binding("mcp-atlas-lhaw-python")
+
+    assert binding is not None
+    assert "models/model_shapes.py" in binding.direct_source_paths
+
+
+def test_anthropic_cache_breakpoint_supports_multipart_tool_content():
+    module = _module()
+    messages = [
+        {"role": "user", "content": "prompt"},
+        {
+            "role": "tool",
+            "tool_call_id": "call-1",
+            "content": [{"type": "text", "text": "observation"}],
+        },
+    ]
+
+    request_messages, _ = module.lhaw_request(
+        messages, _catalog("inspect"), "anthropic/claude-test"
+    )
+
+    assert request_messages[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_gemini_schema_transform_preserves_parameter_names():
+    module = _module()
+    tools = _catalog("inspect")
+    parameters = tools[0]["function"]["parameters"]
+    parameters["properties"]["additionalProperties"] = {"type": "string"}
+
+    _, request_tools = module.lhaw_request([], tools, "gemini/test-model")
+
+    transformed = request_tools[0]["function"]["parameters"]
+    assert "additionalProperties" not in transformed
+    assert transformed["properties"]["additionalProperties"] == {"type": "string"}
+
+
+def test_gemini_schema_transform_traverses_legacy_schema_keywords():
+    module = _module()
+    tools = _catalog("inspect")
+    parameters = tools[0]["function"]["parameters"]
+    parameters["additionalItems"] = {
+        "type": "object",
+        "additionalProperties": False,
+    }
+    parameters["dependencies"] = {
+        "mode": {
+            "type": "object",
+            "additionalProperties": False,
+        },
+        "labels": ["name"],
+    }
+
+    _, request_tools = module.lhaw_request([], tools, "gemini/test-model")
+
+    transformed = request_tools[0]["function"]["parameters"]
+    assert "additionalProperties" not in transformed["additionalItems"]
+    assert "additionalProperties" not in transformed["dependencies"]["mode"]
+    assert transformed["dependencies"]["labels"] == ["name"]
+
+
+@pytest.mark.parametrize(
+    "arguments", ['{"value":NaN}', '{"value":Infinity}', '{"value":1e400}']
+)
+async def test_nonfinite_tool_arguments_fail_before_execution(lhaw_run, arguments):
+    result = await lhaw_run(
+        [_response({"role": "assistant", "tool_calls": [_call(arguments=arguments)]})]
+    )
+
+    assert isinstance(result.error, RuntimeError)
+    assert "valid JSON object" in str(result.error)
+    assert result.calls == []
+
+
+async def test_tool_call_budget_stops_large_batches(lhaw_run):
+    result = await lhaw_run(
+        [
+            _response(
+                {
+                    "role": "assistant",
+                    "tool_calls": [
+                        _call(call_id="one"),
+                        _call(call_id="two"),
+                        _call(call_id="three"),
+                    ],
+                }
+            )
+        ],
+        agent_kwargs={"agent_config_values": {"max_tool_calls": 2}},
+    )
+
+    assert [call[0] for call in result.calls] == ["inspect", "inspect"]
+    assert isinstance(result.error, RuntimeError)
+    assert "tool call limit" in str(result.error)
+
+
+async def test_tool_output_byte_budget_stops_retention(lhaw_run):
+    result = await lhaw_run(
+        [_response({"role": "assistant", "tool_calls": [_call()]})],
+        results=[{"content": [{"type": "text", "text": "x" * 500}]}],
+        agent_kwargs={"agent_config_values": {"max_tool_output_bytes": 100}},
+    )
+
+    assert result.calls == [("inspect", {})]
+    assert isinstance(result.error, RuntimeError)
+    assert "tool output byte limit" in str(result.error)
+    assert all(
+        "x" * 100 not in json.dumps(message)
+        for message in result.transcript["messages"]
+    )
+
+
+async def test_litellm_timeout_is_recorded_as_error(lhaw_run, monkeypatch):
+    module = _module()
+
+    class ProviderTimeout(Exception):
+        pass
+
+    monkeypatch.setattr(module, "LiteLLMTimeout", ProviderTimeout)
+    result = await lhaw_run([ProviderTimeout("provider timed out")])
+
+    assert isinstance(result.error, ProviderTimeout)
+    assert result.transcript["status"] == "error"
+    assert result.trajectory.extra["status"] == "error"
