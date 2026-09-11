@@ -1178,6 +1178,49 @@ async def test_replay_repairs_zero_usage_projection_when_trajectory_proves_calls
     assert reward is not None and reward.status == "scored" and reward.value == 1.0
 
 
+async def test_replay_preserves_projection_owner_and_analysis_timestamp(
+    session, users, tmp_path: Path
+) -> None:
+    await _publication(session)
+    inventory = _inventory(tmp_path)
+    await _apply(session, inventory, tmp_path)
+    first = inventory.trials[0]
+    run_job_id = cli_run_import.projected_job_id(
+        CLI_TASK_RUN, first.source_harbor_job_id, first.source_trial_id
+    )
+    analysis_job_id = cli_run_import.projected_job_id(
+        CLI_TRIAL_ANALYSIS,
+        first.analysis.source_harbor_job_id,
+        first.analysis.source_analysis_trial_id,
+    )
+    analysis = await session.get(TrialAnalysis, analysis_job_id)
+    assert analysis is not None and analysis.result_recorded_at is not None
+    recorded_at = analysis.result_recorded_at
+
+    replay_principal = Principal(user_id="dev-contributor", role=Role.ADMIN)
+    await apply_cli_run_import(
+        session,
+        inventory,
+        replay_principal,
+        storage=LocalFileStorage(tmp_path / "objects"),
+        artifact_cache_root=tmp_path / "artifact-cache",
+    )
+
+    run_submission = await session.get(JobSubmission, run_job_id)
+    run_trial = await session.get(Trial, first.source_trial_id)
+    analysis_submission = await session.get(JobSubmission, analysis_job_id)
+    analysis_trial = await session.get(Trial, first.analysis.source_analysis_trial_id)
+    analysis = await session.get(TrialAnalysis, analysis_job_id)
+    assert run_submission is not None and run_trial is not None
+    assert analysis_submission is not None and analysis_trial is not None
+    assert analysis is not None
+    assert run_submission.submitted_by == run_trial.submitted_by == ADMIN.user_id
+    assert (
+        analysis_submission.submitted_by == analysis_trial.submitted_by == ADMIN.user_id
+    )
+    assert analysis.result_recorded_at == recorded_at
+
+
 @pytest.mark.parametrize(
     "case",
     [

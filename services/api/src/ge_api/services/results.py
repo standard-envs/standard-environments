@@ -90,6 +90,7 @@ from ge_core.harbor.attempt_outcome import (
 )
 from ge_core.harbor.batch_evidence import (
     agent_phase_result,
+    agent_phase_trial_dir,
     agent_phase_window,
     batch_job_dir,
     inspect_batch_runs,
@@ -401,7 +402,13 @@ def _read_trial_results(
             atif_final_metrics = collect_atif_final_metrics(result_path.parent)
             resolved_model_name = collect_resolved_model_name(result_path.parent)
             agent_final_message = collect_agent_final_message(result_path.parent)
-            agent_model_calls = collect_agent_model_calls(result_path.parent)
+            model_call_trial = (
+                agent_phase_trial_dir(result_path.parent)
+                if agent_record is not None
+                else result_path.parent
+            )
+            if model_call_trial is not None:
+                agent_model_calls = collect_agent_model_calls(model_call_trial)
             verifier_stdout = collect_verifier_stdout(result_path.parent)
         candidates.append(
             _TrialCandidate(
@@ -1025,9 +1032,7 @@ async def ingest_trial_result(
                 else None
             ),
             gateway_requests=_successful_gateway_requests(_gateway_usage),
-            trajectory_model_calls=(
-                evidence.agent_model_calls if evidence.agent_record is None else None
-            ),
+            trajectory_model_calls=evidence.agent_model_calls,
         )
         or classify_verifier_phase(
             scrubbed_trial,

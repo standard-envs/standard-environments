@@ -34,7 +34,9 @@ _MAX_VERIFIER_STDOUT_BYTES = 256 * 1024
 USAGE_FIELDS = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
 #: Detail shown inline to the operator; bounded before it is persisted.
 MAX_MESSAGE_CHARS = 500
-_MAX_TRAJECTORY_BYTES = 8 * 1024 * 1024
+# Match the platform's authoritative ATIF readers. Real sealed trajectories are
+# commonly larger than 8 MiB; the 64 MiB cap is still a strict read bound.
+_MAX_TRAJECTORY_BYTES = 64 * 1024 * 1024
 
 AttemptOutcome = Literal["failed"]
 

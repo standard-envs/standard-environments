@@ -163,8 +163,8 @@ def _trial_dirs(job_output: Path) -> dict[UUID, Path]:
 _AGENT_WINDOW_FIELDS = ("started_at", "finished_at", "agent_setup", "agent_execution")
 
 
-def agent_phase_result(grader_trial: Path) -> dict[str, Any] | None:
-    """The agent-phase source trial's `result.json` for a regrade trial, or None."""
+def agent_phase_trial_dir(grader_trial: Path) -> Path | None:
+    """The agent-phase source trial directory for a regrade trial, or None."""
     job_dir = batch_job_dir(grader_trial.parent)
     lock = _read_json(grader_trial / "lock.json")
     if job_dir is None or lock is None:
@@ -180,7 +180,13 @@ def agent_phase_result(grader_trial: Path) -> dict[str, Any] | None:
     agent_trial = _trial_dirs(agent_out).get(source_id)
     if agent_trial is None:
         return None
-    return _read_json(agent_trial / "result.json")
+    return agent_trial
+
+
+def agent_phase_result(grader_trial: Path) -> dict[str, Any] | None:
+    """The agent-phase source trial's `result.json` for a regrade trial, or None."""
+    agent_trial = agent_phase_trial_dir(grader_trial)
+    return _read_json(agent_trial / "result.json") if agent_trial is not None else None
 
 
 def agent_phase_window(grader_trial: Path) -> dict[str, Any] | None:

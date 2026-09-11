@@ -95,6 +95,9 @@ Rules that keep it honest:
   ATIF step with `source = agent` and a nonempty `model_name` proves a model
   call. Free-form text and tool steps do not. An explicit gateway count of zero
   remains stronger evidence and still classifies the agent phase as failed.
+  The reader uses the platform's 64 MiB ATIF bound. For split Batch regrades it
+  reads the attested source agent trial's trajectory, never the grader trial's
+  model activity.
 - **Gateway evidence is job-scoped; gateway cost is owned by one trial.** The
   gateway meters a job key. Every trial of the job reads the job's request
   count as evidence that a model was reached (so a multi-round job with
@@ -165,7 +168,9 @@ Planning still requires the same source job, trial, canonical task, digest,
 provenance, and attribution. Once those immutable identities match, apply
 re-ingests the retained source and updates its projection in place. This lets a
 classifier repair correct historical rows idempotently without deleting or
-recreating their provenance records.
+recreating their provenance records. Replay retains the original submission
+principal, cost ownership, and terminal analysis timestamp even when another
+administrator invokes it later.
 
 ## Backfill
 

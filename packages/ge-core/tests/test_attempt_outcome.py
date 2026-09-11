@@ -79,6 +79,21 @@ def test_atif_model_call_evidence_is_typed_and_bounded(tmp_path: Path) -> None:
     assert collect_agent_model_calls(tmp_path) == 2
 
 
+def test_model_call_evidence_accepts_supported_large_atif(tmp_path: Path) -> None:
+    path = tmp_path / "agent" / "trajectory.json"
+    path.parent.mkdir()
+    path.write_text(
+        json.dumps(
+            {
+                "padding": "x" * (9 * 1024 * 1024),
+                "steps": [{"source": "agent", "model_name": "openai/gpt-oss"}],
+            }
+        )
+    )
+
+    assert collect_agent_model_calls(tmp_path) == 1
+
+
 def test_unknown_usage_proves_nothing() -> None:
     """A harness that does not count tokens must not be read as never calling."""
     assert classify_agent_phase(_result(n_output_tokens=None)) is None
