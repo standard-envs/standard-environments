@@ -3556,6 +3556,9 @@ async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
             )
             for index in range(2)
         ]
+        not_due = await _codex_credential(
+            setup, store, user_id=user_id, exp=now + 86400 * 10
+        )
         await setup.commit()
     credentials.sort(key=lambda credential: credential.credential_id)
     ids = [credential.credential_id for credential in credentials]
@@ -3566,6 +3569,40 @@ async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
         nonlocal calls
         calls += 1
         async with factory() as observer:
+            if batch_kind.startswith("preflight"):
+                # This caller already holds its outer lease. A busy refresher
+                # must refuse without acquiring another connection or waiting.
+                await observer.execute(sa.select(1))
+                checkouts = []
+
+                def checked_out(*_args):
+                    checkouts.append(True)
+
+                sa.event.listen(isolated_engine.sync_engine, "checkout", checked_out)
+                try:
+                    with pytest.raises(CredentialUnusable, match="retry.*shortly"):
+                        await preflight_refresh(
+                            observer,
+                            store,
+                            user_id=user_id,
+                            credential_ids=ids,
+                            http=http,
+                        )
+                    assert (
+                        await preflight_refresh(
+                            observer,
+                            store,
+                            user_id=user_id,
+                            credential_ids=[not_due.credential_id],
+                            http=http,
+                        )
+                        == []
+                    )
+                    assert checkouts == []
+                finally:
+                    sa.event.remove(
+                        isolated_engine.sync_engine, "checkout", checked_out
+                    )
             assert (
                 await observer.scalar(
                     sa.text(

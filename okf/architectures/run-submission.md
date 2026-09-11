@@ -8,8 +8,8 @@ timestamp: "2026-09-11T18:41:00.978769Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-11T19:10:43.905015Z"
-  method: "PR347 preflight durability follow-up: eight focused credential tests passed, including persisted rotations after later provider refusal or revocation and caller rollback without committing unrelated caller writes. Ruff and mypy passed. Prior ee685736 passed 4174 tests and static checks. No live migration or deployment claimed."
+  at: "2026-09-11T19:33:12.213389Z"
+  method: "PR347 refresh admission follow-up: eight focused credential tests passed, including zero nested checkouts for busy contenders, unaffected non-due credentials, and durable rotations after later refusal and caller rollback. Ruff and mypy passed. Prior ec43d440 passed 4175 tests and static checks; GitHub CI green. No live migration or deployment claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"

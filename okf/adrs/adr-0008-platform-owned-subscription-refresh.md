@@ -21,8 +21,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-11T19:10:43.905015Z"
-  method: "PR347 preflight durability follow-up: eight focused credential tests passed, including persisted rotations after later provider refusal or revocation and caller rollback without committing unrelated caller writes. Ruff and mypy passed. Prior ee685736 passed 4174 tests and static checks. No live migration or deployment claimed."
+  at: "2026-09-11T19:33:12.213389Z"
+  method: "PR347 refresh admission follow-up: eight focused credential tests passed, including zero nested checkouts for busy contenders, unaffected non-due credentials, and durable rotations after later refusal and caller rollback. Ruff and mypy passed. Prior ec43d440 passed 4175 tests and static checks; GitHub CI green. No live migration or deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -93,7 +93,10 @@ not touch.
 
 Preflight stages provider calls before publication and commits successful rotations
 in an owned transaction before raising a deferred refusal. A rejected submission
-cannot roll back those rotations or commit unrelated caller writes.
+cannot roll back those rotations or commit unrelated caller writes. Only one
+preflight per engine may acquire the extra connection; other due submissions
+receive a retry-shortly refusal before nested checkout. Non-due credentials
+bypass admission, so requests never queue behind refresh while holding pool leases.
 
 ## Alternatives considered
 

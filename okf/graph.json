@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T19:10:44.212684+00:00",
+    "extracted_at": "2026-09-11T19:33:12.507131+00:00",
     "root_path": ".",
     "node_count": 345,
     "edge_count": 854,
@@ -279,8 +279,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4f5958eac28fb8c8300e08daa22240b414fec2c1366e4f4331a172dba8398d87",
-        "word_count": 850,
+        "sha256": "6f82fd5cbe23aa52771dc6c6e2f98f690dadd38e54292ee49bc7462b08be46e6",
+        "word_count": 884,
         "verified_count": 1
       }
     },
@@ -305,7 +305,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a6e95337a9baf1411c9e116286d248df0ac726113e8246de8ff3fa0491606aa4",
+        "sha256": "5d9fcf1deae2cce7c8df381249b5728c9a3e3503f5e1c63fc5f3df51fe02c797",
         "word_count": 942,
         "verified_count": 1
       }
@@ -755,7 +755,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "917d17ede71ca7bea69bd0ccdba8468806c4624e2a0f3087f4f888d78fd86cf0",
+        "sha256": "eb13f063fc825283ca97e65d8145a28a0c3554a28d14280270fddde682ebc0db",
         "word_count": 2489,
         "verified_count": 1
       }
@@ -9453,7 +9453,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "run submission",
-        "line_number": 128,
+        "line_number": 131,
         "raw_target": "../architectures/run-submission.md"
       }
     },

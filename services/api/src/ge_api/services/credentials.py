@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
+from weakref import WeakSet
 
 import httpx
 import sqlalchemy as sa
@@ -295,6 +296,9 @@ PREFLIGHT_REFRESH_LEAD = timedelta(hours=1)
 #: Due credentials one sweep locks and rotates; the next pass takes the rest.
 SWEEP_BATCH_LIMIT = 25
 
+# Never queue a second nested checkout while its caller holds a request lease.
+_PREFLIGHT_REFRESH_ADMITTED: WeakSet[AsyncEngine] = WeakSet()
+
 
 def refresh_due(
     credential: UserCredential, *, within: timedelta, now: datetime
@@ -526,22 +530,59 @@ async def preflight_refresh(
     """Before a run spends a VM, rotate any named refreshable credential that is
     expired or about to be. A provider that refuses the refresh token refuses
     the run: the access token would die mid-run, which is what this prevents."""
-    # Commit rotations independently of refused submissions; borrowed connections
-    # retain their owner's transaction through a savepoint.
-    factory = async_sessionmaker(
-        bind=session.bind,
-        expire_on_commit=False,
-        join_transaction_mode="create_savepoint",
-    )
-    async with factory.begin() as refresh_session:
-        refreshed, refusal = await _preflight_refresh_batch(
-            refresh_session,
-            store,
-            user_id=user_id,
-            credential_ids=credential_ids,
-            now=now,
-            http=http,
+    named_ids = [value for value in credential_ids if value is not None]
+    if not named_ids:
+        return []
+    moment = now or datetime.now(UTC)
+    with session.no_autoflush:
+        due_ids = list(
+            await session.scalars(
+                sa.select(UserCredential.credential_id).where(
+                    UserCredential.credential_id.in_(named_ids),
+                    UserCredential.user_id == user_id,
+                    UserCredential.revoked_at.is_(None),
+                    sa.tuple_(UserCredential.provider, UserCredential.kind).in_(
+                        REFRESHABLE
+                    ),
+                    sa.or_(
+                        UserCredential.expires_at.is_(None),
+                        UserCredential.expires_at <= moment + PREFLIGHT_REFRESH_LEAD,
+                    ),
+                )
+            )
         )
+    if not due_ids:
+        return []
+    bind = session.bind
+    engine = bind if isinstance(bind, AsyncEngine) else bind.engine if bind else None
+    # Check/add is atomic within the event loop. Borrowed connections share their
+    # engine's admission budget while preserving the owner's savepoint semantics.
+    if engine is not None:
+        if engine in _PREFLIGHT_REFRESH_ADMITTED:
+            raise CredentialUnusable(
+                "credential refresh is busy; retry the submission shortly"
+            )
+        _PREFLIGHT_REFRESH_ADMITTED.add(engine)
+    try:
+        # Commit rotations independently of refused submissions; borrowed connections
+        # retain their owner's transaction through a savepoint.
+        factory = async_sessionmaker(
+            bind=session.bind,
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        )
+        async with factory.begin() as refresh_session:
+            refreshed, refusal = await _preflight_refresh_batch(
+                refresh_session,
+                store,
+                user_id=user_id,
+                credential_ids=due_ids,
+                now=now,
+                http=http,
+            )
+    finally:
+        if engine is not None:
+            _PREFLIGHT_REFRESH_ADMITTED.discard(engine)
     with session.no_autoflush:
         for credential_id in refreshed:
             cached = session.identity_map.get(
