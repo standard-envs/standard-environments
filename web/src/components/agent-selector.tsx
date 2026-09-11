@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import type {
   AgentCatalogModel,
   AgentRosterEntry,
+  Credential,
   RunTargetSelection,
 } from "@/contracts";
 import {
@@ -250,12 +251,27 @@ function targetForSelectedOption(
   };
 }
 
+/** Every usable vault credential the agent's native route can run on. */
+function routeCredentials(
+  agent: AgentRosterEntry,
+  credentials: readonly Credential[] | undefined,
+): readonly Credential[] {
+  if (!credentials || !agent.credentialProvider) return [];
+  return credentials.filter(
+    (credential) =>
+      credential.usable &&
+      credential.provider === agent.credentialProvider &&
+      agent.credentialKinds.includes(credential.kind),
+  );
+}
+
 export function AgentSelector({
   agents,
   targets,
   onTargetsChange,
   isLoading = false,
   devUserId,
+  credentials,
 }: {
   agents: readonly AgentRosterEntry[];
   targets: readonly RunTargetSelection[];
@@ -263,6 +279,8 @@ export function AgentSelector({
   isLoading?: boolean;
   /** Enables the OpenRouter model picker's live search (ticket 169). */
   devUserId?: string;
+  /** The vault's credentials: a native route with several usable ones is a choice. */
+  credentials?: readonly Credential[];
 }) {
   const [pendingHarness, setPendingHarness] = useState("");
   const addable = useMemo(
@@ -367,6 +385,10 @@ export function AgentSelector({
           if (!agent) return null;
           const gatewayModel = gatewayModelId(agent);
           const offersNativeRoute = Boolean(agent.satisfyingCredentialId);
+          const routeChoices = routeCredentials(agent, credentials);
+          const chosenCredential = routeChoices.find(
+            (credential) => credential.id === target.credentialId,
+          );
           const models = agent.modelCatalog.models;
           const nativeModelIds = new Set(
             models?.map((model) => model.providerModelId) ??
@@ -594,7 +616,7 @@ export function AgentSelector({
                 <span className="font-mono text-[10.5px] text-faint">
                   Credential / route
                 </span>
-                {gatewayModel && offersNativeRoute ? (
+                {offersNativeRoute && (gatewayModel || routeChoices.length > 1) ? (
                   <>
                     <label
                       htmlFor={`target-${index}-route`}
@@ -606,7 +628,12 @@ export function AgentSelector({
                       id={`target-${index}-route`}
                       aria-label={`${target.harness} route`}
                       className="h-7 rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
-                      value={target.gateway ?? "credential"}
+                      value={
+                        target.gateway ??
+                        (routeChoices.some((c) => c.id === target.credentialId)
+                          ? target.credentialId
+                          : "credential")
+                      }
                       onChange={(event) =>
                         onTargetsChange(
                           targets.map((item, itemIndex) => {
@@ -624,21 +651,36 @@ export function AgentSelector({
                             )
                               ? item.providerModelId
                               : firstSelectableModel(agent);
+                            const chosen = routeChoices.find(
+                              (c) => c.id === event.target.value,
+                            );
                             return {
                               harness: agent.name,
                               ...(nativeModel
                                 ? { providerModelId: nativeModel }
                                 : {}),
-                              credentialId: agent.satisfyingCredentialId,
+                              credentialId:
+                                chosen?.id ?? agent.satisfyingCredentialId,
                               credentialSource:
+                                chosen?.credentialSource ??
                                 agent.satisfyingCredentialSource,
                             };
                           }),
                         )
                       }
                     >
-                      <option value="credential">{nativeRouteLabel(agent)}</option>
-                      <option value="litellm">Platform LiteLLM</option>
+                      {routeChoices.length > 0 ? (
+                        routeChoices.map((credential) => (
+                          <option key={credential.id} value={credential.id}>
+                            {credential.label} — {nativeRouteLabel(agent)}
+                          </option>
+                        ))
+                      ) : (
+                        <option value="credential">{nativeRouteLabel(agent)}</option>
+                      )}
+                      {gatewayModel ? (
+                        <option value="litellm">Platform LiteLLM</option>
+                      ) : null}
                     </select>
                   </>
                 ) : null}
@@ -647,6 +689,7 @@ export function AgentSelector({
                     className="font-mono text-[9px] text-faint"
                     title={`Credential ${target.credentialId}`}
                   >
+                    {chosenCredential ? `${chosenCredential.label} · ` : ""}
                     {target.credentialSource} credential
                   </span>
                 ) : null}

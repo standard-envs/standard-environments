@@ -3,7 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { selectAvailableTargets } from "@/components/run-setup";
-import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+import type {
+  AgentRosterEntry,
+  Credential,
+  RunTargetSelection,
+} from "@/contracts";
 
 import { AgentSelector } from "./agent-selector";
 
@@ -1052,5 +1056,133 @@ describe("unpriced models (191)", () => {
         { name: /Paid · subscription/ },
       ),
     ).toBeInTheDocument();
+  });
+});
+
+
+describe("native route credential choice", () => {
+  const claude: AgentRosterEntry = {
+    name: "claude-code",
+    state: "available",
+    credentialProvider: "anthropic",
+    credentialKinds: ["oauth_subscription", "api_key"],
+    satisfyingCredentialId: CREDENTIAL_ID,
+    satisfyingCredentialSource: "byo_oauth",
+    routing: {
+      classification: "subscription-cli",
+      routingMechanism: "external_cli",
+      acceptedProviders: ["anthropic"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      sourceSha256: "claude-proof",
+      gatewaySmokeProven: true,
+      gatewaySmokeModel: "openrouter/anthropic/claude-sonnet-5",
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: { state: "credential_derived", choices: ["claude-sonnet-5"] },
+  };
+  // Shape of `GET /credentials` rows after `credentialFromWire` (client.ts).
+  function credential(
+    id: string,
+    label: string,
+    overrides: Partial<Credential> = {},
+  ): Credential {
+    return {
+      id,
+      provider: "anthropic",
+      kind: "oauth_subscription",
+      label,
+      fingerprint: `fp-${id.slice(0, 8)}`,
+      hint: "sk-ant-…4wAA",
+      credentialSource: "byo_oauth",
+      health: "valid",
+      usable: true,
+      isDefault: false,
+      createdAt: "2026-09-11T16:25:35Z",
+      ...overrides,
+    };
+  }
+  const target: RunTargetSelection = {
+    harness: claude.name,
+    providerModelId: "claude-sonnet-5",
+    credentialId: CREDENTIAL_ID,
+    credentialSource: "byo_oauth",
+  };
+  const two = [
+    credential(CREDENTIAL_ID, "Anthropic 2", { isDefault: true }),
+    credential(OTHER_CREDENTIAL_ID, "Main"),
+  ];
+
+  function renderWith(credentials: readonly Credential[]) {
+    const onTargetsChange = vi.fn();
+    render(
+      <AgentSelector
+        agents={[claude]}
+        targets={[target]}
+        onTargetsChange={onTargetsChange}
+        credentials={credentials}
+      />,
+    );
+    return onTargetsChange;
+  }
+
+  it("offers one option per usable credential plus the platform gateway", () => {
+    renderWith(two);
+    const route = screen.getByRole("combobox", { name: "claude-code route" });
+    expect(
+      within(route).getByRole("option", {
+        name: "Anthropic 2 — Anthropic OAuth subscription",
+      }),
+    ).toBeVisible();
+    expect(
+      within(route).getByRole("option", {
+        name: "Main — Anthropic OAuth subscription",
+      }),
+    ).toBeVisible();
+    expect(
+      within(route).getByRole("option", { name: "Platform LiteLLM" }),
+    ).toBeVisible();
+    expect(route).toHaveValue(CREDENTIAL_ID);
+  });
+
+  it("puts the picked credential on the target and names it in the caption", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = renderWith(two);
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "claude-code route" }),
+      OTHER_CREDENTIAL_ID,
+    );
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      {
+        harness: "claude-code",
+        providerModelId: "claude-sonnet-5",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_oauth",
+      },
+    ]);
+    expect(screen.getByText(/Anthropic 2 · byo_oauth credential/)).toBeVisible();
+  });
+
+  it("hides unusable credentials and other providers", () => {
+    renderWith([
+      ...two,
+      credential("11111111-1111-4111-8111-111111111111", "Revoked", {
+        usable: false,
+      }),
+      credential("22222222-2222-4222-8222-222222222222", "OpenAI", {
+        provider: "openai",
+      }),
+    ]);
+    const route = screen.getByRole("combobox", { name: "claude-code route" });
+    expect(within(route).getAllByRole("option")).toHaveLength(3);
+  });
+
+  it("falls back to the server's satisfying credential while the vault loads", () => {
+    renderWith([]);
+    const route = screen.getByRole("combobox", { name: "claude-code route" });
+    expect(
+      within(route).getByRole("option", { name: "Anthropic OAuth subscription" }),
+    ).toBeVisible();
+    expect(route).toHaveValue("credential");
   });
 });
