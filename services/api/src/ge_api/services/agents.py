@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 from uuid import UUID
 
@@ -12,9 +13,11 @@ from ge_api.adapters.harbor_roster import (
     resolves_openrouter_model,
     routes_openrouter_model,
 )
+from ge_api.db.tables import UserCredential
 from ge_api.schemas import (
     AgentCatalogModelRead,
     AgentModelCatalogRead,
+    AgentModelRouteRead,
     AgentRosterRead,
     HarnessRoutingRead,
 )
@@ -24,7 +27,11 @@ from ge_api.services.credentials import (
     preferred_credential,
     unusable_reason,
 )
-from ge_api.services.model_catalogs import credential_scope, surface_catalogs
+from ge_api.services.model_catalogs import (
+    credential_ref,
+    credential_scope,
+    surface_catalogs,
+)
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
@@ -48,6 +55,7 @@ from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
     CatalogUnavailableReason,
+    FreshnessRequirement,
     ModelCatalog,
 )
 
@@ -101,22 +109,27 @@ def _live_catalog(
     models: list[CatalogModel],
     *,
     state: ModelCatalogState = ModelCatalogState.CREDENTIAL_DERIVED,
+    include_models: bool = True,
 ) -> AgentModelCatalogRead:
     """Bounds the embedded page; ``models`` is expected pre-sorted by id so
     the page is deterministic and the live search endpoint reaches the rest."""
     total = len(models)
     page = models[:_ROSTER_CATALOG_PAGE_SIZE]
-    return AgentModelCatalogRead(
+    result = AgentModelCatalogRead(
         state=state,
         choices=[model.harbor_model_name for model in page],
         freshness=catalog.freshness,
         reason=catalog.reason,
-        models=[_catalog_model(model) for model in page],
         observed_at=catalog.observed_at,
         fresh_until=catalog.fresh_until,
         stale_until=catalog.stale_until,
         provider_total=total,
         truncated=catalog.truncated or total > _ROSTER_CATALOG_PAGE_SIZE,
+    )
+    if not include_models:
+        return result
+    return result.model_copy(
+        update={"models": [_catalog_model(model) for model in page]}
     )
 
 
@@ -226,6 +239,7 @@ async def list_agent_roster(
     platform_gateway_available: bool = False,
     platform_gateway_models: Sequence[CatalogModel] = (),
     self_hosted_catalog: ModelCatalog | None = None,
+    cheaperinference_byok_enabled: bool = False,
 ) -> list[AgentRosterRead]:
     harness_registry = harness_registry or HarnessRegistryView.unavailable(
         "retained harness registry not supplied"
@@ -242,7 +256,16 @@ async def list_agent_roster(
         if provider.harness is None
         for kind in provider.credential_kinds
     }
-    scope = credential_scope(catalogs.providers, credentials)
+    catalog_credentials = (
+        credentials
+        if cheaperinference_byok_enabled
+        else [
+            credential
+            for credential in credentials
+            if credential.provider is not CredentialProvider.CHEAPERINFERENCE
+        ]
+    )
+    scope = credential_scope(catalogs.providers, catalog_credentials)
     served, revoked = await surface_catalogs(
         session, catalogs, ModelSurface.RUN, scope=scope
     )
@@ -267,6 +290,34 @@ async def list_agent_roster(
     # The platform's own public OpenRouter catalog (193): served regardless of
     # whether this caller holds a BYO credential, unlike `openrouter_catalog`.
     platform_openrouter_catalog: ModelCatalog | None = served.get(_OPENROUTER)
+    cheaperinference_catalogs: list[tuple[UserCredential, ModelCatalog]] = []
+    if cheaperinference_byok_enabled:
+        cheaperinference_credentials = [
+            credential
+            for credential in credentials
+            if credential.provider is CredentialProvider.CHEAPERINFERENCE
+            and credential.kind is CredentialKind.API_KEY
+            and credential_health(credential) in RUNNABLE_HEALTH
+        ]
+        credential_catalogs = await asyncio.gather(
+            *(
+                catalogs.catalog(
+                    "cheaperinference",
+                    credential=credential_ref(credential),
+                    freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
+                )
+                for credential in cheaperinference_credentials
+            )
+        )
+        for credential, cheaper_catalog in zip(
+            cheaperinference_credentials, credential_catalogs, strict=True
+        ):
+            await session.refresh(credential)
+            if (
+                credential_health(credential) in RUNNABLE_HEALTH
+                and cheaper_catalog.credential_id == credential.credential_id
+            ):
+                cheaperinference_catalogs.append((credential, cheaper_catalog))
 
     rows: list[AgentRosterRead] = []
     registry_rows = harness_registry.by_name()
@@ -341,6 +392,7 @@ async def list_agent_roster(
         alternate_gateway_proof = native_credential_path and gateway_model is not None
         gateway_proven = platform_gateway_available and retained_gateway_proof
         gateway_models: AgentModelCatalogRead | None = None
+        model_routes: list[AgentModelRouteRead] = []
         if (
             definition.error is None
             and platform_gateway_available
@@ -354,6 +406,39 @@ async def list_agent_roster(
                 state=ModelCatalogState.GATEWAY_PROVEN,
                 choices=[_gateway_selection_id(gateway_model)],
             )
+            if gateway_models is not None:
+                model_routes.append(
+                    AgentModelRouteRead(
+                        funding_route="platform",
+                        gateway="litellm",
+                        catalog=gateway_models,
+                    )
+                )
+            for cheaper_credential, cheaper in cheaperinference_catalogs:
+                if (
+                    cheaper.freshness is not CatalogFreshness.FRESH
+                    or not cheaper.models
+                ):
+                    continue
+                model_routes.append(
+                    AgentModelRouteRead(
+                        funding_route="byo_api_key",
+                        provider=CredentialProvider.CHEAPERINFERENCE,
+                        credential_id=cheaper_credential.credential_id,
+                        credential_label=cheaper_credential.label,
+                        gateway="litellm",
+                        catalog=_live_catalog(
+                            cheaper,
+                            list(cheaper.models),
+                            state=ModelCatalogState.GATEWAY_PROVEN,
+                            # This account catalog repeats for every proven
+                            # harness in the legacy list envelope. Choices
+                            # preserve selection without multiplying full
+                            # price/capability objects across every row.
+                            include_models=False,
+                        ),
+                    )
+                )
         if definition.error is not None:
             reason = f"Pinned Harbor cannot load this agent ({definition.error})."
         elif gateway_proven:
@@ -511,6 +596,7 @@ async def list_agent_roster(
         rows.append(
             AgentRosterRead(
                 gateway_models=gateway_models,
+                model_routes=model_routes,
                 self_hosted_models=self_hosted_models,
                 name=definition.name,
                 state=state,

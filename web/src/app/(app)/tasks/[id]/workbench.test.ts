@@ -53,6 +53,64 @@ describe("judgeEnvironment", () => {
 });
 
 describe("platform gateway launch", () => {
+  it("preserves a CheaperInference BYOK credential through LiteLLM", () => {
+    const model = "cheaperinference/acme/model";
+    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    const start = vi.fn().mockResolvedValue({});
+    const goose: AgentRosterEntry = {
+      name: "goose",
+      state: "available",
+      credentialKinds: [],
+      routing: {
+        classification: "shared-routing",
+        routingMechanism: "resolved_model_connection",
+        acceptedProviders: ["openai"],
+        credentialChannel: "model_connection",
+        gatewaySmokeProven: true,
+        gatewaySmokeModel: "openrouter/acme/platform",
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "gateway_proven", choices: ["acme/platform"] },
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId,
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            choices: [model],
+            freshness: "fresh",
+          },
+        },
+      ],
+    };
+
+    startConfiguredRun({
+      roster: [goose],
+      selectedTargets: [
+        {
+          harness: "goose",
+          providerModelId: model,
+          gateway: "litellm",
+          credentialId,
+          credentialSource: "byo_api_key",
+        },
+      ],
+      judgeSources: [],
+      judgeBackend: "",
+      judgeModel: "",
+      judgeEffort: "",
+      judgeCredentialId: "",
+      sandboxProvider: "docker",
+      start,
+    });
+
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({ gateway: "litellm", credentialId }),
+    );
+  });
+
   it("turns retained exact-route proof into an explicit credentialless gateway request", () => {
     const model = "inclusionai/ling-3.0-flash-fin:free";
     const start = vi.fn().mockResolvedValue({});

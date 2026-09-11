@@ -168,6 +168,7 @@ class ModelCatalog:
 
 class GatewayKind(StrEnum):
     DIRECT_OPENROUTER = "direct_openrouter"
+    LITELLM_BYOK = "litellm_byok"
 
 
 @dataclass(frozen=True)

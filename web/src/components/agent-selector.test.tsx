@@ -148,6 +148,59 @@ function renderSelector(
 }
 
 describe("AgentSelector", () => {
+  it("turns a CheaperInference BYOK model choice into a gateway target with its credential", async () => {
+    const providerModelId = "cheaperinference/acme/model";
+    const upstream = model(providerModelId);
+    const onTargetsChange = vi.fn();
+    const routed: AgentRosterEntry = {
+      ...openRouterAgent("goose", []),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: [],
+        freshness: "fresh",
+        models: [upstream],
+      },
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key",
+          provider: "cheaperinference",
+          credentialId: OTHER_CREDENTIAL_ID,
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "fresh",
+            models: [upstream],
+          },
+        },
+      ],
+    };
+    renderSelector(
+      [routed],
+      [{ harness: "goose", providerModelId, gateway: "litellm" }],
+      onTargetsChange,
+    );
+
+    await userEvent.click(
+      screen.getByRole("option", { name: /Acme.*Your API key/i }),
+    );
+
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      {
+        harness: "goose",
+        providerModelId,
+        gateway: "litellm",
+        credentialId: OTHER_CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+        modelFreshness: "fresh",
+      },
+    ]);
+  });
+
   it("offers another harness after the first target is selected", async () => {
     const agents = [openRouterAgent("aider")];
     const onTargetsChange = vi.fn();
@@ -622,6 +675,60 @@ describe("AgentSelector", () => {
       name: /goose.*different satisfying credential/,
     });
     expect(incompatible).toBeDisabled();
+  });
+
+  it("joins a BYOK fanout despite an unrelated native credential", async () => {
+    const providerModelId = "cheaperinference/acme/model";
+    const upstream = model(providerModelId);
+    const byokRoute = {
+      fundingRoute: "byo_api_key" as const,
+      provider: "cheaperinference" as const,
+      credentialId: CREDENTIAL_ID,
+      gateway: "litellm" as const,
+      catalog: {
+        state: "gateway_proven" as const,
+        choices: [providerModelId],
+        freshness: "fresh" as const,
+        models: [upstream],
+      },
+    };
+    const aider = { ...openRouterAgent("aider"), modelRoutes: [byokRoute] };
+    const goose = {
+      ...openRouterAgent("goose", undefined, OTHER_CREDENTIAL_ID),
+      modelRoutes: [byokRoute],
+    };
+    const onTargetsChange = vi.fn();
+    renderSelector(
+      [aider, goose],
+      [
+        {
+          harness: "aider",
+          providerModelId,
+          gateway: "litellm",
+          credentialId: CREDENTIAL_ID,
+          credentialSource: "byo_api_key",
+        },
+      ],
+      onTargetsChange,
+    );
+
+    const option = screen.getByRole("option", { name: "goose" });
+    expect(option).toBeEnabled();
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "goose",
+    );
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      expect.objectContaining({
+        harness: "aider",
+        credentialId: CREDENTIAL_ID,
+      }),
+      expect.objectContaining({
+        harness: "goose",
+        credentialId: CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+      }),
+    ]);
   });
 
   it("keeps unavailable harnesses compact and puts their exact reason in accessible help", async () => {

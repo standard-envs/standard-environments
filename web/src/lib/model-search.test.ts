@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentRosterEntry } from "@/contracts";
 import {
   directModelOptions,
+  byokModelOptions,
   mergeModelOptions,
   platformModelOptions,
   rankAndFilterModelOptions,
@@ -71,6 +72,19 @@ describe("rankAndFilterModelOptions", () => {
 });
 
 describe("mergeModelOptions", () => {
+  it("keeps an equal Platform and CheaperInference BYOK model distinct", () => {
+    const platform = option("cheaperinference/acme/model", {
+      routes: ["platform"],
+    });
+    const byok = option("cheaperinference/acme/model", {
+      routes: ["byo_api_key"],
+      credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+      credentialProvider: "cheaperinference",
+    });
+
+    expect(mergeModelOptions([platform], [byok])).toEqual([platform, byok]);
+  });
+
   it("unions routes for a model id offered by more than one source", () => {
     const direct = [option("acme/shared", { routes: ["direct"] })];
     const platform = [option("acme/shared", { routes: ["platform"] })];
@@ -147,6 +161,37 @@ describe("mergeModelOptions", () => {
 
     expect(merged[0].displayName).toBe("Shared Model");
     expect(merged[0].contextLength).toBe(8_000);
+  });
+});
+
+describe("byokModelOptions", () => {
+  it("carries the credential identity but only the canonical model name", () => {
+    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    const routed = {
+      ...openRouterAgent(),
+      modelRoutes: [
+        {
+          fundingRoute: "byo_api_key" as const,
+          provider: "cheaperinference",
+          credentialId,
+          gateway: "litellm" as const,
+          catalog: {
+            state: "gateway_proven" as const,
+            choices: ["cheaperinference/acme/model"],
+            freshness: "fresh" as const,
+          },
+        },
+      ],
+    };
+
+    expect(byokModelOptions(routed)).toEqual([
+      expect.objectContaining({
+        providerModelId: "cheaperinference/acme/model",
+        routes: ["byo_api_key"],
+        credentialId,
+        credentialProvider: "cheaperinference",
+      }),
+    ]);
   });
 });
 

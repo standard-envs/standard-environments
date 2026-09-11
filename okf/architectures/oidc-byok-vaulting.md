@@ -10,7 +10,7 @@ tags:
   - byok
   - credentials
   - token-isolation
-timestamp: "2026-09-08T00:35:08Z"
+timestamp: "2026-09-11T19:02:59Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -19,8 +19,8 @@ sources:
   - ".notes/acceptance/p1-118-ticket113/README.md"
 verified:
   by: "claude/controller-191"
-  at: "2026-09-08T00:35:08Z"
-  method: "PR 262 round six: credential_requirements_for_agents made public (rename only) so submit admission can skip credentialless agents; vaulting behaviour unchanged; then as before: source-inspection; runtime not re-executed"
+  at: "2026-09-11T19:02:59Z"
+  method: "Re-attested for CheaperInference user BYOK: API keys are accepted as a vault credential kind but deliberately cannot materialize into Harbor; the API resolves them only into LiteLLM gateway routes. Credential, job, and run-group regressions plus the affected Python gate passed."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -80,6 +80,11 @@ selected subscription bundles such as Codex auth JSON, Claude OAuth tokens, and
 Antigravity auth JSON. Provider support is specific; no universal OAuth path is
 implied. The runner removes conflicting inherited credential variables before
 applying the selected role's material.
+
+CheaperInference API keys are a control-plane-only exception: the vault accepts
+the key for live validation and LiteLLM route creation, but the credential model
+refuses to materialize it into a Harbor process environment. Harnesses spend
+through the job-scoped gateway key instead of receiving the user's provider key.
 
 API registration, health checks, defaults, revocation, and run selection live in
 `services/api/src/ge_api/services/credentials.py`; the settings UI consumes those

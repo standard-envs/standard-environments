@@ -11,6 +11,7 @@ import { providerLabel } from "@/lib/credential-catalog";
 import { gatewayModelId } from "@/lib/harness-routing";
 import {
   catalogModelToOption,
+  byokModelOptions,
   directModelOptions,
   idOnlyOption,
   mergeModelOptions,
@@ -33,8 +34,14 @@ export type SearchOpenRouterModels = (
   signal?: AbortSignal,
 ) => Promise<OpenRouterModelSearchResult>;
 
-function routeLabel(route: ModelRoute, agent: AgentRosterEntry): string {
+function routeLabel(
+  route: ModelRoute,
+  agent: AgentRosterEntry,
+  option?: OpenRouterModelOption,
+): string {
   if (route === "platform") return "Platform LiteLLM";
+  if (route === "byo_api_key")
+    return `CheaperInference · ${option?.credentialLabel ?? "Your API key"}`;
   return agent.credentialProvider ? `Direct ${providerLabel(agent.credentialProvider)}` : "Native provider";
 }
 
@@ -53,7 +60,9 @@ function optionSummary(option: OpenRouterModelOption, agent: AgentRosterEntry): 
 
 function optionAccessibleName(option: OpenRouterModelOption, agent: AgentRosterEntry): string {
   const summary = optionSummary(option, agent);
-  const routes = option.routes.map((route) => routeLabel(route, agent)).join(" + ");
+  const routes = option.routes
+    .map((route) => routeLabel(route, agent, option))
+    .join(" + ");
   const reason = !option.available ? ` — ${option.availabilityReason ?? "unavailable"}` : "";
   return `${option.displayName} (${option.providerModelId})${summary ? ` — ${summary}` : ""} — ${routes}${reason}`;
 }
@@ -63,6 +72,7 @@ export interface OpenRouterModelComboboxProps {
   readonly label: string;
   readonly agent: AgentRosterEntry;
   readonly value: string;
+  readonly credentialId?: string;
   readonly disabled?: boolean;
   /** Hands back the full option, not just its id -- a live-only pick
    *  carries its own routes into target construction (ticket 169 §2). */
@@ -97,6 +107,7 @@ export function OpenRouterModelCombobox({
   label,
   agent,
   value,
+  credentialId,
   disabled = false,
   onSelect,
   devUserId,
@@ -261,7 +272,11 @@ export function OpenRouterModelCombobox({
   );
 
   const merged = useMemo(() => {
-    const base = mergeModelOptions(directOptions, platformModelOptions(agent));
+    const base = mergeModelOptions(
+      directOptions,
+      platformModelOptions(agent),
+      byokModelOptions(agent),
+    );
     if (liveResult?.freshness !== "unavailable" && liveResult?.freshness !== "stale") {
       return base;
     }
@@ -300,7 +315,7 @@ export function OpenRouterModelCombobox({
     [merged, query, freeOnly],
   );
 
-  const rawSelfHostedOptions = useMemo(() => {
+  const rawSelfHostedOptions = useMemo<readonly OpenRouterModelOption[]>(() => {
     const models = agent.selfHostedModels?.models ?? [];
     // A self-hosted alias always runs through the platform LiteLLM gateway
     // (targetForSelectedOption), so it carries that real route, not none.
@@ -329,7 +344,13 @@ export function OpenRouterModelCombobox({
   // The chosen target is always a row, pinned into whichever section it
   // actually belongs to, never a fake "direct" row (ticket 169 §3).
   const pinnedFromMerged = value
-    ? merged.find((option) => option.providerModelId === value)
+    ? merged.find(
+        (option) =>
+          option.providerModelId === value &&
+          (credentialId
+            ? option.credentialId === credentialId
+            : option.credentialId === undefined),
+      )
     : undefined;
   const pinnedFromSelfHosted =
     !pinnedFromMerged && value
@@ -433,7 +454,7 @@ export function OpenRouterModelCombobox({
         </span>
         {value ? (
           <SelectedModelName
-            key={JSON.stringify([devUserId, agent.name, value])}
+            key={JSON.stringify([devUserId, agent.name, value, credentialId])}
             value={value}
             currentName={selectedOption?.displayName !== value ? selectedOption?.displayName : undefined}
           />
@@ -522,10 +543,14 @@ export function OpenRouterModelCombobox({
               : isSelfHosted
                 ? (selfHostedReason ?? option.availabilityReason)
                 : option.availabilityReason;
-            const isCurrent = option.providerModelId === value;
+            const isCurrent =
+              option.providerModelId === value &&
+              (credentialId
+                ? option.credentialId === credentialId
+                : option.credentialId === undefined);
             return (
               <button
-                key={`${isSelfHosted ? "self-hosted" : "openrouter"}-${option.providerModelId}`}
+                key={`${isSelfHosted ? "self-hosted" : "model"}-${option.providerModelId}-${option.credentialId ?? "shared"}`}
                 type="button"
                 id={`${id}-option-${index}`}
                 role="option"
@@ -547,7 +572,7 @@ export function OpenRouterModelCombobox({
                   <span className="break-words font-semibold">{option.displayName}</span>
                   <span className="break-all text-[10px] text-faint">{option.providerModelId}</span>
                   <span className="text-[10px] text-faint">
-                    {[optionSummary(option, agent), option.routes.map((route) => routeLabel(route, agent)).join(" + ")].filter(Boolean).join(" · ")}
+                    {[optionSummary(option, agent), option.routes.map((route) => routeLabel(route, agent, option)).join(" + ")].filter(Boolean).join(" · ")}
                   </span>
                   {reason ? <span className="text-[10px] text-warn">{reason}</span> : null}
                 </span>

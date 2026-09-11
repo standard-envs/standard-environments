@@ -6,8 +6,10 @@ import {
   MIN_CREDENTIAL_LENGTH,
   type AgentRosterEntry,
   type Credential,
+  type CredentialOption,
 } from "@/contracts";
 import * as fixtures from "@/data/fixtures";
+import { providerOptionsFromRoster } from "@/lib/credential-catalog";
 
 import type { ActionMap, ModuleCapabilities } from "../types";
 import CredentialVault from "./module";
@@ -80,12 +82,25 @@ const ROSTER: readonly AgentRosterEntry[] = [
   rosterEntry("openrouter", "openrouter", ["api_key"]),
 ];
 
+const OPTIONS: readonly CredentialOption[] = [
+  { provider: "anthropic", label: "Anthropic", kinds: ["oauth_subscription", "api_key"], delivery: "native" },
+  { provider: "google", label: "Google", kinds: ["oauth_subscription"], delivery: "native" },
+  { provider: "openai", label: "OpenAI", kinds: ["oauth_subscription", "api_key"], delivery: "native" },
+  { provider: "openrouter", label: "OpenRouter", kinds: ["api_key"], delivery: "direct" },
+];
+
 function renderVault(
   credentials: readonly Credential[] = fixtures.credentials,
   overrides: Partial<CredentialVaultConfig> = {},
   actions: Partial<ActionMap> = {},
-  agentRoster: readonly AgentRosterEntry[] = ROSTER,
+  offered: readonly CredentialOption[] | readonly AgentRosterEntry[] = OPTIONS,
 ) {
+  const credentialOptions =
+    offered.length > 0 && "name" in offered[0]
+      ? providerOptionsFromRoster(offered as readonly AgentRosterEntry[]).map(
+          (option) => ({ ...option, delivery: "native" }),
+        )
+      : (offered as readonly CredentialOption[]);
   const add = actions["credentials.add"] ?? vi.fn(async () => {});
   const revoke = actions["credentials.revoke"] ?? vi.fn(async () => {});
   const setDefault = actions["credentials.setDefault"] ?? vi.fn(async () => {});
@@ -93,7 +108,7 @@ function renderVault(
     <CredentialVault
       instanceId="cv"
       config={config(overrides)}
-      data={{ credentials, agentRoster }}
+      data={{ credentials, credentialOptions }}
       actions={{
         "credentials.add": add,
         "credentials.revoke": revoke,
@@ -207,6 +222,24 @@ describe("what the vault shows", () => {
 });
 
 describe("adding a credential", () => {
+  it("offers server-authored CheaperInference as API-key paste entry", async () => {
+    const user = userEvent.setup();
+    renderVault([], {}, {}, [
+      {
+        provider: "cheaperinference",
+        label: "CheaperInference",
+        kinds: ["api_key"],
+        delivery: "litellm_byok",
+      },
+    ]);
+
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+
+    expect(screen.getByLabelText("provider")).toHaveValue("cheaperinference");
+    expect(screen.getByLabelText("kind")).toHaveValue("api_key");
+    expect(screen.getByText("Paste your CheaperInference API key")).toBeVisible();
+  });
+
   it("refuses a short secret before it travels, naming the scrubber", async () => {
     const user = userEvent.setup();
     const { add } = renderVault([]);
@@ -628,7 +661,15 @@ describe("what the server says when it refuses", () => {
 
 describe("a roster that arrives after the form is open", () => {
   /** Render the module directly so props can change, as a late query would. */
-  function renderWithRoster(agentRoster: readonly AgentRosterEntry[]) {
+  function renderWithRoster(
+    offered: readonly CredentialOption[] | readonly AgentRosterEntry[],
+  ) {
+    const options = (value: typeof offered): readonly CredentialOption[] =>
+      value.length > 0 && "name" in value[0]
+        ? providerOptionsFromRoster(value as readonly AgentRosterEntry[]).map(
+            (option) => ({ ...option, delivery: "native" }),
+          )
+        : (value as readonly CredentialOption[]);
     const props = {
       instanceId: "cv",
       config: config(),
@@ -640,13 +681,15 @@ describe("a roster that arrives after the form is open", () => {
       capabilities: CAPS,
     };
     const view = render(
-      <CredentialVault {...props} data={{ credentials: [], agentRoster }} />,
+      <CredentialVault {...props} data={{ credentials: [], credentialOptions: options(offered) }} />,
     );
     return {
       ...view,
-      resolveRoster: (next: readonly AgentRosterEntry[]) =>
+      resolveRoster: (
+        next: readonly CredentialOption[] | readonly AgentRosterEntry[],
+      ) =>
         view.rerender(
-          <CredentialVault {...props} data={{ credentials: [], agentRoster: next }} />,
+          <CredentialVault {...props} data={{ credentials: [], credentialOptions: options(next) }} />,
         ),
     };
   }
@@ -662,7 +705,7 @@ describe("a roster that arrives after the form is open", () => {
       screen.getByText(/advertises no credential-backed harness/),
     ).toBeInTheDocument();
 
-    view.resolveRoster(ROSTER);
+    view.resolveRoster(OPTIONS);
 
     // Capturing the pair in state at mount left this branch showing forever.
     expect(
@@ -692,7 +735,7 @@ describe("a roster that arrives after the form is open", () => {
       capabilities: CAPS,
     };
     const view = render(
-      <CredentialVault {...props} data={{ credentials: [], agentRoster: [] }} />,
+      <CredentialVault {...props} data={{ credentials: [], credentialOptions: [] }} />,
     );
 
     await user.click(screen.getByRole("button", { name: "+ Add credential" }));
@@ -701,7 +744,9 @@ describe("a roster that arrives after the form is open", () => {
         {...props}
         data={{
           credentials: [],
-          agentRoster: [rosterEntry("openrouter", "openrouter", ["api_key"])],
+          credentialOptions: [
+            { provider: "openrouter", label: "OpenRouter", kinds: ["api_key"], delivery: "direct" },
+          ],
         }}
       />,
     );

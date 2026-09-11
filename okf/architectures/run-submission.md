@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-11T19:49:00Z"
+timestamp: "2026-09-11T20:37:00Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-11T19:49:00Z"
-  method: "PR345 verified Docker submission image resolution and staging across preflight, run groups, local runner, and worker tests. PR346 then verified vault-derived native credential selection, ordered route conversion/refusal, deleted-credential repair, cached-snapshot validation, and launch propagation with focused web tests. Prior retained-log and self-hosted submission evidence remains unchanged; no live deployment acceptance is claimed."
+  at: "2026-09-11T20:37:00Z"
+  method: "Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -68,6 +68,13 @@ The model-route tables retain admitted per-job targets, prices, credential
 references, and catalog freshness. Gateway-route rows retain protocol, budget,
 secret references, and key-release state; plaintext keys remain in SecretStore.
 These persisted contracts are consumed by launch and retry paths.
+
+For an identical active CheaperInference BYOK submission, admission reconstructs
+the gateway intent from that retained route before any provider catalog request.
+The normal locked comparison still checks fanout, environment, credentials,
+budget, and gateway identity before returning the active job. A new job instead
+requires a fresh credential-scoped catalog whose model price was observed less
+than 24 hours ago and no more than five minutes in the future.
 
 ## Retry and presentation
 
@@ -358,3 +365,29 @@ reinterpret a CheaperInference choice as OpenRouter.
 The run-setup credential selector delegates that comparison to the shared
 `gatewayModelId` helper, keeping the retained smoke fallback consistent with
 the provider-qualified choices returned by the roster.
+
+## User-funded CheaperInference intent — 2026-09-11
+
+The roster may expose two choices for the same `cheaperinference/<model>`: the
+operator-funded Platform route and a `byo_api_key` route keyed by the caller's
+CheaperInference credential UUID. The browser preserves the funding route,
+`gateway: "litellm"`, and credential UUID together. Admission rejects mixed
+funding routes, credentials, providers, or canonical models within one physical
+job.
+
+BYOK admission requires a fresh credential-scoped catalog price and retained
+LiteLLM proof for every selected harness. It persists an opaque per-job alias but
+never the upstream key. Input/output and available cache prices are frozen with
+the route, and the spend ceiling uses the sum of input and output token rates.
+The worker creates the transient LiteLLM deployment and
+virtual key immediately before launch. Harbor sees neither the CheaperInference
+key nor a provider-specific environment variable; retained job aggregates and
+trials replace the opaque alias with the canonical model identity before replay
+authentication and persistence.
+If a queued job reaches activation after its retained price timestamp expires,
+the worker refuses it before resolving the provider key or registering the route.
+
+The server switch `GE_CHEAPERINFERENCE_BYOK_ENABLED` defaults false. Disabled
+servers omit the BYOK route and refuse new credential custody, admission, and
+activation while leaving active-route cancellation and cleanup operable. It is
+enabled only after the LiteLLM GW-05 recovery gate passes.

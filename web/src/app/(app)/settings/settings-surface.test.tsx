@@ -37,7 +37,9 @@ describe("SettingsSurface", () => {
       "/settings",
     );
     expect(screen.queryByRole("link", { name: "Dataset imports" })).toBeNull();
-    expect(mocks.useVault).toHaveBeenCalledWith("dev-contributor");
+    expect(mocks.useVault).toHaveBeenCalledWith("dev-contributor", {
+      credentialOptions: true,
+    });
   });
 
   it("shows a durable dataset-import link only to admins", () => {

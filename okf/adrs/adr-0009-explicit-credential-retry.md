@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-09-11T18:34:13.296294Z"
+timestamp: "2026-09-11T20:35:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -17,8 +17,8 @@ sources:
   - "services/api/tests/test_run_groups_api.py"
 verified:
   by: "controller"
-  at: "2026-09-11T19:33:12.213389Z"
-  method: "PR347 refresh admission follow-up: eight focused credential tests passed, including zero nested checkouts for busy contenders, unaffected non-due credentials, and durable rotations after later refusal and caller rollback. Ruff and mypy passed. Prior ec43d440 passed 4175 tests and static checks; GitHub CI green. No live migration or deployment claimed."
+  at: "2026-09-11T20:35:00Z"
+  method: "Combined PR347 refresh locking with PR348 CheaperInference BYOK cancellation. Recorded credential identity and job-before-credential lock order remain explicit; focused credential, API, and worker checks passed. No live migration or deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"

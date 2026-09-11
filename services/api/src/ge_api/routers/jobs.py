@@ -298,6 +298,9 @@ async def create_job(
             blended_usd_per_million_tokens=(
                 settings.job_blended_usd_per_million_tokens
             ),
+            cheaperinference_byok_enabled=(
+                services.settings.cheaperinference_byok_enabled
+            ),
             environment=environment,
             environment_kwargs=environment_kwargs,
         )

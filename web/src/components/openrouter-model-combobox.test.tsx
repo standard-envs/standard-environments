@@ -54,6 +54,95 @@ function agent(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
 }
 
 describe("OpenRouterModelCombobox", () => {
+  it("renders equal Platform and CheaperInference BYOK models as separate choices", async () => {
+    const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    const onSelect = vi.fn();
+    const shared = model("cheaperinference/acme/model", {
+      displayName: "Acme Model",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="funding"
+        label="funding model"
+        value=""
+        onSelect={onSelect}
+        agent={agent({
+          credentialProvider: undefined,
+          gatewayModels: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "fresh",
+            models: [shared],
+          },
+          modelRoutes: [
+            {
+              fundingRoute: "byo_api_key",
+              provider: "cheaperinference",
+              credentialId,
+              credentialLabel: "Personal CI",
+              gateway: "litellm",
+              catalog: {
+                state: "gateway_proven",
+                choices: [],
+                freshness: "fresh",
+                models: [shared],
+              },
+            },
+          ],
+        })}
+      />,
+    );
+
+    const platform = screen.getByRole("option", {
+      name: /Acme Model.*Platform LiteLLM/,
+    });
+    const byok = screen.getByRole("option", {
+      name: /Acme Model.*Personal CI/,
+    });
+    expect(platform).toBeVisible();
+    expect(byok).toBeVisible();
+
+    await userEvent.click(byok);
+    expect(onSelect).toHaveBeenCalledWith(
+      expect.objectContaining({ credentialId, routes: ["byo_api_key"] }),
+    );
+  });
+
+  it("falls back to the generic BYOK route label for an unlabeled credential", () => {
+    const shared = model("cheaperinference/acme/model", {
+      displayName: "Acme Model",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="unlabeled-funding"
+        label="unlabeled funding model"
+        value=""
+        onSelect={vi.fn()}
+        agent={agent({
+          credentialProvider: undefined,
+          modelRoutes: [
+            {
+              fundingRoute: "byo_api_key",
+              provider: "cheaperinference",
+              credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+              gateway: "litellm",
+              catalog: {
+                state: "gateway_proven",
+                choices: [],
+                freshness: "fresh",
+                models: [shared],
+              },
+            },
+          ],
+        })}
+      />,
+    );
+
+    expect(
+      screen.getByRole("option", { name: /Acme Model.*Your API key/ }),
+    ).toBeVisible();
+  });
+
   it.each(["anthropic", "google", "openai"] as const)("labels native %s API-key models with their provider and metered pricing", (provider) => {
     render(<OpenRouterModelCombobox id="native" label="native model" value="" onSelect={vi.fn()}
       agent={agent({ credentialProvider: provider, satisfyingCredentialSource: "byo_api_key",

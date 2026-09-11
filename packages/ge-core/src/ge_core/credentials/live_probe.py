@@ -17,6 +17,7 @@ ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models?limit=1"
 ANTHROPIC_VERSION = "2023-06-01"
 ANTHROPIC_OAUTH_BETA = "oauth-2025-04-20"
 PROBE_TIMEOUT_SECONDS = 10.0
+CHEAPERINFERENCE_MODELS_URL = "https://api.cheaperinference.com/v1/models"
 
 
 class ProbeVerdict(StrEnum):
@@ -75,8 +76,26 @@ async def probe_anthropic_oauth(secret: str, http: httpx.AsyncClient) -> ProbeRe
     )
 
 
+async def probe_cheaperinference_api_key(
+    secret: str, http: httpx.AsyncClient
+) -> ProbeResult:
+    try:
+        response = await http.get(
+            CHEAPERINFERENCE_MODELS_URL,
+            headers={"Authorization": f"Bearer {secret}"},
+            timeout=PROBE_TIMEOUT_SECONDS,
+        )
+    except httpx.HTTPError as exc:
+        return ProbeResult(ProbeVerdict.UNAVAILABLE, type(exc).__name__)
+    return _verdict_for(response)
+
+
 #: The registry: add a row here, never a branch at the call site.
 LIVE_PROBES: dict[tuple[CredentialProvider, CredentialKind], Probe] = {
+    (
+        CredentialProvider.CHEAPERINFERENCE,
+        CredentialKind.API_KEY,
+    ): probe_cheaperinference_api_key,
     (CredentialProvider.ANTHROPIC, CredentialKind.API_KEY): probe_anthropic_api_key,
     (
         CredentialProvider.ANTHROPIC,

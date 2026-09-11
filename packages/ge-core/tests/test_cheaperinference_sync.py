@@ -1,12 +1,52 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 
+from ge_core.adapters.cheaperinference_catalog import (
+    MAX_CATALOG_BYTES,
+    cheaperinference_price_is_fresh,
+)
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+
+
+def test_cheaperinference_price_freshness_bounds() -> None:
+    now = datetime(2026, 9, 11, 18, tzinfo=UTC)
+
+    assert cheaperinference_price_is_fresh(now - timedelta(hours=23), now=now)
+    assert cheaperinference_price_is_fresh(now + timedelta(minutes=5), now=now)
+    assert not cheaperinference_price_is_fresh(now - timedelta(hours=24), now=now)
+    assert not cheaperinference_price_is_fresh(
+        now + timedelta(minutes=5, seconds=1), now=now
+    )
+    assert not cheaperinference_price_is_fresh(now.replace(tzinfo=None), now=now)
+
+
+async def test_sync_rejects_a_timezone_less_pricing_timestamp() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "pricing_version": "v1",
+                "pricing_checked_at": "2026-09-11T18:00:00",
+                "data": [],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        with pytest.raises(ValueError, match="catalog is invalid"):
+            await sync_cheaperinference_catalog(
+                proxy=proxy,
+                api_key="ci-secret",
+                http=http,
+            )
 
 
 async def test_sync_upserts_live_models_and_retires_stale_db_rows() -> None:
@@ -126,6 +166,35 @@ async def test_sync_rejects_an_unusable_provider_catalog() -> None:
             raise AssertionError("invalid catalog was accepted")
 
 
+async def test_sync_aborts_a_stream_above_the_catalog_byte_limit() -> None:
+    class OversizedCatalogStream(httpx.AsyncByteStream):
+        def __init__(self) -> None:
+            self.chunks_read = 0
+
+        async def __aiter__(self):
+            for chunk in (b"x" * MAX_CATALOG_BYTES, b"x", b"not-read"):
+                self.chunks_read += 1
+                yield chunk
+
+    stream = OversizedCatalogStream()
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=stream)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        with pytest.raises(ValueError, match="catalog is too large"):
+            await sync_cheaperinference_catalog(
+                proxy=proxy,
+                api_key="ci-secret",
+                http=http,
+            )
+
+    assert stream.chunks_read == 2
+
+
 async def test_sync_rejects_more_models_than_the_roster_can_expose() -> None:
     model = {
         "id": "gpt-4.1-nano",
@@ -218,3 +287,19 @@ async def test_sync_rejects_a_json_escaped_reflection_of_the_api_key() -> None:
             )
 
     assert [request.url.host for request in requests] == ["api.cheaperinference.com"]
+
+
+async def test_sync_treats_deeply_nested_json_as_an_invalid_catalog() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"[" * 5000 + b"0" + b"]" * 5000)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        with pytest.raises(ValueError, match="catalog is invalid"):
+            await sync_cheaperinference_catalog(
+                proxy=proxy,
+                api_key="ci-secret",
+                http=http,
+            )

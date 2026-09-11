@@ -29,7 +29,9 @@ import {
   startConfiguredRun,
 } from "@/data/run-setup";
 import {
+  agentOffersAnyByokModel,
   agentOffersGatewayModel,
+  agentOffersByokModel,
   agentOffersModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
@@ -92,14 +94,23 @@ function targetIsCurrent(
 ): boolean {
   const agent = roster.find((candidate) => candidate.name === target.harness);
   if (!agent || agent.state !== "available") return false;
+  if (
+    agentOffersAnyByokModel(agent, target.providerModelId) &&
+    !agentOffersGatewayModel(agent, target.providerModelId) &&
+    !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
+  ) {
+    return false;
+  }
   const gatewayRouted = agentUsesGatewayRoute(
     agent,
     target.providerModelId,
     target.gateway,
+    target.credentialId,
   );
   if (
     gatewayRouted
-      ? target.credentialId !== undefined
+      ? target.credentialId !== undefined &&
+        !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
       : nativeCredentialRefusal(agent, target, vaultCredentials) !== null
   ) {
     return false;
@@ -107,6 +118,7 @@ function targetIsCurrent(
   if (agentOffersSelfHostedModel(agent, target.providerModelId)) return true;
   if (gatewayRouted) {
     return (
+      agentOffersByokModel(agent, target.providerModelId, target.credentialId) ||
       agentOffersGatewayModel(agent, target.providerModelId) ||
       gatewayModelId(agent) === target.providerModelId
     );
@@ -270,6 +282,7 @@ export function runTargetRefusal(
       roster.find((entry) => entry.name === target.harness),
       target.providerModelId,
       target.gateway,
+      target.credentialId,
     ),
   );
   if (gatewayTargets.length > 0 && gatewayTargets.length !== chosenTargets.length) {
@@ -285,14 +298,28 @@ export function runTargetRefusal(
     const agent = roster.find((candidate) => candidate.name === target.harness);
     if (!agent) return "The selected harness is no longer in the server roster.";
     if (agent.state !== "available") return agent.reason ?? "unavailable";
+    if (
+      agentOffersAnyByokModel(agent, target.providerModelId) &&
+      !agentOffersGatewayModel(agent, target.providerModelId) &&
+      !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
+    ) {
+      return "Select a CheaperInference credential for this model.";
+    }
     const gatewayRouted = agentUsesGatewayRoute(
       agent,
       target.providerModelId,
       target.gateway,
+      target.credentialId,
     );
     const credentialRefusal = gatewayRouted
       ? target.credentialId !== undefined
-        ? "All ordered targets must use one credential."
+        ? agentOffersByokModel(
+            agent,
+            target.providerModelId,
+            target.credentialId,
+          )
+          ? null
+          : "All ordered targets must use one credential."
         : null
       : nativeCredentialRefusal(agent, target, vaultCredentials);
     if (credentialRefusal) {
@@ -481,26 +508,39 @@ export function useRunSetupController(
     ],
   );
   const pickAgent = useCallback(
-    (name: string, providerModelId?: string, gateway?: "litellm") => {
+    (
+      name: string,
+      providerModelId?: string,
+      gateway?: "litellm",
+      credentialId?: string,
+    ) => {
       const agent = roster.find((candidate) => candidate.name === name);
       if (!agent) return setChosenTargets([]);
       const gatewayRouted = agentUsesGatewayRoute(
         agent,
         providerModelId,
         gateway,
+        credentialId,
       );
       setChosenTargets([
         {
           harness: agent.name,
           providerModelId:
-            providerModelId && agentOffersModel(agent, providerModelId, gateway)
+            providerModelId &&
+            agentOffersModel(agent, providerModelId, gateway, credentialId)
               ? providerModelId
               : undefined,
           ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
-          ...(!gatewayRouted && agent.satisfyingCredentialId
+          ...(gatewayRouted && credentialId ? { credentialId } : {}),
+          ...(gatewayRouted && credentialId
+            ? { credentialSource: "byo_api_key" as const }
+            : {}),
+          ...(!gatewayRouted && gateway !== "litellm" && agent.satisfyingCredentialId
             ? { credentialId: agent.satisfyingCredentialId }
             : {}),
-          ...(!gatewayRouted && agent.satisfyingCredentialSource
+          ...(!gatewayRouted &&
+          gateway !== "litellm" &&
+          agent.satisfyingCredentialSource
             ? { credentialSource: agent.satisfyingCredentialSource }
             : {}),
         },
@@ -509,7 +549,11 @@ export function useRunSetupController(
     [roster],
   );
   const pickModel = useCallback(
-    (providerModelId: string, gateway?: "litellm") =>
+    (
+      providerModelId: string,
+      gateway?: "litellm",
+      credentialId?: string,
+    ) =>
       setChosenTargets((current) =>
         (current ?? selectedTargets).map((target, index) => {
           if (index !== 0) return target;
@@ -521,16 +565,27 @@ export function useRunSetupController(
             agent,
             providerModelId,
             gateway,
+            credentialId,
           );
-          const credentialId =
-            target.credentialId ?? agent.satisfyingCredentialId;
+          const nativeCredentialId =
+            gateway === "litellm"
+              ? undefined
+              : (target.credentialId ?? agent.satisfyingCredentialId);
           const credentialSource =
-            target.credentialSource ?? agent.satisfyingCredentialSource;
+            gateway === "litellm"
+              ? undefined
+              : (target.credentialSource ?? agent.satisfyingCredentialSource);
           return {
             harness: target.harness,
             providerModelId,
             ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
-            ...(!gatewayRouted && credentialId ? { credentialId } : {}),
+            ...(gatewayRouted && credentialId ? { credentialId } : {}),
+            ...(gatewayRouted && credentialId
+              ? { credentialSource: "byo_api_key" as const }
+              : {}),
+            ...(!gatewayRouted && nativeCredentialId
+              ? { credentialId: nativeCredentialId }
+              : {}),
             ...(!gatewayRouted && credentialSource ? { credentialSource } : {}),
           };
         }),
@@ -957,8 +1012,13 @@ export function EmptyRun({
     name: string,
     providerModelId?: string,
     gateway?: "litellm",
+    credentialId?: string,
   ) => void;
-  onPickModel: (providerModelId: string, gateway?: "litellm") => void;
+  onPickModel: (
+    providerModelId: string,
+    gateway?: "litellm",
+    credentialId?: string,
+  ) => void;
   sandboxProvider: SandboxProvider;
   onPickSandbox: (provider: SandboxProvider) => void;
   /** The server's lane registry; the select offers exactly these. */
@@ -993,8 +1053,24 @@ export function EmptyRun({
   const running = status === "pending" || status === "running";
   const selectedAgent = agents.find((agent) => agent.name === target?.harness);
   const selectedGatewayModel = gatewayModelId(selectedAgent);
-  const modelChoices = modelDiscoveryOptions(agents);
   const selectedModel = target?.providerModelId ?? pendingModel;
+  const selectedByokRoutes = (selectedAgent?.modelRoutes ?? []).filter(
+    (route) =>
+      Boolean(
+        route.fundingRoute === "byo_api_key" &&
+          route.credentialId &&
+          agentOffersByokModel(
+            selectedAgent,
+            selectedModel,
+            route.credentialId,
+          ),
+      ),
+  );
+  const selectedPlatformAvailable = agentOffersGatewayModel(
+    selectedAgent,
+    selectedModel,
+  );
+  const modelChoices = modelDiscoveryOptions(agents);
 
   const selectedLane = lanes.find((lane) => lane.provider === sandboxProvider);
   // Missing readiness (pending or failed query) must block Run, not read as
@@ -1038,9 +1114,32 @@ export function EmptyRun({
                 value={selectedModel}
                 onChange={(event) => {
                   const model = event.target.value;
+                  const option = modelChoices.find(
+                    (candidate) => candidate.id === model,
+                  );
+                  const matchingByokCredentials = (
+                    option?.byokCredentialIds ?? []
+                  ).filter((credentialId) =>
+                    agentOffersByokModel(selectedAgent, model, credentialId),
+                  );
+                  const credentialId =
+                    matchingByokCredentials.length === 1
+                      ? matchingByokCredentials[0]
+                      : undefined;
+                  const offered = Boolean(
+                    selectedAgent &&
+                      (agentOffersModel(
+                        selectedAgent,
+                        model,
+                        credentialId ? "litellm" : undefined,
+                        credentialId,
+                      ) || matchingByokCredentials.length > 0),
+                  );
                   setPendingModel(model);
-                  if (!selectedAgent || !agentOffersModel(selectedAgent, model)) {
+                  if (!offered) {
                     onPickAgent("");
+                  } else if (matchingByokCredentials.length > 0) {
+                    onPickModel(model, "litellm", credentialId);
                   } else {
                     onPickModel(model);
                   }
@@ -1084,9 +1183,33 @@ export function EmptyRun({
             <select
               className="input"
               value={target?.harness ?? ""}
-              onChange={(event) =>
-                onPickAgent(event.target.value, selectedModel || undefined)
-              }
+              onChange={(event) => {
+                const agent = agents.find(
+                  (candidate) => candidate.name === event.target.value,
+                );
+                const option = modelChoices.find(
+                  (candidate) => candidate.id === selectedModel,
+                );
+                const matchingByokCredentials = (
+                  option?.byokCredentialIds ?? []
+                ).filter((credentialId) =>
+                  agentOffersByokModel(agent, selectedModel, credentialId),
+                );
+                const credentialId =
+                  matchingByokCredentials.length === 1
+                    ? matchingByokCredentials[0]
+                    : undefined;
+                if (matchingByokCredentials.length > 0) {
+                  onPickAgent(
+                    event.target.value,
+                    selectedModel || undefined,
+                    "litellm",
+                    credentialId,
+                  );
+                } else {
+                  onPickAgent(event.target.value, selectedModel || undefined);
+                }
+              }}
             >
               <option value="">choose an agent…</option>
               {agents.map((agent) => {
@@ -1095,9 +1218,30 @@ export function EmptyRun({
                   : agent.state === "unavailable"
                     ? (agent.reason ?? "unavailable")
                     : undefined;
+                const option = modelChoices.find(
+                  (candidate) => candidate.id === selectedModel,
+                );
+                const matchingByokCredentials = (
+                  option?.byokCredentialIds ?? []
+                ).filter((credentialId) =>
+                  agentOffersByokModel(agent, selectedModel, credentialId),
+                );
+                const credentialId =
+                  matchingByokCredentials.length === 1
+                    ? matchingByokCredentials[0]
+                    : undefined;
+                const offersSelectedModel =
+                  !selectedModel ||
+                  agentOffersModel(
+                    agent,
+                    selectedModel,
+                    credentialId ? "litellm" : undefined,
+                    credentialId,
+                  ) ||
+                  matchingByokCredentials.length > 0;
                 const reason =
                   baseReason ??
-                  (selectedModel && !agentOffersModel(agent, selectedModel)
+                  (!offersSelectedModel
                     ? `${agent.name} does not offer ${selectedModel}.`
                     : undefined);
                 return (
@@ -1132,6 +1276,46 @@ export function EmptyRun({
               >
                 <option value="credential">{nativeRouteLabel(selectedAgent)}</option>
                 <option value="litellm">Platform LiteLLM</option>
+              </select>
+            </label>
+          ) : null}
+          {selectedAgent && selectedModel && selectedByokRoutes.length > 0 ? (
+            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+              funding route
+              <select
+                className="input"
+                value={
+                  target?.credentialSource === "byo_api_key" && target.credentialId
+                    ? `byok:${target.credentialId}`
+                    : selectedPlatformAvailable
+                      ? "platform"
+                      : ""
+                }
+                onChange={(event) => {
+                  const credentialId = event.target.value.replace(/^byok:/, "");
+                  onPickModel(
+                    selectedModel,
+                    "litellm",
+                    event.target.value === "platform" ? undefined : credentialId,
+                  );
+                }}
+              >
+                {!selectedPlatformAvailable && !target?.credentialId ? (
+                  <option value="" disabled>
+                    choose a credential…
+                  </option>
+                ) : null}
+                {selectedPlatformAvailable ? (
+                  <option value="platform">Platform LiteLLM</option>
+                ) : null}
+                {selectedByokRoutes.map((route) => (
+                  <option
+                    key={route.credentialId}
+                    value={`byok:${route.credentialId}`}
+                  >
+                    CheaperInference · {route.credentialLabel ?? "Your API key"}
+                  </option>
+                ))}
               </select>
             </label>
           ) : null}

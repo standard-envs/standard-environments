@@ -10,6 +10,8 @@ from math import isfinite
 from typing import Any, Protocol
 from uuid import UUID
 
+from pydantic import SecretStr
+
 
 class GatewayProtocol(StrEnum):
     OPENAI_COMPATIBLE = "openai_compatible"
@@ -181,6 +183,15 @@ class GatewayRouteRequest:
     max_budget_usd: float
     #: Further gateway models the same key may reach (a self-hosted judge).
     extra_models: tuple[str, ...] = ()
+    deployment_alias: str | None = None
+    upstream_model: str | None = None
+    upstream_api_base: str | None = None
+    upstream_api_key: SecretStr | None = None
+    credential_id: UUID | None = None
+    input_cost_per_token: float | None = None
+    output_cost_per_token: float | None = None
+    cache_read_input_token_cost: float | None = None
+    cache_creation_input_token_cost: float | None = None
 
     def __post_init__(self) -> None:
         if not self.user_id or not self.model:
@@ -189,6 +200,33 @@ class GatewayRouteRequest:
             raise ValueError("gateway route extra models must be nonempty")
         if not isfinite(self.max_budget_usd) or self.max_budget_usd <= 0:
             raise ValueError("gateway route budget must be finite and positive")
+        byok = self.deployment_alias is not None
+        fields = (
+            self.upstream_model,
+            self.upstream_api_base,
+            self.upstream_api_key,
+            self.credential_id,
+            self.input_cost_per_token,
+            self.output_cost_per_token,
+        )
+        if byok != all(value is not None for value in fields):
+            raise ValueError("BYOK gateway route fields must be complete or absent")
+        if not byok and any(
+            value is not None
+            for value in (
+                self.cache_read_input_token_cost,
+                self.cache_creation_input_token_cost,
+            )
+        ):
+            raise ValueError("BYOK gateway route fields must be complete or absent")
+        for value in (
+            self.cache_read_input_token_cost,
+            self.cache_creation_input_token_cost,
+        ):
+            if value is not None and (not isfinite(value) or value < 0):
+                raise ValueError(
+                    "gateway route cache prices must be finite and nonnegative"
+                )
 
 
 @dataclass(frozen=True)
@@ -198,6 +236,7 @@ class GatewayRoute:
     key_alias: str
     secret_ref: str
     token_id: str | None = None
+    deployment_alias: str | None = None
 
     def __post_init__(self) -> None:
         if not self.gateway_id or not self.key_alias or not self.secret_ref:

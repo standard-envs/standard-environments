@@ -14,15 +14,15 @@ export function CredentialsSettingsSection() {
     error,
     endpointsLoading,
     endpointsError,
-  } = useVault(identity.userId);
+  } = useVault(identity.userId, { credentialOptions: true });
 
   return (
     <div className="mx-auto max-w-3xl p-4">
       <p className="mb-4 text-[13px] leading-relaxed text-muted">
-        Credentials you store here are injected into your runs as environment
-        variables and are never written into a bundle, an image, or a
-        trajectory. Nothing you store is readable back — not through this page,
-        not through the API, and not by an administrator.
+        Credentials you store here are delivered only through the provider path
+        selected for a run and are never written into a bundle, image, or
+        trajectory. Nothing you store is readable back through this page, the
+        API, or an administrator view.
       </p>
 
       {error ? (

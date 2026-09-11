@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-11T19:35:00Z"
+timestamp: "2026-09-11T20:35:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "controller"
-  at: "2026-09-11T19:35:00Z"
-  method: "PR330 registered twelve direct policies from maintained bindings and verified source-bound admission, routing-symbol rederivation, credential selection, retained proof hashes, runner-contract closure, and API roster/catalog behavior. PR346 then verified vault-derived native credential selection, ordered-route refusal, deleted-credential repair, cached-snapshot validation, and launch propagation with focused web tests."
+  at: "2026-09-11T20:35:00Z"
+  method: "Combined PR330 direct-policy registry, PR346 native credential selection, and PR348 CheaperInference BYOK routing. Source-bound admission, ordered-route credentials, roster/catalog behavior, and focused web/core/API/worker checks passed."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -91,6 +91,13 @@ and kinds, the launch form's route select lists each one (the same
 `GET /credentials` rows the judge picker reads) and the chosen `credential_id`
 travels on the launch; with no list it falls back to the server's preferred
 credential (PR 346).
+
+CheaperInference adds a credential-bound `byo_api_key` route without adding a
+new Harbor credential channel. The API advertises the provider only while the
+rollout switch is enabled, validates its catalog with the selected vault key,
+and returns route catalogs keyed by credential identity. The selector preserves
+that identity from model discovery through every compatible harness; Harbor
+receives only the job-scoped LiteLLM key.
 
 The API `model_catalogs.py` service supplies both agent and judge catalogs. It
 selects runnable credentials by provider and skips live CLI enumeration when the

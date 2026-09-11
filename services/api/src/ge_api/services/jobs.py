@@ -70,6 +70,7 @@ from ge_api.services.credentials import (
     credential_health,
     credential_requirements_for_agents,
     list_credentials,
+    lock_credential_admission_scope,
     read_credential,
     select_credentials_for_job,
 )
@@ -93,6 +94,9 @@ from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agents
 from ge_api.services.visibility import visible_to
 from ge_api.settings import CredentialModelCatalog
+from ge_core.adapters.cheaperinference_catalog import (
+    cheaperinference_price_is_fresh,
+)
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.harness_registry import HarnessRegistryView
@@ -123,6 +127,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
+    FreshnessRequirement,
     ModelCatalog,
     ModelCredentialRef,
     ModelGateway,
@@ -170,15 +175,27 @@ class PlatformGatewayIntent:
     judge_model: str | None = None
     model_quantization: str | None = None
     judge_model_quantization: str | None = None
+    credential_id: UUID | None = None
+    provider: CredentialProvider | None = None
+    upstream_model: str | None = None
+    deployment_alias: str | None = None
+    input_cost_per_token: float | None = None
+    output_cost_per_token: float | None = None
+    cache_read_input_token_cost: float | None = None
+    cache_creation_input_token_cost: float | None = None
+    catalog_endpoint: str | None = None
+    catalog_observed_at: datetime | None = None
 
     @property
-    def identity(self) -> tuple[str, str, str | None, str | None, str | None]:
+    def identity(self) -> tuple[object, ...]:
         return (
             self.lifecycle.gateway_id,
-            self.plan.gateway_model,
+            self.upstream_model or self.plan.gateway_model,
             self.judge_model,
             self.model_quantization,
             self.judge_model_quantization,
+            self.credential_id,
+            self.upstream_model,
         )
 
     def route_row(self, *, job_id: UUID, max_budget_usd: float) -> JobGatewayRoute:
@@ -198,7 +215,39 @@ class PlatformGatewayIntent:
             protocol=self.plan.protocol.value,
             max_budget_usd=max_budget_usd,
             secret_ref=self.lifecycle.secret_ref(job_id),
+            funding_route=("byo_api_key" if self.credential_id else "platform"),
+            credential_id=self.credential_id,
+            provider=self.provider,
+            upstream_model=self.upstream_model,
+            deployment_alias=self.deployment_alias,
+            input_cost_per_token=self.input_cost_per_token,
+            output_cost_per_token=self.output_cost_per_token,
+            cache_read_input_token_cost=self.cache_read_input_token_cost,
+            cache_creation_input_token_cost=self.cache_creation_input_token_cost,
+            catalog_endpoint=self.catalog_endpoint,
+            catalog_observed_at=self.catalog_observed_at,
         )
+
+
+def _with_user_gateway_budget(
+    base_estimated_usd: float,
+    intent: PlatformGatewayIntent | None,
+    *,
+    estimated_tokens_per_trial: int,
+    trial_count: int,
+) -> float:
+    if intent is None or intent.credential_id is None:
+        return base_estimated_usd
+    input_per_token = max(
+        intent.input_cost_per_token or 0.0,
+        intent.cache_read_input_token_cost or 0.0,
+        intent.cache_creation_input_token_cost or 0.0,
+    )
+    per_token = input_per_token + (intent.output_cost_per_token or 0.0)
+    return max(
+        base_estimated_usd,
+        per_token * estimated_tokens_per_trial * trial_count,
+    )
 
 
 def _platform_gateway_intent(
@@ -280,33 +329,197 @@ def _platform_gateway_intent(
             plan = registry.platform_litellm_plan(harnesses, model)
     except ValueError as exc:
         raise JobSubmissionRefused(str(exc)) from exc
-    judge_model: str | None = None
-    judge_model_quantization: str | None = None
-    if judge_selector is not None and is_self_hosted_judge_route(judge_selector):
-        if judge_credential_id is not None:
-            # The credential would replace the gateway verifier channel.
-            raise JobSubmissionRefused(
-                "a self-hosted judge grades through the platform gateway; "
-                "it cannot be combined with a judge credential"
-            )
-        alias = judge_selector.removeprefix("openai/")
-        judge_facts = facts.get(alias)
-        if judge_facts is None:
-            raise JobSubmissionRefused(
-                "self-hosted judge is not served by one of your connected endpoints"
-            )
-        if not judge_facts.judge_certified:
-            raise JobSubmissionRefused(
-                "self-hosted judge model is not certified; run certify-judge first"
-            )
-        judge_model = alias
-        judge_model_quantization = judge_facts.quantization
+    judge_model, judge_model_quantization = _self_hosted_judge_intent(
+        facts,
+        judge_selector=judge_selector,
+        judge_credential_id=judge_credential_id,
+    )
     return PlatformGatewayIntent(
         lifecycle=lifecycle,
         plan=plan,
         judge_model=judge_model,
         model_quantization=model_quantization,
         judge_model_quantization=judge_model_quantization,
+    )
+
+
+def _self_hosted_judge_intent(
+    facts: Mapping[str, SelfHostedAliasFacts],
+    *,
+    judge_selector: str | None,
+    judge_credential_id: UUID | None,
+) -> tuple[str | None, str | None]:
+    """Validate and freeze a self-hosted judge routed by the job gateway."""
+    if judge_selector is None or not is_self_hosted_judge_route(judge_selector):
+        return None, None
+    if judge_credential_id is not None:
+        raise JobSubmissionRefused(
+            "a self-hosted judge grades through the platform gateway; "
+            "it cannot be combined with a judge credential"
+        )
+    alias = judge_selector.removeprefix("openai/")
+    judge_facts = facts.get(alias)
+    if judge_facts is None:
+        raise JobSubmissionRefused(
+            "self-hosted judge is not served by one of your connected endpoints"
+        )
+    if not judge_facts.judge_certified:
+        raise JobSubmissionRefused(
+            "self-hosted judge model is not certified; run certify-judge first"
+        )
+    return alias, judge_facts.quantization
+
+
+async def _cheaperinference_byok_intent(
+    session: AsyncSession,
+    lifecycle: GatewayRouteLifecycle,
+    registry: HarnessRegistryView,
+    catalogs: ModelCatalogService,
+    *,
+    job_id: UUID,
+    submitted_by: str,
+    credential_id: UUID,
+    targets: Sequence[ModelTarget],
+    agents: Sequence[str],
+    models: Sequence[str] | None,
+    self_hosted: Mapping[str, SelfHostedAliasFacts],
+    judge_selector: str | None,
+    judge_credential_id: UUID | None,
+    replay_route: JobGatewayRoute | None = None,
+) -> PlatformGatewayIntent | None:
+    credential = await read_credential(
+        session, credential_id=credential_id, user_id=submitted_by
+    )
+    if credential.provider is not CredentialProvider.CHEAPERINFERENCE:
+        return None
+    if (
+        credential.kind is not CredentialKind.API_KEY
+        or credential_health(credential) not in RUNNABLE_HEALTH
+    ):
+        raise JobSubmissionRefused("CheaperInference credential is not runnable")
+    named = (
+        [target.provider_model_id for target in targets]
+        if targets
+        else list(models or ())
+    )
+    canonical = {value for value in named}
+    if len(canonical) != 1:
+        raise JobSubmissionRefused(
+            "one CheaperInference BYOK job must use one exact provider model"
+        )
+    selected_model = next(iter(canonical))
+    prefix = "cheaperinference/"
+    if not selected_model.startswith(prefix) or selected_model == prefix:
+        raise JobSubmissionRefused("CheaperInference model route is invalid")
+    model_id = selected_model.removeprefix(prefix)
+    harnesses = tuple(dict.fromkeys(target.harness for target in targets)) or tuple(
+        dict.fromkeys(agents)
+    )
+    canonical_model = f"{prefix}{model_id}"
+    try:
+        proof = registry.platform_litellm_plan(harnesses, canonical_model)
+    except ValueError as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
+    judge_model, judge_model_quantization = _self_hosted_judge_intent(
+        self_hosted,
+        judge_selector=judge_selector,
+        judge_credential_id=judge_credential_id,
+    )
+    if (
+        replay_route is not None
+        and replay_route.funding_route == "byo_api_key"
+        and replay_route.gateway_id == lifecycle.gateway_id
+        and replay_route.provider is CredentialProvider.CHEAPERINFERENCE
+        and replay_route.credential_id == credential.credential_id
+        and replay_route.upstream_model == f"openai/{model_id}"
+        and replay_route.deployment_alias == replay_route.model
+        and replay_route.protocol == proof.protocol.value
+        and replay_route.input_cost_per_token is not None
+        and replay_route.output_cost_per_token is not None
+        and replay_route.catalog_endpoint is not None
+        and replay_route.catalog_observed_at is not None
+        and cheaperinference_price_is_fresh(replay_route.catalog_observed_at)
+    ):
+        channel = proof.delivery()
+        return PlatformGatewayIntent(
+            lifecycle=lifecycle,
+            plan=GatewayRoutePlan(
+                gateway_model=replay_route.model,
+                harbor_model=channel.harbor_model(replay_route.model),
+                protocol=proof.protocol,
+                channel=channel,
+            ),
+            judge_model=judge_model,
+            judge_model_quantization=judge_model_quantization,
+            credential_id=credential.credential_id,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            upstream_model=replay_route.upstream_model,
+            deployment_alias=replay_route.deployment_alias,
+            input_cost_per_token=replay_route.input_cost_per_token,
+            output_cost_per_token=replay_route.output_cost_per_token,
+            cache_read_input_token_cost=replay_route.cache_read_input_token_cost,
+            cache_creation_input_token_cost=(
+                replay_route.cache_creation_input_token_cost
+            ),
+            catalog_endpoint=replay_route.catalog_endpoint,
+            catalog_observed_at=replay_route.catalog_observed_at,
+        )
+    catalog = await catalogs.catalog(
+        "cheaperinference",
+        credential=credential_ref(credential),
+        freshness=FreshnessRequirement.ADMISSION_FRESH,
+    )
+    await session.refresh(credential)
+    if credential_health(credential) not in RUNNABLE_HEALTH:
+        raise JobSubmissionRefused(
+            "CheaperInference credential became unusable during admission"
+        )
+    match = next(
+        (model for model in catalog.models if model.provider_model_id == model_id),
+        None,
+    )
+    if (
+        catalog.freshness is not CatalogFreshness.FRESH
+        or catalog.credential_id != credential.credential_id
+        or catalog.observed_at is None
+        or match is None
+        or match.price is None
+        or not cheaperinference_price_is_fresh(match.price.observed_at)
+    ):
+        raise JobSubmissionRefused(
+            "CheaperInference model requires a fresh credential-scoped price"
+        )
+    alias = f"ge-ci-{job_id.hex}"
+    channel = proof.delivery()
+    plan = GatewayRoutePlan(
+        gateway_model=alias,
+        harbor_model=channel.harbor_model(alias),
+        protocol=proof.protocol,
+        channel=channel,
+    )
+    return PlatformGatewayIntent(
+        lifecycle=lifecycle,
+        plan=plan,
+        judge_model=judge_model,
+        judge_model_quantization=judge_model_quantization,
+        credential_id=credential.credential_id,
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        upstream_model=f"openai/{model_id}",
+        deployment_alias=alias,
+        input_cost_per_token=float(match.price.input_usd_per_token),
+        output_cost_per_token=float(match.price.output_usd_per_token),
+        cache_read_input_token_cost=(
+            float(match.price.input_cache_read_usd_per_token)
+            if match.price.input_cache_read_usd_per_token is not None
+            else None
+        ),
+        cache_creation_input_token_cost=(
+            float(match.price.input_cache_write_usd_per_token)
+            if match.price.input_cache_write_usd_per_token is not None
+            else None
+        ),
+        catalog_endpoint=catalog.endpoint,
+        catalog_observed_at=match.price.observed_at,
     )
 
 
@@ -418,10 +631,15 @@ async def _retry_gateway_route(
         return None
     if credential_override:
         raise JobSubmissionRefused(
-            "a platform gateway run is retried on the gateway, not with another key"
+            "a gateway run keeps its original funding route and credential"
         )
     if lifecycle is None or lifecycle.gateway_id != source.gateway_id:
         raise JobSubmissionRefused("the retry's platform gateway route is unavailable")
+    if source.funding_route == "byo_api_key":
+        raise JobSubmissionRefused(
+            "CheaperInference BYOK retries require a fresh model admission; "
+            "submit a new run"
+        )
     await _readmit_self_hosted_route(session, source, user_id=user_id)
     return JobGatewayRoute(
         gateway_id=source.gateway_id,
@@ -434,6 +652,21 @@ async def _retry_gateway_route(
         max_budget_usd=source.max_budget_usd,
         token_id=None,
         secret_ref=lifecycle.secret_ref(replacement_job_id),
+        funding_route=source.funding_route,
+        credential_id=source.credential_id,
+        provider=source.provider,
+        upstream_model=source.upstream_model,
+        deployment_alias=(
+            f"ge-ci-{replacement_job_id.hex}"
+            if source.funding_route == "byo_api_key"
+            else None
+        ),
+        input_cost_per_token=source.input_cost_per_token,
+        output_cost_per_token=source.output_cost_per_token,
+        cache_read_input_token_cost=source.cache_read_input_token_cost,
+        cache_creation_input_token_cost=source.cache_creation_input_token_cost,
+        catalog_endpoint=source.catalog_endpoint,
+        catalog_observed_at=source.catalog_observed_at,
     )
 
 
@@ -1272,10 +1505,36 @@ async def _lock_submission_scope(
     )
 
 
-def _fanout_config(config: Mapping[str, Any]) -> dict[str, Any]:
-    """`harbor_job_config` minus the frozen gateway channel (233b): derived
-    from routing evidence, not caller intent, so a replay must ignore it."""
-    return {key: value for key, value in config.items() if key != "gateway_channel"}
+def _fanout_config(
+    config: Mapping[str, Any],
+    *,
+    gateway_model: str | None = None,
+    upstream_model: str | None = None,
+) -> dict[str, Any]:
+    """Normalize derived gateway details out of duplicate-request intent."""
+    normalized = {
+        key: value for key, value in config.items() if key != "gateway_channel"
+    }
+    if gateway_model is None or upstream_model is None:
+        return normalized
+    agents = normalized.get("agents")
+    if not isinstance(agents, list):
+        return normalized
+    normalized["agents"] = [
+        {
+            **agent,
+            "model_name": upstream_model,
+        }
+        if isinstance(agent, dict)
+        and isinstance(agent.get("model_name"), str)
+        and (
+            agent["model_name"] == gateway_model
+            or agent["model_name"].endswith(f"/{gateway_model}")
+        )
+        else agent
+        for agent in agents
+    ]
+    return normalized
 
 
 def _incompatible_active_fields(
@@ -1289,12 +1548,26 @@ def _incompatible_active_fields(
     bindings: dict[CredentialRole, UUID],
     env_rows: list[Any],
     model_route: ModelRoute | None,
-    gateway_route_identity: tuple[str, str, str | None, str | None, str | None]
-    | None = None,
+    gateway_route_identity: tuple[object, ...] | None = None,
+    gateway_route_fanout: tuple[str, str] | None = None,
     environment_kwargs: dict[str, Any] | None = None,
 ) -> list[str]:
     fields: list[str] = []
-    if _fanout_config(active.harbor_job_config) != _fanout_config(config):
+    active_gateway_fanout = (
+        (active.gateway_route.model, active.gateway_route.upstream_model)
+        if active.gateway_route is not None
+        and active.gateway_route.upstream_model is not None
+        else None
+    )
+    if _fanout_config(
+        active.harbor_job_config,
+        gateway_model=(active_gateway_fanout or (None, None))[0],
+        upstream_model=(active_gateway_fanout or (None, None))[1],
+    ) != _fanout_config(
+        config,
+        gateway_model=(gateway_route_fanout or (None, None))[0],
+        upstream_model=(gateway_route_fanout or (None, None))[1],
+    ):
         fields.append("agents/models/task fanout")
     if active.environment != environment:
         fields.append("environment")
@@ -1311,10 +1584,12 @@ def _incompatible_active_fields(
     active_gateway_identity = (
         (
             active.gateway_route.gateway_id,
-            active.gateway_route.model,
+            active.gateway_route.upstream_model or active.gateway_route.model,
             active.gateway_route.judge_model,
             active.gateway_route.model_quantization,
             active.gateway_route.judge_model_quantization,
+            active.gateway_route.credential_id,
+            active.gateway_route.upstream_model,
         )
         if active.gateway_route is not None
         else None
@@ -1514,6 +1789,7 @@ async def submit_task_job(
     env: dict[str, str] | None = None,
     run_group_id: UUID | None = None,
     runner_contract_digest: str | None = None,
+    cheaperinference_byok_enabled: bool = False,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version."""
     normalized_targets = tuple(targets or ())
@@ -1561,19 +1837,75 @@ async def submit_task_job(
         if submitted_by is not None and named_aliases
         else {}
     )
-    gateway_intent = _platform_gateway_intent(
-        platform_gateway,
-        registry=harness_registry,
-        targets=normalized_targets,
-        agents=agents,
-        models=models,
-        submitted_by=submitted_by,
-        credential_id=credential_id,
-        litellm_key=litellm_key,
-        self_hosted=self_hosted_facts,
-        judge_selector=judge_selector,
-        judge_credential_id=judge_credential_id,
+    job_id = uuid4()
+    gateway_intent = None
+    cheaperinference_byok_selected = credential_id is not None and any(
+        target.provider_model_id.startswith("cheaperinference/")
+        for target in normalized_targets
     )
+    if cheaperinference_byok_selected and not cheaperinference_byok_enabled:
+        raise JobSubmissionRefused(
+            "CheaperInference user-funded routing is not enabled"
+        )
+    replay_active: JobSubmission | None = None
+    if (
+        cheaperinference_byok_selected
+        and cheaperinference_byok_enabled
+        and run_group_id is None
+        and submitted_by is not None
+    ):
+        draft_revision_id = getattr(task, "draft_revision_id", None)
+        replay_active = (
+            await active_task_job(
+                session, submitted_by=submitted_by, task_id=task.task_id
+            )
+            if task.task_id is not None
+            else await active_draft_job(
+                session,
+                submitted_by=submitted_by,
+                revision_id=cast(UUID, draft_revision_id),
+            )
+        )
+    if (
+        cheaperinference_byok_enabled
+        and platform_gateway is not None
+        and harness_registry is not None
+        and catalogs is not None
+        and submitted_by is not None
+        and credential_id is not None
+    ):
+        gateway_intent = await _cheaperinference_byok_intent(
+            session,
+            platform_gateway,
+            harness_registry,
+            catalogs,
+            job_id=job_id,
+            submitted_by=submitted_by,
+            credential_id=credential_id,
+            targets=normalized_targets,
+            agents=agents,
+            models=models,
+            self_hosted=self_hosted_facts,
+            judge_selector=judge_selector,
+            judge_credential_id=judge_credential_id,
+            replay_route=(
+                replay_active.gateway_route if replay_active is not None else None
+            ),
+        )
+    if gateway_intent is None:
+        gateway_intent = _platform_gateway_intent(
+            platform_gateway,
+            registry=harness_registry,
+            targets=normalized_targets,
+            agents=agents,
+            models=models,
+            submitted_by=submitted_by,
+            credential_id=credential_id,
+            litellm_key=litellm_key,
+            self_hosted=self_hosted_facts,
+            judge_selector=judge_selector,
+            judge_credential_id=judge_credential_id,
+        )
     gateway_model = gateway_intent.plan.gateway_model if gateway_intent else None
     effective_agents = (
         list(dict.fromkeys(target.harness for target in normalized_targets))
@@ -1603,7 +1935,14 @@ async def submit_task_job(
     # A caller may know that a particular task costs more. It may never claim
     # less than the platform can derive from the requested fan-out, whatever
     # API/CLI/service entrypoint reached this function.
-    estimated_usd = max(server_estimate, estimated_usd or 0.0)
+    base_estimated_usd = max(server_estimate, estimated_usd or 0.0)
+    trial_count = n_attempts * (len(normalized_targets) or len(effective_agents))
+    estimated_usd = _with_user_gateway_budget(
+        base_estimated_usd,
+        gateway_intent,
+        estimated_tokens_per_trial=estimated_tokens_per_trial,
+        trial_count=trial_count,
+    )
     bindings: dict[CredentialRole, UUID] = {}
     selected: dict[CredentialRole, UserCredential] = {}
     if submitted_by is None and (credential_id or judge_credential_id):
@@ -1730,15 +2069,6 @@ async def submit_task_job(
         )
         estimated_usd = float(prepared_route.total_estimated_usd)
 
-    config = task_job_config(
-        bundle_root,
-        task,
-        agents=effective_agents if gateway_model is not None else agents,
-        models=[gateway_intent.plan.harbor_model] if gateway_intent else models,
-        targets=None if gateway_model is not None else normalized_targets,
-        n_attempts=n_attempts,
-        gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
-    )
     if prepared_route is not None and datetime.now(UTC) >= prepared_route.fresh_until:
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise JobSubmissionRefused("OpenRouter price snapshot expired before enqueue")
@@ -1748,12 +2078,26 @@ async def submit_task_job(
     if draft_revision_id is not None and submitted_by is None:
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise JobSubmissionRefused("draft runs require an authenticated owner")
-    job_id = uuid4()
     try:
         if run_group_id is None:
             await _lock_submission_scope(
                 session, submitted_by=submitted_by, task_id=subject_id
             )
+        if cheaperinference_byok_selected and credential_id is not None:
+            await lock_credential_admission_scope(session, credential_id=credential_id)
+            route_credential = await read_credential(
+                session,
+                credential_id=credential_id,
+                user_id=cast(str, submitted_by),
+            )
+            await session.refresh(route_credential)
+            if (
+                route_credential.provider is not CredentialProvider.CHEAPERINFERENCE
+                or credential_health(route_credential) not in RUNNABLE_HEALTH
+            ):
+                raise JobSubmissionRefused(
+                    "CheaperInference credential became unusable before enqueue"
+                )
         if draft_revision_id is not None:
             assert submitted_by is not None
             draft_subject = cast(DraftRunSubject, task)
@@ -1779,6 +2123,53 @@ async def submit_task_job(
                 revision_id=cast(UUID, draft_revision_id),
             )
         )
+    if (
+        (replay_active.job_id if replay_active is not None else None)
+        != (active.job_id if active is not None else None)
+        and cheaperinference_byok_selected
+        and platform_gateway is not None
+        and harness_registry is not None
+        and catalogs is not None
+        and submitted_by is not None
+        and credential_id is not None
+    ):
+        # The optimistic replay lookup ran before the submission lock. If that
+        # job terminalized while we waited, its permanent deployment alias can
+        # never identify this new job. Rehydrate from the active row observed
+        # under the lock, or mint a fresh job-scoped intent when none remains.
+        gateway_intent = await _cheaperinference_byok_intent(
+            session,
+            platform_gateway,
+            harness_registry,
+            catalogs,
+            job_id=job_id,
+            submitted_by=submitted_by,
+            credential_id=credential_id,
+            targets=normalized_targets,
+            agents=agents,
+            models=models,
+            self_hosted=self_hosted_facts,
+            judge_selector=judge_selector,
+            judge_credential_id=judge_credential_id,
+            replay_route=active.gateway_route if active is not None else None,
+        )
+        assert gateway_intent is not None
+        gateway_model = gateway_intent.plan.gateway_model
+        estimated_usd = _with_user_gateway_budget(
+            base_estimated_usd,
+            gateway_intent,
+            estimated_tokens_per_trial=estimated_tokens_per_trial,
+            trial_count=trial_count,
+        )
+    config = task_job_config(
+        bundle_root,
+        task,
+        agents=effective_agents if gateway_model is not None else agents,
+        models=[gateway_intent.plan.harbor_model] if gateway_intent else models,
+        targets=None if gateway_model is not None else normalized_targets,
+        n_attempts=n_attempts,
+        gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
+    )
     if active is not None:
         incompatible = _incompatible_active_fields(
             active,
@@ -1792,6 +2183,12 @@ async def submit_task_job(
             model_route=prepared_route,
             gateway_route_identity=(
                 gateway_intent.identity if gateway_intent is not None else None
+            ),
+            gateway_route_fanout=(
+                (gateway_intent.plan.gateway_model, gateway_intent.upstream_model)
+                if gateway_intent is not None
+                and gateway_intent.upstream_model is not None
+                else None
             ),
             environment_kwargs=environment_kwargs,
         )

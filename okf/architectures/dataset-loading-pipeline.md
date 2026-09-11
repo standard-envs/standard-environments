@@ -37,11 +37,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-11T17:38:18Z"
+  at: "2026-09-11T20:37:00Z"
 verified:
-  by: "codex/cli-publication-selector"
-  at: "2026-09-11T22:55:00Z"
-  method: "PR349 review closure after main reconciliation: publication and run-selector uniqueness count all selected catalog matches before eligibility filtering; one publication is resolved for an entire import plan; empty inventories retain that identity; and observed-run counts use exact import provenance. Exact publication/source-task attribution and main's Docker image staging contract remain intact. No new live deployment acceptance is claimed."
+  by: "codex/pr348-currency"
+  at: "2026-09-11T20:37:00Z"
+  method: "PR348 late security review: worker gateway activation carries optional cache prices and refuses stale snapshots. Dataset loading and publication behavior are unchanged; the focused worker check passed."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -204,6 +204,10 @@ submit -> queue -> run via JobRunner -> poll -> ingest -> ack
 - **Startup** (`main.py`): asserts the database schema is current and that the verifier image can run the judge (`assert_verifier_parity`) before claiming anything, then runs `JobService.run_forever`.
 - **Claim and launch**: `store.claim` takes one job matching the worker's `kinds` and served environments under a lease; the runner handle (`external_ref`, `output_dir`) is persisted immediately after launch so a restart resumes polling instead of re-queueing.
 - **Runners** (`ge_core.ports.runner.JobRunner`): `LocalHarborRunner` starts `harbor run` in its own session on docker; `GcpBatchRunner` submits to GCP Batch (`GcpBatchSettings`: project, region, staging/output bucket, boot image families baked per dataset). Harbor owns fan-out, concurrency, attempts, and pass@k; the worker owns durability and pre-flight cost metering.
+- **Gateway provenance**: `JobSpec.gateway_credential_source` records whether a
+  gateway job is platform- or user-funded without carrying provider secret
+  material. Remote runners still receive only the private, job-scoped gateway
+  runtime payload.
 - **Ingest**: `ge_worker.ingest` re-exports `ge_api.services.results.ingest_job_result` / `ingest_trial_result`, which write trial and reward rows; the job is then acked terminal.
 
 GCP estate for project `general-envs-poc-20260824` (buckets confirmed by listing on 2026-09-02): `-cas` (content-addressed `sha256` blobs), `-batch` (job staging and output), `-evidence`, `-quarantine`, `-staging`, and `-tfstate`. Topology detail is in [two-vm-gcp-batch.md](two-vm-gcp-batch.md) and [content-addressed-storage.md](content-addressed-storage.md).

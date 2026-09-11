@@ -30,6 +30,7 @@ const RESOURCE_KEYS = {
   validityGate: true,
   taskTrials: true,
   credentials: true,
+  credentialOptions: true,
   agentRoster: true,
   endpoints: true,
   forkComparison: true,

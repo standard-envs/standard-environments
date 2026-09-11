@@ -720,6 +720,127 @@ async def test_agents_endpoint_surfaces_registered_platform_provider_models(
     assert "openai/cheaperinference/gpt-4.1-nano" in goose["model_catalog"]["choices"]
 
 
+async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    from ge_api.deps import get_harness_registry, get_model_catalogs
+    from ge_core.ports.model_gateway import CatalogModel
+
+    observed = datetime.now(UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+
+    async def retained_registry() -> HarnessRegistryView:
+        return HarnessRegistryView.from_snapshot(
+            {
+                "freshness": "fresh",
+                "generated_at": observed.isoformat(),
+                "harnesses": [
+                    {
+                        "name": "goose",
+                        "classification": "shared-routing",
+                        "routing_mechanism": "resolved_model_connection",
+                        "accepted_providers": ["openai"],
+                        "model_name_separator": "/",
+                        "credential_channel": "model_connection",
+                        "source_sha256": "a" * 64,
+                        "gateway_protocol": "openai_compatible",
+                        "gateway_smoke_proven": True,
+                        "gateway_smoke_model": "openrouter/openai/gpt-5-mini",
+                    }
+                ],
+            }
+        )
+
+    class _PlatformCatalog:
+        async def platform_models(self, provider):
+            return (
+                CatalogModel(
+                    provider_model_id="cheaperinference/gpt-4.1-nano",
+                    harbor_model_name="openai/cheaperinference/gpt-4.1-nano",
+                    display_name="GPT 4.1 Nano",
+                ),
+            )
+
+    async def accept(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+    )
+    first_credential_id = await _register(
+        client,
+        users,
+        provider="cheaperinference",
+        kind="api_key",
+        label="My CheaperInference",
+        secret="ci-private-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
+    )
+    second_credential_id = await _register(
+        client,
+        users,
+        provider="cheaperinference",
+        kind="api_key",
+        label="Backup CheaperInference",
+        secret="ci-backup-key-B8y_Le4Rx9Fy3nRx9Fy3n",
+    )
+    api_app.dependency_overrides[get_harness_registry] = retained_registry
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_fake_http_provider("cheaperinference", ["gpt-4.1-nano"])
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=object(),
+        litellm_proxy=_PlatformCatalog(),
+    )
+    try:
+        response = await client.get("/agents", headers=as_user(users["contributor"]))
+        api_app.state.services = dataclasses.replace(
+            api_app.state.services,
+            settings=api_app.state.services.settings.model_copy(
+                update={"cheaperinference_byok_enabled": False}
+            ),
+        )
+        dark = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_harness_registry)
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    goose = next(row for row in response.json()["items"] if row["name"] == "goose")
+    routes = goose["model_routes"]
+    assert [route["funding_route"] for route in routes] == [
+        "platform",
+        "byo_api_key",
+        "byo_api_key",
+    ]
+    assert "credential_id" not in routes[0]
+    assert {
+        (route["credential_id"], route["credential_label"]) for route in routes[1:]
+    } == {
+        (first_credential_id, "My CheaperInference"),
+        (second_credential_id, "Backup CheaperInference"),
+    }
+    assert all(route["provider"] == "cheaperinference" for route in routes[1:])
+    assert all(
+        route["catalog"]["choices"] == ["cheaperinference/gpt-4.1-nano"]
+        for route in routes[1:]
+    )
+    assert all("models" not in route["catalog"] for route in routes[1:])
+
+    assert dark.status_code == 200, dark.text
+    dark_goose = next(row for row in dark.json()["items"] if row["name"] == "goose")
+    assert [route["funding_route"] for route in dark_goose["model_routes"]] == [
+        "platform"
+    ]
+
+
 async def test_retained_gateway_transport_surfaces_the_live_openrouter_catalog(
     client: httpx.AsyncClient,
     api_app,

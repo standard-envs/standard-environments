@@ -9,7 +9,7 @@ tags:
   - publication
   - beast-native
   - catalog
-timestamp: "2026-09-10T20:05:00Z"
+timestamp: "2026-09-11T19:47:00Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/dataset_filters.py"
@@ -20,8 +20,8 @@ sources:
   - ".notes/planning/117-dataset-import-admin-ui-plan.md"
 verified:
   by: "controller"
-  at: "2026-09-10T20:05:00Z"
-  method: "Re-attested after additive self-hosted fields in the shared API schema and generated OpenAPI document; dataset taxonomy and publication behavior are unchanged. OpenAPI contract and the 5,197-test pre-push gate passed. Prior evidence: Published task inspection now collects every manifest page and reads one authorized, bounded, digest-verified UTF-8 layer object per click. Verified against live GCS through the local UI plus 13 focused API tests, 1,381 web tests, TypeScript, and ESLint; then as before: 233c-2b launch-path and admission-gate evidence remains unchanged."
+  at: "2026-09-11T19:47:00Z"
+  method: "Re-attested after the shared web hook separated stored-credential authority from optional provider discovery. Dataset taxonomy, filters, and publication behavior are unchanged; the PR348 touched-surface gate passed 6,393 Python and 1,416 web tests."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -139,3 +139,8 @@ The shared API schemas now expose `rebuild_required` on execution-lane readiness
 allowing queued benchmark launches during automatic runner image preparation.
 Dataset publication and taxonomy fields retain their existing meaning; see
 [run submission](../architectures/run-submission.md#automatic-runner-image-recovery-2026-09-10).
+
+The same shared schema now exposes server-authoritative credential options and
+credential-bound agent model routes for CheaperInference. These fields affect
+run setup only; dataset identities, filters, manifests, and publication states
+remain unchanged.

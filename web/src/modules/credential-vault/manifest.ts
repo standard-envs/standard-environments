@@ -38,10 +38,10 @@ export const credentialVaultManifest = defineModule({
   id: "credential-vault",
   name: "Credentials",
   description:
-    "The per-user credential vault, OpenRouter-style: OAuth tokens and provider API keys, stored once and injected into runs as environment variables. Metadata only — no stored secret is ever readable back, by anyone.",
+    "The per-user credential vault: OAuth tokens and API keys stored once and delivered through the selected provider route. Metadata only — no stored secret is ever readable back.",
   version: "1.0.0",
   configSchema: credentialVaultConfigSchema,
-  requires: ["credentials", "agentRoster"],
+  requires: ["credentials", "credentialOptions"],
   writes: [
     "credentials.add",
     "credentials.revoke",

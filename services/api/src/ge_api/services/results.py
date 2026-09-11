@@ -294,6 +294,35 @@ def _strip_job_payload(result: Mapping[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def _canonicalize_model_alias(
+    value: Any, *, transient_alias: str | None, canonical_name: str | None
+) -> Any:
+    if transient_alias is None or canonical_name is None:
+        return value
+    if isinstance(value, str):
+        return canonical_name if value == transient_alias else value
+    if isinstance(value, list):
+        return [
+            _canonicalize_model_alias(
+                item, transient_alias=transient_alias, canonical_name=canonical_name
+            )
+            for item in value
+        ]
+    if isinstance(value, dict):
+        canonicalized: dict[Any, Any] = {}
+        for key, item in value.items():
+            safe_key = _canonicalize_model_alias(
+                key, transient_alias=transient_alias, canonical_name=canonical_name
+            )
+            if safe_key in canonicalized:
+                raise ValueError("model keys collide after alias canonicalization")
+            canonicalized[safe_key] = _canonicalize_model_alias(
+                item, transient_alias=transient_alias, canonical_name=canonical_name
+            )
+        return canonicalized
+    return value
+
+
 def read_trial_results(output_dir: Path | str | None) -> list[dict[str, Any]]:
     """Every `TrialResult` Harbor wrote under a job's output directory.
 
@@ -703,6 +732,9 @@ async def ingest_job_result(
     _record_harbor_job_id: bool = True,
     _task_id_overrides: Mapping[UUID, UUID] | None = None,
     gateway_usage: GatewayUsage | None = None,
+    canonical_model_name: str | None = None,
+    canonical_model_provider: str | None = None,
+    transient_model_alias: str | None = None,
 ) -> IngestSummary:
     """Write a Harbor `JobResult` into the category A tables.
 
@@ -716,7 +748,6 @@ async def ingest_job_result(
     Draft-gate callers disable it because identical Harbor bytes do not make an
     unminted draft revision the same subject as an immutable ``Task`` row.
     """
-    stats: dict[str, Any] = result.get("stats") or {}
     # Raw/programmatic mappings carry Harbor aggregates only. Filesystem
     # sidecars travel separately in private typed candidates so a mapping cannot
     # forge the platform-owned evidence channel.
@@ -758,7 +789,15 @@ async def ingest_job_result(
     # The payload minus `trial_results`: those become rows, and duplicating a
     # 5,000-trial array in a jsonb column makes the row unreadable and the
     # table enormous for no query anyone runs.
-    stripped_job_payload = _strip_job_payload(result)
+    stripped_job_payload = cast(
+        dict[str, Any],
+        _canonicalize_model_alias(
+            _strip_job_payload(result),
+            transient_alias=transient_model_alias,
+            canonical_name=canonical_model_name,
+        ),
+    )
+    stats: dict[str, Any] = stripped_job_payload.get("stats") or {}
     replay_authenticator = next(
         (
             candidate.evidence.replay_payload_hmac
@@ -861,6 +900,8 @@ async def ingest_job_result(
                     _evidence=candidate.evidence,
                     _gateway_usage=gateway_usage,
                     _trials_in_job=len(trial_candidates),
+                    _canonical_model_name=canonical_model_name,
+                    _canonical_model_provider=canonical_model_provider,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # Structural refusal is a property of this one untrusted document,
@@ -933,6 +974,8 @@ async def ingest_trial_result(
     _evidence: _TrialEvidence | None = None,
     _gateway_usage: GatewayUsage | None = None,
     _trials_in_job: int = 1,
+    _canonical_model_name: str | None = None,
+    _canonical_model_provider: str | None = None,
 ) -> tuple[int, bool]:
     """Write one `TrialResult`. Returns (rewards written, cost recorded).
 
@@ -1011,6 +1054,14 @@ async def ingest_trial_result(
     model_info = agent_info.get("model_info") or {}
     if not isinstance(model_info, dict):
         model_info = {}
+    if _canonical_model_name is not None:
+        model_info = {
+            **model_info,
+            "name": _canonical_model_name,
+            "provider": _canonical_model_provider or "openai",
+        }
+        agent_info = {**agent_info, "model_info": model_info}
+        scrubbed_trial = {**scrubbed_trial, "agent_info": agent_info}
     exception_info = scrubbed_trial.get("exception_info") or {}
     if not isinstance(exception_info, dict):
         exception_info = {
@@ -1114,7 +1165,8 @@ async def ingest_trial_result(
         "model_id": model_id,
         "model_name": model_info.get("name"),
         "model_provider": model_info.get("provider"),
-        "resolved_model_name": _credential_free(evidence.resolved_model_name, scrub),
+        "resolved_model_name": _canonical_model_name
+        or _credential_free(evidence.resolved_model_name, scrub),
         "verifier_environment_mode": scrubbed_trial.get("verifier_environment_mode"),
         "exception_type": exception_info.get("exception_type"),
         "started_at": _timestamp(scrubbed_trial.get("started_at")),

@@ -359,6 +359,36 @@ async def test_subset_submission_creates_one_group_with_planned_trials(
     assert read.json() == group
 
 
+async def test_run_group_propagates_cheaperinference_rollout_switch(
+    client, api_app, session, users, monkeypatch
+) -> None:
+    from ge_api.routers import run_groups as run_groups_router
+
+    dataset_id, tasks = await _benchmark(session, count=1)
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+    )
+    real_submit = run_groups_router.submit_task_job
+    observed: list[bool] = []
+
+    async def submit(*args, **kwargs):
+        observed.append(kwargs["cheaperinference_byok_enabled"])
+        return await real_submit(*args, **kwargs)
+
+    monkeypatch.setattr(run_groups_router, "submit_task_job", submit)
+    response = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="cheaperinference-rollout-switch"),
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert observed == [True]
+
+
 async def test_run_group_requires_an_explicit_execution_lane(
     client, session, users
 ) -> None:

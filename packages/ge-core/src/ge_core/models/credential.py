@@ -87,6 +87,7 @@ class CredentialProvider(StrEnum):
     OPENAI = "openai"
     GOOGLE = "google"
     OPENROUTER = "openrouter"
+    CHEAPERINFERENCE = "cheaperinference"
     #: Google's Antigravity CLI (`agy`), which Harbor's `antigravity-cli` agent
     #: and rewardkit's `agy` judge both drive.
     #:
@@ -124,6 +125,7 @@ PROVIDER_DISPLAY_NAMES: dict[CredentialProvider, str] = {
     CredentialProvider.OPENAI: "OpenAI",
     CredentialProvider.GOOGLE: "Google",
     CredentialProvider.OPENROUTER: "OpenRouter",
+    CredentialProvider.CHEAPERINFERENCE: "CheaperInference",
     CredentialProvider.ANTIGRAVITY: "Antigravity",
     CredentialProvider.SELF_HOSTED: "Self-hosted server",
 }
@@ -251,16 +253,12 @@ def health_of(
     if expires_at is not None:
         if expires_at <= moment:
             return CredentialHealth.EXPIRED
-        try:
-            env_for(provider, kind, "probe-value-never-a-secret")
-        except CredentialNotMaterialisable:
+        if kind not in usable_kinds_for(provider):
             return CredentialHealth.UNSUPPORTED
         if expires_at - moment <= EXPIRY_WARNING_WINDOW:
             return CredentialHealth.EXPIRING_SOON
         return CredentialHealth.VALID
-    try:
-        env_for(provider, kind, "probe-value-never-a-secret")
-    except CredentialNotMaterialisable:
+    if kind not in usable_kinds_for(provider):
         return CredentialHealth.UNSUPPORTED
     return CredentialHealth.UNKNOWN
 
@@ -412,6 +410,8 @@ def usable_kinds_for(provider: CredentialProvider) -> frozenset[CredentialKind]:
     second source of truth.
     """
     usable: set[CredentialKind] = set()
+    if provider is CredentialProvider.CHEAPERINFERENCE:
+        usable.add(CredentialKind.API_KEY)
     for candidate in CredentialKind:
         try:
             env_for(provider, candidate, "probe-value-never-a-secret")
@@ -793,6 +793,11 @@ def env_for(
                 ),
                 source=source,
             )
+
+        case (CredentialProvider.CHEAPERINFERENCE, CredentialKind.API_KEY):
+            # This key is consumed by the LiteLLM control plane only. Refusing
+            # materialization makes raw-key delivery to Harbor impossible.
+            raise CredentialNotMaterialisable(provider, kind)
 
         case _:
             raise CredentialNotMaterialisable(provider, kind)

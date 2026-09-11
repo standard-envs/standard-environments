@@ -10,6 +10,7 @@ import type {
 } from "@/data/client";
 import {
   agentOffersGatewayModel,
+  agentOffersByokModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
   gatewayModelId,
@@ -82,8 +83,18 @@ export function targetsUseGateway(
     targets.every((target) => {
       const candidate = roster.find((entry) => entry.name === target.harness);
       return (
-        agentUsesGatewayRoute(candidate, target.providerModelId, target.gateway) &&
+        agentUsesGatewayRoute(
+          candidate,
+          target.providerModelId,
+          target.gateway,
+          target.credentialId,
+        ) &&
         (agentOffersSelfHostedModel(candidate, target.providerModelId) ||
+          agentOffersByokModel(
+            candidate,
+            target.providerModelId,
+            target.credentialId,
+          ) ||
           // 193: every live gateway model is proven, not only the smoke pin.
           agentOffersGatewayModel(candidate, target.providerModelId) ||
           (candidate?.routing.gatewaySmokeProven === true &&
@@ -228,6 +239,7 @@ export function configuredRunRequest({
   return gatewayRouted
     ? {
         selection: selectedTargets,
+        ...(first.credentialId ? { credentialId: first.credentialId } : {}),
         judgeCredentialId: judgeCredentialId || undefined,
         env: judgeEnv,
         sandbox: sandboxProvider,
