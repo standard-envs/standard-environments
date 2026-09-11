@@ -102,7 +102,6 @@ from ge_core.gcp_batch.placement import (
 )
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
-    ENVIRONMENT_IMAGE_UNAVAILABLE,
     classify_agent_record,
 )
 from ge_core.harbor.batch_evidence import strict_tree_digest
@@ -2459,20 +2458,23 @@ class JobService:
                 trial.harbor_payload.get(ATTEMPT_FAILURE_KEY)
                 for trial in failed_agent_trials
             ]
-            image_unavailable = any(
-                trial.harbor_payload.get("agent_result") is None
+            preagent_failures = [
+                failure
+                for trial in failed_agent_trials
+                if trial.harbor_payload.get("agent_result") is None
                 and trial.harbor_payload.get("agent_execution") is None
                 and (failure := classify_agent_record(trial.harbor_payload)) is not None
-                and failure.code == ENVIRONMENT_IMAGE_UNAVAILABLE
-                for trial in failed_agent_trials
+            ]
+            primary = min(
+                preagent_failures,
+                key=lambda failure: (failure.retryable, failure.code),
+                default=None,
             )
             job.failure_reason = (
-                ENVIRONMENT_IMAGE_UNAVAILABLE
-                if image_unavailable
-                else "agent_execution"
+                primary.code if primary is not None else "agent_execution"
             )
             job.failure_retryable = (
-                not image_unavailable
+                all(failure.retryable for failure in preagent_failures)
                 and agent_failure_is_retryable(
                     trial.exception_type for trial in failed_agent_trials
                 )

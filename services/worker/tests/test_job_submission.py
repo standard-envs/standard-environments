@@ -2252,7 +2252,11 @@ async def test_mixed_attempt_failures_use_all_trials_to_decide_retryability(
 
     assert current.status is RunStatus.FAILED
     assert job.failure_stage == "agent"
-    assert job.failure_reason == "agent_execution"
+    assert job.failure_reason == (
+        "agent_execution"
+        if exception_type == "VerifierTimeoutError"
+        else "agent_environment_error"
+    )
     assert job.failure_retryable is (exception_type == "VerifierTimeoutError")
 
 
@@ -2502,6 +2506,78 @@ async def test_harbor_image_pull_error_cannot_make_an_all_errored_job_succeed(
     )
     assert len(retained) == len(trials)
     assert any(trial.exception_type == exception_type for trial in retained)
+
+
+@pytest.mark.parametrize(
+    ("exception_type", "reason", "retryable"),
+    [
+        ("TaskImageBuildError", "task_image_build_failed", False),
+        ("TaskImageBuildSetupError", "task_image_build_setup_failed", True),
+    ],
+)
+@pytest.mark.parametrize("build_failure_first", [False, True])
+async def test_preagent_build_failure_keeps_classifier_policy_across_trial_order(
+    session,
+    users,
+    ingested_task,
+    bundle_storage,
+    tmp_path,
+    exception_type,
+    reason,
+    retryable,
+    build_failure_first,
+) -> None:
+    failed = trial_result(
+        task_name=ingested_task.qualified_name,
+        agent_result=None,
+        agent_execution=None,
+        verifier_result=None,
+        exception_info={
+            "exception_type": exception_type,
+            "exception_message": "environment: Docker build failed before agent start",
+            "exception_traceback": "environment image build failed",
+            "occurred_at": "2026-09-11T16:18:39Z",
+        },
+    )
+    no_calls = trial_result(
+        task_name=ingested_task.qualified_name,
+        agent_result=AGENT_NO_MODEL_CALLS_FAILURE["agent_result"],
+        agent_execution={
+            "started_at": "2026-09-11T16:18:33Z",
+            "finished_at": "2026-09-11T16:18:39Z",
+        },
+        verifier_result=None,
+        exception_info=None,
+    )
+    trials = [failed, no_calls] if build_failure_first else [no_calls, failed]
+    for index, trial in enumerate(trials):
+        trial["started_at"] = f"2026-09-11T16:18:3{index}Z"
+    service = make_service(
+        session,
+        FakeRunner(job_result(trials)),
+        data_dir=tmp_path / "build-failure",
+        storage=bundle_storage,
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        bundle_root=service._services.settings.bundle_root,
+        model_catalogs=[],
+        agents=["nop"],
+        submitted_by="dev-contributor",
+        estimated_usd=0.0,
+    )
+
+    await service.tick()
+    await service.tick()
+
+    await session.refresh(job)
+    assert job.status is RunStatus.FAILED
+    assert job.terminal_status is RunStatus.FAILED
+    assert job.failure_stage == "agent"
+    assert job.failure_reason == reason
+    assert job.failure_retryable is retryable
 
 
 async def test_a_demoted_jobs_durable_terminal_status_agrees_with_the_demotion(
