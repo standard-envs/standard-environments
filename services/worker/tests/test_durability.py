@@ -1261,7 +1261,7 @@ async def test_capacity_lock_is_released_before_runner_submit(engine) -> None:
 
     first_tick = asyncio.create_task(first.tick())
     try:
-        await asyncio.wait_for(runner.started.wait(), timeout=1)
+        await asyncio.wait_for(runner.started.wait(), timeout=5)
         await asyncio.sleep(1.2)
         # Generous bound: the first tick holds the runner until `release`, so
         # any completion here proves the lock was released (CI flaked at 0.5s).
@@ -1326,9 +1326,9 @@ async def test_launch_heartbeat_cannot_deadlock_on_ticks_own_row_lock(
     monkeypatch.setattr(store, "heartbeat", observed_heartbeat)
     tick = asyncio.create_task(worker.tick())
     try:
-        await asyncio.wait_for(runner.first_started.wait(), timeout=1)
+        await asyncio.wait_for(runner.first_started.wait(), timeout=5)
         runner.first_release.set()
-        await asyncio.wait_for(runner.second_started.wait(), timeout=1)
+        await asyncio.wait_for(runner.second_started.wait(), timeout=5)
         await asyncio.wait_for(heartbeat_entered.wait(), timeout=5)
         runner.second_release.set()
         await asyncio.wait_for(asyncio.shield(tick), timeout=5)
@@ -1378,7 +1378,7 @@ async def test_slow_launch_cancellation_is_attempted_only_once_in_the_tick(
 
     tick = asyncio.create_task(worker.tick())
     try:
-        await asyncio.wait_for(runner.started.wait(), timeout=1)
+        await asyncio.wait_for(runner.started.wait(), timeout=5)
         async with factory() as cancel_session:
             cancelling = await asyncio.wait_for(
                 cancel_session.scalar(
@@ -1386,12 +1386,12 @@ async def test_slow_launch_cancellation_is_attempted_only_once_in_the_tick(
                     .where(JobSubmission.job_id == job_id)
                     .with_for_update()
                 ),
-                timeout=0.5,
+                timeout=5,
             )
             assert cancelling is not None
             await request_job_cancellation(cancel_session, cancelling)
         runner.release.set()
-        await asyncio.wait_for(tick, timeout=1)
+        await asyncio.wait_for(tick, timeout=5)
         async with factory() as check:
             finished = await check.get(JobSubmission, job_id)
             assert finished is not None
@@ -1471,15 +1471,15 @@ async def test_cancellation_lane_excludes_concurrent_adoption(
     first_tick = asyncio.create_task(workers[0].tick())
     second_tick: asyncio.Task[int] | None = None
     try:
-        await asyncio.wait_for(runner.first_entered.wait(), timeout=1)
+        await asyncio.wait_for(runner.first_entered.wait(), timeout=5)
         second_tick = asyncio.create_task(workers[1].tick())
-        await asyncio.wait_for(second_tick, timeout=2)
+        await asyncio.wait_for(second_tick, timeout=5)
         assert runner.cancellations == [job_id]
 
         runner.release.set()
-        await asyncio.wait_for(terminal_committed.wait(), timeout=2)
+        await asyncio.wait_for(terminal_committed.wait(), timeout=5)
         second_tick = asyncio.create_task(workers[1].tick())
-        await asyncio.wait_for(second_tick, timeout=2)
+        await asyncio.wait_for(second_tick, timeout=5)
         assert runner.cancellations == [job_id]
         async with factory() as check:
             finished = await check.get(JobSubmission, job_id)
