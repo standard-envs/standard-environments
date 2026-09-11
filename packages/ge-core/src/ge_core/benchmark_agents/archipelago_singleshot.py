@@ -20,6 +20,7 @@ from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 from harbor.models.task.config import MCPServerConfig
 from litellm import get_model_info
+from litellm.exceptions import Timeout as LiteLLMTimeout
 from litellm.utils import trim_messages
 
 from ge_core.benchmark_agents.answer_delivery import (
@@ -42,8 +43,9 @@ from ge_core.harbor.source_identity import (
 
 UPSTREAM_REVISION = "5782671c5bfefb154fd13210b21705feb29e38f0"
 STREAM_CLOSE_TIMEOUT = 5.0
+MAX_STREAM_BYTES = 8 * 1024 * 1024
+MAX_STREAM_CHUNKS = 10_000
 _INPUT_RESERVE = 1000
-_CAP_REACHED_FRACTION = 0.95
 
 
 class _TerminalResponseError(RuntimeError):
@@ -53,6 +55,21 @@ class _TerminalResponseError(RuntimeError):
         )
         self.status = status
         self.classification = classification
+
+
+class _PartialStreamError(RuntimeError):
+    def __init__(
+        self,
+        cause: BaseException,
+        response: Any,
+        reasoning: str,
+        reported_usage: Any | None,
+    ) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+        self.response = response
+        self.reasoning = reasoning
+        self.reported_usage = reported_usage
 
 
 def normalize_content(content: Any) -> str:
@@ -78,11 +95,10 @@ def classify_empty_response(
     max_tokens: int | None,
 ) -> tuple[str, str]:
     """Classify one empty model response without regeneration."""
-    if finish_reason == "length" and completion_tokens > 0:
+    if finish_reason == "length":
         if max_tokens is None:
             return "failed", "default_cap_exhausted"
-        if completion_tokens >= _CAP_REACHED_FRACTION * max_tokens:
-            return "failed", "unanswered_budget"
+        return "failed", "unanswered_budget"
     if (finish_reason or "").lower() == "content_filter":
         return "failed", "content_filter"
     return "error", "no_final_answer"
@@ -140,30 +156,77 @@ async def _close_stream(stream: Any) -> None:
     if close is None:
         return
     task = asyncio.create_task(close())
-    done, _ = await asyncio.wait({task}, timeout=STREAM_CLOSE_TIMEOUT)
-    if task not in done:
-        task.cancel()
-        task.add_done_callback(_discard_task_result)
-        raise RuntimeError("Archipelago Singleshot stream close exceeded five seconds")
-    await task
+    try:
+        done, _ = await asyncio.wait({task}, timeout=STREAM_CLOSE_TIMEOUT)
+        if task not in done:
+            raise TimeoutError(
+                "Archipelago Singleshot stream close exceeded "
+                f"{STREAM_CLOSE_TIMEOUT:g} seconds"
+            )
+        await task
+    finally:
+        if not task.done():
+            task.cancel()
+            task.add_done_callback(_discard_task_result)
+
+
+def _chunk_size(chunk: Any) -> int:
+    dump = getattr(chunk, "model_dump_json", None)
+    value = dump(exclude_none=True) if dump is not None else repr(chunk)
+    return len(value.encode("utf-8", errors="replace"))
 
 
 async def _consume_stream(
-    stream: Any, messages: list[dict[str, Any]]
+    stream: Any,
+    messages: list[dict[str, Any]],
+    partial_evidence: list[tuple[Any, str, Any | None]] | None = None,
 ) -> tuple[Any, str, Any | None]:
     chunks: list[Any] = []
     reasoning_parts: list[str] = []
+    refusal_parts: list[str] = []
     reported_usage: Any | None = None
+    total_bytes = 0
     primary: BaseException | None = None
     try:
         async for chunk in stream:
+            chunk_bytes = _chunk_size(chunk)
+            if (
+                len(chunks) >= MAX_STREAM_CHUNKS
+                or total_bytes + chunk_bytes > MAX_STREAM_BYTES
+            ):
+                raise _TerminalResponseError("error", "stream_output_limit")
             chunks.append(chunk)
+            total_bytes += chunk_bytes
             if getattr(chunk, "usage", None) is not None:
                 reported_usage = chunk.usage
             if reasoning := _reasoning_delta(chunk):
                 reasoning_parts.append(reasoning)
+            choices = getattr(chunk, "choices", None)
+            delta = getattr(choices[0], "delta", None) if choices else None
+            refusal = getattr(delta, "refusal", None)
+            if isinstance(refusal, str):
+                refusal_parts.append(refusal)
     except BaseException as error:
         primary = error
+
+    def build_response() -> Any | None:
+        response: Any = litellm.stream_chunk_builder(chunks, messages=messages)
+        if response is not None and refusal_parts:
+            response_message: Any = response.choices[0].message
+            response_message.refusal = "".join(refusal_parts)
+        return response
+
+    def retain_partial_evidence() -> None:
+        if partial_evidence is None or not chunks:
+            return
+        response = build_response()
+        if response is not None:
+            partial_evidence.append(
+                (response, "".join(reasoning_parts), reported_usage)
+            )
+
+    if isinstance(primary, asyncio.CancelledError):
+        retain_partial_evidence()
 
     try:
         await _close_stream(stream)
@@ -171,12 +234,26 @@ async def _consume_stream(
         if primary is not None:
             primary.add_note(f"Stream cleanup also failed: {close_error!r}")
             raise primary from close_error
+        if isinstance(close_error, (asyncio.CancelledError, TimeoutError)):
+            retain_partial_evidence()
         raise
     if primary is not None:
-        raise primary
+        if isinstance(primary, _TerminalResponseError) or not chunks:
+            raise primary
+        if isinstance(primary, asyncio.CancelledError):
+            raise primary
+        response = build_response()
+        if response is None:
+            raise primary
+        raise _PartialStreamError(
+            primary,
+            response,
+            "".join(reasoning_parts),
+            reported_usage,
+        ) from primary
     if not chunks:
         raise _TerminalResponseError("error", "empty_stream")
-    response = litellm.stream_chunk_builder(chunks, messages=messages)
+    response = build_response()
     if response is None:
         raise _TerminalResponseError("error", "empty_stream")
     return response, "".join(reasoning_parts), reported_usage
@@ -306,7 +383,7 @@ class ArchipelagoSingleshotAgent(BaseAgent):
         copied = copy.deepcopy(messages)
         limit = self._trim_limit()
         if limit is None:
-            return list(trim_messages(copied, self.model_name))
+            return copied
         return list(trim_messages(copied, self.model_name, max_tokens=limit))
 
     async def run(
@@ -322,6 +399,7 @@ class ArchipelagoSingleshotAgent(BaseAgent):
         usage = Usage()
         session = uuid4().hex
         capture = None
+        partial_evidence: list[tuple[Any, str, Any | None]] = []
         context.metadata = {
             **(context.metadata or {}),
             "port_identity": f"{self.name()}-direct-harbor",
@@ -334,6 +412,7 @@ class ArchipelagoSingleshotAgent(BaseAgent):
             if self.mcp_servers:
                 raise ValueError("Archipelago Singleshot does not support task MCP")
             trimmed_messages = self._trimmed_messages(messages)
+            messages = copy.deepcopy(trimmed_messages)
             model_kwargs = scoped_model_kwargs(self.model_name, self.extra_env)
             usage.begin_call()
             async with asyncio.timeout(self.llm_response_timeout):
@@ -349,7 +428,7 @@ class ArchipelagoSingleshotAgent(BaseAgent):
                     **model_kwargs,
                 )
                 response, streamed_reasoning, reported_usage = await _consume_stream(
-                    stream, trimmed_messages
+                    stream, trimmed_messages, partial_evidence
                 )
             usage.record(
                 SimpleNamespace(
@@ -373,15 +452,38 @@ class ArchipelagoSingleshotAgent(BaseAgent):
                         logs_dir=self.logs_dir,
                     )
         except asyncio.CancelledError as error:
+            self._record_partial_evidence(partial_evidence, messages, usage)
             finish_direct_port_source(capture, context, primary_error=error)
             self._finish_failure(error, messages, "cancelled", usage, session, context)
             raise
+        except _PartialStreamError as error:
+            self._append_response(
+                error.response,
+                error.reasoning,
+                error.reported_usage,
+                messages,
+            )
+            usage.record(
+                SimpleNamespace(
+                    usage=error.reported_usage,
+                    _hidden_params=getattr(error.response, "_hidden_params", None),
+                )
+            )
+            status = (
+                "error"
+                if isinstance(error.cause, (TimeoutError, LiteLLMTimeout))
+                else "failed"
+            )
+            finish_direct_port_source(capture, context, primary_error=error.cause)
+            self._finish_failure(error.cause, messages, status, usage, session, context)
+            raise error.cause from error
         except _TerminalResponseError as error:
             self._record_empty_evidence(messages, context, error.classification)
             finish_direct_port_source(capture, context, primary_error=error)
             self._finish_failure(error, messages, error.status, usage, session, context)
             raise
-        except TimeoutError as error:
+        except (TimeoutError, LiteLLMTimeout) as error:
+            self._record_partial_evidence(partial_evidence, messages, usage)
             finish_direct_port_source(capture, context, primary_error=error)
             self._finish_failure(error, messages, "error", usage, session, context)
             raise
@@ -410,6 +512,51 @@ class ArchipelagoSingleshotAgent(BaseAgent):
         messages: list[dict[str, Any]],
         context: AgentContext,
     ) -> str:
+        message, choice = self._append_response(
+            response, streamed_reasoning, reported_usage, messages
+        )
+        if message.get("tool_calls"):
+            classification = "unexecuted_tool_call"
+            self._mark_empty_evidence(message, context, classification)
+            raise _TerminalResponseError("failed", classification)
+        if isinstance(message.get("refusal"), str) and message["refusal"].strip():
+            classification = "model_refusal"
+            self._mark_empty_evidence(message, context, classification)
+            raise _TerminalResponseError("failed", classification)
+        if message["content"].strip():
+            return message["content"]
+        status, classification = classify_empty_response(
+            getattr(choice, "finish_reason", None),
+            _completion_tokens(reported_usage),
+            self.max_tokens,
+        )
+        self._mark_empty_evidence(message, context, classification)
+        raise _TerminalResponseError(status, classification)
+
+    def _record_partial_evidence(
+        self,
+        partial_evidence: list[tuple[Any, str, Any | None]],
+        messages: list[dict[str, Any]],
+        usage: Usage,
+    ) -> None:
+        if not partial_evidence:
+            return
+        response, reasoning, reported_usage = partial_evidence[-1]
+        self._append_response(response, reasoning, reported_usage, messages)
+        usage.record(
+            SimpleNamespace(
+                usage=reported_usage,
+                _hidden_params=getattr(response, "_hidden_params", None),
+            )
+        )
+
+    @staticmethod
+    def _append_response(
+        response: Any,
+        streamed_reasoning: str,
+        reported_usage: Any | None,
+        messages: list[dict[str, Any]],
+    ) -> tuple[dict[str, Any], Any]:
         choices = getattr(response, "choices", None)
         if not choices:
             raise _TerminalResponseError("error", "no_choices")
@@ -434,20 +581,7 @@ class ArchipelagoSingleshotAgent(BaseAgent):
             choice, "finish_reason", None
         )
         messages.append(message)
-        if message["content"].strip():
-            return message["content"]
-        status, classification = classify_empty_response(
-            getattr(choice, "finish_reason", None),
-            _completion_tokens(reported_usage),
-            self.max_tokens,
-        )
-        if status == "failed":
-            self._mark_empty_evidence(message, context, classification)
-            raise _TerminalResponseError(status, classification)
-        if message.get("tool_calls"):
-            return message["content"]
-        self._mark_empty_evidence(message, context, classification)
-        raise _TerminalResponseError(status, classification)
+        return message, choice
 
     @staticmethod
     def _mark_empty_evidence(

@@ -20,10 +20,11 @@ def validate_answer_path(value: str | None) -> str | None:
     if not value:
         raise ValueError("final_answer_path must not be empty")
     path = PurePosixPath(value)
+    has_traversal = any(segment in {".", ".."} for segment in value.split("/"))
     if (
         not path.is_absolute()
         or path.parent == path
-        or ".." in value
+        or has_traversal
         or "\0" in value
         or "\\" in value
         or value.endswith("/")
