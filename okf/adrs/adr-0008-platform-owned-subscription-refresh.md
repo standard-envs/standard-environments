@@ -11,7 +11,7 @@ tags:
   - refresh
   - retry
   - spec-5.3c
-timestamp: "2026-09-10T01:44:20Z"
+timestamp: "2026-09-11T17:16:19.871883Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/credentials/oauth_refresh.py"
@@ -21,8 +21,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-10T01:44:20Z"
-  method: "Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: 229d follow-on: deployment-wide AWS RUNNING cap (AwsBatchSettings.max_running_jobs, test_aws_running_jobs_are_capped_deployment_wide), slot ceiling evaluated before matrix expansion (test_aws_ceiling_refuses_before_resolving_sandboxes_or_expanding_the_matrix), disk reservation from recorded image bytes, lanesUnknown gates Run, accepts_drafts lane registry column hides draft-refusing lanes; touched governed sources re-verified by their focused suites (330 passed) and web vitest (82 passed); then as before: PR 262 round six: credentials.py touched only to make credential_requirements_for_agents public (rename); refresh behaviour unchanged; then as before: automated-schema-check plus the ticket-166 refresh, sweep, preflight and retry tests; re-attested after ticket 170 added read-only candidate-credential listing helpers, which touch no refresh, sweep, preflight, or retry path; re-attested again for ticket 182's grader-only regrade replacement, which narrows the replacement's credential set to JUDGE without changing reresolve_for_retry itself"
+  at: "2026-09-11T17:16:19.871883Z"
+  method: "PR347 adds job-log masking references to the existing serialized secret GC registry. Credential refresh and retry binding remain unchanged. Head 659b27fb passed 4115 Python tests with 2 skipped, including credential, run-group, log-context, migration and worker suites; shared static checks passed. No live deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -117,3 +117,16 @@ not touch.
 - A shared login stays fatal: the platform needs its own Codex login
   (`CODEX_HOME=~/.codex-platform codex login`) because the CLI's next refresh
   revokes whichever refresh token it did not mint.
+
+
+## Diagnostic masking retention (2026-09-11)
+
+PR347 copies injected masking inputs into SecretStore before job launch and adds
+only opaque job-log references to the existing GC registry. These copies follow
+job lifetime so credential rotation or original-secret deletion cannot erase the
+inputs needed to mask retained diagnostics. They never supply execution or retry
+credentials; the original binding, revocation and refresh rules still apply.
+Job deletion releases the references for serialized garbage collection. Missing
+or corrupt copies refuse the diagnostic read. This is read-time masking, not
+capture-time sanitization of raw artifacts. See the retained-job-log section in
+[run submission](../architectures/run-submission.md).

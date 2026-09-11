@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-09-10T15:59:52Z"
+timestamp: "2026-09-11T17:16:19.871883Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -17,8 +17,8 @@ sources:
   - "services/api/tests/test_run_groups_api.py"
 verified:
   by: "controller"
-  at: "2026-09-10T15:59:52Z"
-  method: "Test audit re-attestation: all 16 HTTP credential recovery scenarios retained across four budget/stage cases with per-scenario rollback and restored-state checks; focused recovery family passed. Prior evidence: Reviewed test_run_groups_api.py diff: three AWS readiness/ceiling tests now set explicit AWS models instead of inheriting operator dotenv payloads; assertions and credential retry behavior are unchanged. All three failures reproduced in isolation before repair; 8 focused AWS/readiness tests pass afterward. Prior evidence: Re-attested after 233c-2b launch-path hook and admission gate; then as before: Merged main 8265a1bd network/auth controls into the source review follow-up. Preserved immutable approvals, isolated BuildKit networking, scoped token renewal, and protocol fences; classified network/client initialization and later-recipe token failures as infrastructure and journaled network cleanup completion. Validation passed 541 focused source/runner/token/API tests and 2 group-retry regressions; 17 Docker/Harbor tests were deselected. Ruff and mypy passed. The prior controller gate at 89adadfb passed 6009 Python tests with 3 skipped. No new live Docker, cloud deployment, or production backfill is claimed."
+  at: "2026-09-11T17:16:19.871883Z"
+  method: "PR347 adds job-log masking references to the existing serialized secret GC registry. Credential refresh and retry binding remain unchanged. Head 659b27fb passed 4115 Python tests with 2 skipped, including credential, run-group, log-context, migration and worker suites; shared static checks passed. No live deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
@@ -128,3 +128,16 @@ Credential refusal, redaction, same-binding recovery, and idempotent replay
 assertions remain. This changes test setup cost and reporting count, not retry
 authority or the accepted scenarios; detailed evidence is in
 `docs/testing/python-audit.md` (PY-R8).
+
+
+## Diagnostic masking retention (2026-09-11)
+
+PR347 copies injected masking inputs into SecretStore before job launch and adds
+only opaque job-log references to the existing GC registry. These copies follow
+job lifetime so credential rotation or original-secret deletion cannot erase the
+inputs needed to mask retained diagnostics. They never supply execution or retry
+credentials; the original binding, revocation and refresh rules still apply.
+Job deletion releases the references for serialized garbage collection. Missing
+or corrupt copies refuse the diagnostic read. This is read-time masking, not
+capture-time sanitization of raw artifacts. See the retained-job-log section in
+[run submission](../architectures/run-submission.md).

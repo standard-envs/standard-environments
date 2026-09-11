@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T17:08:50.208661+00:00",
+    "extracted_at": "2026-09-11T17:16:20.140780+00:00",
     "root_path": ".",
     "node_count": 336,
-    "edge_count": 830,
-    "density": 0.007374,
+    "edge_count": 832,
+    "density": 0.007392,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -273,13 +273,13 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-10T01:44:20Z",
+      "timestamp": "2026-09-11T17:16:19.871883Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "98354465aa2a4291ca4aceb1c345f82f5ddc2f5a31e71d48d2b38657cf98f5b4",
-        "word_count": 690,
+        "sha256": "d3a18c7b34f6df97d3ba657833fef2fa4c07e26c7d7c42cd1df5706fd4b0a120",
+        "word_count": 786,
         "verified_count": 1
       }
     },
@@ -299,13 +299,13 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-10T15:59:52Z",
+      "timestamp": "2026-09-11T17:16:19.871883Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "af19efc21819657c2b741117b7f7742a00d70b0e3e2d18c5b299799053afd0a9",
-        "word_count": 814,
+        "sha256": "543aee3f36495136445206fcdaeb40540eb9384c356bc83f1034422294f17367",
+        "word_count": 910,
         "verified_count": 1
       }
     },
@@ -687,12 +687,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-10T21:17:33.415462Z",
+      "timestamp": "2026-09-11T17:16:19.871883Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bb495145a2269cda9eea7e5965e876cd12c6f3a731b20a42b7c0829e47a3fdf7",
+        "sha256": "2c12584d9cae6618a3d8bf05634748bba74ef543c34daaf03888e368fb303d01",
         "word_count": 2220,
         "verified_count": 1
       }
@@ -9198,6 +9198,20 @@
       }
     },
     {
+      "source": "okf/adrs/adr-0008-platform-owned-subscription-refresh.md",
+      "target": "okf/architectures/run-submission.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "run submission",
+        "line_number": 124,
+        "raw_target": "../architectures/run-submission.md"
+      }
+    },
+    {
       "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
       "target": "okf/architectures/auth-byok-run-security-spec.md",
       "relation": "depends_on",
@@ -9291,6 +9305,20 @@
       "weight": 0.5,
       "metadata": {
         "raw_target": "okf/architectures/auth-byok-run-security-spec.md"
+      }
+    },
+    {
+      "source": "okf/adrs/adr-0009-explicit-credential-retry.md",
+      "target": "okf/architectures/run-submission.md",
+      "relation": "references",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.8,
+      "provenance": "body:markdown_link",
+      "weight": 0.6,
+      "metadata": {
+        "text": "run submission",
+        "line_number": 135,
+        "raw_target": "../architectures/run-submission.md"
       }
     },
     {

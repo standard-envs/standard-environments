@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-10T21:17:33.415462Z"
+timestamp: "2026-09-11T17:16:19.871883Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-10T21:17:33.415462Z"
-  method: "PR334 retained job logs: commit f8ad1b2e passed 5235 Python tests (one skipped), 1387 web tests and shared static checks. A read-only GCP probe for job d9d7825c-bfd4-4cdc-939b-639199138597 retrieved its pretrial Harbor error directly from the retained phase manifest. The merged self-hosted endpoint-model additions preserve submission behavior. No API/web deployment or live AWS validation claimed."
+  at: "2026-09-11T17:16:19.871883Z"
+  method: "PR347 head 659b27fb passed 4115 Python tests with 2 skipped and shared static checks. Tests cover durable masking before launch, secret deletion, retry/regrade inheritance, GC, bounded diagnostic reads and schema agreement. A read-only probe of job f32db246-4d5a-486b-9a79-291f9a9b0567 retrieved its Docker traceback without truncation. No live migration or cloud acceptance claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
