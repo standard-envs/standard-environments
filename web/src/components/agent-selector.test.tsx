@@ -672,6 +672,60 @@ describe("AgentSelector", () => {
     expect(incompatible).toBeDisabled();
   });
 
+  it("joins a BYOK fanout despite an unrelated native credential", async () => {
+    const providerModelId = "cheaperinference/acme/model";
+    const upstream = model(providerModelId);
+    const byokRoute = {
+      fundingRoute: "byo_api_key" as const,
+      provider: "cheaperinference" as const,
+      credentialId: CREDENTIAL_ID,
+      gateway: "litellm" as const,
+      catalog: {
+        state: "gateway_proven" as const,
+        choices: [providerModelId],
+        freshness: "fresh" as const,
+        models: [upstream],
+      },
+    };
+    const aider = { ...openRouterAgent("aider"), modelRoutes: [byokRoute] };
+    const goose = {
+      ...openRouterAgent("goose", undefined, OTHER_CREDENTIAL_ID),
+      modelRoutes: [byokRoute],
+    };
+    const onTargetsChange = vi.fn();
+    renderSelector(
+      [aider, goose],
+      [
+        {
+          harness: "aider",
+          providerModelId,
+          gateway: "litellm",
+          credentialId: CREDENTIAL_ID,
+          credentialSource: "byo_api_key",
+        },
+      ],
+      onTargetsChange,
+    );
+
+    const option = screen.getByRole("option", { name: "goose" });
+    expect(option).toBeEnabled();
+    await userEvent.selectOptions(
+      screen.getByRole("combobox", { name: "Harness" }),
+      "goose",
+    );
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      expect.objectContaining({
+        harness: "aider",
+        credentialId: CREDENTIAL_ID,
+      }),
+      expect.objectContaining({
+        harness: "goose",
+        credentialId: CREDENTIAL_ID,
+        credentialSource: "byo_api_key",
+      }),
+    ]);
+  });
+
   it("keeps unavailable harnesses compact and puts their exact reason in accessible help", async () => {
     const user = userEvent.setup();
     const reason =

@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-10T21:17:33.415462Z"
+timestamp: "2026-09-11T19:42:00Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-10T21:17:33.415462Z"
-  method: "PR334 retained job logs: commit f8ad1b2e passed 5235 Python tests (one skipped), 1387 web tests and shared static checks. A read-only GCP probe for job d9d7825c-bfd4-4cdc-939b-639199138597 retrieved its pretrial Harbor error directly from the retained phase manifest. The merged self-hosted endpoint-model additions preserve submission behavior. No API/web deployment or live AWS validation claimed."
+  at: "2026-09-11T19:42:00Z"
+  method: "PR348 review follow-up: active CheaperInference replay and provider price-timestamp regressions were added; 47 focused core tests, static typing, and lint passed. API integration execution awaits CI because the isolated local database contains an obsolete migration revision. No deployment acceptance is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -62,6 +62,13 @@ The model-route tables retain admitted per-job targets, prices, credential
 references, and catalog freshness. Gateway-route rows retain protocol, budget,
 secret references, and key-release state; plaintext keys remain in SecretStore.
 These persisted contracts are consumed by launch and retry paths.
+
+For an identical active CheaperInference BYOK submission, admission reconstructs
+the gateway intent from that retained route before any provider catalog request.
+The normal locked comparison still checks fanout, environment, credentials,
+budget, and gateway identity before returning the active job. A new job instead
+requires a fresh credential-scoped catalog whose model price was observed less
+than 24 hours ago and no more than five minutes in the future.
 
 ## Retry and presentation
 

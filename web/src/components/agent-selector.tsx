@@ -149,6 +149,7 @@ function harnessReason(
     return undefined;
   }
   if (
+    !selectedUsesGateway &&
     credentialId &&
     agent.satisfyingCredentialId &&
     agent.satisfyingCredentialId !== credentialId

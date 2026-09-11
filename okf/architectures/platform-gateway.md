@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-11T00:04:00Z"
+timestamp: "2026-09-11T19:42:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-11T00:04:00Z"
-  method: "Registered CheaperInference as a provider-qualified route, synchronized 60 rows, and completed a paid canary. Added the scheduled catalog job with an 8-add-only apply; direct and Scheduler OAuth executions passed. Security-hardened image ffead06c then passed execution dfwwb with 60 upserts and 0 retirements. No Harbor task or execution-lane acceptance is claimed."
+  at: "2026-09-11T19:42:00Z"
+  method: "PR348 review follow-up: 47 focused core gateway/catalog tests passed, including the shared 24-hour price age and five-minute future-skew bounds. Static typing and lint passed. No deployment or live execution-lane acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -170,6 +170,14 @@ model matches. A user-funded route is offered only to harnesses with retained
 LiteLLM delivery proof. Automatic replacement retries are refused because they
 would reuse a stale credential catalog and price snapshot; a new user submission
 performs fresh admission.
+
+An identical active-job submission is not a replacement retry. It rehydrates
+the retained gateway alias, upstream model, credential UUID, prices, and catalog
+provenance before contacting the provider, then runs the ordinary full intent
+comparison. A temporary catalog outage therefore cannot hide the already-active
+job, while any changed request is still refused as incompatible. New work
+requires a credential-scoped price timestamp within the same 24-hour age and
+five-minute future-skew bounds used by the platform catalog.
 
 `GE_CHEAPERINFERENCE_BYOK_ENABLED` is the shared API/worker containment switch
 and defaults off. Disabled means no credential option, new credential custody,

@@ -1,13 +1,29 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 
-from ge_core.adapters.cheaperinference_catalog import MAX_CATALOG_BYTES
+from ge_core.adapters.cheaperinference_catalog import (
+    MAX_CATALOG_BYTES,
+    cheaperinference_price_is_fresh,
+)
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+
+
+def test_cheaperinference_price_freshness_bounds() -> None:
+    now = datetime(2026, 9, 11, 18, tzinfo=UTC)
+
+    assert cheaperinference_price_is_fresh(now - timedelta(hours=23), now=now)
+    assert cheaperinference_price_is_fresh(now + timedelta(minutes=5), now=now)
+    assert not cheaperinference_price_is_fresh(now - timedelta(hours=24), now=now)
+    assert not cheaperinference_price_is_fresh(
+        now + timedelta(minutes=5, seconds=1), now=now
+    )
+    assert not cheaperinference_price_is_fresh(now.replace(tzinfo=None), now=now)
 
 
 async def test_sync_upserts_live_models_and_retires_stale_db_rows() -> None:

@@ -6,7 +6,7 @@ import asyncio
 import logging
 import re
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from ipaddress import ip_address
 from time import monotonic
@@ -17,6 +17,9 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field, SecretStr
 
+from ge_core.adapters.cheaperinference_catalog import (
+    cheaperinference_price_is_fresh,
+)
 from ge_core.models.platform_gateway_providers import PlatformGatewayProvider
 from ge_core.ports.gateway_route import GatewayRuntime, GatewayUsage
 from ge_core.ports.model_gateway import (
@@ -31,7 +34,6 @@ logger = logging.getLogger(__name__)
 # update -> "Authentication Error, model not found".
 _MISSING_MODEL = re.compile(r"(Model with id=\S+ not found in db|, model not found$)")
 _PLATFORM_CATALOG_CACHE_SECONDS = 30.0
-_PLATFORM_CATALOG_FRESH_SECONDS = 24 * 60 * 60
 
 
 class LiteLlmProxyError(RuntimeError):
@@ -337,12 +339,7 @@ class LiteLlmProxyClient:
                 continue
             observed_at = self._datetime(info.get("pricing_checked_at"))
             price = self._model_price(info, observed_at)
-            age = (
-                (datetime.now(UTC) - observed_at).total_seconds()
-                if observed_at is not None
-                else None
-            )
-            if age is None or not -300 <= age < _PLATFORM_CATALOG_FRESH_SECONDS:
+            if observed_at is None or not cheaperinference_price_is_fresh(observed_at):
                 availability_reason = CatalogUnavailableReason.CACHE_EXPIRED
             elif price is None:
                 availability_reason = CatalogUnavailableReason.INVALID_RESPONSE

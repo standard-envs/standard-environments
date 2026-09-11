@@ -20,7 +20,7 @@ import builtins
 import json
 import shutil
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import UUID, uuid4
@@ -267,7 +267,13 @@ def _with_gateway_registry(
 
 
 async def _with_cheaperinference_byok(
-    api_app, session, tmp_path: Path
+    api_app,
+    session,
+    tmp_path: Path,
+    *,
+    price_age: timedelta = timedelta(0),
+    catalog_calls: list[object] | None = None,
+    fail_catalog_after: int | None = None,
 ) -> UserCredential:
     from decimal import Decimal
 
@@ -297,6 +303,14 @@ async def _with_cheaperinference_byok(
 
     class Catalog:
         async def list_models(self, selected, freshness):
+            if catalog_calls is not None:
+                catalog_calls.append(selected)
+            if (
+                fail_catalog_after is not None
+                and catalog_calls is not None
+                and len(catalog_calls) > fail_catalog_after
+            ):
+                raise AssertionError("active replay must not refresh the catalog")
             assert selected is not None
             assert selected.credential_id == credential.credential_id
             return ModelCatalog(
@@ -312,7 +326,7 @@ async def _with_cheaperinference_byok(
                         price=ModelPrice(
                             input_usd_per_token=Decimal("0.000000085"),
                             output_usd_per_token=Decimal("0.00000034"),
-                            observed_at=observed,
+                            observed_at=observed - price_age,
                         ),
                     ),
                 ),
@@ -3237,7 +3251,14 @@ async def test_duplicate_openrouter_submission_reuses_active_snapshot(
 async def test_duplicate_cheaperinference_submission_reuses_active_gateway_intent(
     client, api_app, session, task, tmp_path
 ) -> None:
-    credential = await _with_cheaperinference_byok(api_app, session, tmp_path)
+    catalog_calls: list[object] = []
+    credential = await _with_cheaperinference_byok(
+        api_app,
+        session,
+        tmp_path,
+        catalog_calls=catalog_calls,
+        fail_catalog_after=1,
+    )
     payload = {
         "task_id": str(task.task_id),
         "targets": [
@@ -3257,6 +3278,7 @@ async def test_duplicate_cheaperinference_submission_reuses_active_gateway_inten
 
     assert first.status_code == replay.status_code == 202, replay.text
     assert replay.json()["job_id"] == first.json()["job_id"]
+    assert len(catalog_calls) == 1
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
     )
@@ -3281,6 +3303,43 @@ async def test_cheaperinference_requires_canonical_model_route(
 
     assert response.status_code == 409, response.text
     assert response.json()["detail"] == "CheaperInference model route is invalid"
+
+
+@pytest.mark.parametrize(
+    "price_age",
+    [timedelta(days=1, seconds=1), timedelta(minutes=-6)],
+    ids=["older-than-platform-window", "beyond-future-skew"],
+)
+async def test_cheaperinference_requires_a_fresh_provider_price_timestamp(
+    client, api_app, session, task, tmp_path, price_age
+) -> None:
+    credential = await _with_cheaperinference_byok(
+        api_app, session, tmp_path, price_age=price_age
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {
+                    "harness": "goose",
+                    "provider_model_id": "cheaperinference/gpt-4.1-nano",
+                }
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "CheaperInference model requires a fresh credential-scoped price"
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
 
 
 async def test_cheaperinference_gateway_intent_freezes_certified_self_hosted_judge(

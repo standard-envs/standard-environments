@@ -590,6 +590,7 @@ describe("fetchAgentRoster", () => {
           funding_route: "byo_api_key",
           provider: "cheaperinference",
           credential_id: credentialId,
+          credential_label: "Personal CI",
           gateway: "litellm",
           catalog: {
             state: "gateway_proven",
@@ -615,6 +616,7 @@ describe("fetchAgentRoster", () => {
         fundingRoute: "byo_api_key",
         provider: "cheaperinference",
         credentialId,
+        credentialLabel: "Personal CI",
         gateway: "litellm",
         catalog: {
           state: "gateway_proven",

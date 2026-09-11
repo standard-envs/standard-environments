@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Annotated
 
@@ -15,6 +15,8 @@ from ge_core.ports.model_gateway import CatalogModel, ModelPrice
 MAX_CATALOG_BYTES = 2 * 1024 * 1024
 MAX_MODELS = 8192
 MAX_USABLE_MODELS = 200
+PRICE_MAX_AGE = timedelta(hours=24)
+PRICE_MAX_FUTURE_SKEW = timedelta(minutes=5)
 
 
 class _Tolerant(BaseModel):
@@ -53,6 +55,16 @@ class CheaperInferenceCatalog:
     pricing_version: str
     pricing_checked_at: str
     models: tuple[CatalogModel, ...]
+
+
+def cheaperinference_price_is_fresh(
+    observed_at: datetime, *, now: datetime | None = None
+) -> bool:
+    """Use one freshness contract for catalog display and paid admission."""
+    if observed_at.tzinfo is None:
+        return False
+    age = (now or datetime.now(UTC)) - observed_at.astimezone(UTC)
+    return -PRICE_MAX_FUTURE_SKEW <= age < PRICE_MAX_AGE
 
 
 def _contains_secret(value: object, secret: str) -> bool:

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T19:12:11.616185+00:00",
+    "extracted_at": "2026-09-11T19:41:51.554609+00:00",
     "root_path": ".",
     "node_count": 346,
     "edge_count": 853,
@@ -245,13 +245,13 @@
       ],
       "description": "Architectural Decision Record: the budgeted-virtual-key gateway every lane dials is a Cloud Run service backed by Cloud SQL Postgres, replacing a laptop gateway that GCP Batch VMs could not reach and that silently produced zero-call trials scored 0.",
       "resource": "infra/litellm/gcp/main.tf",
-      "timestamp": "2026-09-10T13:47:30Z",
+      "timestamp": "2026-09-11T19:42:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6bcc03cd9111e76cc94ff088b114e1bfcc1070e1b4b951e16745f585b9f914c3",
-        "word_count": 1175,
+        "sha256": "a7942295b914b5ed234ecb9743894b5bf49589bcdabba0db5bc855ac9d57e3d8",
+        "word_count": 1205,
         "verified_count": 1
       }
     },
@@ -698,13 +698,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-11T00:04:00Z",
+      "timestamp": "2026-09-11T19:42:00Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0a537c7aaaea93c5789efc423b43491557791a1bc146b61f831a02905ec69a3c",
-        "word_count": 1755,
+        "sha256": "eff06c273e12ab809f59a351caa67c089a1f36dd5770b1e7a8670ed46ef5aa80",
+        "word_count": 1829,
         "verified_count": 1
       }
     },
@@ -750,13 +750,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-10T21:17:33.415462Z",
+      "timestamp": "2026-09-11T19:42:00Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ceb4df0969e8c422f6839f549e3f411d9fcae80afe7d5acc4c7a1653e2c93e58",
-        "word_count": 2234,
+        "sha256": "1c533b44ad410ddc826357a8a6c0c12563e8a5d387c7552fc2b4bacec348880e",
+        "word_count": 2301,
         "verified_count": 1
       }
     },
@@ -1727,13 +1727,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-10T20:05:00Z",
+      "timestamp": "2026-09-11T19:42:00Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "40e7bddb237778703eaec4e7021bec85aac7d9b42c49e069a5f638aba92db203",
-        "word_count": 922,
+        "sha256": "143a5909de6e0cc2befa516a01e49ed4d31eb31ec0d0e98732e65ac7d508e370",
+        "word_count": 945,
         "verified_count": 1
       }
     },
@@ -9307,7 +9307,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway runbook",
-        "line_number": 109,
+        "line_number": 112,
         "raw_target": "../runbooks/platform-gateway-cloud-run.md#7-authbyok-hardening-and-recovery-gates",
         "anchor": "7-authbyok-hardening-and-recovery-gates"
       }
@@ -9322,7 +9322,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 163,
+        "line_number": 166,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -9336,7 +9336,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 172,
+        "line_number": 175,
         "raw_target": "../../docs/source-build-network.md"
       }
     },
@@ -12066,7 +12066,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 226,
+        "line_number": 234,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -12080,7 +12080,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 226,
+        "line_number": 234,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12094,7 +12094,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 265,
+        "line_number": 273,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -12252,7 +12252,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 138,
+        "line_number": 145,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12266,7 +12266,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 139,
+        "line_number": 146,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -12281,7 +12281,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 140,
+        "line_number": 147,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -12295,7 +12295,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 140,
+        "line_number": 147,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12309,7 +12309,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 150,
+        "line_number": 157,
         "raw_target": "aws-batch.md"
       }
     },
@@ -12323,7 +12323,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 212,
+        "line_number": 219,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

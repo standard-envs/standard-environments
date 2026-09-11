@@ -1970,17 +1970,8 @@ export function useVault(
   );
 
   return {
-    isLoading:
-      (credentials.isPending && credentials.fetchStatus !== "idle") ||
-      (loadCredentialOptions &&
-        credentialOptions.isPending &&
-        credentialOptions.fetchStatus !== "idle"),
-    error:
-      (credentials.error as Error | null) ??
-      (loadCredentialOptions
-        ? (credentialOptions.error as Error | null)
-        : null) ??
-      null,
+    isLoading: credentials.isPending && credentials.fetchStatus !== "idle",
+    error: (credentials.error as Error | null) ?? null,
     endpointsLoading: endpoints.isPending && endpoints.fetchStatus !== "idle",
     endpointsError: (endpoints.error as Error | null) ?? null,
     resources,

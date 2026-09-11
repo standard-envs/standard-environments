@@ -1057,6 +1057,42 @@ describe("useVault", () => {
     expect(JSON.stringify(client.getMutationCache().getAll())).not.toContain(secret);
   });
 
+  it("keeps stored credentials usable when credential option discovery fails", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([
+      {
+        id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+        provider: "openrouter",
+        kind: "api_key",
+        health: "unknown",
+        label: "existing key",
+        fingerprint: "metadata",
+        hint: "sk-or-v1…safe",
+        credentialSource: "byo_api_key",
+        isDefault: false,
+        usable: true,
+        createdAt: "2026-08-24T12:00:00Z",
+      },
+    ]);
+    vi.spyOn(api, "fetchCredentialOptions").mockRejectedValue(
+      new Error("credential options unavailable"),
+    );
+    vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () => useVault("dev-contributor", { credentialOptions: true }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() =>
+      expect(mounted.result.current.resources.credentials).toHaveLength(1),
+    );
+    await waitFor(() =>
+      expect(mounted.result.current.resources.credentialOptions).toEqual([]),
+    );
+    expect(mounted.result.current.isLoading).toBe(false);
+    expect(mounted.result.current.error).toBeNull();
+  });
+
   it("re-reads the servers after a refresh, so a failed probe states its reason", async () => {
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
     const endpoint = (probeReason?: string): ModelEndpoint => ({

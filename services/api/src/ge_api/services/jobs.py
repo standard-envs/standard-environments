@@ -93,6 +93,9 @@ from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agents
 from ge_api.services.visibility import visible_to
 from ge_api.settings import CredentialModelCatalog
+from ge_core.adapters.cheaperinference_catalog import (
+    cheaperinference_price_is_fresh,
+)
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.harness_registry import HarnessRegistryView
@@ -356,6 +359,7 @@ async def _cheaperinference_byok_intent(
     self_hosted: Mapping[str, SelfHostedAliasFacts],
     judge_selector: str | None,
     judge_credential_id: UUID | None,
+    replay_route: JobGatewayRoute | None = None,
 ) -> PlatformGatewayIntent | None:
     credential = await read_credential(
         session, credential_id=credential_id, user_id=submitted_by
@@ -382,6 +386,53 @@ async def _cheaperinference_byok_intent(
     if not selected_model.startswith(prefix) or selected_model == prefix:
         raise JobSubmissionRefused("CheaperInference model route is invalid")
     model_id = selected_model.removeprefix(prefix)
+    harnesses = tuple(dict.fromkeys(target.harness for target in targets)) or tuple(
+        dict.fromkeys(agents)
+    )
+    canonical_model = f"{prefix}{model_id}"
+    try:
+        proof = registry.platform_litellm_plan(harnesses, canonical_model)
+    except ValueError as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
+    judge_model, judge_model_quantization = _self_hosted_judge_intent(
+        self_hosted,
+        judge_selector=judge_selector,
+        judge_credential_id=judge_credential_id,
+    )
+    if (
+        replay_route is not None
+        and replay_route.funding_route == "byo_api_key"
+        and replay_route.gateway_id == lifecycle.gateway_id
+        and replay_route.provider is CredentialProvider.CHEAPERINFERENCE
+        and replay_route.credential_id == credential.credential_id
+        and replay_route.upstream_model == f"openai/{model_id}"
+        and replay_route.deployment_alias == replay_route.model
+        and replay_route.protocol == proof.protocol.value
+        and replay_route.input_cost_per_token is not None
+        and replay_route.output_cost_per_token is not None
+        and replay_route.catalog_endpoint is not None
+        and replay_route.catalog_observed_at is not None
+    ):
+        channel = proof.delivery()
+        return PlatformGatewayIntent(
+            lifecycle=lifecycle,
+            plan=GatewayRoutePlan(
+                gateway_model=replay_route.model,
+                harbor_model=channel.harbor_model(replay_route.model),
+                protocol=proof.protocol,
+                channel=channel,
+            ),
+            judge_model=judge_model,
+            judge_model_quantization=judge_model_quantization,
+            credential_id=credential.credential_id,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            upstream_model=replay_route.upstream_model,
+            deployment_alias=replay_route.deployment_alias,
+            input_cost_per_token=replay_route.input_cost_per_token,
+            output_cost_per_token=replay_route.output_cost_per_token,
+            catalog_endpoint=replay_route.catalog_endpoint,
+            catalog_observed_at=replay_route.catalog_observed_at,
+        )
     catalog = await catalogs.catalog(
         "cheaperinference",
         credential=credential_ref(credential),
@@ -402,18 +453,11 @@ async def _cheaperinference_byok_intent(
         or catalog.observed_at is None
         or match is None
         or match.price is None
+        or not cheaperinference_price_is_fresh(match.price.observed_at)
     ):
         raise JobSubmissionRefused(
             "CheaperInference model requires a fresh credential-scoped price"
         )
-    harnesses = tuple(dict.fromkeys(target.harness for target in targets)) or tuple(
-        dict.fromkeys(agents)
-    )
-    canonical_model = f"{prefix}{model_id}"
-    try:
-        proof = registry.platform_litellm_plan(harnesses, canonical_model)
-    except ValueError as exc:
-        raise JobSubmissionRefused(str(exc)) from exc
     alias = f"ge-ci-{job_id.hex}"
     channel = proof.delivery()
     plan = GatewayRoutePlan(
@@ -421,11 +465,6 @@ async def _cheaperinference_byok_intent(
         harbor_model=channel.harbor_model(alias),
         protocol=proof.protocol,
         channel=channel,
-    )
-    judge_model, judge_model_quantization = _self_hosted_judge_intent(
-        self_hosted,
-        judge_selector=judge_selector,
-        judge_credential_id=judge_credential_id,
     )
     return PlatformGatewayIntent(
         lifecycle=lifecycle,
@@ -1765,6 +1804,25 @@ async def submit_task_job(
         raise JobSubmissionRefused(
             "CheaperInference user-funded routing is not enabled"
         )
+    replay_active: JobSubmission | None = None
+    if (
+        cheaperinference_byok_selected
+        and cheaperinference_byok_enabled
+        and run_group_id is None
+        and submitted_by is not None
+    ):
+        draft_revision_id = getattr(task, "draft_revision_id", None)
+        replay_active = (
+            await active_task_job(
+                session, submitted_by=submitted_by, task_id=task.task_id
+            )
+            if task.task_id is not None
+            else await active_draft_job(
+                session,
+                submitted_by=submitted_by,
+                revision_id=cast(UUID, draft_revision_id),
+            )
+        )
     if (
         cheaperinference_byok_enabled
         and platform_gateway is not None
@@ -1787,6 +1845,9 @@ async def submit_task_job(
             self_hosted=self_hosted_facts,
             judge_selector=judge_selector,
             judge_credential_id=judge_credential_id,
+            replay_route=(
+                replay_active.gateway_route if replay_active is not None else None
+            ),
         )
     if gateway_intent is None:
         gateway_intent = _platform_gateway_intent(

@@ -329,6 +329,7 @@ const agentRosterWireSchema = z
           funding_route: z.enum(["platform", "byo_api_key"]),
           provider: credentialProviderWireSchema.nullable().optional(),
           credential_id: z.string().uuid().nullable().optional(),
+          credential_label: z.string().min(1).nullable().optional(),
           gateway: z.literal("litellm"),
           catalog: agentModelCatalogWireSchema,
         }),
@@ -937,6 +938,9 @@ export async function fetchAgentRoster(
               ...(route.provider ? { provider: route.provider } : {}),
               ...(route.credential_id
                 ? { credentialId: route.credential_id }
+                : {}),
+              ...(route.credential_label
+                ? { credentialLabel: route.credential_label }
                 : {}),
               gateway: route.gateway,
               catalog: modelCatalogFromWire(route.catalog),
