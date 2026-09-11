@@ -305,6 +305,30 @@ async def _index_runtime_now(
     return requirements.verifier_environment_mode, requirements.has_explicit_steps, refs
 
 
+async def _docker_frozen_images(
+    task: StoredRunSubject,
+    *,
+    storage: ObjectStorage | None,
+    bundle_root: Path | None,
+    session: AsyncSession,
+) -> dict[str, Any]:
+    """Bare `docker_image` tags -> pinned central-registry references, so the
+    Docker lane stages them instead of letting Docker fall back to Docker Hub."""
+    if storage is None or task.archive_digest is None:
+        return {}
+    root = await materialise_bundle(
+        storage, task.archive_digest, bundle_root or Path(tempfile.gettempdir())
+    )
+    if _admission_sources(root, "docker") is not None:
+        return {}  # source-built images stage themselves (SourceDockerEnvironment)
+    refs = local_image_references(root)
+    images, missing = await registry_image_map(session, refs, task_id=task.task_id)
+    if missing:  # a bundle not yet bound to a task version: newest published digest
+        fallback, _still_missing = await registry_image_map(session, missing)
+        images.update(fallback)
+    return {"images": images} if images else {}
+
+
 async def resolve_run_group_sandboxes(
     selection: SandboxSelection,
     *,
@@ -320,7 +344,15 @@ async def resolve_run_group_sandboxes(
     """Resolve a group from indexed facts; a task never indexed is indexed now
     from its stored bundle when `storage` is given, never admitted blind (166)."""
     if selection.provider == "docker":
-        return [(RunnerEnvironment.DOCKER.value, {}) for _task in tasks]
+        return [
+            (
+                RunnerEnvironment.DOCKER.value,
+                await _docker_frozen_images(
+                    task, storage=storage, bundle_root=bundle_root, session=session
+                ),
+            )
+            for task in tasks
+        ]
     if selection.provider == "awsbatch":
         if storage is None or bundle_root is None:
             raise JobSubmissionRefused("awsbatch requires stored task bundles")

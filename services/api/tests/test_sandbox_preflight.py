@@ -530,3 +530,117 @@ async def test_run_group_admits_a_live_mapped_image(monkeypatch) -> None:
     assert [kwargs["images"] for _environment, kwargs in resolved] == [
         {"image-0:latest": f"reg/image-0:latest@sha256:{'a' * 64}"}
     ]
+
+
+async def test_docker_lane_freezes_the_bundle_platform_image_from_the_registry(
+    session, monkeypatch, tmp_path: Path
+) -> None:
+    """Regression for the Docker Hub fallback: a bare `docker_image` tag resolves
+    to its pinned central-registry reference at submit."""
+    from ge_api.db.tables.catalog import EnvironmentImage
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+    from ge_core.models.catalog import ImageDigestSource, ImageOrigin
+
+    digest = "sha256:20abd174133d1b3cbd3378e594e9e26a51b405670337d53bf55fa03a352144e6"
+    session.add(
+        EnvironmentImage(
+            reference="apex-agents-env:0.2.0",
+            repository="us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/apex-agents-env",
+            tag="0.2.0",
+            registry_host="us-east1-docker.pkg.dev",
+            resolved_digest=digest,
+            digest_source=ImageDigestSource.REGISTRY_DIGEST,
+            image_origin=ImageOrigin.PLATFORM,
+        )
+    )
+    await session.flush()
+    root = tmp_path / "bundle"
+    (root / "environment" / "filesystem").mkdir(parents=True)
+    (root / "task.toml").write_text(
+        BASE + '[environment]\ndocker_image = "apex-agents-env:0.2.0"\n'
+        '[verifier]\nenvironment_mode = "separate"\n'
+    )
+
+    async def materialised(_storage, _digest, _root):
+        return root
+
+    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
+
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="docker"),
+        settings=Settings(),
+        tasks=[task],
+        session=session,
+        storage=object(),
+        bundle_root=tmp_path,
+    )
+
+    assert resolved == [
+        (
+            "docker",
+            {
+                "images": {
+                    "apex-agents-env:0.2.0": (
+                        "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/"
+                        f"apex-agents-env@{digest}"
+                    )
+                }
+            },
+        )
+    ]
+
+
+async def test_docker_lane_leaves_a_source_built_task_unfrozen(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from ge_api.schemas import SandboxSelection
+    from ge_api.services.sandbox import resolve_run_group_sandboxes
+    from ge_core.config import Settings
+
+    root = tmp_path / "bundle"
+    (root / "environment").mkdir(parents=True)
+    (root / "environment" / "Dockerfile").write_text("FROM python:3.12-slim\n")
+    (root / "task.toml").write_text(
+        BASE + '[verifier]\nenvironment_mode = "separate"\n'
+    )
+
+    async def materialised(_storage, _digest, _root):
+        return root
+
+    monkeypatch.setattr("ge_api.services.sandbox.materialise_bundle", materialised)
+    task = SimpleNamespace(task_id=None, archive_digest="sha256:archive", org="example")
+
+    resolved = await resolve_run_group_sandboxes(
+        SandboxSelection(provider="docker"),
+        settings=Settings(),
+        tasks=[task],
+        session=AsyncMock(),
+        storage=object(),
+        bundle_root=tmp_path,
+    )
+
+    assert resolved == [("docker", {})]
+
+
+def test_docker_job_row_exposes_its_frozen_images() -> None:
+    from ge_api.db.tables.jobs import JobSandboxImage, JobSubmission
+
+    job = JobSubmission(environment="docker")
+    assert job.environment_kwargs == {}
+    job.sandbox_images.append(
+        JobSandboxImage(
+            reference="apex-agents-env:0.2.0",
+            registry_reference="us-east1-docker.pkg.dev/p/ge/apex-agents-env@sha256:"
+            + "a" * 64,
+        )
+    )
+    assert job.environment_kwargs == {
+        "images": {
+            "apex-agents-env:0.2.0": (
+                "us-east1-docker.pkg.dev/p/ge/apex-agents-env@sha256:" + "a" * 64
+            )
+        }
+    }

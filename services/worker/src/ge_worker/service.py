@@ -103,6 +103,7 @@ from ge_core.gcp_batch.placement import (
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
+from ge_core.harbor.local_image_staging import LocalImageUnavailable
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
@@ -1484,6 +1485,15 @@ class JobService:
                 job,
                 error=str(exc),
                 failure_reason="environment_configuration",
+                failure_retryable=False,
+            )
+            return job
+        except LocalImageUnavailable as exc:
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=str(exc),
+                failure_reason="environment_image_unavailable",
                 failure_retryable=False,
             )
             return job

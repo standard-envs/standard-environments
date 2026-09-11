@@ -1,0 +1,114 @@
+"""The Docker lane stages frozen central-registry images; it never asks Docker Hub."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from ge_core.harbor.local_image_staging import (
+    LocalImageUnavailable,
+    frozen_images,
+    stage_local_images,
+)
+
+REPO = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
+DIGEST = "sha256:20abd174133d1b3cbd3378e594e9e26a51b405670337d53bf55fa03a352144e6"
+REMOTE = f"{REPO}/apex-agents-env@{DIGEST}"
+LOCAL = "apex-agents-env:0.2.0"
+# `docker image inspect <ref> --format '{{json .RepoDigests}}'` as the daemon prints it.
+PRESENT = f'["{REPO}/apex-agents-env@{DIGEST}"]\n'
+
+
+class _Docker:
+    def __init__(self, *, present: str | None, fail_pull: bool = False) -> None:
+        self.calls: list[list[str]] = []
+        self._present = present
+        self._fail_pull = fail_pull
+
+    def __call__(
+        self, argv: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        self.calls.append(list(argv))
+        verb = argv[1] if argv[1] != "--config" else argv[3]
+        if verb == "image":
+            if self._present is None:
+                return subprocess.CompletedProcess(argv, 1, "", "Error: No such image")
+            return subprocess.CompletedProcess(argv, 0, self._present, "")
+        if verb == "pull" and self._fail_pull:
+            return subprocess.CompletedProcess(
+                argv, 1, "", "denied: registry unreachable"
+            )
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+def test_a_present_image_at_the_frozen_digest_is_left_alone() -> None:
+    docker = _Docker(present=PRESENT)
+    assert stage_local_images({LOCAL: REMOTE}, run=docker) == []
+    assert [c[1] for c in docker.calls] == ["image"]
+
+
+def test_a_missing_image_is_pulled_by_registry_digest_and_tagged_locally() -> None:
+    docker = _Docker(present=None)
+    assert stage_local_images({LOCAL: REMOTE}, run=docker) == [LOCAL]
+    assert docker.calls[1] == ["docker", "pull", "--quiet", REMOTE]
+    assert docker.calls[2] == ["docker", "tag", REMOTE, LOCAL]
+    # The bare tag is never pulled: that is the Docker Hub fallback this prevents.
+    assert not any(c[1] == "pull" and c[-1] == LOCAL for c in docker.calls)
+
+
+def test_a_stale_local_image_is_replaced_by_the_frozen_digest() -> None:
+    stale = f'["{REPO}/apex-agents-env@sha256:{"9" * 64}"]\n'
+    docker = _Docker(present=stale)
+    assert stage_local_images({LOCAL: REMOTE}, run=docker) == [LOCAL]
+    assert docker.calls[1][1] == "pull"
+
+
+def test_a_non_central_reference_is_refused_before_any_docker_call() -> None:
+    docker = _Docker(present=None)
+    with pytest.raises(
+        LocalImageUnavailable, match="not a pinned central registry image"
+    ):
+        stage_local_images(
+            {LOCAL: "docker.io/library/apex-agents-env:0.2.0"}, run=docker
+        )
+    assert docker.calls == []
+
+
+def test_a_failed_pull_names_the_registry_reference_and_never_tries_the_bare_tag() -> (
+    None
+):
+    docker = _Docker(present=None, fail_pull=True)
+    with pytest.raises(LocalImageUnavailable, match=f"pull of {REMOTE}"):
+        stage_local_images({LOCAL: REMOTE}, run=docker)
+    assert [c for c in docker.calls if c[1] == "pull"] == [
+        ["docker", "pull", "--quiet", REMOTE]
+    ]
+
+
+def test_a_worker_token_logs_in_through_a_private_docker_config(tmp_path: Path) -> None:
+    token = tmp_path / "token"
+    token.write_text("ya29.secret\n")
+    docker = _Docker(present=None)
+    stage_local_images(
+        {LOCAL: REMOTE},
+        run=docker,
+        registry_host="us-east1-docker.pkg.dev",
+        registry_token_path=str(token),
+    )
+    login = docker.calls[0]
+    assert login[1] == "--config" and login[3:] == [
+        "login",
+        "--username",
+        "oauth2accesstoken",
+        "--password-stdin",
+        "us-east1-docker.pkg.dev",
+    ]
+    assert all(c[1] == "--config" for c in docker.calls)
+
+
+def test_frozen_images_reads_the_submit_time_mapping() -> None:
+    assert frozen_images({"images": {LOCAL: REMOTE}}) == {LOCAL: REMOTE}
+    assert frozen_images({}) == {}
+    assert frozen_images({"images": None}) == {}
