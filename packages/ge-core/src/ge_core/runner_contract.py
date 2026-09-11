@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 from ge_core.gcp_batch.manifest import manifest_schema_hash
+from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.pin import PinUnreadable, harbor_pin
 
 #: OCI label baked at build: `runner_contract_digest()` of the checkout that
@@ -27,12 +28,32 @@ _INCOMPLETE_LOGGED: set[str] = set()
 
 #: Content-hashed, relative to the repo root. `manifest.py`'s own object-path
 #: helpers (`manifest_object` et al.) aren't covered by `manifest_schema_hash()`.
+_DIRECT_AGENT_SOURCE_PATHS = tuple(
+    sorted(
+        {
+            "packages/ge-core/src/ge_core/harbor/custom_agents.py",
+            "packages/ge-core/src/ge_core/harbor/source_identity.py",
+            "packages/ge-core/src/ge_core/harbor/pin.py",
+            "packages/ge-core/src/ge_core/benchmark_agents/model.py",
+            "packages/ge-core/src/ge_core/benchmark_agents/artifacts.py",
+            "packages/ge-core/src/ge_core/scrubber.py",
+            "packages/ge-core/src/ge_core/sensitive-key-policy.json",
+            *(
+                f"packages/ge-core/src/ge_core/{path}"
+                for binding in CUSTOM_AGENT_BINDINGS
+                for path in binding.direct_source_paths
+            ),
+        }
+    )
+)
+
 CONTRACT_PATHS: tuple[str, ...] = (
     "images/batch-runner/Dockerfile",
     "packages/ge-core/src/ge_core/gcp_batch/runner.py",
     "packages/ge-core/src/ge_core/aws_batch/runner.py",
     "packages/ge-core/src/ge_core/adapters/local_runner.py",
     "packages/ge-core/src/ge_core/gcp_batch/manifest.py",
+    *_DIRECT_AGENT_SOURCE_PATHS,
 )
 
 

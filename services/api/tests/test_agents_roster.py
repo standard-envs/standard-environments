@@ -33,6 +33,7 @@ from ge_api.testing import InertOpenRouterGateway as _NoOpenRouterGateway
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.harbor import harness_registry
+from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.harness_registry import HarnessRegistryRefresh, HarnessRegistryView
 from ge_core.models.credential import (
     CredentialHealth,
@@ -346,14 +347,14 @@ async def test_no_credentials_keeps_only_credentialless_agents_available(
     roster = page["items"]
     assert page == {
         "items": roster,
-        "total": len(AgentFactory._AGENT_MAP),
-        "limit": 50,
+        "total": len(AgentFactory._AGENT_MAP) + len(CUSTOM_AGENT_BINDINGS),
+        "limit": 100,
         "offset": 0,
     }
-    assert len(roster) == len(AgentFactory._AGENT_MAP)
+    assert len(roster) == len(AgentFactory._AGENT_MAP) + len(CUSTOM_AGENT_BINDINGS)
     assert {entry["name"] for entry in roster} == {
         name.value for name in AgentFactory._AGENT_MAP
-    }
+    } | {binding.name for binding in CUSTOM_AGENT_BINDINGS}
     by_name = {entry["name"]: entry for entry in roster}
     available = {
         name for name, entry in by_name.items() if entry["state"] == "available"
@@ -1613,7 +1614,9 @@ def test_adapter_uses_every_factory_entry_and_retains_import_failures(
 
     definitions = load_native_agent_definitions()
 
-    assert len(definitions) == len(AgentFactory._AGENT_MAP)
+    assert {item.name for item in definitions} == {
+        name.value for name in AgentFactory._AGENT_MAP
+    } | {binding.name for binding in CUSTOM_AGENT_BINDINGS}
     codex = next(item for item in definitions if item.name == "codex")
     assert codex.error is not None
     assert "ImportError" in codex.error
@@ -1628,8 +1631,31 @@ def test_provider_lookup_is_derived_from_the_same_cached_roster(monkeypatch) -> 
     assert provider_for_agent("claude-code") is CredentialProvider.ANTHROPIC
     assert provider_for_agent("codex") is CredentialProvider.OPENAI
     assert provider_for_agent("qwen-coder") is CredentialProvider.OPENAI
+    assert provider_for_agent("archipelago-loop") is CredentialProvider.OPENROUTER
     assert provider_for_agent("aider") is None
     assert provider_for_agent("not-a-harbor-agent") is None
+
+
+async def test_direct_agent_accepts_its_explicit_openrouter_credential(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    credential_id = await _register(
+        client,
+        users,
+        provider="openrouter",
+        kind="api_key",
+        label="direct agent OpenRouter key",
+        secret="sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
+    )
+
+    selected = await select_credentials_for_job(
+        session,
+        user_id=users["contributor"],
+        agents=["archipelago-loop"],
+        agent_credential_id=credential_id,
+    )
+
+    assert str(selected[CredentialRole.AGENT].credential_id) == credential_id
 
 
 def test_all_harbor_imports_absent_use_the_exact_pinned_fallback(
@@ -1651,8 +1677,10 @@ def test_all_harbor_imports_absent_use_the_exact_pinned_fallback(
 
     definitions = load_native_agent_definitions()
 
-    assert len(definitions) == len(HARBOR_0_22_NATIVE_AGENT_NAMES)
-    assert tuple(item.name for item in definitions) == HARBOR_0_22_NATIVE_AGENT_NAMES
+    assert tuple(item.name for item in definitions) == (
+        *HARBOR_0_22_NATIVE_AGENT_NAMES,
+        *(binding.name for binding in CUSTOM_AGENT_BINDINGS),
+    )
     assert [
         (item.name, item.credential_provider, item.credential_kinds)
         for item in definitions
@@ -1830,7 +1858,7 @@ async def test_factory_import_failure_returns_the_pinned_api_roster(
     monkeypatch.setattr(builtins, "__import__", fail_factory)
     try:
         responses = [
-            await client.get("/agents", headers=as_user(users["contributor"]))
+            await client.get("/agents?limit=100", headers=as_user(users["contributor"]))
             for _ in range(2)
         ]
     finally:
@@ -1838,9 +1866,10 @@ async def test_factory_import_failure_returns_the_pinned_api_roster(
 
     assert attempted_factory_imports == 1
     assert all(response.status_code == 200 for response in responses)
-    assert [entry["name"] for entry in responses[0].json()["items"]] == list(
-        HARBOR_0_22_NATIVE_AGENT_NAMES
-    )
+    assert [entry["name"] for entry in responses[0].json()["items"]] == [
+        *HARBOR_0_22_NATIVE_AGENT_NAMES,
+        *(binding.name for binding in CUSTOM_AGENT_BINDINGS),
+    ]
     by_name = {entry["name"]: entry for entry in responses[0].json()["items"]}
     assert by_name["nop"]["state"] == "available"
     assert by_name["codex"]["state"] == "unavailable"
@@ -1886,7 +1915,9 @@ async def test_roster_page_is_bounded_and_reports_the_unpaged_total(
     # invariant that made this line wrong once: live discovery and the offline
     # fallback have to name the same roster. A Harbor bump that adds an agent
     # moves both, and a bump that moves only one is the bug worth catching.
-    assert page["total"] == len(HARBOR_0_22_NATIVE_AGENT_NAMES)
+    assert page["total"] == len(HARBOR_0_22_NATIVE_AGENT_NAMES) + len(
+        CUSTOM_AGENT_BINDINGS
+    )
     assert page["limit"] == 2
     assert page["offset"] == 1
     assert [item["name"] for item in page["items"]] == ["nop", "acp"]
@@ -2996,6 +3027,14 @@ async def test_pinned_provider_support_gates_the_openrouter_roster(
             "openrouter/stealth/ox-alpha"
         ], harness
 
+    for binding in CUSTOM_AGENT_BINDINGS:
+        direct = by_name[binding.name]
+        assert direct["state"] == "available", binding.name
+        assert direct["credential_provider"] == "openrouter", binding.name
+        assert direct["satisfying_credential_id"] == created.json()["credential_id"], (
+            binding.name
+        )
+
     # goose and aider hardcode a provider set in run(); opencode,
     # mini-swe-agent and openhands have no static gate at all and fail closed.
     for harness in ("goose", "aider", "opencode", "mini-swe-agent", "openhands"):
@@ -3045,7 +3084,7 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
     assert PROVIDERS["openrouter"].api_key_envs[0] == OPENROUTER_API_KEY_ENV
     assert set(PINNED_HARNESS_PROVIDER_SUPPORT) == {
         name.value for name in AgentFactory._AGENT_MAP
-    }
+    } | {binding.name for binding in CUSTOM_AGENT_BINDINGS}
 
     rederived = rederive_harness_provider_support()
     assert rederived == PINNED_HARNESS_PROVIDER_SUPPORT
@@ -3064,7 +3103,7 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
         "kimi-cli",
         "kimi-code",
         "trae-agent",
-    }
+    } | {binding.name for binding in CUSTOM_AGENT_BINDINGS}
     assert harness_accepts_provider("goose", "anthropic") is True
     assert harness_accepts_provider("goose", "openrouter") is False
     assert harness_accepts_provider("not-a-harbor-agent", "openrouter") is False
@@ -3102,7 +3141,7 @@ def test_pinned_provider_support_is_rederived_from_installed_harbor(
         "hermes",
         "kimi-cli",
         "cline-cli",
-    }
+    } | {binding.name for binding in CUSTOM_AGENT_BINDINGS}
 
 
 def test_degraded_discovery_never_offers_an_openrouter_harness(monkeypatch) -> None:

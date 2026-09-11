@@ -65,7 +65,6 @@ def _minimal_subprocess_env(tmp_path: Path) -> dict[str, str]:
         "PYTHONNOUSERSITE": "1",
         "PYTHONSAFEPATH": "1",
         "TMPDIR": str(temporary_directory),
-        "UV_OFFLINE": "1",
     }
     if uv_cache_dir := os.environ.get("UV_CACHE_DIR"):
         env["UV_CACHE_DIR"] = uv_cache_dir
@@ -97,7 +96,6 @@ def test_source_distribution_contains_packaged_agent_catalog(tmp_path):
             "uv",
             "build",
             "--sdist",
-            "--offline",
             str(package_root),
             "--out-dir",
             str(tmp_path),
@@ -117,7 +115,6 @@ def test_source_distribution_contains_packaged_agent_catalog(tmp_path):
             "uv",
             "build",
             "--wheel",
-            "--offline",
             str(archive),
             "--out-dir",
             str(tmp_path),

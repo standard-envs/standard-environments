@@ -9,6 +9,7 @@ tags:
 status: draft
 sources:
   - resource: "okf/agents/catalog.json"
+  - resource: "okf/research/gateway-smokes.json"
   - resource: "packages/ge-core/src/ge_core/agent_catalog.py"
   - resource: "packages/ge-core/src/ge_core/benchmark_agents/PORTS.md"
 covers:
@@ -32,9 +33,9 @@ supersedes: []
 # Agents and harnesses
 
 The [catalog](catalog.json) records 26 benchmark-authored source identities.
-Discovery is provenance, not permission to run an agent. Twelve policies have
-reviewed direct Harbor implementations, but this catalog layer does not add
-them to the runtime roster or authorize a gateway route. Harbor remains the sole
+Discovery alone is provenance, not permission to run an agent. Twelve policies
+have reviewed direct Harbor implementations and are registered in Harbor's
+runtime roster with source-bound OpenRouter admission. Harbor remains the sole
 owner of environments, trials, cancellation, grading and results.
 
 The package [catalog loader](../../packages/ge-core/src/ge_core/agent_catalog.py)
@@ -58,9 +59,12 @@ chosen task and four completed execution but failed grading. See the
 [qualification record](qualification-2026-09-10.md), including unsuccessful runs.
 They remain `adapting` until GUI select-to-results acceptance is complete.
 
-This layer adds no API endpoint, roster entry, runner binding, smoke admission
-or GUI behavior. Those changes belong to later stack layers. When admitted,
-operators must select a task matching each policy's requirements: most MCP
+The registry exposes all twelve through `GET /agents` and `/agents/catalog`.
+Its runner bindings resolve only maintained import paths, and the runner image
+contract covers each policy's complete declared source closure. Fourteen
+retained real-run records authorize the current source hashes for the
+OpenRouter gateway. The GUI does not yet provide select-to-results acceptance.
+Operators must select a task matching each policy's requirements: most MCP
 policies require task-provided stdio servers; Singleshot and Responses do not
 execute task tools.
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -670,7 +671,9 @@ def test_port_price_invariant_is_unchanged() -> None:
         )
 
 
-def test_gateway_enqueue_agrees_with_the_pinned_harness_support_table() -> None:
+def test_gateway_enqueue_agrees_with_the_pinned_harness_support_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """What the roster offers and what the gateway enqueues must be one answer.
 
     They were two, and they went exactly inverted.  The roster derives from the
@@ -681,12 +684,12 @@ def test_gateway_enqueue_agrees_with_the_pinned_harness_support_table() -> None:
     would still have enqueued ``goose``, whose ``run()`` raises
     ``Unsupported provider: openrouter``.
     """
-    import os
-
-    os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "true"
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "false")
     from harbor.agents.factory import AgentFactory
 
+    import ge_core.adapters.direct_openrouter_gateway as gateway_module
     from ge_core.adapters.direct_openrouter_gateway import _harbor_compatible
+    from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
     from ge_core.harbor.provider_support import (
         PINNED_HARNESS_PROVIDER_SUPPORT,
         harness_accepts_provider,
@@ -695,7 +698,15 @@ def test_gateway_enqueue_agrees_with_the_pinned_harness_support_table() -> None:
 
     assert set(PINNED_HARNESS_PROVIDER_SUPPORT) == {
         name.value for name in AgentFactory._AGENT_MAP
-    }
+    } | {binding.name for binding in CUSTOM_AGENT_BINDINGS}
+
+    original_loader = gateway_module.load_custom_agent_class
+
+    def guarded_loader(binding):
+        assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "true"
+        return original_loader(binding)
+
+    monkeypatch.setattr(gateway_module, "load_custom_agent_class", guarded_loader)
 
     disagreements = []
     for harness in sorted(PINNED_HARNESS_PROVIDER_SUPPORT):
@@ -718,6 +729,7 @@ def test_gateway_enqueue_agrees_with_the_pinned_harness_support_table() -> None:
     assert not _harbor_compatible("goose", "openrouter/stealth/ox-alpha")
     assert _harbor_compatible("kimi-cli", "openrouter/stealth/ox-alpha")
     assert not _harbor_compatible("not-a-harbor-agent", "openrouter/stealth/ox-alpha")
+    assert os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] == "false"
 
 
 async def test_enqueue_refuses_an_unroutable_harness_with_the_exact_message() -> None:

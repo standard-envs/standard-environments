@@ -20,6 +20,8 @@ from uuid import uuid4
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from ge_core.harbor.custom_agents import custom_agent_binding, load_custom_agent_class
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.provider_support import (
     HARBOR_MODEL_NAME_SEPARATOR,
     OPENROUTER_API_KEY_ENV,
@@ -365,26 +367,32 @@ def _harbor_compatible(harness: str, harbor_model_name: str) -> bool:
     if not harbor_model_name.startswith(f"{provider}{HARBOR_MODEL_NAME_SEPARATOR}"):
         return False
     try:
-        from harbor.agents.factory import AgentFactory
-        from harbor.agents.model_connection import resolve_model_connection
+        with local_litellm_model_cost_map():
+            from harbor.agents.factory import AgentFactory
+            from harbor.agents.model_connection import resolve_model_connection
 
-        agent_name = next(
-            name for name in AgentFactory._AGENT_MAP if name.value == harness
-        )
-        declaration = getattr(
-            AgentFactory.get_agent_class(agent_name), "MODEL_CONNECTION", None
-        )
-        if declaration is None:
-            return True
+            binding = custom_agent_binding(harness)
+            if binding is not None:
+                agent_class = load_custom_agent_class(binding)
+            else:
+                agent_name = next(
+                    name for name in AgentFactory._AGENT_MAP if name.value == harness
+                )
+                agent_class = AgentFactory.get_agent_class(agent_name)
+            declaration = getattr(agent_class, "MODEL_CONNECTION", None)
+            if declaration is None:
+                return True
 
-        def resolve_env(*names: str) -> tuple[str, str] | None:
-            if OPENROUTER_API_KEY_ENV in names:
-                return OPENROUTER_API_KEY_ENV, "shape-only-not-a-real-secret"
-            if "OPENROUTER_BASE_URL" in names:
-                return "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
-            return None
+            def resolve_env(*names: str) -> tuple[str, str] | None:
+                if OPENROUTER_API_KEY_ENV in names:
+                    return OPENROUTER_API_KEY_ENV, "shape-only-not-a-real-secret"
+                if "OPENROUTER_BASE_URL" in names:
+                    return "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
+                return None
 
-        resolved = resolve_model_connection(harbor_model_name, declaration, resolve_env)
+            resolved = resolve_model_connection(
+                harbor_model_name, declaration, resolve_env
+            )
     except Exception:
         # A Harbor we cannot load is a Harbor we cannot launch on.
         return False
