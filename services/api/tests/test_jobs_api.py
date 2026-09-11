@@ -3481,6 +3481,49 @@ async def test_cheaperinference_requires_a_fresh_provider_price_timestamp(
     )
 
 
+async def test_cheaperinference_revalidates_credential_after_submission_lock(
+    client, api_app, session, task, tmp_path, monkeypatch
+) -> None:
+    import ge_api.services.jobs as jobs_service
+
+    credential = await _with_cheaperinference_byok(api_app, session, tmp_path)
+
+    async def revoke_while_submission_waits(locked_session, *, credential_id):
+        locked = await locked_session.get(UserCredential, credential_id)
+        assert locked is not None
+        locked.revoked_at = datetime.now(UTC)
+        await locked_session.flush()
+
+    monkeypatch.setattr(
+        jobs_service,
+        "lock_credential_admission_scope",
+        revoke_while_submission_waits,
+    )
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {
+                    "harness": "goose",
+                    "provider_model_id": "cheaperinference/gpt-4.1-nano",
+                }
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "CheaperInference credential became unusable before enqueue"
+    )
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
+    )
+
+
 async def test_cheaperinference_gateway_intent_freezes_certified_self_hosted_judge(
     client, api_app, session, task, tmp_path, monkeypatch
 ) -> None:

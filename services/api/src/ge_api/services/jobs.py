@@ -70,6 +70,7 @@ from ge_api.services.credentials import (
     credential_health,
     credential_requirements_for_agents,
     list_credentials,
+    lock_credential_admission_scope,
     read_credential,
     select_credentials_for_job,
 )
@@ -2082,6 +2083,21 @@ async def submit_task_job(
             await _lock_submission_scope(
                 session, submitted_by=submitted_by, task_id=subject_id
             )
+        if cheaperinference_byok_selected and credential_id is not None:
+            await lock_credential_admission_scope(session, credential_id=credential_id)
+            route_credential = await read_credential(
+                session,
+                credential_id=credential_id,
+                user_id=cast(str, submitted_by),
+            )
+            await session.refresh(route_credential)
+            if (
+                route_credential.provider is not CredentialProvider.CHEAPERINFERENCE
+                or credential_health(route_credential) not in RUNNABLE_HEALTH
+            ):
+                raise JobSubmissionRefused(
+                    "CheaperInference credential became unusable before enqueue"
+                )
         if draft_revision_id is not None:
             assert submitted_by is not None
             draft_subject = cast(DraftRunSubject, task)

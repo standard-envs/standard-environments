@@ -103,7 +103,7 @@ def normalize_cheaperinference_catalog(
             document.pricing_checked_at.replace("Z", "+00:00")
         )
         if observed_at.tzinfo is None:
-            observed_at = observed_at.replace(tzinfo=UTC)
+            raise ValueError("CheaperInference pricing timestamp needs a timezone")
     except (ValueError, TypeError):
         raise ValueError("CheaperInference catalog is invalid") from None
     seen: set[str] = set()

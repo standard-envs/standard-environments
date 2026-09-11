@@ -26,6 +26,29 @@ def test_cheaperinference_price_freshness_bounds() -> None:
     assert not cheaperinference_price_is_fresh(now.replace(tzinfo=None), now=now)
 
 
+async def test_sync_rejects_a_timezone_less_pricing_timestamp() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "pricing_version": "v1",
+                "pricing_checked_at": "2026-09-11T18:00:00",
+                "data": [],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        with pytest.raises(ValueError, match="catalog is invalid"):
+            await sync_cheaperinference_catalog(
+                proxy=proxy,
+                api_key="ci-secret",
+                http=http,
+            )
+
+
 async def test_sync_upserts_live_models_and_retires_stale_db_rows() -> None:
     provider_requests: list[httpx.Request] = []
     proxy_requests: list[httpx.Request] = []

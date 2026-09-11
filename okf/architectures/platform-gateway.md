@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-11T22:00:00Z"
+timestamp: "2026-09-11T22:13:23Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-11T22:00:00Z"
-  method: "PR348 review closure: registration validation is duplicate-aware, coalesced per tenant/key and process-bounded; terminal cleanup independently attempts model deletion; replay, result provenance, and explicit funding invariants have focused regressions. No new live acceptance is claimed."
+  at: "2026-09-11T22:13:23Z"
+  method: "PR348 review closure: registration validation is bounded; terminal cleanup is independent; catalog timestamps require explicit timezones; credential-scoped admission locks serialize route persistence with revocation. Focused regressions pass; no new live acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -197,6 +197,10 @@ not every provider model publishes them.
 Paid admission bypasses the normal seven-day display cache once any retained
 CheaperInference price exceeds its 24-hour proof window and refreshes the
 credential-scoped catalog before deciding whether to accept the job.
+Provider price timestamps without an explicit timezone are rejected rather than
+reinterpreted as UTC. Submission and revocation share a credential-scoped
+transaction lock: submission revalidates health while holding it, and revocation
+cannot snapshot active routes until a concurrent route insert is committed.
 Queued jobs recheck the retained price timestamp immediately before resolving the
 upstream key; an expired snapshot is refused before any LiteLLM model is registered.
 

@@ -111,6 +111,7 @@ __all__ = [
     "CredentialUnusable",
     "CredentialValidationUnavailable",
     "list_credentials",
+    "lock_credential_admission_scope",
     "live_secrets",
     "preferred_credential",
     "read_credential",
@@ -122,6 +123,19 @@ __all__ = [
     "resolve_for_run",
     "revoke_credential",
 ]
+
+
+async def lock_credential_admission_scope(
+    session: AsyncSession, *, credential_id: UUID
+) -> None:
+    """Serialize new funded routes with revocation's active-job snapshot."""
+    scope = json.dumps(
+        ["credential-admission", str(credential_id)], separators=(",", ":")
+    )
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": scope},
+    )
 
 
 async def validate_credential_material(
@@ -1303,6 +1317,10 @@ async def revoke_credential(
     # credential. Revoke must use the same job -> credential order or the two
     # transactions can deadlock while a queued job is starting.
     await read_credential(session, credential_id=credential_id, user_id=user_id)
+    # A concurrent submission holds this lock until its route is committed, so
+    # the active-job query below cannot miss a route that later becomes visible.
+    # Conversely, a submission that waits here will observe this revocation.
+    await lock_credential_admission_scope(session, credential_id=credential_id)
     active_route_jobs = sa.select(JobGatewayRoute.job_id).where(
         JobGatewayRoute.credential_id == credential_id,
         JobGatewayRoute.released_at.is_(None),

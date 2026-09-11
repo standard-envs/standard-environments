@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T22:01:12.131905+00:00",
+    "extracted_at": "2026-09-11T22:13:36.855030+00:00",
     "root_path": ".",
     "node_count": 344,
     "edge_count": 858,
@@ -697,13 +697,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-11T22:00:00Z",
+      "timestamp": "2026-09-11T22:13:23Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5f87387ef8b4a58cb31ed5d89b8daddca592209c6f61df6a22f2790006d7f0ec",
-        "word_count": 2326,
+        "sha256": "bc4071d52e90c80601cdfee819b2abebbc6410d0670a1f5142643381e836b04e",
+        "word_count": 2367,
         "verified_count": 1
       }
     },
@@ -12091,7 +12091,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 286,
+        "line_number": 290,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -12105,7 +12105,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 286,
+        "line_number": 290,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12119,7 +12119,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 325,
+        "line_number": 329,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

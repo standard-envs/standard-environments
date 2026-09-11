@@ -35,6 +35,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     CredentialValidationUnavailable,
     live_secrets,
+    lock_credential_admission_scope,
     register_credential,
     resolve_for_run,
     revoke_credential,
@@ -979,7 +980,7 @@ async def test_revoking_cheaperinference_requests_active_route_cancellation(
             key_alias=f"ge-job-{job_id}",
             model=alias,
             max_budget_usd=1.0,
-            token_id="gateway-token-id",
+            token_id=f"gateway-token-{job_id}",
             secret_ref=secret_store.reference_for(
                 f"gateway:https://gateway.test:{job_id}"
             ),
@@ -1007,6 +1008,111 @@ async def test_revoking_cheaperinference_requests_active_route_cancellation(
 
     assert credential.revoked_at is not None
     assert job.cancel_requested_at is not None
+
+
+async def test_revocation_waits_for_a_concurrent_route_insert(engine, tmp_path) -> None:
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    # Recover synthetic rows if an interrupted prior run never reached teardown.
+    async with engine.begin() as connection:
+        stale_jobs = sa.select(JobSubmission.job_id).where(
+            JobSubmission.submitted_by.like("route-revoke-race-%")
+        )
+        await connection.execute(
+            sa.delete(JobGatewayRoute).where(JobGatewayRoute.job_id.in_(stale_jobs))
+        )
+        await connection.execute(
+            sa.delete(JobSubmission).where(
+                JobSubmission.submitted_by.like("route-revoke-race-%")
+            )
+        )
+        await connection.execute(
+            sa.delete(User).where(User.user_id.like("route-revoke-race-%"))
+        )
+    user_id = f"route-revoke-race-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "route-revoke-race")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+        credential = await register_credential(
+            setup,
+            store,
+            user_id=user_id,
+            provider=CredentialProvider.CHEAPERINFERENCE,
+            kind=CredentialKind.API_KEY,
+            secret="ci-concurrent-private-key-A9x_Kd3Qw8Ex2m",
+            salt="ci-concurrent-revocation",
+        )
+        await setup.commit()
+        credential_id = credential.credential_id
+
+    job_id = uuid4()
+    alias = f"ge-ci-{job_id.hex}"
+    try:
+        async with factory() as submitter:
+            await lock_credential_admission_scope(
+                submitter, credential_id=credential_id
+            )
+            submitter.add(
+                JobSubmission(
+                    job_id=job_id,
+                    submitted_by=user_id,
+                    status=RunStatus.PENDING,
+                    harbor_job_config={
+                        "agents": [{"name": "goose", "model_name": alias}]
+                    },
+                    gateway_route=JobGatewayRoute(
+                        gateway_id="https://gateway.test",
+                        key_alias=f"ge-job-{job_id}",
+                        model=alias,
+                        max_budget_usd=1.0,
+                        token_id=f"gateway-token-{job_id}",
+                        secret_ref=store.reference_for(
+                            f"gateway:https://gateway.test:{job_id}"
+                        ),
+                        funding_route="byo_api_key",
+                        credential_id=credential_id,
+                        provider=CredentialProvider.CHEAPERINFERENCE,
+                        upstream_model="openai/gpt-4.1-nano",
+                        deployment_alias=alias,
+                        input_cost_per_token=0.000000085,
+                        output_cost_per_token=0.00000034,
+                        catalog_endpoint="https://api.cheaperinference.com/v1/models",
+                        catalog_observed_at=datetime.now(UTC),
+                    ),
+                )
+            )
+            await submitter.flush()
+
+            async def revoke() -> None:
+                async with factory() as revoker:
+                    await revoke_credential(
+                        revoker,
+                        store,
+                        credential_id=credential_id,
+                        user_id=user_id,
+                    )
+                    await revoker.commit()
+
+            revocation = asyncio.create_task(revoke())
+            await asyncio.sleep(0.1)
+            assert not revocation.done()
+            await submitter.commit()
+            await revocation
+
+        async with factory() as observer:
+            job = await observer.get(JobSubmission, job_id)
+            credential = await observer.get(UserCredential, credential_id)
+            assert job is not None and job.cancel_requested_at is not None
+            assert credential is not None and credential.revoked_at is not None
+    finally:
+        async with engine.begin() as connection:
+            await connection.execute(
+                sa.delete(JobGatewayRoute).where(JobGatewayRoute.job_id == job_id)
+            )
+            await connection.execute(
+                sa.delete(JobSubmission).where(JobSubmission.job_id == job_id)
+            )
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
 
 
 async def test_concurrent_revoke_refreshes_the_locked_identity_map_row(
