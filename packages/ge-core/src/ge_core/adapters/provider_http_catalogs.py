@@ -15,7 +15,10 @@ from weakref import WeakValueDictionary
 
 import httpx
 
-from ge_core.adapters.cheaperinference_catalog import normalize_cheaperinference_catalog
+from ge_core.adapters.cheaperinference_catalog import (
+    cheaperinference_price_is_fresh,
+    normalize_cheaperinference_catalog,
+)
 from ge_core.models.credential import CredentialKind
 from ge_core.models.model_providers import ModelProvider
 from ge_core.ports.model_gateway import (
@@ -115,12 +118,16 @@ class _CachedHttpCatalog:
         self._generation += 1
         self._cache.clear()
 
+    def _admission_cache_is_fresh(self, catalog: ModelCatalog) -> bool:
+        """Whether a successful cached listing still proves paid admission safety."""
+        del catalog
+        return True
+
     async def list_models(
         self,
         credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
-        del freshness  # a weekly wholesale fetch has no stale-but-usable tier
         # The provider row says which credential kinds may enumerate (192).
         accepted_kinds = self._provider.catalog_credential_kinds
         use_credential = (
@@ -157,7 +164,11 @@ class _CachedHttpCatalog:
                     if cached.catalog.freshness is CatalogFreshness.FRESH
                     else _FAILURE_TTL_SECONDS
                 )
-                if time.monotonic() - cached.at < ttl:
+                admission_cache_is_fresh = (
+                    freshness is not FreshnessRequirement.ADMISSION_FRESH
+                    or self._admission_cache_is_fresh(cached.catalog)
+                )
+                if time.monotonic() - cached.at < ttl and admission_cache_is_fresh:
                     self._cache.pop(key)
                     self._cache[key] = cached
                     return cached.catalog
@@ -420,6 +431,13 @@ class GoogleModelsCatalog(_CachedHttpCatalog):
 class CheaperInferenceModelsCatalog(_CachedHttpCatalog):
     ENDPOINT = "https://api.cheaperinference.com/v1/models"
     _PREFER_SUPPLIED_CREDENTIAL = True
+
+    def _admission_cache_is_fresh(self, catalog: ModelCatalog) -> bool:
+        return bool(catalog.models) and all(
+            model.price is not None
+            and cheaperinference_price_is_fresh(model.price.observed_at)
+            for model in catalog.models
+        )
 
     async def _fetch(
         self, secret: str, kind: CredentialKind

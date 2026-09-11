@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-11T20:37:00Z"
+timestamp: "2026-09-11T20:56:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-11T20:37:00Z"
-  method: "PR348 late security review: durable CheaperInference intents preserve cache prices and worker activation refuses stale price timestamps. Focused core/API/worker and migration checks passed; no new live acceptance is claimed."
+  at: "2026-09-11T20:56:00Z"
+  method: "PR348 late security review: durable CheaperInference intents preserve cache prices, paid admission refreshes an expired cached price, and worker activation refuses stale price timestamps. Focused core/API/worker and migration checks passed; no new live acceptance is claimed."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -180,6 +180,9 @@ secret, and remains sweepable after partial failure.
 The transient model registration carries every available cache-read and
 cache-creation token rate. Admission budgets the conservative input-plus-output
 rate; cache prices remain optional because not every provider model publishes them.
+Paid admission bypasses the normal seven-day display cache once any retained
+CheaperInference price exceeds its 24-hour proof window and refreshes the
+credential-scoped catalog before deciding whether to accept the job.
 Queued jobs recheck the retained price timestamp immediately before resolving the
 upstream key; an expired snapshot is refused before any LiteLLM model is registered.
 

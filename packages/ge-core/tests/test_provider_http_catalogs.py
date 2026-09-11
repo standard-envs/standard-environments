@@ -8,6 +8,7 @@ change and passes after it.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -71,11 +72,15 @@ def _client(handler) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
-def _cheaperinference_body(model_ids: list[str]) -> bytes:
+def _cheaperinference_body(
+    model_ids: list[str], *, pricing_checked_at: datetime | None = None
+) -> bytes:
     return json.dumps(
         {
             "pricing_version": "2026-09-11",
-            "pricing_checked_at": "2026-09-11T12:00:00Z",
+            "pricing_checked_at": (
+                pricing_checked_at or datetime(2026, 9, 11, 12, tzinfo=UTC)
+            ).isoformat(),
             "data": [
                 {
                     "id": model_id,
@@ -761,6 +766,46 @@ async def test_cheaperinference_catalog_cache_is_scoped_to_the_credential() -> N
     assert second.credential_id == credential_b.credential_id
     assert [model.provider_model_id for model in first.models] == ["model-a"]
     assert [model.provider_model_id for model in second.models] == ["model-b"]
+
+
+async def test_cheaperinference_admission_refreshes_an_expired_cached_price() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        observed_at = datetime.now(UTC) - (
+            timedelta(hours=25) if calls == 1 else timedelta(minutes=1)
+        )
+        return httpx.Response(
+            200,
+            content=_cheaperinference_body(
+                ["model-a"], pricing_checked_at=observed_at
+            ),
+        )
+
+    catalog = CheaperInferenceModelsCatalog(
+        MODEL_PROVIDERS["cheaperinference"],
+        _SecretStore(),
+        transport=_client(handler),
+    )
+    credential = _credential(CredentialProvider.CHEAPERINFERENCE)
+
+    displayed = await catalog.list_models(
+        credential, FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+    admitted = await catalog.list_models(
+        credential, FreshnessRequirement.ADMISSION_FRESH
+    )
+    cached = await catalog.list_models(
+        credential, FreshnessRequirement.ADMISSION_FRESH
+    )
+
+    assert calls == 2
+    assert displayed.models[0].price is not None
+    assert admitted.models[0].price is not None
+    assert displayed.models[0].price.observed_at < admitted.models[0].price.observed_at
+    assert cached is admitted
 
 
 async def test_cheaperinference_catalog_prefers_supplied_key_over_platform_key() -> (
