@@ -543,7 +543,11 @@ describe("harness routing", () => {
       screen.getByRole("combobox", { name: "model" }),
       providerModelId,
     );
-    expect(onPickModel).toHaveBeenCalledWith(providerModelId);
+    expect(onPickModel).toHaveBeenCalledWith(
+      providerModelId,
+      "litellm",
+      undefined,
+    );
 
     view.rerender(
       <EmptyRun
@@ -569,6 +573,10 @@ describe("harness routing", () => {
       />,
     );
     const funding = screen.getByRole("combobox", { name: "funding route" });
+    expect(funding).toHaveValue("");
+    expect(
+      within(funding).getByRole("option", { name: "choose a credential…" }),
+    ).toBeDisabled();
     expect(
       within(funding).getByRole("option", {
         name: "CheaperInference · Team CI",
