@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.selectable import Exists
 
 from ge_api.db.tables import (
     JobLogRedactionContext,
@@ -104,6 +106,17 @@ async def load_job_log_redaction_materials(
     session: AsyncSession, secret_store: SecretStore, job_id: UUID
 ) -> list[str] | None:
     """Return every recorded capture, or None when this job has no capture context."""
+    invalid = await session.scalar(
+        sa.select(sa.literal(True))
+        .select_from(JobLogRedactionContext)
+        .where(
+            JobLogRedactionContext.job_id == job_id,
+            _revoked_context(),
+        )
+        .limit(1)
+    )
+    if invalid:
+        raise JobLogRedactionUncertified("capture credential was revoked or erased")
     records = list(
         await session.execute(
             sa.select(
@@ -156,10 +169,63 @@ async def load_job_log_redaction_credential_ids(
     session: AsyncSession, job_id: UUID
 ) -> set[UUID]:
     """Carry source identities with inherited material under the registry lock."""
-    return set(
-        await session.scalars(
-            sa.select(JobLogRedactionCredential.credential_id)
-            .join(JobLogRedactionContext)
-            .where(JobLogRedactionContext.job_id == job_id)
+    ids = await session.scalars(
+        sa.select(JobLogRedactionCredential.credential_id)
+        .join(JobLogRedactionContext)
+        .where(
+            JobLogRedactionContext.job_id == job_id,
+            JobLogRedactionCredential.credential_id.is_not(None),
         )
     )
+    return {credential_id for credential_id in ids if credential_id is not None}
+
+
+def _revoked_context() -> Exists:
+    return sa.exists(
+        sa.select(JobLogRedactionCredential.association_id)
+        .outerjoin(UserCredential)
+        .where(
+            JobLogRedactionCredential.context_id == JobLogRedactionContext.context_id,
+            sa.or_(
+                JobLogRedactionCredential.credential_id.is_(None),
+                UserCredential.revoked_at.is_not(None),
+            ),
+        )
+    )
+
+
+async def purge_revoked_job_log_contexts(
+    session: AsyncSession, secret_store: SecretStore, *, limit: int = 32
+) -> int:
+    """Delete a bounded batch; failed refs rotate behind unattempted work."""
+    contexts = list(
+        await session.scalars(
+            sa.select(JobLogRedactionContext)
+            .where(
+                JobLogRedactionContext.purged_at.is_(None),
+                sa.or_(
+                    JobLogRedactionContext.invalidated_at.is_not(None),
+                    _revoked_context(),
+                ),
+            )
+            .order_by(
+                JobLogRedactionContext.purge_attempted_at.asc().nulls_first(),
+                JobLogRedactionContext.context_id,
+            )
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
+    )
+    purged = 0
+    for context in contexts:
+        moment = datetime.now(UTC)
+        context.invalidated_at = context.invalidated_at or moment
+        context.purge_attempted_at = moment
+        try:
+            await secret_store.delete(context.secret_ref)
+        except Exception:
+            continue
+        context.purged_at = moment
+        purged += 1
+    await session.flush()
+    return purged

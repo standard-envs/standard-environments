@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-09-11T18:06:40.255830Z"
+timestamp: "2026-09-11T18:34:13.296294Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -17,8 +17,8 @@ sources:
   - "services/api/tests/test_run_groups_api.py"
 verified:
   by: "controller"
-  at: "2026-09-11T18:06:40.255830Z"
-  method: "PR347 revocation follow-up: 29 focused capture and lineage tests plus 21 existing refresh/revoke/sweep tests passed. Explicit revocation erases associated masking copies, inherited identities survive source-evidence deletion, and serialized capture cannot recreate revoked material. Rotation preserves logs; invalidated source diagnostics do not block judge-only execution. Prior b4021b8b passed 4131 Python tests and shared static checks. No live migration or deployment claimed."
+  at: "2026-09-11T18:34:13.296294Z"
+  method: "PR347 lifecycle follow-up: 49 focused lifecycle tests passed, covering batch refresh lock freedom, stale refresh refusal, expiry backfill, account erasure, bounded fair purge and inherited captures. All 47 log-reader tests passed including root-log fallback above the companion cap. Prior f596d054 passed 4135 Python tests and static checks. Main merge conflicts were generated OKF only and regenerated. No live migration or deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
@@ -134,9 +134,11 @@ authority or the accepted scenarios; detailed evidence is in
 
 PR347 copies injected masking inputs into SecretStore before job launch and adds
 only opaque job-log references to the existing GC registry. These copies survive
-normal rotation, but explicit credential revocation erases associated copies,
-including inherited regrade copies. Durable invalidation prevents partial masking
-or legacy fallback after erasure. The copies never supply execution or retry
+normal rotation, but explicit credential revocation immediately invalidates
+associated contexts, including inherited regrade copies. User erasure nulls the
+credential association and also invalidates reads. Worker cleanup physically
+deletes at most 32 invalidated copies per pass, retaining retry/completion state.
+Durable invalidation prevents partial masking or legacy fallback during cleanup. The copies never supply execution or retry
 credentials; the original binding and retry authorization rules still apply.
 Job deletion releases the references for serialized garbage collection. Missing
 or corrupt copies refuse the diagnostic read. This is read-time masking, not

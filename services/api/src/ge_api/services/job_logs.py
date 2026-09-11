@@ -175,8 +175,10 @@ async def retained_log(
     )
     if not selected:
         return JobLogRead(phase=phase, status="missing")
-    if len(selected) > MAX_LOG_FILES:
-        return JobLogRead(phase=phase, status="too_large")
+    omitted = len(selected) > MAX_LOG_FILES
+    if omitted:
+        roots = [entry for entry in selected if entry.path == "harbor.log"]
+        selected = roots or selected[:MAX_LOG_FILES]
     chunks: list[tuple[str, bytes]] = []
     remaining = MAX_SOURCE_BYTES
     for entry in selected:
@@ -189,7 +191,8 @@ async def retained_log(
             raise ValueError("invalid log digest")
         chunks.append((entry.path, data))
         remaining -= len(data)
-    return await asyncio.to_thread(combined_log, chunks, phase, scrub_log)
+    result = await asyncio.to_thread(combined_log, chunks, phase, scrub_log)
+    return result.model_copy(update={"truncated": result.truncated or omitted})
 
 
 def combined_log(
@@ -273,6 +276,7 @@ def local_log(
     ):
         path = output.parent.parent / "harbor.log"
     paths: list[tuple[str, Path]] = [("harbor.log", path)]
+    omitted = False
     if output.is_dir():
         for filename in ("job.log", "trial.log", "exception.txt"):
             candidate = output / filename
@@ -287,7 +291,13 @@ def local_log(
                     if candidate.exists() or candidate.is_symlink():
                         paths.append((f"{child.name}/{filename}", candidate))
                         if len(paths) > MAX_LOG_FILES:
-                            return JobLogRead(phase="execution", status="too_large")
+                            omitted = True
+                            paths = paths[:MAX_LOG_FILES]
+                            break
+                if omitted:
+                    break
+    if omitted and (path.exists() or path.is_symlink()):
+        paths = [("harbor.log", path)]
     chunks: list[tuple[str, bytes]] = []
     remaining = MAX_SOURCE_BYTES
     for name, candidate in paths:
@@ -301,7 +311,8 @@ def local_log(
         remaining -= len(data)
     if not chunks:
         return JobLogRead(phase="execution", status="missing")
-    return combined_log(chunks, "execution", scrub_log)
+    result = combined_log(chunks, "execution", scrub_log)
+    return result.model_copy(update={"truncated": result.truncated or omitted})
 
 
 def read_local_log_file(path: Path, limit: int) -> bytes:

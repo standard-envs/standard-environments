@@ -42,7 +42,6 @@ from ge_api.adapters.harbor_roster import (
 from ge_api.db.tables import (
     JobGatewayRoute,
     JobLogRedactionContext,
-    JobLogRedactionCredential,
     ModelEndpoint,
     UserCredential,
 )
@@ -50,6 +49,7 @@ from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
 from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
+    RefreshedAuth,
     jwt_expiry,
     refresh_codex_auth_json,
 )
@@ -307,6 +307,76 @@ def refresh_due(
     return credential.expires_at is None or credential.expires_at <= now + within
 
 
+@dataclass(frozen=True, repr=False)
+class _StagedCredentialRefresh:
+    credential_id: UUID
+    user_id: str
+    source_ref: str
+    refreshed: RefreshedAuth
+
+
+async def _stage_credential_refresh(
+    session: AsyncSession,
+    store: SecretStore,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    http: httpx.AsyncClient | None,
+    now: datetime | None,
+    within: timedelta | None = None,
+    skip_locked: bool = False,
+) -> _StagedCredentialRefresh | None:
+    lock_fn = "pg_try_advisory_xact_lock" if skip_locked else "pg_advisory_xact_lock"
+    acquired = await session.scalar(
+        sa.text(f"SELECT {lock_fn}(hashtextextended(:k, 0))"),
+        {"k": f"ge:credential-refresh:{credential_id}"},
+    )
+    if skip_locked and not acquired:
+        return None
+    credential = await read_credential(
+        session, credential_id=credential_id, user_id=user_id
+    )
+    await session.refresh(credential)
+    if (credential.provider, credential.kind) not in REFRESHABLE:
+        raise CredentialUnusable("credential does not support refresh")
+    if credential.revoked_at is not None:
+        raise CredentialUnusable(unusable_reason(credential, CredentialHealth.REVOKED))
+    if within is not None and not refresh_due(
+        credential, within=within, now=now or datetime.now(UTC)
+    ):
+        return None
+    source_ref = credential.secret_ref
+    try:
+        blob = await store.get(source_ref)
+    except SecretNotFound as exc:
+        raise CredentialUnusable("credential material is unavailable") from exc
+    refreshed = await refresh_codex_auth_json(blob, http=http, now=now)
+    return _StagedCredentialRefresh(credential_id, user_id, source_ref, refreshed)
+
+
+async def _publish_credential_refresh(
+    session: AsyncSession, store: SecretStore, staged: _StagedCredentialRefresh
+) -> UserCredential:
+    await lock_secret_registry(session)
+    credential = await session.scalar(
+        sa.select(UserCredential)
+        .where(
+            UserCredential.credential_id == staged.credential_id,
+            UserCredential.user_id == staged.user_id,
+            UserCredential.revoked_at.is_(None),
+            UserCredential.secret_ref == staged.source_ref,
+        )
+        .execution_options(populate_existing=True)
+        .with_for_update()
+    )
+    if credential is None:
+        raise CredentialUnusable("credential changed or was revoked during refresh")
+    credential.secret_ref = await store.put(staged.refreshed.blob)
+    credential.expires_at = staged.refreshed.expires_at
+    await session.flush()
+    return credential
+
+
 async def refresh_subscription_credential(
     session: AsyncSession,
     store: SecretStore,
@@ -316,41 +386,12 @@ async def refresh_subscription_credential(
     http: httpx.AsyncClient | None = None,
     now: datetime | None = None,
 ) -> UserCredential:
-    """Rotate a Codex `auth.json` in the vault; the old material is replaced."""
-    await lock_secret_registry(session)
-    await session.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-        {"k": f"ge:credential-refresh:{credential_id}"},
+    """Stage OAuth before registry publication; batches stage all credentials first."""
+    staged = await _stage_credential_refresh(
+        session, store, credential_id=credential_id, user_id=user_id, http=http, now=now
     )
-    credential = await read_credential(
-        session, credential_id=credential_id, user_id=user_id
-    )
-    await session.refresh(credential)
-    if (credential.provider, credential.kind) not in REFRESHABLE:
-        raise CredentialUnusable(
-            f"{credential.provider.value}/{credential.kind.value} cannot be refreshed"
-        )
-    if credential.revoked_at is not None:
-        raise CredentialUnusable(unusable_reason(credential, CredentialHealth.REVOKED))
-    try:
-        blob = await store.get(credential.secret_ref)
-    except SecretNotFound as exc:
-        raise CredentialUnusable(
-            f"credential {credential.label!r} has no material behind its reference"
-        ) from exc
-    refreshed = await refresh_codex_auth_json(blob, http=http, now=now)
-    credential.secret_ref = await store.put(refreshed.blob)
-    credential.expires_at = refreshed.expires_at
-    await session.flush()
-    # The superseded material stays until `collect_orphaned_secrets`: a rollback
-    # later in this request must still find a live secret behind the row.
-    logger.info(
-        "refreshed %s credential %s; expires %s",
-        credential.provider.value,
-        credential.credential_id,
-        refreshed.expires_at.isoformat() if refreshed.expires_at else "unknown",
-    )
-    return credential
+    assert staged is not None
+    return await _publish_credential_refresh(session, store, staged)
 
 
 async def _stored_token_expiry(
@@ -379,8 +420,7 @@ async def refresh_expiring_subscription_credentials(
     limit: int = SWEEP_BATCH_LIMIT,
 ) -> RefreshSweep:
     """One bounded pass over the refreshable credentials due inside `within`.
-    Only due rows are locked (skip-locked): a refresh token is single-use."""
-    await lock_secret_registry(session)
+    Per-credential advisory locks serialize refresh without locking credential rows."""
     moment = now or datetime.now(UTC)
     query = (
         sa.select(UserCredential)
@@ -393,9 +433,8 @@ async def refresh_expiring_subscription_credentials(
                 UserCredential.expires_at <= moment + within,
             ),
         )
-        .order_by(UserCredential.expires_at.asc().nulls_first())
+        .order_by(UserCredential.credential_id)
         .limit(limit)
-        .with_for_update(skip_locked=True)
     )
     if exclude:
         query = query.where(UserCredential.credential_id.not_in(tuple(exclude)))
@@ -403,24 +442,34 @@ async def refresh_expiring_subscription_credentials(
     considered = refreshed = refused = unavailable = 0
     refused_ids: list[UUID] = []
     unavailable_ids: list[UUID] = []
+    staged_refreshes: list[_StagedCredentialRefresh] = []
+    expiry_updates: list[tuple[UUID, str, datetime]] = []
     for row in rows:
         if row.expires_at is None:
             # Recorded without an expiry: the stored token's own `exp` decides;
             # an undecodable token stays due so it is rotated, not skipped forever.
-            row.expires_at = await _stored_token_expiry(store, row)
+            stored_expiry = await _stored_token_expiry(store, row)
+            if stored_expiry is not None and stored_expiry > moment + within:
+                expiry_updates.append(
+                    (row.credential_id, row.secret_ref, stored_expiry)
+                )
+                continue
         if not refresh_due(row, within=within, now=moment):
             continue
         considered += 1
         try:
-            await refresh_subscription_credential(
+            staged = await _stage_credential_refresh(
                 session,
                 store,
                 credential_id=row.credential_id,
                 user_id=row.user_id,
                 http=http,
                 now=moment,
+                within=within,
+                skip_locked=True,
             )
-            refreshed += 1
+            if staged is not None:
+                staged_refreshes.append(staged)
         except OAuthRefreshRefused as exc:
             refused += 1
             refused_ids.append(row.credential_id)
@@ -435,6 +484,26 @@ async def refresh_expiring_subscription_credentials(
             logger.warning(
                 "credential %s refresh unavailable: %s", row.credential_id, exc
             )
+    for staged in staged_refreshes:
+        try:
+            await _publish_credential_refresh(session, store, staged)
+            refreshed += 1
+        except CredentialUnusable:
+            unavailable += 1
+            unavailable_ids.append(staged.credential_id)
+    if expiry_updates:
+        await lock_secret_registry(session)
+    for credential_id, source_ref, expires_at in expiry_updates:
+        await session.execute(
+            sa.update(UserCredential)
+            .where(
+                UserCredential.credential_id == credential_id,
+                UserCredential.secret_ref == source_ref,
+                UserCredential.expires_at.is_(None),
+                UserCredential.revoked_at.is_(None),
+            )
+            .values(expires_at=expires_at)
+        )
     return RefreshSweep(
         considered,
         refreshed,
@@ -459,9 +528,10 @@ async def preflight_refresh(
     the run: the access token would die mid-run, which is what this prevents."""
     moment = now or datetime.now(UTC)
     refreshed: list[UUID] = []
-    for credential_id in dict.fromkeys(credential_ids):
-        if credential_id is None:
-            continue
+    staged_refreshes: list[_StagedCredentialRefresh] = []
+    for credential_id in sorted(
+        {value for value in credential_ids if value is not None}
+    ):
         try:
             credential = await read_credential(
                 session, credential_id=credential_id, user_id=user_id
@@ -471,15 +541,17 @@ async def preflight_refresh(
         if not refresh_due(credential, within=PREFLIGHT_REFRESH_LEAD, now=moment):
             continue
         try:
-            await refresh_subscription_credential(
+            staged = await _stage_credential_refresh(
                 session,
                 store,
                 credential_id=credential_id,
                 user_id=user_id,
                 http=http,
                 now=moment,
+                within=PREFLIGHT_REFRESH_LEAD,
             )
-            refreshed.append(credential_id)
+            if staged is not None:
+                staged_refreshes.append(staged)
         except OAuthRefreshRefused as exc:
             if credential.expires_at is not None:
                 raise CredentialUnusable(
@@ -490,6 +562,9 @@ async def preflight_refresh(
             logger.warning("preflight refresh of %s refused: %s", credential_id, exc)
         except (OAuthRefreshUnavailable, CredentialUnusable) as exc:
             logger.warning("preflight refresh of %s skipped: %s", credential_id, exc)
+    for staged in staged_refreshes:
+        await _publish_credential_refresh(session, store, staged)
+        refreshed.append(staged.credential_id)
     return refreshed
 
 
@@ -1052,7 +1127,7 @@ async def revoke_credential(
     credential_id: UUID,
     user_id: str,
 ) -> UserCredential:
-    """Destroy the material, keep the row (D14 provenance).
+    """Revoke now; delete the original and let bounded cleanup purge retained copies.
 
     Idempotent: revoking twice returns the same row untouched, because the
     caller retrying after a timeout must not get an error for the state they
@@ -1063,17 +1138,7 @@ async def revoke_credential(
         session, credential_id=credential_id, user_id=user_id
     )
     await session.refresh(credential)
-    contexts = list(
-        await session.scalars(
-            sa.select(JobLogRedactionContext)
-            .join(JobLogRedactionCredential)
-            .where(JobLogRedactionCredential.credential_id == credential_id)
-        )
-    )
     moment = datetime.now(UTC)
-    for context in contexts:
-        await store.delete(context.secret_ref)
-        context.invalidated_at = context.invalidated_at or moment
     await store.delete(credential.secret_ref)
     credential.is_default = False
     credential.revoked_at = credential.revoked_at or moment

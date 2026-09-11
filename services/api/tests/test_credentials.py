@@ -3531,3 +3531,115 @@ async def test_rotation_preserves_log_context_but_revocation_prevents_refresh(
             )
     with pytest.raises(JobLogRedactionUncertified):
         await load_job_log_redaction_materials(session, secret_store, job.job_id)
+
+
+@pytest.mark.parametrize("batch_kind", ["preflight", "sweep"])
+async def test_refresh_batches_never_hold_registry_or_row_locks_during_oauth(
+    isolated_engine, tmp_path, batch_kind
+) -> None:
+    from ge_api.services.credentials import (
+        preflight_refresh,
+        refresh_expiring_subscription_credentials,
+        revoke_credential,
+    )
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    store = LocalFileSecretStore(tmp_path / "network-locks")
+    user_id = "refresh-lock-owner"
+    now = int(datetime.now(UTC).timestamp())
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.flush()
+        credentials = [
+            await _codex_credential(
+                setup, store, user_id=user_id, exp=now + 900 + index
+            )
+            for index in range(2)
+        ]
+        await setup.commit()
+    credentials.sort(key=lambda credential: credential.credential_id)
+    ids = [credential.credential_id for credential in credentials]
+    revoked = credentials[-1]
+    calls = 0
+
+    async def respond(_request):
+        nonlocal calls
+        calls += 1
+        async with factory() as observer:
+            assert (
+                await observer.scalar(
+                    sa.text(
+                        "SELECT pg_try_advisory_xact_lock("
+                        "hashtextextended('ge:secret-reference-registry', 0))"
+                    )
+                )
+                is True
+            )
+            await observer.execute(
+                sa.select(UserCredential.credential_id)
+                .where(UserCredential.credential_id.in_(ids))
+                .with_for_update(nowait=True)
+            )
+            await observer.commit()
+        if calls == 2:
+            async with factory() as revoker:
+                await revoke_credential(
+                    revoker, store, credential_id=revoked.credential_id, user_id=user_id
+                )
+                await revoker.commit()
+        return httpx.Response(
+            200,
+            json={
+                "access_token": _codex_jwt(now + 86400 * 10),
+                "refresh_token": f"rotated-{calls}",
+                "id_token": "id-new",
+            },
+        )
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http,
+        factory() as writer,
+    ):
+        if batch_kind == "preflight":
+            with pytest.raises(CredentialUnusable, match="revoked during refresh"):
+                await preflight_refresh(
+                    writer,
+                    store,
+                    user_id=user_id,
+                    credential_ids=list(reversed(ids)),
+                    http=http,
+                )
+        else:
+            result = await refresh_expiring_subscription_credentials(
+                writer, store, within=timedelta(hours=6), http=http
+            )
+            assert result.refreshed == 1 and result.unavailable == 1
+        await writer.commit()
+    assert calls == 2
+    async with factory() as reader:
+        current = await reader.get(UserCredential, revoked.credential_id)
+        assert current.revoked_at is not None
+        assert current.secret_ref == revoked.secret_ref
+
+
+async def test_sweep_backfills_future_stored_expiry_without_starving_due_rows(
+    session, secret_store, users
+) -> None:
+    from ge_api.services.credentials import refresh_expiring_subscription_credentials
+
+    now = int(datetime.now(UTC).timestamp())
+    future = await _codex_credential(
+        session, secret_store, user_id=users["contributor"], exp=now + 86400 * 10
+    )
+    future.expires_at = None
+    await session.flush()
+    async with _token_endpoint(exp=now + 86400 * 20) as http:
+        first = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http, limit=1
+        )
+        assert first.refreshed == 0
+        assert future.expires_at == datetime.fromtimestamp(now + 86400 * 10, UTC)
+        second = await refresh_expiring_subscription_credentials(
+            session, secret_store, within=timedelta(hours=6), http=http, limit=1
+        )
+        assert second.considered == 0

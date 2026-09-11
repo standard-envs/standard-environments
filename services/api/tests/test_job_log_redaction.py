@@ -12,6 +12,7 @@ from ge_api.services.job_log_redaction import (
     JobLogRedactionUnavailable,
     JobLogRedactionUncertified,
     load_job_log_redaction_materials,
+    purge_revoked_job_log_contexts,
     record_job_log_redaction_context,
 )
 from ge_core.adapters.local_secrets import LocalFileSecretStore
@@ -259,6 +260,11 @@ async def test_revocation_purges_associated_copies_but_preserves_unrelated_conte
         user_id=users["contributor"],
     )
 
+    with pytest.raises(JobLogRedactionUncertified):
+        await load_job_log_redaction_materials(
+            session, context_store, context_job.job_id
+        )
+    assert await purge_revoked_job_log_contexts(session, context_store) == 1
     with pytest.raises(SecretNotFound):
         await context_store.get(purged.secret_ref)
     assert await context_store.get(kept.secret_ref)
@@ -361,6 +367,9 @@ async def test_capture_and_revocation_serialize_without_resurrecting_material(
             *([revoke_task] if revoke_task else []),
             return_exceptions=True,
         )
+    async with factory() as cleaner:
+        assert await purge_revoked_job_log_contexts(cleaner, secrets) == 1
+        await cleaner.commit()
     with pytest.raises(SecretNotFound):
         await secrets.get(ref)
     async with factory() as reader:
@@ -374,3 +383,81 @@ async def test_capture_and_revocation_serialize_without_resurrecting_material(
                 [material],
                 credential_ids=[credential.credential_id],
             )
+
+
+async def test_account_erasure_preserves_invalid_context_until_bounded_purge(
+    session, context_job, context_store, users
+):
+    from ge_api.db.tables import JobLogRedactionCredential, User
+    from ge_api.services.credentials import register_credential
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    credential = await register_credential(
+        session,
+        context_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="erased",
+        secret="sk-erased-context-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="erase",
+    )
+    context = await record_job_log_redaction_context(
+        session,
+        context_store,
+        context_job.job_id,
+        [await context_store.get(credential.secret_ref)],
+        credential_ids=[credential.credential_id],
+    )
+
+    await session.execute(sa.delete(User).where(User.user_id == users["contributor"]))
+
+    assert (
+        await session.scalar(sa.select(JobLogRedactionCredential.credential_id)) is None
+    )
+    with pytest.raises(JobLogRedactionUncertified):
+        await load_job_log_redaction_materials(
+            session, context_store, context_job.job_id
+        )
+    assert await purge_revoked_job_log_contexts(session, context_store) == 1
+    with pytest.raises(SecretNotFound):
+        await context_store.get(context.secret_ref)
+
+
+async def test_bounded_purge_retries_without_starving_newer_contexts(
+    session, context_job, tmp_path
+):
+    from datetime import UTC, datetime
+
+    class FailingStore(LocalFileSecretStore):
+        blocked = None
+        calls = []
+
+        async def delete(self, ref):
+            self.calls.append(ref)
+            if ref == self.blocked:
+                raise OSError("do not retain this secret-bearing error")
+            await super().delete(ref)
+
+    secrets = FailingStore(tmp_path / "retry-purge")
+    contexts = [
+        await record_job_log_redaction_context(
+            session, secrets, context_job.job_id, [str(i)]
+        )
+        for i in range(3)
+    ]
+    for context in contexts:
+        context.invalidated_at = datetime.now(UTC)
+    await session.flush()
+    contexts.sort(key=lambda context: context.context_id)
+    secrets.blocked = contexts[0].secret_ref
+    assert await purge_revoked_job_log_contexts(session, secrets, limit=1) == 0
+    assert len(secrets.calls) == 1
+    assert await purge_revoked_job_log_contexts(session, secrets, limit=1) == 1
+    assert len(secrets.calls) == 2
+    assert contexts[1].purged_at is not None
+    secrets.blocked = None
+    savepoint = await session.begin_nested()
+    assert await purge_revoked_job_log_contexts(session, secrets, limit=2) == 2
+    await savepoint.rollback()
+    assert await purge_revoked_job_log_contexts(session, secrets, limit=2) == 2

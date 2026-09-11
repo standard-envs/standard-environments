@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T18:22:22.574961+00:00",
+    "extracted_at": "2026-09-11T18:34:23.461722+00:00",
     "root_path": ".",
     "node_count": 336,
     "edge_count": 832,
@@ -273,13 +273,13 @@
       ],
       "description": "Architectural Decision Record: an imported OAuth subscription credential (Codex auth.json) is rotated by the platform against the provider's token endpoint, on a worker sweep and as a submit preflight, under a login the operator's own CLI never shares; retries re-resolve a revoked credential to the user's current one.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-11T18:06:40.255830Z",
+      "timestamp": "2026-09-11T18:34:13.296294Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8cf1bc40f78f07f3ba3607a8d508837f8f628573ddbf0ced87dbce87e2b9003f",
-        "word_count": 793,
+        "sha256": "7d3e79296d78eea340b339913264e4246a7c210035d759d2add72ca4026275b8",
+        "word_count": 818,
         "verified_count": 1
       }
     },
@@ -299,13 +299,13 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-11T18:06:40.255830Z",
+      "timestamp": "2026-09-11T18:34:13.296294Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a292fcb31f63ab9ab3a7bb8488cb5856f7a5ec6d6ab2bda35a0e63d6ccbca200",
-        "word_count": 917,
+        "sha256": "feb53a8d774b2c6392c784b69859c238795a8c867e5399e9271d0676007c323d",
+        "word_count": 942,
         "verified_count": 1
       }
     },
@@ -687,13 +687,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-11T18:06:40.255830Z",
+      "timestamp": "2026-09-11T18:34:13.296294Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b6f29d3aa811f45e3d36a9e25585235ba3bb402a745632b57ebf610bb352334d",
-        "word_count": 2396,
+        "sha256": "890ca7ff607716ddd3d04ebf3204909af0bad7a1154ecab8963539bce7a19efe",
+        "word_count": 2468,
         "verified_count": 1
       }
     },

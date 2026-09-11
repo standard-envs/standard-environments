@@ -3111,6 +3111,7 @@ async def test_inherited_context_revocation_survives_deleted_source_evidence(
         JobLogRedactionUncertified,
         load_job_log_redaction_credential_ids,
         load_job_log_redaction_materials,
+        purge_revoked_job_log_contexts,
         record_job_log_redaction_context,
     )
     from ge_core.ports.secrets import SecretNotFound
@@ -3170,6 +3171,11 @@ async def test_inherited_context_revocation_survives_deleted_source_evidence(
         user_id="dev-contributor",
     )
 
+    with pytest.raises(JobLogRedactionUncertified):
+        await load_job_log_redaction_materials(
+            session, service._services.secrets, target.job_id
+        )
+    assert await purge_revoked_job_log_contexts(session, service._services.secrets) == 2
     with pytest.raises(SecretNotFound):
         await service._services.secrets.get(first.secret_ref)
     with pytest.raises(JobLogRedactionUncertified):

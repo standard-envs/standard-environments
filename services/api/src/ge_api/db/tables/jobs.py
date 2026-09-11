@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
@@ -100,6 +100,10 @@ class JobLogRedactionContext(Base):
     secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False)
     created_at: Mapped[datetime] = created_at()
     invalidated_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    purged_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    purge_attempted_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True)
+    )
 
 
 class JobLogRedactionCredential(Base):
@@ -107,15 +111,20 @@ class JobLogRedactionCredential(Base):
 
     __tablename__ = "job_log_redaction_credentials"
 
+    association_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, primary_key=True, default=uuid4
+    )
+
     context_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("job_log_redaction_contexts.context_id", ondelete="CASCADE"),
-        primary_key=True,
+        nullable=False,
+        index=True,
     )
-    credential_id: Mapped[UUID] = mapped_column(
+    credential_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid,
-        sa.ForeignKey("user_credentials.credential_id", ondelete="RESTRICT"),
-        primary_key=True,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL"),
+        nullable=True,
         index=True,
     )
 

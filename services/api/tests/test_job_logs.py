@@ -800,3 +800,37 @@ def test_local_log_rechecks_file_type_after_open_without_blocking(
     monkeypatch.setattr(job_logs.os, "open", replace_with_fifo)
     with pytest.raises(ValueError, match="regular file"):
         job_logs.read_local_log_file(path, 100)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("with_root", [True, False])
+async def test_excess_companion_files_keep_bounded_diagnostics(
+    tmp_path, monkeypatch, with_root
+):
+    from ge_api.services import job_logs
+    from ge_core.scrubber import Scrubber
+
+    monkeypatch.setattr(job_logs, "MAX_LOG_FILES", 3)
+    secret = "originalOpaqueToken-" + "aB7cD9eF2" * 5
+    output = tmp_path / "output"
+    output.mkdir()
+    if with_root:
+        (output / "harbor.log").write_text("Root failure " + secret)
+    for index in range(8):
+        trial = output / f"trial-{index}"
+        trial.mkdir()
+        (trial / "trial.log").write_text("Trial failure " + secret)
+    storage = LocalFileStorage(tmp_path / "cas")
+    retained = await storage.put_dir_layered(output)
+
+    for log in (
+        local_log(
+            SimpleNamespace(job_id=uuid4(), output_dir=str(output)), Scrubber([secret])
+        ),
+        await retained_log(storage, retained.digest, "agent", Scrubber([secret])),
+    ):
+        assert log.status == "available"
+        assert log.truncated
+        assert secret not in log.content
+        assert ("Root failure" if with_root else "Trial failure") in log.content
+        assert log.content.count("failure") <= 3

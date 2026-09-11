@@ -79,6 +79,7 @@ from ge_api.services.job_log_redaction import (
     JobLogRedactionUncertified,
     load_job_log_redaction_credential_ids,
     load_job_log_redaction_materials,
+    purge_revoked_job_log_contexts,
     record_job_log_redaction_context,
 )
 from ge_api.services.jobs import prepare_grading_retry, prepare_task_job
@@ -3302,9 +3303,12 @@ class JobService:
             if swept_routes:
                 await session.commit()
                 touched += swept_routes
+            touched += await purge_revoked_job_log_contexts(
+                session, self._services.secrets
+            )
+            await session.commit()
             refreshed = await self._refresh_expiring_credentials(session)
-            # Commit even when nothing refreshed: the sweep's FOR UPDATE rows
-            # stay locked until this releases, blocking concurrent preflights.
+            # Release per-credential refresh locks before unrelated queue work.
             await session.commit()
             touched += refreshed
             indexed = await self._index_task_runtime(session)

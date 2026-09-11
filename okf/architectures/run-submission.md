@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-11T18:06:40.255830Z"
+timestamp: "2026-09-11T18:34:13.296294Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-11T18:06:40.255830Z"
-  method: "PR347 revocation follow-up: 29 focused capture and lineage tests plus 21 existing refresh/revoke/sweep tests passed. Explicit revocation erases associated masking copies, inherited identities survive source-evidence deletion, and serialized capture cannot recreate revoked material. Rotation preserves logs; invalidated source diagnostics do not block judge-only execution. Prior b4021b8b passed 4131 Python tests and shared static checks. No live migration or deployment claimed."
+  at: "2026-09-11T18:34:13.296294Z"
+  method: "PR347 lifecycle follow-up: 49 focused lifecycle tests passed, covering batch refresh lock freedom, stale refresh refusal, expiry backfill, account erasure, bounded fair purge and inherited captures. All 47 log-reader tests passed including root-log fallback above the companion cap. Prior f596d054 passed 4135 Python tests and static checks. Main merge conflicts were generated OKF only and regenerated. No live migration or deployment claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -279,15 +279,20 @@ Reads are bounded to a 16 MiB manifest and 32 MiB source log. The complete
 bounded log is verified and scrubbed against submitter credential values as well
 as recognized token patterns before returning its final 256 KiB, so
 truncation cannot expose credentials spanning the preview boundary and late
-errors remain visible. Larger sources return an explicit `too_large` state.
+errors remain visible. Larger sources return an explicit `too_large` state. Excess companion-file counts
+fall back to the root log when present, or a capped companion set otherwise,
+with the preview marked truncated.
 Before runner submission, the worker commits an append-only redaction context
 containing the exact injected agent, judge and gateway masking inputs. SecretStore
 holds the values; `job_log_redaction_contexts` contains only opaque references.
 Readers union all attempts, extracting sensitive JSON leaves as well as masking
 recognizable token formats. Original credential rotation or gateway-key deletion
 therefore does not remove those masking inputs. Explicit credential revocation
-erases its associated copies, including inherited regrade copies, and preserves
-an invalidated context so reads cannot fall back to incomplete masking. Missing or corrupt recorded
+immediately invalidates associated contexts, including inherited regrade copies.
+User erasure nulls credential associations instead of blocking deletion. A worker
+pass deletes at most 32 invalidated copies, recording attempts and completion;
+failed deletes rotate behind unattempted work. Physical cleanup is asynchronous,
+while reads immediately refuse incomplete masking. Missing or corrupt recorded
 contexts refuse access before cache reuse. Job deletion releases the references
 for the existing serialized secret garbage collector. A capture exceeding the
 1 MiB diagnostic limit persists an explicit unavailable marker instead of failing
@@ -309,7 +314,9 @@ subscription history without recorded inputs remains
 withheld. Capturing injected inputs does not capture arbitrary credentials minted
 inside a child process during execution: this is read-time masking, not a claim
 that raw stored artifacts were sanitized at their source. Missing artifacts and
-retrieval failures remain distinct states. The context table requires migration
+retrieval failures remain distinct states. OAuth batches complete their network calls under per-credential locks before
+short registry publication, so a slow token endpoint does not hold the global
+launch lock. The context tables require migration
 `f641a0d27e9b` before deploying the new worker or reader.
 Mutable local logs remain pending until execution terminates, so a partially
 written credential cannot escape through a live snapshot. Cloud cleanup failures
