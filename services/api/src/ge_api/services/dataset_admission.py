@@ -40,6 +40,12 @@ NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)
 NonNegative = Annotated[int, Field(ge=0)]
 SubOneReward = Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)]
 _DEFAULT_IMPORT_LIMITS = ImportLimits()
+_APPROVED_ORACLE_CALIBRATIONS: dict[tuple[str, str], dict[str, float]] = {
+    (
+        "deccan-ai/dra-bench",
+        "0433d1c0775249ab768eeded9575011b77dd52be",
+    ): {"dra-bench/cost-optimization-dra-001": 0.75},
+}
 _APPROVED_BLOCKER_CODES = frozenset(
     {
         "catalog_readiness:generated",
@@ -2662,6 +2668,16 @@ def _oracle_evidence_complete(
     reference: OracleEvidenceReference,
     covered: set[str],
 ) -> bool:
+    calibration = reference.calibration
+    if calibration is not None:
+        approved = _APPROVED_ORACLE_CALIBRATIONS.get(
+            (context.definition.source_id, context.definition.source_revision)
+        )
+        declared = {
+            control.task_id: control.expected_reward for control in calibration.controls
+        }
+        if approved is None or declared != approved:
+            return False
     document, digest_matches = _read_evidence(context, reference)
     if document is None or not digest_matches:
         return False
@@ -2669,7 +2685,7 @@ def _oracle_evidence_complete(
         document,
         context.task_identities,
         covered,
-        calibration=reference.calibration,
+        calibration=calibration,
     )
 
 

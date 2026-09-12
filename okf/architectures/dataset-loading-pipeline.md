@@ -182,8 +182,10 @@ control:
 }
 ```
 
-The enclosing admission receipt scopes the policy to one benchmark
-publication, while the control rows scope it to exact admitted task IDs.
+The platform accepts calibration only when its server-owned registry contains
+the exact source ID, immutable source revision, task IDs, and rewards. The
+enclosing admission receipt and control rows must match that approval exactly;
+producer-authored evidence cannot create or widen an exception.
 Expected rewards must be finite and strictly between zero and one; a perfect
 oracle uses the ordinary contract and a zero-reward oracle remains incomplete.
 Full admission also rejects an empty or duplicate control scope, a policy that

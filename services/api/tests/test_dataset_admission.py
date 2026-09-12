@@ -3517,6 +3517,46 @@ def test_full_validation_accepts_digest_pinned_nop_exception_evidence(
 
 def test_full_validation_accepts_digest_pinned_derivation_oracle_calibration(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_id = "enterpriseops/incident-1"
+    calibration = {
+        "controls": [{"expected_reward": 0.75, "task_id": task_id}],
+        "kind": "derivation_only_semantic_oracle",
+        "scope": "listed_tasks",
+    }
+    oracle = {
+        "calibration": calibration,
+        "kind": "oracle",
+        "scope": "sampled",
+        "status": "calibrated",
+        "task_ids": [task_id],
+        "trials": [{"exceptions": 0, "reward": 0.75, "task_id": task_id}],
+    }
+    oracle_bytes = _canonical_bytes(oracle)
+    (tmp_path / "enterpriseops/evidence/oracle.json").write_bytes(oracle_bytes)
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    reference = execution["oracle"]
+    assert isinstance(reference, dict)
+    reference["calibration"] = calibration
+    reference["digest"] = _digest(oracle_bytes)
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+    monkeypatch.setitem(
+        admission_module._APPROVED_ORACLE_CALIBRATIONS,
+        (definition.source_id, definition.source_revision),
+        {task_id: 0.75},
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "pass"
+    assert report.findings == ()
+
+
+def test_full_validation_rejects_unapproved_oracle_calibration(
+    tmp_path: Path,
 ) -> None:
     definition, receipt = _write_valid_catalog(tmp_path)
     task_id = "enterpriseops/incident-1"
@@ -3545,8 +3585,7 @@ def test_full_validation_accepts_digest_pinned_derivation_oracle_calibration(
 
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
-    assert report.decision == "pass"
-    assert report.findings == ()
+    assert "execution_evidence:oracle_incomplete" in _codes(report)
 
 
 # --- sampled gate evidence: 3 nop + 3 oracle + 3 real trials on the SAME tasks ---
