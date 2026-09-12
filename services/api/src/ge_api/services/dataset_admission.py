@@ -2496,7 +2496,7 @@ def _gate_document_complete(
         return False
     documented_policy = document.get("allowed_exception")
     if allowed_exception is None:
-        return documented_policy is None
+        return documented_policy is None and "trials" not in document
     if kind != "nop" or documented_policy != allowed_exception.model_dump(mode="json"):
         return False
     return _allowed_nop_exception_complete(

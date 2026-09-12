@@ -3653,6 +3653,18 @@ def test_nop_exception_evidence_requires_an_explicit_receipt_policy() -> None:
     )
 
 
+def test_nop_exception_trials_require_explicit_evidence_and_receipt_policy() -> None:
+    document = _expected_exception_nop_doc(task_ids=["ds/t1"])
+    document.pop("allowed_exception")
+
+    assert not _gate_document_complete(
+        document,
+        "nop",
+        {"ds/t1"},
+        {"ds/t1"},
+    )
+
+
 def test_gate_evidence_missing_a_real_agent_task_is_incomplete() -> None:
     inventory = {"ds/t1", "ds/t2", "ds/t3", "ds/t4"}
     doc = _gate_doc("nop", ["ds/t1", "ds/t2"])
