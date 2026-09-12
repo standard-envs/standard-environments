@@ -38,6 +38,7 @@ from ge_core.models.common import Digest
 
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 NonNegative = Annotated[int, Field(ge=0)]
+SubOneReward = Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)]
 _DEFAULT_IMPORT_LIMITS = ImportLimits()
 _APPROVED_BLOCKER_CODES = frozenset(
     {
@@ -262,6 +263,30 @@ class NopEvidenceReference(EvidenceReference):
     allowed_exception: AllowedNopExceptionPolicy | None = None
 
 
+class OracleCalibrationControl(_ClosedModel):
+    task_id: NonEmpty
+    expected_reward: SubOneReward
+
+
+class OracleCalibrationPolicy(_ClosedModel):
+    kind: Literal["derivation_only_semantic_oracle"]
+    scope: Literal["listed_tasks"]
+    controls: tuple[OracleCalibrationControl, ...]
+
+    @model_validator(mode="after")
+    def nonempty_unique_control_scope(self) -> Self:
+        task_ids = tuple(control.task_id for control in self.controls)
+        if not task_ids:
+            raise ValueError("oracle calibration policy requires a control scope")
+        if len(task_ids) != len(set(task_ids)):
+            raise ValueError("oracle calibration control scope must be unique")
+        return self
+
+
+class OracleEvidenceReference(EvidenceReference):
+    calibration: OracleCalibrationPolicy | None = None
+
+
 class RealAgentEvidence(EvidenceReference):
     environment_subtype: NonEmpty
 
@@ -306,7 +331,7 @@ class _TaskTreeManifestRow(_ClosedModel):
 
 class ExecutionEvidence(_ClosedModel):
     nop: NopEvidenceReference
-    oracle: EvidenceReference
+    oracle: OracleEvidenceReference
     real_agents: tuple[RealAgentEvidence, ...]
 
 
@@ -2550,6 +2575,66 @@ def _allowed_nop_exception_complete(
     return observed == gate_task_ids
 
 
+def _oracle_document_complete(
+    document: dict[str, object],
+    task_identities: set[str],
+    covered: set[str],
+    *,
+    calibration: OracleCalibrationPolicy | None = None,
+) -> bool:
+    """Validate ordinary or explicitly calibrated semantic oracle evidence.
+
+    Ordinary oracle evidence keeps the existing passing contract. A derivation-only
+    calibration instead requires one exception-free result whose reward exactly
+    matches each digest-pinned, task-scoped expectation.
+    """
+    if calibration is None:
+        return (
+            "calibration" not in document
+            and "trials" not in document
+            and _gate_document_complete(document, "oracle", task_identities, covered)
+        )
+    controls = calibration.controls
+    control_task_ids = [control.task_id for control in controls]
+    task_ids = document.get("task_ids")
+    if not (
+        document.get("kind") == "oracle"
+        and document.get("status") == "calibrated"
+        and document.get("calibration") == calibration.model_dump(mode="json")
+        and isinstance(task_ids, list)
+        and task_ids == control_task_ids
+        and set(control_task_ids).issubset(task_identities)
+        and covered.issubset(control_task_ids)
+    ):
+        return False
+    trials = document.get("trials")
+    if not isinstance(trials, list) or len(trials) != len(controls):
+        return False
+    expected = {control.task_id: control.expected_reward for control in controls}
+    observed: set[str] = set()
+    for trial in trials:
+        if not isinstance(trial, dict) or set(trial) != {
+            "exceptions",
+            "reward",
+            "task_id",
+        }:
+            return False
+        task_id = trial.get("task_id")
+        reward = trial.get("reward")
+        if not (
+            isinstance(task_id, str)
+            and task_id in expected
+            and task_id not in observed
+            and type(reward) is float
+            and reward == expected[task_id]
+            and type(trial.get("exceptions")) is int
+            and trial.get("exceptions") == 0
+        ):
+            return False
+        observed.add(task_id)
+    return observed == set(control_task_ids)
+
+
 def _gate_evidence_complete(
     context: _ValidationContext,
     reference: EvidenceReference,
@@ -2569,6 +2654,22 @@ def _gate_evidence_complete(
             if isinstance(reference, NopEvidenceReference)
             else None
         ),
+    )
+
+
+def _oracle_evidence_complete(
+    context: _ValidationContext,
+    reference: OracleEvidenceReference,
+    covered: set[str],
+) -> bool:
+    document, digest_matches = _read_evidence(context, reference)
+    if document is None or not digest_matches:
+        return False
+    return _oracle_document_complete(
+        document,
+        context.task_identities,
+        covered,
+        calibration=reference.calibration,
     )
 
 
@@ -2598,7 +2699,12 @@ def _validate_execution_evidence(
         ("nop", evidence.nop, "execution_evidence:nop_incomplete"),
         ("oracle", evidence.oracle, "execution_evidence:oracle_incomplete"),
     ):
-        if not _gate_evidence_complete(context, gate_reference, kind, real_task_ids):
+        complete = (
+            _oracle_evidence_complete(context, gate_reference, real_task_ids)
+            if isinstance(gate_reference, OracleEvidenceReference)
+            else _gate_evidence_complete(context, gate_reference, kind, real_task_ids)
+        )
+        if not complete:
             findings.append(
                 _execution_finding(
                     code,
@@ -2853,6 +2959,9 @@ __all__ = [
     "MetadataValue",
     "MetadataWaiver",
     "NopEvidenceReference",
+    "OracleCalibrationControl",
+    "OracleCalibrationPolicy",
+    "OracleEvidenceReference",
     "OutputInventory",
     "ProductMetadata",
     "RealAgentEvidence",

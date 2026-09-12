@@ -19,6 +19,7 @@ from ge_api.services.dataset_admission import (
     AdmissionReceipt,
     AdmissionReportCorrupt,
     AllowedNopExceptionPolicy,
+    OracleCalibrationPolicy,
     admission_report_from_document,
     build_admission_report,
     validate_dataset_admission,
@@ -3514,8 +3515,45 @@ def test_full_validation_accepts_digest_pinned_nop_exception_evidence(
     assert report.findings == ()
 
 
+def test_full_validation_accepts_digest_pinned_derivation_oracle_calibration(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_id = "enterpriseops/incident-1"
+    calibration = {
+        "controls": [{"expected_reward": 0.75, "task_id": task_id}],
+        "kind": "derivation_only_semantic_oracle",
+        "scope": "listed_tasks",
+    }
+    oracle = {
+        "calibration": calibration,
+        "kind": "oracle",
+        "scope": "sampled",
+        "status": "calibrated",
+        "task_ids": [task_id],
+        "trials": [{"exceptions": 0, "reward": 0.75, "task_id": task_id}],
+    }
+    oracle_bytes = _canonical_bytes(oracle)
+    (tmp_path / "enterpriseops/evidence/oracle.json").write_bytes(oracle_bytes)
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    reference = execution["oracle"]
+    assert isinstance(reference, dict)
+    reference["calibration"] = calibration
+    reference["digest"] = _digest(oracle_bytes)
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "pass"
+    assert report.findings == ()
+
+
 # --- sampled gate evidence: 3 nop + 3 oracle + 3 real trials on the SAME tasks ---
-from ge_api.services.dataset_admission import _gate_document_complete  # noqa: E402
+from ge_api.services.dataset_admission import (  # noqa: E402
+    _gate_document_complete,
+    _oracle_document_complete,
+)
 
 
 def _gate_doc(
@@ -3663,6 +3701,157 @@ def test_nop_exception_trials_require_explicit_evidence_and_receipt_policy() -> 
         {"ds/t1"},
         {"ds/t1"},
     )
+
+
+def _derivation_oracle_doc(
+    *,
+    task_rewards: list[tuple[str, float]] | None = None,
+) -> dict[str, object]:
+    values = task_rewards or [("ds/t1", 0.75), ("ds/t2", 0.625)]
+    calibration = {
+        "controls": [
+            {"expected_reward": reward, "task_id": task_id}
+            for task_id, reward in values
+        ],
+        "kind": "derivation_only_semantic_oracle",
+        "scope": "listed_tasks",
+    }
+    return _gate_doc(
+        "oracle",
+        [task_id for task_id, _ in values],
+        status="calibrated",
+        scope="sampled",
+        calibration=calibration,
+        trials=[
+            {"exceptions": 0, "reward": reward, "task_id": task_id}
+            for task_id, reward in values
+        ],
+    )
+
+
+def _derivation_oracle_policy(
+    document: dict[str, object],
+) -> OracleCalibrationPolicy:
+    return OracleCalibrationPolicy.model_validate_json(
+        json.dumps(document["calibration"])
+    )
+
+
+def test_derivation_oracle_is_complete_when_every_control_matches() -> None:
+    document = _derivation_oracle_doc()
+    policy = _derivation_oracle_policy(document)
+
+    assert _oracle_document_complete(
+        document,
+        {"ds/t1", "ds/t2", "ds/t3"},
+        {"ds/t1", "ds/t2"},
+        calibration=policy,
+    )
+
+
+@pytest.mark.parametrize(
+    ("mutation", "value"),
+    [
+        ("wrong_status", "passed"),
+        ("wrong_kind", "nop"),
+        ("wrong_reward", 0.74),
+        ("policy_mismatch", 0.74),
+        ("exception", 1),
+        ("missing_trial", None),
+        ("outside_task", "ds/t3"),
+        ("extra_trial_field", "unexpected"),
+    ],
+)
+def test_derivation_oracle_calibration_fails_closed_on_mismatch(
+    mutation: str, value: object
+) -> None:
+    document = _derivation_oracle_doc()
+    policy = _derivation_oracle_policy(document)
+    trials = document["trials"]
+    assert isinstance(trials, list)
+    first = trials[0]
+    assert isinstance(first, dict)
+    if mutation == "wrong_status":
+        document["status"] = value
+    elif mutation == "wrong_kind":
+        document["kind"] = value
+    elif mutation == "wrong_reward":
+        first["reward"] = value
+    elif mutation == "policy_mismatch":
+        calibration = document["calibration"]
+        assert isinstance(calibration, dict)
+        controls = calibration["controls"]
+        assert isinstance(controls, list)
+        control = controls[0]
+        assert isinstance(control, dict)
+        control["expected_reward"] = value
+    elif mutation == "exception":
+        first["exceptions"] = value
+    elif mutation == "missing_trial":
+        trials.pop()
+    elif mutation == "outside_task":
+        first["task_id"] = value
+    elif mutation == "extra_trial_field":
+        first["detail"] = value
+
+    assert not _oracle_document_complete(
+        document,
+        {"ds/t1", "ds/t2", "ds/t3"},
+        {"ds/t1", "ds/t2"},
+        calibration=policy,
+    )
+
+
+def test_derivation_oracle_evidence_requires_an_explicit_receipt_policy() -> None:
+    document = _derivation_oracle_doc(task_rewards=[("ds/t1", 0.75)])
+
+    assert not _oracle_document_complete(
+        document,
+        {"ds/t1"},
+        {"ds/t1"},
+    )
+
+
+def test_ordinary_oracle_rejects_undeclared_calibration_fields() -> None:
+    document = _derivation_oracle_doc(task_rewards=[("ds/t1", 0.75)])
+    document["status"] = "passed"
+
+    assert not _oracle_document_complete(
+        document,
+        {"ds/t1"},
+        {"ds/t1"},
+    )
+
+
+@pytest.mark.parametrize("expected_reward", [0.0, 1.0, -0.1, 1.1, float("nan")])
+def test_derivation_oracle_policy_requires_a_finite_sub_one_reward(
+    expected_reward: float,
+) -> None:
+    document = _derivation_oracle_doc(task_rewards=[("ds/t1", expected_reward)])
+
+    with pytest.raises(ValueError):
+        _derivation_oracle_policy(document)
+
+
+def test_derivation_oracle_policy_requires_unique_control_tasks() -> None:
+    document = _derivation_oracle_doc(
+        task_rewards=[("ds/t1", 0.75), ("ds/t1", 0.625)]
+    )
+
+    with pytest.raises(ValueError):
+        _derivation_oracle_policy(document)
+
+
+def test_nop_reference_cannot_declare_an_oracle_calibration() -> None:
+    receipt = _receipt()
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    nop = execution["nop"]
+    assert isinstance(nop, dict)
+    nop["calibration"] = _derivation_oracle_doc()["calibration"]
+
+    with pytest.raises(ValueError):
+        _validate(receipt)
 
 
 def test_gate_evidence_missing_a_real_agent_task_is_incomplete() -> None:

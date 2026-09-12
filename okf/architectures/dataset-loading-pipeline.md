@@ -155,6 +155,45 @@ the importer becomes eligible only after full receipt generation validated this
 evidence and emitted a passing, digest-pinned receipt. Producers without an
 explicit policy keep the existing behavior unchanged.
 
+The default oracle contract remains a `status: "passed"` attestation that the
+ordinary semantic oracle earned its required `1.0`. A derivation-only source
+that does not ship a complete expert deliverable may instead declare an
+explicit calibration under `execution_evidence.oracle.calibration`:
+
+```json
+{
+  "kind": "derivation_only_semantic_oracle",
+  "scope": "listed_tasks",
+  "controls": [
+    {"task_id": "dra-bench/cost-optimization-dra-001", "expected_reward": 0.75}
+  ]
+}
+```
+
+The digest-pinned oracle document must repeat that object exactly, use the
+distinct `status: "calibrated"`, and retain one closed result per listed
+control:
+
+```json
+{
+  "exceptions": 0,
+  "reward": 0.75,
+  "task_id": "dra-bench/cost-optimization-dra-001"
+}
+```
+
+The enclosing admission receipt scopes the policy to one benchmark
+publication, while the control rows scope it to exact admitted task IDs.
+Expected rewards must be finite and strictly between zero and one; a perfect
+oracle uses the ordinary contract and a zero-reward oracle remains incomplete.
+Full admission also rejects an empty or duplicate control scope, a policy that
+appears only in the evidence document, a policy/document mismatch, missing or
+extra trial fields, any exception, a task outside the admitted inventory, or a
+reward that differs from its declared expectation. Omitting the calibration
+keeps the ordinary `1.0` contract unchanged. This admission policy does not
+alter task verifiers or infer a calibration from failed gate output; an
+evidence producer must author the explicit policy and exact retained results.
+
 The remaining receipt sections (`identity`, `source_inventory`, `conversion_contract`, `conversion_index`, `output_inventory`, `product_metadata`) carry digests over the manifest, task index, generator script, and every intermediate above. The platform re-derives each digest during sync and again inside the workflow; any mismatch is a distinct blocker code (see Stage 4).
 
 An optional `license_evidence` section (ticket 134) pins zero or more README/LICENSE files as `{path, digest}` pairs so a producer can attest the source license without the platform trusting an unreviewed re-read. The closed schema itself rejects a duplicate declared path and any path not directly under the dataset root or the tasks path (e.g. a nested `docs/LICENSE` fails to parse, same as a schema violation). `_validate_license_evidence` re-hashes each declared path and blocks `license_evidence:missing_file` (unreadable, or the file's identity changed mid-read), `license_evidence:shape_mismatch` (a single file over `max_manifest_bytes`, or the declared set's combined size over `max_license_evidence_bytes`), or `license_evidence:digest_mismatch`. Curation binds the same evidence against its own README/LICENSE reads and refuses `license_evidence_mismatch` if a declared path was deleted, edited, or undeclared-but-present since admission, and likewise when an undeclared README/LICENSE candidate is present but fails to read (an absent candidate is simply skipped). Extraction itself is conservative: two README markers that disagree, a README marker that contradicts a LICENSE file, or a LICENSE text matching two license families (an Apache body with a bundled MIT grant) all resolve to `UNKNOWN` rather than a guess; canonical bodies are whitespace-normalized before signature matching so line-wrapped grants still match. A receipt that omits `license_evidence`, or declares it empty, is the safe default: curation records `license_expression: "UNKNOWN"` and never reads README/LICENSE at all; extraction runs only when the receipt declares at least one file. A dataset published as UNKNOWN may later be republished once with real license evidence -- `_classify_license_diff` judges the incoming manifest against the publication row's own `license_expression` (not the stored manifest's) and accepts an UNKNOWN-to-known backfill as an in-place update of `license_expression`/`license_source` only (`license_metadata_updated`) when every other manifest field is byte-identical. `manifest_digest` is never rewritten -- `run_groups.py` folds it into cohort identity, so rewriting it would split a benchmark's runs -- and a resubmission carrying the license the row already holds is a duplicate no-op. A known-to-known relicensing is still `identity_conflict`. The publish transaction re-classifies under its own lock even on the normal (non-precheck-matched) path, so a backfill another transaction lands between precheck and that lock still updates in place rather than colliding on a fresh insert.
