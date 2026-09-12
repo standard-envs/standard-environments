@@ -102,11 +102,11 @@ Loading is everything that happens *after* a bundle has been converted and gated
 
 The feed is the append-only, local-filesystem signal that a bundle passed its hp_verify gate. It is written by `hp_emit_completed.py` in the `harbor-portfolio` plugin (`~/Projects/plugins/plugins/harbor-portfolio/scripts/`), which conversion and finisher lanes call immediately after their commit; `hp_finish.py` appends the same record as its final step.
 
-- **Record**: `{"slug","hp_verify","nop","oracle","task_count","commit","ts","bundle_path"}`, keys sorted, one JSON object per line. `bundle_path` is `harbor-datasets/<slug>` relative to the workspace root.
+- **Record**: `{"slug","hp_verify","nop","oracle","task_count","commit","ts","bundle_path"}`, keys sorted, one JSON object per line. `bundle_path` is `harbor-datasets/<slug>` relative to the workspace root. A bundle whose nop contract is an expected verifier exception must additionally preserve the validated `allowed_exception` policy and per-trial outcomes described in Stage 2; the strings `nop: "passed"` and `oracle: "passed"` remain the loadability summary rather than replacing that evidence.
 - **Idempotency key**: `(slug, hp_verify)`. Re-emitting the same pass is a no-op; a re-gate that changes the bundle appends a *new* line with a new hash, which is the re-ingest signal. The file only grows; consumers tail by byte offset.
 - **Hold gate**: a truthy `hold` field in the bundle's `verification.json` blocks emission regardless of nop/oracle status. Emission, not hp_verify, is the choke point for withholding a mechanically sound bundle.
-- **Backfill**: `hp_emit_completed.py --backfill` rescans every bundle whose `verification.json` shows `nop == "passed"` and `oracle == "passed"` and emits any missing record using the bundle's last commit sha as the pass identity.
-- **Loadable record**: both `nop` and `oracle` equal `"passed"`. The direct (non-backfill) path copies whatever `verification.json` holds, so a consumer must filter on those two fields rather than assume every line is loadable. On 2026-09-02 one of the 121 fed slugs carried `oracle: "failed"`.
+- **Backfill**: `hp_emit_completed.py --backfill` rescans every bundle whose `verification.json` shows `nop == "passed"` and `oracle == "passed"` and emits any missing record using the bundle's last commit sha as the pass identity. Expected-exception nop evidence may produce `passed` only after the producer has checked every scoped trial against the closed policy below.
+- **Loadable record**: both `nop` and `oracle` equal `"passed"`. For an expected-exception nop, `passed` additionally requires the exact exception type, an empty answer, no reward file, one result per scoped task, and no task outside the declared scope. The direct (non-backfill) path copies whatever `verification.json` holds, so a consumer must filter on those fields rather than assume every line is loadable. On 2026-09-02 one of the 121 fed slugs carried `oracle: "failed"`.
 
 The platform does **not** tail this file itself. Its only consumer in the loading path is Stage 2, which reads it as the nop/oracle attestation for the admission receipt.
 
@@ -120,7 +120,7 @@ Intermediates are written under `<slug>/_work/`:
 |---|---|
 | `_work/admission-source.jsonl` | One canonical-JSON row per task: `source_task_id`, `name`, `instruction`, `environment_subtype`, `title`, `summary`, `domain`, `category` (+ `source_publication_date`). Declared in the receipt's `source_inventory` with a row count and column list. |
 | `_work/conversion-index.jsonl` | One row per task binding source identity to the Harbor task: `instruction_digest`, `task_tree_digest` (a digest over every regular file in the task directory; symlinks are refused), an optional `task_tree_manifest_digest` (254-D: the digest of that task's own line in `_work/task-tree-manifests.jsonl`, see below), and the `source_values_digest`. |
-| `_work/evidence/nop.json`, `_work/evidence/oracle.json` | Coverage evidence. `status` is `passed` only when every task in `task-index.json` shows that mode passed in `verification.json`, **or** the feed carries an `hp_verify` attestation for the slug with that mode `passed`. `source` records which of the two proved it. |
+| `_work/evidence/nop.json`, `_work/evidence/oracle.json` | Coverage evidence. `status` is `passed` only when every task in `task-index.json` shows that mode passed in `verification.json`, **or** the feed carries an `hp_verify` attestation for the slug with that mode `passed`. `source` records which of the two proved it. An exceptional nop also carries the exact `allowed_exception` object from the receipt plus one closed `trials[]` outcome per scoped task. |
 | `_work/evidence/real-agent-NN.json` | Up to ten summaries of real-agent trials taken from `verification.json` `runs[]` entries with `kind == "real_agent"` whose trials have `trajectory_present: true`. |
 
 The receipt's `decision` block is `{"status": "pass" | "blocked", "blockers": [...]}`. Admission requires execution evidence, and the three blocker codes it can emit are:
@@ -130,6 +130,30 @@ The receipt's `decision` block is `{"status": "pass" | "blocked", "blockers": [.
 | `execution_evidence:nop_incomplete` | Passing nop coverage of the real-agent tasks not proven |
 | `execution_evidence:oracle_incomplete` | Passing oracle coverage of the real-agent tasks not proven |
 | `execution_evidence:real_agent_incomplete` | Fewer than three real-agent trial summaries, **or** the set of `environment_subtype` values covered by those trials differs from the set present across the bundle's tasks |
+
+The default nop contract remains strict numeric success. A dataset may instead
+declare `execution_evidence.nop.allowed_exception` with exactly
+`{"exception_type": STRING, "scope": "listed_tasks", "task_ids": [...]}`.
+The digest-pinned nop document must repeat that object byte-for-value and carry
+exactly one trial summary for each listed task:
+
+```json
+{
+  "answer_bytes": 0,
+  "exception_type": "RewardFileNotFoundError",
+  "outcome": "expected_exception",
+  "reward_present": false,
+  "task_id": "scaleai/0103-adv"
+}
+```
+
+Full admission fails closed if the policy appears only in the evidence, appears
+on an oracle, names duplicate or out-of-scope tasks, or if any trial is absent,
+has another exception/outcome, has a nonempty answer, or produced a reward.
+Catalog sync and CLI-run inventory continue to consume the receipt decision, so
+the importer becomes eligible only after full receipt generation validated this
+evidence and emitted a passing, digest-pinned receipt. Producers without an
+explicit policy keep the existing behavior unchanged.
 
 The remaining receipt sections (`identity`, `source_inventory`, `conversion_contract`, `conversion_index`, `output_inventory`, `product_metadata`) carry digests over the manifest, task index, generator script, and every intermediate above. The platform re-derives each digest during sync and again inside the workflow; any mismatch is a distinct blocker code (see Stage 4).
 

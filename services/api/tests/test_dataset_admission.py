@@ -18,6 +18,7 @@ from ge_api.services.dataset_admission import (
     AdmissionFinding,
     AdmissionReceipt,
     AdmissionReportCorrupt,
+    AllowedNopExceptionPolicy,
     admission_report_from_document,
     build_admission_report,
     validate_dataset_admission,
@@ -3471,6 +3472,48 @@ def test_full_validation_accepts_complete_digest_pinned_inventory(
     assert report.findings == ()
 
 
+def test_full_validation_accepts_digest_pinned_nop_exception_evidence(
+    tmp_path: Path,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_id = "enterpriseops/incident-1"
+    policy = {
+        "exception_type": "RewardFileNotFoundError",
+        "scope": "listed_tasks",
+        "task_ids": [task_id],
+    }
+    nop = {
+        "allowed_exception": policy,
+        "kind": "nop",
+        "scope": "sampled",
+        "status": "passed",
+        "task_ids": [task_id],
+        "trials": [
+            {
+                "answer_bytes": 0,
+                "exception_type": "RewardFileNotFoundError",
+                "outcome": "expected_exception",
+                "reward_present": False,
+                "task_id": task_id,
+            }
+        ],
+    }
+    nop_bytes = _canonical_bytes(nop)
+    (tmp_path / "enterpriseops/evidence/nop.json").write_bytes(nop_bytes)
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    reference = execution["nop"]
+    assert isinstance(reference, dict)
+    reference["allowed_exception"] = policy
+    reference["digest"] = _digest(nop_bytes)
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert report.decision == "pass"
+    assert report.findings == ()
+
+
 # --- sampled gate evidence: 3 nop + 3 oracle + 3 real trials on the SAME tasks ---
 from ge_api.services.dataset_admission import _gate_document_complete  # noqa: E402
 
@@ -3492,6 +3535,134 @@ def test_full_corpus_gate_evidence_is_still_complete() -> None:
     inventory = {"ds/t1", "ds/t2", "ds/t3"}
     doc = _gate_doc("oracle", sorted(inventory), scope="full")
     assert _gate_document_complete(doc, "oracle", inventory, {"ds/t2"})
+
+
+def _expected_exception_nop_doc(
+    *,
+    task_ids: list[str] | None = None,
+    exception_type: str = "RewardFileNotFoundError",
+) -> dict[str, object]:
+    scoped_tasks = task_ids or ["ds/t1", "ds/t2"]
+    return _gate_doc(
+        "nop",
+        scoped_tasks,
+        scope="sampled",
+        allowed_exception={
+            "exception_type": exception_type,
+            "scope": "listed_tasks",
+            "task_ids": scoped_tasks,
+        },
+        trials=[
+            {
+                "answer_bytes": 0,
+                "exception_type": exception_type,
+                "outcome": "expected_exception",
+                "reward_present": False,
+                "task_id": task_id,
+            }
+            for task_id in scoped_tasks
+        ],
+    )
+
+
+def _expected_exception_policy(
+    document: dict[str, object],
+) -> AllowedNopExceptionPolicy:
+    return AllowedNopExceptionPolicy.model_validate_json(
+        json.dumps(document["allowed_exception"])
+    )
+
+
+def test_nop_expected_exception_policy_is_complete_when_every_trial_matches() -> None:
+    document = _expected_exception_nop_doc()
+    policy = _expected_exception_policy(document)
+
+    assert _gate_document_complete(
+        document,
+        "nop",
+        {"ds/t1", "ds/t2", "ds/t3"},
+        {"ds/t1", "ds/t2"},
+        allowed_exception=policy,
+    )
+
+
+@pytest.mark.parametrize(
+    ("mutation", "value"),
+    [
+        ("wrong_exception", "VerifierCrashed"),
+        ("wrong_outcome", "failed"),
+        ("nonempty_answer", 12),
+        ("unexpected_reward", True),
+        ("missing_trial", None),
+        ("task_outside_scope", "ds/t3"),
+    ],
+)
+def test_nop_expected_exception_policy_fails_closed_on_mismatch(
+    mutation: str, value: object
+) -> None:
+    document = _expected_exception_nop_doc()
+    policy = _expected_exception_policy(document)
+    trials = document["trials"]
+    assert isinstance(trials, list)
+    first = trials[0]
+    assert isinstance(first, dict)
+    if mutation == "wrong_exception":
+        first["exception_type"] = value
+    elif mutation == "wrong_outcome":
+        first["outcome"] = value
+    elif mutation == "nonempty_answer":
+        first["answer_bytes"] = value
+    elif mutation == "unexpected_reward":
+        first["reward_present"] = value
+    elif mutation == "missing_trial":
+        trials.pop()
+    elif mutation == "task_outside_scope":
+        first["task_id"] = value
+
+    assert not _gate_document_complete(
+        document,
+        "nop",
+        {"ds/t1", "ds/t2", "ds/t3"},
+        {"ds/t1", "ds/t2"},
+        allowed_exception=policy,
+    )
+
+
+def test_oracle_cannot_declare_an_allowed_exception_policy() -> None:
+    document = _expected_exception_nop_doc()
+    document["kind"] = "oracle"
+    policy = _expected_exception_policy(document)
+
+    assert not _gate_document_complete(
+        document,
+        "oracle",
+        {"ds/t1", "ds/t2"},
+        {"ds/t1", "ds/t2"},
+        allowed_exception=policy,
+    )
+
+
+def test_nop_exception_evidence_requires_an_explicit_receipt_policy() -> None:
+    document = _expected_exception_nop_doc(task_ids=["ds/t1"])
+
+    assert not _gate_document_complete(
+        document,
+        "nop",
+        {"ds/t1"},
+        {"ds/t1"},
+    )
+
+
+def test_nop_exception_trials_require_explicit_evidence_and_receipt_policy() -> None:
+    document = _expected_exception_nop_doc(task_ids=["ds/t1"])
+    document.pop("allowed_exception")
+
+    assert not _gate_document_complete(
+        document,
+        "nop",
+        {"ds/t1"},
+        {"ds/t1"},
+    )
 
 
 def test_gate_evidence_missing_a_real_agent_task_is_incomplete() -> None:

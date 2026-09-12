@@ -10,6 +10,7 @@ import pytest
 from ge_api.services.dataset_catalog import (
     CatalogCheckoutRefused,
     load_catalog_snapshot,
+    maintenance_blockers,
     parse_catalog_snapshot,
 )
 
@@ -475,3 +476,36 @@ def test_catalog_load_validates_each_receipt_without_erasing_other_rows(
         "blocked",
         "pass",
     ]
+
+
+def test_catalog_load_accepts_a_pass_receipt_with_a_scoped_nop_exception_policy(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "catalog"
+    entry = _entry(
+        dataset_id="example/fortress",
+        manifest_path="fortress/tasks/dataset.toml",
+        tasks_path="fortress/tasks",
+    )
+    receipt = json.loads(_receipt_bytes(entry))
+    receipt["execution_evidence"]["nop"]["allowed_exception"] = {
+        "exception_type": "RewardFileNotFoundError",
+        "scope": "listed_tasks",
+        "task_ids": ["example/task-1"],
+    }
+    receipt_bytes = (
+        json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+    )
+    entry["admission"] = {
+        "path": "fortress/admission.json",
+        "digest": _digest(receipt_bytes),
+    }
+    (root / "fortress").mkdir(parents=True)
+    (root / "fortress/admission.json").write_bytes(receipt_bytes)
+    (root / "catalog.json").write_bytes(_catalog_bytes(entry, schema_version="1.1"))
+
+    snapshot = load_catalog_snapshot(root)
+
+    assert snapshot.entries[0].blockers == ()
+    assert snapshot.entries[0].definition.admission_decision == "pass"
+    assert maintenance_blockers(snapshot.entries[0]) == ()

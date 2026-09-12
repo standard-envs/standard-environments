@@ -244,6 +244,24 @@ class EvidenceReference(_ClosedModel):
     digest: Digest
 
 
+class AllowedNopExceptionPolicy(_ClosedModel):
+    exception_type: NonEmpty
+    scope: Literal["listed_tasks"]
+    task_ids: tuple[NonEmpty, ...]
+
+    @model_validator(mode="after")
+    def nonempty_unique_task_scope(self) -> Self:
+        if not self.task_ids:
+            raise ValueError("allowed nop exception policy requires a task scope")
+        if len(self.task_ids) != len(set(self.task_ids)):
+            raise ValueError("allowed nop exception task scope must be unique")
+        return self
+
+
+class NopEvidenceReference(EvidenceReference):
+    allowed_exception: AllowedNopExceptionPolicy | None = None
+
+
 class RealAgentEvidence(EvidenceReference):
     environment_subtype: NonEmpty
 
@@ -287,7 +305,7 @@ class _TaskTreeManifestRow(_ClosedModel):
 
 
 class ExecutionEvidence(_ClosedModel):
-    nop: EvidenceReference
+    nop: NopEvidenceReference
     oracle: EvidenceReference
     real_agents: tuple[RealAgentEvidence, ...]
 
@@ -2458,6 +2476,8 @@ def _gate_document_complete(
     kind: str,
     task_identities: set[str],
     covered: set[str],
+    *,
+    allowed_exception: AllowedNopExceptionPolicy | None = None,
 ) -> bool:
     """Passed on a non-empty, unique set of admitted tasks that covers every task the
     real-agent evidence ran on; ``scope: full | sampled`` are both accepted."""
@@ -2472,7 +2492,62 @@ def _gate_document_complete(
     ):
         return False
     ids = set(task_ids)
-    return ids.issubset(task_identities) and covered.issubset(ids)
+    if not (ids.issubset(task_identities) and covered.issubset(ids)):
+        return False
+    documented_policy = document.get("allowed_exception")
+    if allowed_exception is None:
+        return documented_policy is None and "trials" not in document
+    if kind != "nop" or documented_policy != allowed_exception.model_dump(mode="json"):
+        return False
+    return _allowed_nop_exception_complete(
+        allowed_exception,
+        document.get("trials"),
+        ids,
+    )
+
+
+def _allowed_nop_exception_complete(
+    policy: AllowedNopExceptionPolicy,
+    trials: object,
+    gate_task_ids: set[str],
+) -> bool:
+    """Validate a nop gate whose expected result is one exact verifier exception.
+
+    The evidence producer must retain one closed trial summary for every scoped
+    task.  This keeps the policy narrow: it cannot turn a nonempty answer, a
+    numeric reward, another exception, or an absent result into a passing nop.
+    """
+    if not (
+        policy.scope == "listed_tasks"
+        and set(policy.task_ids) == gate_task_ids
+        and isinstance(trials, list)
+        and len(trials) == len(gate_task_ids)
+    ):
+        return False
+    observed: set[str] = set()
+    for trial in trials:
+        if not isinstance(trial, dict) or set(trial) != {
+            "answer_bytes",
+            "exception_type",
+            "outcome",
+            "reward_present",
+            "task_id",
+        }:
+            return False
+        task_id = trial.get("task_id")
+        if not (
+            isinstance(task_id, str)
+            and task_id in gate_task_ids
+            and task_id not in observed
+            and trial.get("outcome") == "expected_exception"
+            and trial.get("exception_type") == policy.exception_type
+            and type(trial.get("answer_bytes")) is int
+            and trial.get("answer_bytes") == 0
+            and trial.get("reward_present") is False
+        ):
+            return False
+        observed.add(task_id)
+    return observed == gate_task_ids
 
 
 def _gate_evidence_complete(
@@ -2484,7 +2559,17 @@ def _gate_evidence_complete(
     document, digest_matches = _read_evidence(context, reference)
     if document is None or not digest_matches:
         return False
-    return _gate_document_complete(document, kind, context.task_identities, covered)
+    return _gate_document_complete(
+        document,
+        kind,
+        context.task_identities,
+        covered,
+        allowed_exception=(
+            reference.allowed_exception
+            if isinstance(reference, NopEvidenceReference)
+            else None
+        ),
+    )
 
 
 def _real_agent_task_ids(document: dict[str, object]) -> set[str] | None:
@@ -2757,6 +2842,7 @@ __all__ = [
     "AdmissionReceipt",
     "AdmissionReport",
     "AdmissionReportCorrupt",
+    "AllowedNopExceptionPolicy",
     "ConversionContract",
     "ConversionDisposition",
     "ConversionIndex",
@@ -2766,6 +2852,7 @@ __all__ = [
     "MetadataDisposition",
     "MetadataValue",
     "MetadataWaiver",
+    "NopEvidenceReference",
     "OutputInventory",
     "ProductMetadata",
     "RealAgentEvidence",
