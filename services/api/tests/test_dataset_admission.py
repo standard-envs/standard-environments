@@ -3701,6 +3701,42 @@ def test_full_validation_rejects_calibration_when_an_unapproved_task_is_added(
     assert "execution_evidence:oracle_incomplete" not in _codes(report)
 
 
+def test_rli_oracle_calibration_approval_is_bound_to_reviewed_content() -> None:
+    approval = admission_module._APPROVED_ORACLE_CALIBRATIONS[
+        (
+            "cais/rli-public-set",
+            "9082f6552f35a12b4c792959d8352d092de35404",
+        )
+    ]
+
+    assert approval == admission_module._OracleCalibrationApproval(
+        catalog_dataset_id="rli/rli",
+        manifest_digest=(
+            "sha256:847a48885754c39bb0ff2df56d01bff1ffb1f8c79315d11ea093a34568509b8e"
+        ),
+        source_artifact_digests=frozenset(
+            {"sha256:13bbc93931229ab33ea6142a4f05b117daf72c796c4b331c89210f2bb3ec2a28"}
+        ),
+        task_identity_count=10,
+        task_identity_digest=(
+            "sha256:dd334e23c62fa0f787afff866a022a4f22bc5331e755f460eb8ea0df3ad3b64b"
+        ),
+        task_tree_set_digest=(
+            "sha256:45591c3655e79217182ac2b9749612da42ad031465c5b61310fde744809456d7"
+        ),
+        conversion_mapping_digest=(
+            "sha256:0905900e20e93824ebaab02208efda3c6023a2ca9b9129dc633a5c73d2e95886"
+        ),
+        controls=(
+            (
+                "rli/apartment-interior-design-006",
+                0.909091,
+                "sha256:a78f0ed157b823f1bca9b3f5bf85f7680e67604e26b862613a4d50cb4c5deb75",
+            ),
+        ),
+    )
+
+
 @pytest.mark.parametrize(
     "approval_mismatch",
     [
