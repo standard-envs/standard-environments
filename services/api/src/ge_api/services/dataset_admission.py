@@ -2697,8 +2697,13 @@ def _oracle_document_complete(
     *,
     calibration: OracleCalibrationPolicy | None = None,
 ) -> bool:
-    """Validate ordinary or explicitly calibrated semantic-oracle evidence.
-    Calibration requires digest-pinned, exception-free results at approved rewards."""
+    """Validate ordinary or explicitly calibrated semantic oracle evidence.
+
+    Ordinary oracle evidence keeps the existing passing contract. A derivation-only
+    calibration instead requires one exception-free result whose reward exactly
+    matches each digest-pinned, task-scoped expectation. The same sampled oracle
+    document may retain ordinary controls, but each one must earn exactly 1.0.
+    """
     if calibration is None:
         return (
             "calibration" not in document
@@ -2707,19 +2712,23 @@ def _oracle_document_complete(
         )
     controls = calibration.controls
     control_task_ids = [control.task_id for control in controls]
+    calibrated_ids = set(control_task_ids)
     task_ids = document.get("task_ids")
     if not (
         document.get("kind") == "oracle"
         and document.get("status") == "calibrated"
         and document.get("calibration") == calibration.model_dump(mode="json")
         and isinstance(task_ids, list)
-        and task_ids == control_task_ids
-        and set(control_task_ids).issubset(task_identities)
-        and covered.issubset(control_task_ids)
+        and task_ids
+        and all(isinstance(task_id, str) for task_id in task_ids)
+        and len(task_ids) == len(set(task_ids))
+        and calibrated_ids.issubset(task_ids)
+        and set(task_ids).issubset(task_identities)
+        and covered.issubset(task_ids)
     ):
         return False
     trials = document.get("trials")
-    if not isinstance(trials, list) or len(trials) != len(controls):
+    if not isinstance(trials, list) or len(trials) != len(task_ids):
         return False
     expected = {control.task_id: control.expected_reward for control in controls}
     observed: set[str] = set()
@@ -2734,16 +2743,16 @@ def _oracle_document_complete(
         reward = trial.get("reward")
         if not (
             isinstance(task_id, str)
-            and task_id in expected
+            and task_id in task_ids
             and task_id not in observed
             and type(reward) is float
-            and reward == expected[task_id]
+            and reward == expected.get(task_id, 1.0)
             and type(trial.get("exceptions")) is int
             and trial.get("exceptions") == 0
         ):
             return False
         observed.add(task_id)
-    return observed == set(control_task_ids)
+    return observed == set(task_ids)
 
 
 def _gate_evidence_complete(

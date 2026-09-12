@@ -4145,6 +4145,66 @@ def test_derivation_oracle_is_complete_when_every_control_matches() -> None:
     )
 
 
+def _mixed_oracle_doc() -> tuple[dict[str, object], OracleCalibrationPolicy]:
+    document = _derivation_oracle_doc(task_rewards=[("ds/t1", 0.75)])
+    task_ids = document["task_ids"]
+    trials = document["trials"]
+    assert isinstance(task_ids, list)
+    assert isinstance(trials, list)
+    task_ids.extend(["ds/t2", "ds/t3"])
+    trials.extend(
+        [
+            {"exceptions": 0, "reward": 1.0, "task_id": "ds/t2"},
+            {"exceptions": 0, "reward": 1.0, "task_id": "ds/t3"},
+        ]
+    )
+    return document, _derivation_oracle_policy(document)
+
+
+def test_calibrated_oracle_may_include_ordinary_perfect_controls() -> None:
+    document, policy = _mixed_oracle_doc()
+
+    assert _oracle_document_complete(
+        document,
+        {"ds/t1", "ds/t2", "ds/t3", "ds/t4"},
+        {"ds/t1", "ds/t2", "ds/t3"},
+        calibration=policy,
+    )
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "unapproved_subperfect_task",
+        "missing_ordinary_trial",
+        "ordinary_reward_drift",
+        "real_coverage_outside_union",
+    ],
+)
+def test_mixed_calibrated_oracle_fails_closed(mutation: str) -> None:
+    document, policy = _mixed_oracle_doc()
+    trials = document["trials"]
+    assert isinstance(trials, list)
+    ordinary = trials[1]
+    assert isinstance(ordinary, dict)
+    covered = {"ds/t1", "ds/t2", "ds/t3"}
+    if mutation == "unapproved_subperfect_task":
+        ordinary["reward"] = 0.9
+    elif mutation == "missing_ordinary_trial":
+        trials.pop()
+    elif mutation == "ordinary_reward_drift":
+        ordinary["reward"] = 0.999999
+    elif mutation == "real_coverage_outside_union":
+        covered.add("ds/t4")
+
+    assert not _oracle_document_complete(
+        document,
+        {"ds/t1", "ds/t2", "ds/t3", "ds/t4"},
+        covered,
+        calibration=policy,
+    )
+
+
 @pytest.mark.parametrize(
     ("mutation", "value"),
     [
