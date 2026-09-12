@@ -3546,7 +3546,13 @@ def test_full_validation_accepts_digest_pinned_derivation_oracle_calibration(
     monkeypatch.setitem(
         admission_module._APPROVED_ORACLE_CALIBRATIONS,
         (definition.source_id, definition.source_revision),
-        {task_id: 0.75},
+        admission_module._OracleCalibrationApproval(
+            source_artifact_digests=frozenset(
+                artifact["digest"]
+                for artifact in receipt["source_inventory"]["artifacts"]
+            ),
+            controls=((task_id, 0.75, _conversion_index_row()["task_tree_digest"]),),
+        ),
     )
 
     report = validate_dataset_admission(tmp_path, definition, mode="full")
@@ -3555,8 +3561,11 @@ def test_full_validation_accepts_digest_pinned_derivation_oracle_calibration(
     assert report.findings == ()
 
 
-def test_full_validation_rejects_unapproved_oracle_calibration(
+@pytest.mark.parametrize("approval_mismatch", ["source_digest", "task_tree_digest"])
+def test_full_validation_rejects_calibration_for_untrusted_content(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    approval_mismatch: str,
 ) -> None:
     definition, receipt = _write_valid_catalog(tmp_path)
     task_id = "enterpriseops/incident-1"
@@ -3582,6 +3591,26 @@ def test_full_validation_rejects_unapproved_oracle_calibration(
     reference["calibration"] = calibration
     reference["digest"] = _digest(oracle_bytes)
     definition = _rewrite_receipt(tmp_path, definition, receipt)
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    source_digests = frozenset(
+        str(artifact["digest"]) for artifact in artifacts if isinstance(artifact, dict)
+    )
+    task_tree_digest = str(_conversion_index_row()["task_tree_digest"])
+    if approval_mismatch == "source_digest":
+        source_digests = frozenset({"sha256:" + "0" * 64})
+    else:
+        task_tree_digest = "sha256:" + "0" * 64
+    monkeypatch.setitem(
+        admission_module._APPROVED_ORACLE_CALIBRATIONS,
+        (definition.source_id, definition.source_revision),
+        admission_module._OracleCalibrationApproval(
+            source_artifact_digests=source_digests,
+            controls=((task_id, 0.75, task_tree_digest),),
+        ),
+    )
 
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 

@@ -40,11 +40,30 @@ NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)
 NonNegative = Annotated[int, Field(ge=0)]
 SubOneReward = Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)]
 _DEFAULT_IMPORT_LIMITS = ImportLimits()
-_APPROVED_ORACLE_CALIBRATIONS: dict[tuple[str, str], dict[str, float]] = {
+
+
+@dataclass(frozen=True, slots=True)
+class _OracleCalibrationApproval:
+    source_artifact_digests: frozenset[str]
+    controls: tuple[tuple[str, float, str], ...]
+
+
+_APPROVED_ORACLE_CALIBRATIONS: dict[tuple[str, str], _OracleCalibrationApproval] = {
     (
         "deccan-ai/dra-bench",
         "0433d1c0775249ab768eeded9575011b77dd52be",
-    ): {"dra-bench/cost-optimization-dra-001": 0.75},
+    ): _OracleCalibrationApproval(
+        source_artifact_digests=frozenset(
+            {"sha256:1a7d3b4ce0b071a063ed1dcc87370e8a04d1b487ea2fe0a8e300f1d0bd178b79"}
+        ),
+        controls=(
+            (
+                "dra-bench/cost-optimization-dra-001",
+                0.75,
+                "sha256:7378057ac500cbc76d903175e2ff1020f8fa20bf618422a3c27ddd166b3994d9",
+            ),
+        ),
+    ),
 }
 _APPROVED_BLOCKER_CODES = frozenset(
     {
@@ -2673,10 +2692,34 @@ def _oracle_evidence_complete(
         approved = _APPROVED_ORACLE_CALIBRATIONS.get(
             (context.definition.source_id, context.definition.source_revision)
         )
-        declared = {
-            control.task_id: control.expected_reward for control in calibration.controls
+        source_digests = frozenset(
+            str(artifact.digest)
+            for artifact in context.receipt.source_inventory.artifacts
+        )
+        conversion_rows = {
+            row.harbor_name: str(row.task_tree_digest)
+            for row in context.conversion_rows
         }
-        if approved is None or declared != approved:
+        declared = {
+            control.task_id: (
+                control.expected_reward,
+                conversion_rows.get(control.task_id),
+            )
+            for control in calibration.controls
+        }
+        approved_controls = (
+            {}
+            if approved is None
+            else {
+                task_id: (reward, task_tree_digest)
+                for task_id, reward, task_tree_digest in approved.controls
+            }
+        )
+        if (
+            approved is None
+            or source_digests != approved.source_artifact_digests
+            or declared != approved_controls
+        ):
             return False
     document, digest_matches = _read_evidence(context, reference)
     if document is None or not digest_matches:
