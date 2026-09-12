@@ -3834,9 +3834,7 @@ def test_derivation_oracle_policy_requires_a_finite_sub_one_reward(
 
 
 def test_derivation_oracle_policy_requires_unique_control_tasks() -> None:
-    document = _derivation_oracle_doc(
-        task_rewards=[("ds/t1", 0.75), ("ds/t1", 0.625)]
-    )
+    document = _derivation_oracle_doc(task_rewards=[("ds/t1", 0.75), ("ds/t1", 0.625)])
 
     with pytest.raises(ValueError):
         _derivation_oracle_policy(document)
