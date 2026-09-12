@@ -198,14 +198,16 @@ def _reconstruct_missing_reward_details(trial_dir: Path) -> None:
         rewards[dimension] = float(raw_value)
     reward_file = _json_object(verifier_dir / "reward.json")
     if reward_file is not None:
-        normalized_reward_file = {
-            key: float(value)
-            for key, value in reward_file.items()
-            if isinstance(key, str)
-            and not isinstance(value, bool)
-            and isinstance(value, (int, float))
-            and math.isfinite(float(value))
-        }
+        normalized_reward_file: dict[str, float] = {}
+        for key, value in reward_file.items():
+            if not (
+                isinstance(key, str)
+                and key
+                and isinstance(value, (bool, int, float))
+                and math.isfinite(float(value))
+            ):
+                raise ValueError("reward.json contains an invalid reward map")
+            normalized_reward_file[key] = float(value)
         if normalized_reward_file != rewards or len(normalized_reward_file) != len(
             reward_file
         ):

@@ -305,6 +305,57 @@ async def test_missing_reward_details_is_reconstructed_from_exact_result_rewards
     }
 
 
+@pytest.mark.asyncio
+async def test_boolean_reward_sidecar_matches_harbor_numeric_aggregate(
+    tmp_path: Path,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    (source_trial / "verifier/reward-details.json").unlink()
+    (source_trial / "result.json").write_text(
+        json.dumps({"verifier_result": {"rewards": {"all_pass": 0.0, "reward": 0.0}}})
+    )
+    (source_trial / "verifier/reward.json").write_text(
+        '{"all_pass": false, "reward": 0.0}\n'
+    )
+
+    stored = await store_cli_trial_artifacts(
+        LocalFileStorage(tmp_path / "object-store"),
+        tmp_path / "artifact-cache",
+        projected_job_id=uuid4(),
+        trial_name=trial_name,
+        source_job_dir=source_job,
+        source_trial_dir=source_trial,
+    )
+
+    details = json.loads(
+        (stored.output_dir / trial_name / "verifier/reward-details.json").read_text()
+    )
+    assert details["all_pass"]["score"] == 0.0
+    assert details["reward"]["score"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_boolean_reward_sidecar_still_rejects_a_numeric_disagreement(
+    tmp_path: Path,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    (source_trial / "verifier/reward-details.json").unlink()
+    (source_trial / "result.json").write_text(
+        json.dumps({"verifier_result": {"rewards": {"all_pass": 0.0}}})
+    )
+    (source_trial / "verifier/reward.json").write_text('{"all_pass": true}\n')
+
+    with pytest.raises(ValueError, match="reward.json disagrees"):
+        await store_cli_trial_artifacts(
+            LocalFileStorage(tmp_path / "object-store"),
+            tmp_path / "artifact-cache",
+            projected_job_id=uuid4(),
+            trial_name=trial_name,
+            source_job_dir=source_job,
+            source_trial_dir=source_trial,
+        )
+
+
 def test_attach_stored_artifacts_enriches_replay_without_changing_identity(
     tmp_path: Path,
 ) -> None:
