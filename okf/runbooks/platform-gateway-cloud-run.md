@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-11T00:04:00Z"
+timestamp: "2026-09-13T16:10:00Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/config.py"
 verified:
   by: "controller"
-  at: "2026-09-11T00:04:00Z"
-  method: "Created the CheaperInference secrets and gateway revision, synchronized 60 models, completed a paid request, then added the scheduled catalog job with a creation-only targeted apply. Direct execution mdnwl and Scheduler OAuth execution qvt6z passed. Security-hardened image ffead06c then passed execution dfwwb with 60 upserts and 0 retirements. Unrelated pending Cloud SQL hardening was deliberately not applied."
+  at: "2026-09-13T16:10:00Z"
+  method: "PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"

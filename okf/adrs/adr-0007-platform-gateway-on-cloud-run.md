@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-11T20:37:00Z"
+timestamp: "2026-09-13T16:10:00Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-11T20:37:00Z"
-  method: "PR348 late security review: cache prices reach transient LiteLLM registrations and stale queued prices are refused before activation. Focused core/API/worker plus migration checks passed; no new live acceptance is claimed."
+  at: "2026-09-13T16:10:00Z"
+  method: "PR357 source review: the ADR was reconciled with the inference-only runtime facade and IAM-only management topology. Live apply remains pending."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
