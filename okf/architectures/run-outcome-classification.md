@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-11T20:37:00Z"
+timestamp: "2026-09-13T14:23:26Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-11T20:37:00Z"
-  method: "PR348 late-review re-attestation: transient BYOK aliases are canonicalized in job aggregates before replay authentication and persistence. Trial outcome authority is unchanged; the focused API check passed."
+  at: "2026-09-13T14:23:26Z"
+  method: "PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK aliases are canonicalized in job aggregates before replay authentication and persistence. Trial outcome authority is unchanged; the focused API check passed."
   status: pass
 stale_after: "2027-09-04"
 related:

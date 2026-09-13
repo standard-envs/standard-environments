@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-11T20:25:00Z"
+timestamp: "2026-09-13T14:23:27Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -19,9 +19,9 @@ sources:
   - "services/api/src/ge_api/services/agents.py"
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
 verified:
-  by: "claude/lane-229d-admission"
-  at: "2026-09-11T20:25:00Z"
-  method: "PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
+  by: "controller"
+  at: "2026-09-13T14:23:27Z"
+  method: "PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
   status: pass
 stale_after: "2027-08-31"
 related:
@@ -92,6 +92,18 @@ CheaperInference BYOK routes are absent while the server kill switch is off.
 When present they carry compact canonical `choices`; the API intentionally omits
 the repeated full `models` metadata from each harness row. Price authority stays
 in the server-side admission catalog.
+
+## Shared Model Lists (PR 236)
+
+The list envelope is `AgentRosterPage`: a `Page[AgentRosterRead]` plus
+`shared_models`, a table keyed by content hash. After paging, every catalog
+whose `models` list appears more than once on the page (`model_catalog`,
+`gateway_models`, `self_hosted_models`, each `model_routes[].catalog`) carries
+`models_ref` and an empty `models`; the full rows live once in
+`shared_models[models_ref]`. `choices` stay inline so selection never depends
+on the table, and a page with no repeats omits `shared_models`. The web client
+hydrates references in `fetchAgentRoster` and refuses a dangling one. Measured
+on the dev roster: 18.2 MB became 0.37 MB for 53 agents.
 
 ## Example Gateway-Proven Item
 
