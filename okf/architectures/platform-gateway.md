@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-13T00:00:00Z"
+timestamp: "2026-09-13T18:21:48Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-11T23:15:24Z"
-  method: "Post-PR348 security follow-up: every CheaperInference BYOK launch attempt rechecks the containment switch and retained price freshness, including retries with an existing LiteLLM token. Focused worker regression and static checks pass; no new live acceptance is claimed."
+  at: "2026-09-13T18:21:48Z"
+  method: "PR361 live verification: disabling the Cloud Run invoker IAM check made the runtime facade publicly reachable while its route allowlist continued to reject management paths."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -82,7 +82,9 @@ In Cloud Run they are different origins. The management origin requires an
 audience-bound IAM token in `X-Serverless-Authorization` plus the LiteLLM
 master key in `Authorization`. The public runtime facade has no secrets or
 database access and forwards only explicit inference routes, preserving the
-job virtual key in `Authorization`. They can be the same only locally: the laptop
+job virtual key in `Authorization`. Its Cloud Run service disables the platform
+invoker IAM check because organization policy made an `allUsers` binding alone
+insufficient for public reachability. They can be the same only locally: the laptop
 reaches it at `127.0.0.1:4000`, a Docker Desktop container at
 `host.docker.internal:4000`, and a GCP Batch VM not at all.
 

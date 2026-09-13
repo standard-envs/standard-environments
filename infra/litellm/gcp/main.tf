@@ -305,10 +305,11 @@ resource "google_cloud_run_v2_service_iam_member" "management_invoker" {
 }
 
 resource "google_cloud_run_v2_service" "runtime_proxy" {
-  name                = "${local.name}-runtime"
-  location            = var.region
-  ingress             = "INGRESS_TRAFFIC_ALL"
-  deletion_protection = false
+  name                 = "${local.name}-runtime"
+  location             = var.region
+  ingress              = "INGRESS_TRAFFIC_ALL"
+  invoker_iam_disabled = true
+  deletion_protection  = false
 
   template {
     service_account                  = google_service_account.runtime_proxy.email
