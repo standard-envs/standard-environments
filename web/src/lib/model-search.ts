@@ -16,6 +16,8 @@ export interface OpenRouterModelOption {
   readonly supportedParameters?: readonly string[];
   readonly available: boolean;
   readonly availabilityReason?: string;
+  /** True when the current live OpenRouter response supplied the refusal. */
+  readonly availabilityReasonFromLive?: boolean;
   readonly routes: readonly ModelRoute[];
   /** Present only for a user-funded gateway route. */
   readonly credentialId?: string;
