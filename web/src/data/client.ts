@@ -860,8 +860,7 @@ type SharedModels = Record<
   readonly z.infer<typeof agentCatalogModelWireSchema>[]
 >;
 
-/** A referenced list is hydrated from the page table; a dangling reference
- *  is a server bug and must not read as "no models". */
+/** Hydrate a models_ref from the page table; a dangling ref is a server bug, not "no models". */
 function catalogModelsFromWire(
   wire: z.infer<typeof agentModelCatalogWireSchema>,
   shared: SharedModels,
