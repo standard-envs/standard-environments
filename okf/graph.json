@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-13T15:08:21.671841+00:00",
+    "extracted_at": "2026-09-13T15:53:41.138476+00:00",
     "root_path": ".",
     "node_count": 345,
     "edge_count": 859,
@@ -668,12 +668,12 @@
       ],
       "description": "Multi-tenant OIDC authentication, Bring-Your-Own-Key (BYOK) credential vaulting, and runtime token isolation architecture.",
       "resource": "packages/ge-core/src/ge_core/models/credential.py",
-      "timestamp": "2026-09-11T19:02:59Z",
+      "timestamp": "2026-09-13T15:15:18Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "06a8bbd3d1b51a042b766d7e5bf7da6b004058c75bb68d2d18ea746b9c58a760",
+        "sha256": "87cd659288b89f01e23ecd60a6de03611cce2f56a9a6dbe1b288f35ac1168a9e",
         "word_count": 448,
         "verified_count": 1
       }
@@ -978,12 +978,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-13T14:23:27Z",
+      "timestamp": "2026-09-13T15:15:18Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2cd7c426f092d140646212094789d4c04b61f84541a504dab7cfaab9a233b09d",
+        "sha256": "0ab59c2223c401f01fdafa6ecaceab9dc0b321b3539b3cd5120e6500dd8682b4",
         "word_count": 697,
         "verified_count": 1
       }
