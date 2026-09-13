@@ -1863,7 +1863,10 @@ export interface Vault {
  */
 export function useVault(
   devUserId: string,
-  { credentialOptions: loadCredentialOptions = false } = {},
+  {
+    credentialOptions: loadCredentialOptions = false,
+    agentRoster: loadAgentRoster = false,
+  } = {},
 ): Vault {
   const queryClient = useQueryClient();
   const credentialKey = useMemo(
@@ -1880,6 +1883,15 @@ export function useVault(
     queryKey: queryKeys.credentialOptions(devUserId),
     queryFn: ({ signal }) => api.fetchCredentialOptions(signal),
     enabled: loadCredentialOptions,
+  });
+
+  /** The roster the self-hosted-servers module requires; opt-in, and never
+   *  gating `isLoading`, so a slow roster cannot hide stored credentials. */
+  const roster = useQuery({
+    queryKey: queryKeys.agents(devUserId),
+    queryFn: ({ signal }) => api.fetchAgentRoster(signal),
+    select: (page) => page.items,
+    enabled: loadAgentRoster,
   });
 
   const endpointKey = useMemo(() => queryKeys.endpoints(devUserId), [devUserId]);
@@ -1968,8 +1980,15 @@ export function useVault(
       credentials: credentials.data,
       credentialOptions: credentialOptions.data ?? [],
       endpoints: endpoints.data,
+      ...(loadAgentRoster ? { agentRoster: roster.data ?? [] } : {}),
     }),
-    [credentialOptions.data, credentials.data, endpoints.data],
+    [
+      credentialOptions.data,
+      credentials.data,
+      endpoints.data,
+      loadAgentRoster,
+      roster.data,
+    ],
   );
 
   return {
