@@ -937,8 +937,10 @@ async function refolded(
   return {
     ...trajectory,
     schema_version: projected.schema_version,
+    session_id: trajectory.session_id ?? projected.session_id ?? null,
     agent: { ...projected.agent, ...sealedAgent } as AtifTrajectory["agent"],
     steps: projected.steps,
+    final_metrics: trajectory.final_metrics ?? projected.final_metrics ?? null,
   };
 }
 

@@ -720,6 +720,8 @@ describe("trial traces", () => {
           schema_version: "ATIF-v1.7-preview",
           agent: { name: "goose", version: "unknown", model_name: null, extra: {} },
           steps: [{ step_id: 1, source: "agent", message: "folded turn" }],
+          session_id: "sealed-session",
+          final_metrics: { total_steps: 1, total_cost_usd: 0.42 },
         },
       };
       if (!(path in payloads)) return new Response("null", { status: 404 });
@@ -733,6 +735,10 @@ describe("trial traces", () => {
     expect(source?.kind === "trajectory" && source.trajectory.steps[0]?.message).toBe(
       "folded turn",
     );
+    // Devin (PR 359): above the artifact cap the server's fold is the only copy of
+    // the sealed metadata the browser can reach, so it must arrive with the steps.
+    expect(source?.kind === "trajectory" && source.trajectory.final_metrics?.total_cost_usd).toBe(0.42);
+    expect(source?.kind === "trajectory" && source.trajectory.session_id).toBe("sealed-session");
     expect(fetchMock).not.toHaveBeenCalledWith(
       expect.stringContaining("/download"),
       expect.anything(),

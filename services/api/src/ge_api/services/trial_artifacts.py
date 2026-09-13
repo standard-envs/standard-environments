@@ -176,6 +176,9 @@ class ProjectedTranscriptRead(BaseModel):
     schema_version: str
     agent: ProjectedTranscriptAgent
     steps: list[dict[str, Any]]
+    #: Sealed top-level metadata the fold must not lose (PR 359 review).
+    session_id: str | None = None
+    final_metrics: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -717,7 +720,8 @@ def project_oversized_transcript(
         if cached is not None:
             return cached
         # Cache miss only: the sealed document is read and parsed once per identity.
-        if not _single_agent_step_trajectory(trial_dir):
+        sealed = _single_agent_step_trajectory(trial_dir)
+        if sealed is None:
             return None
         if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
             return None
@@ -741,10 +745,16 @@ def project_oversized_transcript(
     if not projection.steps:
         return None  # nothing recognized: the bounded tail beats an empty fold
     # Scrub the kilobytes that leave the server, not the megabytes read (PR 243).
+    session_id = sealed.get("session_id")
+    final_metrics = sealed.get("final_metrics")
     projected = ProjectedTranscriptRead(
         schema_version="ATIF-v1.7-preview",
         agent=ProjectedTranscriptAgent(**_scrub_document(projection.agent)),
         steps=[_scrub_step(step) for step in projection.steps],
+        session_id=scrub(session_id) if isinstance(session_id, str) else None,
+        final_metrics=(
+            _scrub_document(final_metrics) if isinstance(final_metrics, dict) else None
+        ),
     )
     _PROJECTION_CACHE.put(cache_key, projected)
     return projected
@@ -836,9 +846,9 @@ class _ProjectionCache:
 _PROJECTION_CACHE = _ProjectionCache()
 
 
-def _single_agent_step_trajectory(trial_dir: Path) -> bool:
-    """The sealed trajectory is one agent step: the whole-run-in-one-message
-    shape the goose ATIF writes at every size, so it is projected at every size."""
+def _single_agent_step_trajectory(trial_dir: Path) -> dict[str, Any] | None:
+    """The sealed document when it is one agent step (the goose ATIF shape at
+    every size, so projected at every size); None for any other shape."""
     entry = _Entry(
         name="agent/trajectory.json",
         kind="agent-trajectory",
@@ -848,29 +858,30 @@ def _single_agent_step_trajectory(trial_dir: Path) -> bool:
     )
     opened = _open_entry(entry)
     if opened is None:
-        return False
+        return None
     descriptor, file_stat = opened
     try:
         if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
-            return False  # fail closed: the shape cannot be established cheaply
+            return None  # fail closed: the shape cannot be established cheaply
         payload = _read_exact(descriptor, file_stat)
     except OSError:
-        return False
+        return None
     finally:
         os.close(descriptor)
     if payload is None:
-        return False
+        return None
     try:
         document = json.loads(payload)
     except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
-        return False
+        return None
     steps = document.get("steps") if isinstance(document, dict) else None
-    return (
+    single = (
         isinstance(steps, list)
         and len(steps) == 1
         and isinstance(steps[0], dict)
         and steps[0].get("source") == "agent"
     )
+    return document if single and isinstance(document, dict) else None
 
 
 #: A terminal SSE fallback never ships one string past this (PR 243).
