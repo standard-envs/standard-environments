@@ -27,6 +27,11 @@ The management service requires Cloud Run IAM plus the LiteLLM master key.
 Only the runtime facade is public; job virtual keys still enforce model scope
 and budget inside LiteLLM.
 
+An optional global external HTTPS load balancer can protect that facade with
+Cloud Armor before direct Cloud Run ingress is restricted. Edge provisioning,
+caller cutover, and direct-origin closure are independent, so existing jobs can
+drain on the URL they were given.
+
 ## Apply
 
 ```bash
@@ -37,6 +42,11 @@ cd infra/litellm/gcp
 terraform init -backend-config=bucket=<project>-tfstate
 terraform apply
 ```
+
+Set `runtime_edge_domain` to provision the protected edge without changing the
+active runtime output. DNS, certificate proof, caller cutover, direct-ingress
+restriction, and rollback use the two switches documented in the
+[platform gateway runbook](../../../okf/runbooks/platform-gateway-cloud-run.md#runtime-edge-stage-before-cutover).
 
 For the live cutover, first apply with
 `TF_VAR_legacy_public_management_enabled=true`, update the API and workers to

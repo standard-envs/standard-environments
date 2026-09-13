@@ -2,9 +2,10 @@
 # One public https origin every lane (laptop Docker, GCP Batch VMs) can dial.
 
 locals {
-  name       = "ge-litellm-${var.environment_name}"
-  config     = file("${path.module}/../config.yaml")
-  secret_ids = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config"]
+  name                 = "ge-litellm-${var.environment_name}"
+  config               = file("${path.module}/../config.yaml")
+  secret_ids           = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config"]
+  runtime_edge_enabled = var.runtime_edge_domain != null
 }
 
 resource "google_project_service" "apis" {
@@ -15,6 +16,12 @@ resource "google_project_service" "apis" {
     "secretmanager.googleapis.com",
   ])
   service            = each.value
+  disable_on_destroy = false
+}
+
+resource "google_project_service" "compute" {
+  count              = local.runtime_edge_enabled ? 1 : 0
+  service            = "compute.googleapis.com"
   disable_on_destroy = false
 }
 
@@ -179,12 +186,6 @@ resource "google_cloud_run_v2_service" "gateway" {
     }
 
     volumes {
-      name = "cloudsql"
-      cloud_sql_instance {
-        instances = [google_sql_database_instance.litellm.connection_name]
-      }
-    }
-    volumes {
       name = "config"
       secret {
         secret = google_secret_manager_secret.gateway["config"].secret_id
@@ -192,6 +193,12 @@ resource "google_cloud_run_v2_service" "gateway" {
           version = "latest"
           path    = "config.yaml"
         }
+      }
+    }
+    volumes {
+      name = "cloudsql"
+      cloud_sql_instance {
+        instances = [google_sql_database_instance.litellm.connection_name]
       }
     }
 
@@ -207,12 +214,12 @@ resource "google_cloud_run_v2_service" "gateway" {
         startup_cpu_boost = true
       }
       volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
-      }
-      volume_mounts {
         name       = "config"
         mount_path = "/config"
+      }
+      volume_mounts {
+        name       = "cloudsql"
+        mount_path = "/cloudsql"
       }
       dynamic "env" {
         for_each = {
@@ -307,7 +314,7 @@ resource "google_cloud_run_v2_service_iam_member" "management_invoker" {
 resource "google_cloud_run_v2_service" "runtime_proxy" {
   name                 = "${local.name}-runtime"
   location             = var.region
-  ingress              = "INGRESS_TRAFFIC_ALL"
+  ingress              = var.runtime_edge_ingress_restricted ? "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" : "INGRESS_TRAFFIC_ALL"
   invoker_iam_disabled = true
   deletion_protection  = false
 
@@ -358,6 +365,129 @@ resource "google_cloud_run_v2_service_iam_member" "runtime_public" {
   location = var.region
   role     = "roles/run.invoker"
   member   = "allUsers"
+}
+
+# -- public runtime edge ------------------------------------------------------
+
+resource "google_compute_global_address" "runtime_edge" {
+  count        = local.runtime_edge_enabled ? 1 : 0
+  name         = "${local.name}-runtime"
+  address_type = "EXTERNAL"
+  ip_version   = "IPV4"
+  depends_on   = [google_project_service.compute]
+}
+
+resource "google_compute_region_network_endpoint_group" "runtime_edge" {
+  count                 = local.runtime_edge_enabled ? 1 : 0
+  name                  = "${local.name}-runtime"
+  region                = var.region
+  network_endpoint_type = "SERVERLESS"
+  cloud_run {
+    service = google_cloud_run_v2_service.runtime_proxy.name
+  }
+  depends_on = [google_project_service.compute]
+}
+
+resource "google_compute_security_policy" "runtime_edge" {
+  count       = local.runtime_edge_enabled ? 1 : 0
+  name        = "${local.name}-runtime"
+  description = "Rate-limit the public inference facade before requests reach Cloud Run."
+
+  rule {
+    action      = "rate_based_ban"
+    priority    = 1000
+    description = "Bound request floods while preserving the shared Cloud NAT fleet."
+    match {
+      versioned_expr = "SRC_IPS_V1"
+      config {
+        src_ip_ranges = ["*"]
+      }
+    }
+    rate_limit_options {
+      conform_action   = "allow"
+      exceed_action    = "deny(429)"
+      enforce_on_key   = "IP"
+      ban_duration_sec = 300
+      rate_limit_threshold {
+        count        = var.runtime_edge_rate_limit_requests_per_minute
+        interval_sec = 60
+      }
+      ban_threshold {
+        count        = var.runtime_edge_ban_requests_per_minute
+        interval_sec = 60
+      }
+    }
+  }
+
+  rule {
+    action   = "allow"
+    priority = 2147483647
+    match {
+      versioned_expr = "SRC_IPS_V1"
+      config {
+        src_ip_ranges = ["*"]
+      }
+    }
+  }
+  depends_on = [google_project_service.compute]
+}
+
+resource "google_compute_backend_service" "runtime_edge" {
+  count                 = local.runtime_edge_enabled ? 1 : 0
+  name                  = "${local.name}-runtime"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  protocol              = "HTTP"
+  security_policy       = google_compute_security_policy.runtime_edge[0].id
+  backend {
+    group = google_compute_region_network_endpoint_group.runtime_edge[0].id
+  }
+  log_config {
+    enable      = true
+    sample_rate = var.runtime_edge_log_sample_rate
+  }
+}
+
+resource "google_compute_url_map" "runtime_edge" {
+  count           = local.runtime_edge_enabled ? 1 : 0
+  name            = "${local.name}-runtime"
+  default_service = google_compute_backend_service.runtime_edge[0].id
+}
+
+resource "google_compute_managed_ssl_certificate" "runtime_edge" {
+  count = local.runtime_edge_enabled ? 1 : 0
+  name  = "${substr(local.name, 0, 46)}-rt-${substr(sha256(coalesce(var.runtime_edge_domain, "edge-disabled")), 0, 12)}"
+  managed {
+    domains = [var.runtime_edge_domain]
+  }
+  lifecycle {
+    create_before_destroy = true
+  }
+  depends_on = [google_project_service.compute]
+}
+
+resource "google_compute_ssl_policy" "runtime_edge" {
+  count           = local.runtime_edge_enabled ? 1 : 0
+  name            = "${local.name}-runtime"
+  profile         = "MODERN"
+  min_tls_version = "TLS_1_2"
+  depends_on      = [google_project_service.compute]
+}
+
+resource "google_compute_target_https_proxy" "runtime_edge" {
+  count            = local.runtime_edge_enabled ? 1 : 0
+  name             = "${local.name}-runtime"
+  url_map          = google_compute_url_map.runtime_edge[0].id
+  ssl_certificates = [google_compute_managed_ssl_certificate.runtime_edge[0].id]
+  ssl_policy       = google_compute_ssl_policy.runtime_edge[0].id
+}
+
+resource "google_compute_global_forwarding_rule" "runtime_edge" {
+  count                 = local.runtime_edge_enabled ? 1 : 0
+  name                  = "${local.name}-runtime"
+  load_balancing_scheme = "EXTERNAL_MANAGED"
+  ip_address            = google_compute_global_address.runtime_edge[0].address
+  port_range            = "443"
+  target                = google_compute_target_https_proxy.runtime_edge[0].id
 }
 
 # -- CheaperInference catalog refresh ----------------------------------------

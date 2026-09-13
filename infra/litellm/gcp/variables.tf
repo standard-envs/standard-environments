@@ -41,6 +41,72 @@ variable "runtime_proxy_image" {
   }
 }
 
+variable "runtime_edge_domain" {
+  description = "DNS hostname for the staged HTTPS runtime edge; null leaves edge resources absent."
+  type        = string
+  default     = null
+  validation {
+    condition = var.runtime_edge_domain == null || (
+      can(regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$", var.runtime_edge_domain)) &&
+      length(var.runtime_edge_domain) <= 253
+    )
+    error_message = "runtime_edge_domain must be null or a lowercase DNS hostname without a scheme or path."
+  }
+}
+
+variable "runtime_edge_cutover_enabled" {
+  description = "Route runtime output through the protected edge without yet restricting direct Cloud Run ingress."
+  type        = bool
+  default     = false
+  validation {
+    condition     = !var.runtime_edge_cutover_enabled || var.runtime_edge_domain != null
+    error_message = "runtime_edge_cutover_enabled requires runtime_edge_domain."
+  }
+}
+
+variable "runtime_edge_ingress_restricted" {
+  description = "Reject direct public Cloud Run traffic after callers use the protected runtime output."
+  type        = bool
+  default     = false
+  validation {
+    condition     = !var.runtime_edge_ingress_restricted || var.runtime_edge_cutover_enabled
+    error_message = "runtime_edge_ingress_restricted requires runtime_edge_cutover_enabled."
+  }
+}
+
+variable "runtime_edge_log_sample_rate" {
+  description = "Fraction of protected runtime requests emitted to load-balancer logs."
+  type        = number
+  default     = 0.1
+  validation {
+    condition     = var.runtime_edge_log_sample_rate >= 0 && var.runtime_edge_log_sample_rate <= 1
+    error_message = "runtime_edge_log_sample_rate must be between 0 and 1."
+  }
+}
+
+variable "runtime_edge_rate_limit_requests_per_minute" {
+  description = "Per-source-IP request ceiling; size this above the aggregate traffic of jobs sharing one Cloud NAT address."
+  type        = number
+  default     = 6000
+  validation {
+    condition     = var.runtime_edge_rate_limit_requests_per_minute >= 1 && var.runtime_edge_rate_limit_requests_per_minute <= 1000000
+    error_message = "runtime_edge_rate_limit_requests_per_minute must be between 1 and 1000000."
+  }
+}
+
+variable "runtime_edge_ban_requests_per_minute" {
+  description = "Per-source-IP request count that triggers a five-minute Cloud Armor ban."
+  type        = number
+  default     = 12000
+  validation {
+    condition = (
+      var.runtime_edge_ban_requests_per_minute >= var.runtime_edge_rate_limit_requests_per_minute &&
+      var.runtime_edge_ban_requests_per_minute <= 1000000
+    )
+    error_message = "runtime_edge_ban_requests_per_minute must be at least the rate-limit ceiling and no more than 1000000."
+  }
+}
+
 variable "management_invoker_members" {
   description = "Additional IAM members allowed to call LiteLLM management directly."
   type        = set(string)

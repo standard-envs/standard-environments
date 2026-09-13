@@ -4,8 +4,18 @@ output "gateway_url" {
 }
 
 output "runtime_gateway_url" {
-  description = "Public inference-only origin for job virtual keys."
-  value       = google_cloud_run_v2_service.runtime_proxy.uri
+  description = "Active public inference-only origin for job virtual keys."
+  value       = var.runtime_edge_cutover_enabled ? "https://${var.runtime_edge_domain}" : google_cloud_run_v2_service.runtime_proxy.uri
+}
+
+output "runtime_edge_url" {
+  description = "Staged protected runtime origin; null until runtime_edge_domain is configured."
+  value       = local.runtime_edge_enabled ? "https://${var.runtime_edge_domain}" : null
+}
+
+output "runtime_edge_ip" {
+  description = "Reserved IPv4 address to publish in DNS before runtime edge cutover."
+  value       = one(google_compute_global_address.runtime_edge[*].address)
 }
 
 output "management_client_service_account" {

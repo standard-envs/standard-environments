@@ -68,6 +68,166 @@ run "runtime_facade_is_public_and_management_origin_is_private" {
   }
 }
 
+run "runtime_edge_stages_without_changing_the_active_origin" {
+  command = apply
+
+  variables {
+    runtime_edge_domain = "runtime.example.com"
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.runtime_proxy.ingress == "INGRESS_TRAFFIC_ALL" &&
+      output.runtime_gateway_url == google_cloud_run_v2_service.runtime_proxy.uri &&
+      output.runtime_edge_url == "https://runtime.example.com" &&
+      google_compute_backend_service.runtime_edge[0].security_policy == google_compute_security_policy.runtime_edge[0].id &&
+      one([for backend in google_compute_backend_service.runtime_edge[0].backend : backend.group]) == google_compute_region_network_endpoint_group.runtime_edge[0].id &&
+      google_compute_url_map.runtime_edge[0].default_service == google_compute_backend_service.runtime_edge[0].id &&
+      google_compute_target_https_proxy.runtime_edge[0].url_map == google_compute_url_map.runtime_edge[0].id &&
+      one(google_compute_target_https_proxy.runtime_edge[0].ssl_certificates) == google_compute_managed_ssl_certificate.runtime_edge[0].id &&
+      google_compute_global_forwarding_rule.runtime_edge[0].ip_address == google_compute_global_address.runtime_edge[0].address &&
+      google_compute_global_forwarding_rule.runtime_edge[0].target == google_compute_target_https_proxy.runtime_edge[0].id &&
+      google_compute_target_https_proxy.runtime_edge[0].ssl_policy == google_compute_ssl_policy.runtime_edge[0].id &&
+      google_compute_ssl_policy.runtime_edge[0].min_tls_version == "TLS_1_2" &&
+      google_compute_ssl_policy.runtime_edge[0].profile == "MODERN" &&
+      google_compute_backend_service.runtime_edge[0].log_config[0].sample_rate == 0.1
+    )
+    error_message = "Staging the edge must leave the active runtime origin unchanged while wiring Cloud Armor in front of the serverless NEG."
+  }
+
+  assert {
+    condition = anytrue([
+      for rule in google_compute_security_policy.runtime_edge[0].rule :
+      rule.action == "rate_based_ban" &&
+      rule.rate_limit_options[0].enforce_on_key == "IP" &&
+      rule.rate_limit_options[0].exceed_action == "deny(429)" &&
+      rule.rate_limit_options[0].ban_duration_sec == 300 &&
+      rule.rate_limit_options[0].rate_limit_threshold[0].count == 6000 &&
+      rule.rate_limit_options[0].rate_limit_threshold[0].interval_sec == 60 &&
+      rule.rate_limit_options[0].ban_threshold[0].count == 12000 &&
+      rule.rate_limit_options[0].ban_threshold[0].interval_sec == 60
+    ])
+    error_message = "The runtime edge must preserve the shared-NAT fleet while rejecting abusive source IPs."
+  }
+}
+
+run "runtime_edge_is_absent_by_default" {
+  command = plan
+
+  variables {
+    runtime_edge_domain = null
+  }
+
+  assert {
+    condition = (
+      length(google_project_service.compute) == 0 &&
+      length(google_compute_global_address.runtime_edge) == 0 &&
+      length(google_compute_backend_service.runtime_edge) == 0 &&
+      output.runtime_edge_url == null &&
+      output.runtime_edge_ip == null &&
+      output.runtime_gateway_url == google_cloud_run_v2_service.runtime_proxy.uri
+    )
+    error_message = "The default configuration must preserve the existing runtime without provisioning edge resources."
+  }
+}
+
+run "runtime_edge_cutover_moves_the_output_before_restricting_ingress" {
+  command = plan
+
+  variables {
+    runtime_edge_domain          = "runtime.example.com"
+    runtime_edge_cutover_enabled = true
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.runtime_proxy.ingress == "INGRESS_TRAFFIC_ALL" &&
+      output.runtime_gateway_url == "https://runtime.example.com"
+    )
+    error_message = "Cutover must move callers to the protected hostname while existing direct-origin jobs can drain."
+  }
+}
+
+run "runtime_edge_ingress_restriction_closes_the_direct_origin" {
+  command = plan
+
+  variables {
+    runtime_edge_domain             = "runtime.example.com"
+    runtime_edge_cutover_enabled    = true
+    runtime_edge_ingress_restricted = true
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.runtime_proxy.ingress == "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER" &&
+      output.runtime_gateway_url == "https://runtime.example.com"
+    )
+    error_message = "Ingress restriction must close the direct origin only after the protected output is active."
+  }
+}
+
+run "runtime_edge_cutover_requires_a_domain" {
+  command = plan
+
+  variables {
+    runtime_edge_domain          = null
+    runtime_edge_cutover_enabled = true
+  }
+
+  expect_failures = [var.runtime_edge_cutover_enabled]
+}
+
+run "runtime_edge_ingress_restriction_requires_cutover" {
+  command = plan
+
+  variables {
+    runtime_edge_domain             = "runtime.example.com"
+    runtime_edge_cutover_enabled    = false
+    runtime_edge_ingress_restricted = true
+  }
+
+  expect_failures = [var.runtime_edge_ingress_restricted]
+}
+
+run "runtime_edge_ban_threshold_cannot_undercut_throttling" {
+  command = plan
+
+  variables {
+    runtime_edge_rate_limit_requests_per_minute = 6000
+    runtime_edge_ban_requests_per_minute        = 5999
+  }
+
+  expect_failures = [var.runtime_edge_ban_requests_per_minute]
+}
+
+run "runtime_edge_control_overrides_reach_the_policy" {
+  command = plan
+
+  variables {
+    runtime_edge_domain                         = "runtime.example.com"
+    runtime_edge_log_sample_rate                = 0.25
+    runtime_edge_rate_limit_requests_per_minute = 9000
+    runtime_edge_ban_requests_per_minute        = 18000
+  }
+
+  assert {
+    condition = (
+      google_compute_backend_service.runtime_edge[0].log_config[0].sample_rate == 0.25 &&
+      one([
+        for rule in google_compute_security_policy.runtime_edge[0].rule :
+        rule.rate_limit_options[0]
+        if rule.action == "rate_based_ban"
+      ]).rate_limit_threshold[0].count == 9000 &&
+      one([
+        for rule in google_compute_security_policy.runtime_edge[0].rule :
+        rule.rate_limit_options[0]
+        if rule.action == "rate_based_ban"
+      ]).ban_threshold[0].count == 18000
+    )
+    error_message = "Edge logging and abuse-threshold overrides must reach the deployed controls."
+  }
+}
+
 run "catalog_sync_is_scheduled_and_least_privilege" {
   command = apply
 

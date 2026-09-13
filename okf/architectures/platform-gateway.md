@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-13T18:21:48Z"
+timestamp: "2026-09-13T19:15:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -26,8 +26,8 @@ sources:
   - resource: "infra/litellm/gcp/main.tf"
 verified:
   by: "controller"
-  at: "2026-09-13T18:21:48Z"
-  method: "PR361 live verification: disabling the Cloud Run invoker IAM check made the runtime facade publicly reachable while its route allowlist continued to reject management paths."
+  at: "2026-09-13T19:15:00Z"
+  method: "Terraform contract tests: edge staging preserves the direct runtime origin; cutover selects the protected hostname and restricts direct Cloud Run ingress."
   status: pass
 stale_after: "2027-09-03"
 related:
@@ -84,9 +84,26 @@ master key in `Authorization`. The public runtime facade has no secrets or
 database access and forwards only explicit inference routes, preserving the
 job virtual key in `Authorization`. Its Cloud Run service disables the platform
 invoker IAM check because organization policy made an `allUsers` binding alone
-insufficient for public reachability. They can be the same only locally: the laptop
+insufficient for public reachability. In the protected topology, a global external
+HTTPS load balancer fronts a regional serverless NEG, applies Cloud Armor
+rate-based bans at a shared-NAT-aware source-IP ceiling, and terminates the
+managed certificate with a modern TLS profile requiring TLS 1.2 or newer.
+Per-job spend and model scope remain enforced by LiteLLM's authenticated virtual
+keys rather than attacker-controlled edge headers. Cloud Run
+then accepts only internal and load-balancer ingress, preventing clients from
+bypassing the edge at its direct URL. They can be the same only locally: the laptop
 reaches it at `127.0.0.1:4000`, a Docker Desktop container at
 `host.docker.internal:4000`, and a GCP Batch VM not at all.
+
+Edge creation, caller cutover, and direct-origin closure are deliberately
+separate. A non-null
+`runtime_edge_domain` creates the address, certificate, load balancer and policy
+while `runtime_gateway_url` still returns the direct Cloud Run origin. After DNS,
+certificate and bounded inference proof, `runtime_edge_cutover_enabled=true`
+changes only the output to the protected hostname. API and worker processes are
+restarted, then jobs holding the direct origin are drained. Only
+`runtime_edge_ingress_restricted=true` closes direct public ingress. Reversing
+those steps keeps both generations of job URL usable during rollback.
 
 ## The runtime address flows to the sandbox
 

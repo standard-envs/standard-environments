@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-13T16:10:00Z"
+timestamp: "2026-09-13T19:15:00Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/config.py"
 verified:
   by: "controller"
-  at: "2026-09-13T16:10:00Z"
-  method: "PR357 source review: deployment steps were reconciled with the inference-only runtime facade and IAM-only management cutover. Live apply remains pending."
+  at: "2026-09-13T19:15:00Z"
+  method: "Terraform contract tests: staged edge and protected cutover behavior pass without changing the management origin."
   status: pass
 related:
   - "okf/architectures/platform-gateway.md"
@@ -56,6 +56,78 @@ terraform -chdir="$REPO_ROOT/infra/litellm/gcp" init -backend-config=bucket=<pro
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" plan
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 ```
+
+### Runtime edge: stage before cutover
+
+The runtime edge is opt-in and has a separate cutover switch. Provisioning it
+does not change `runtime_gateway_url`, Cloud Run ingress, or any running job:
+
+```bash
+export TF_VAR_runtime_edge_domain="runtime.example.com"
+unset TF_VAR_runtime_edge_cutover_enabled
+unset TF_VAR_runtime_edge_ingress_restricted
+terraform -chdir="$REPO_ROOT/infra/litellm/gcp" plan
+terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
+terraform -chdir="$REPO_ROOT/infra/litellm/gcp" output -raw runtime_edge_ip
+```
+
+Create a DNS `A` record from that hostname to `runtime_edge_ip`. Wait until
+`gcloud compute ssl-certificates list --filter="managed.domains=runtime.example.com"`
+reports an `ACTIVE` managed certificate. Use `runtime_edge_url` to prove `/healthz`
+returns 200, `/model/info` remains rejected by the facade, and one budget-limited
+inference call succeeds. The HTTPS proxy requires TLS 1.2 or newer with the
+modern SSL profile. Cloud Armor uses a per-source-IP abuse ceiling rather than
+trusting caller-supplied credential headers. A source receives 429 above 6,000
+requests per minute and is banned above 12,000 requests per minute for five
+minutes. Those defaults leave the current 16-job remote-worker ceiling room for
+375 requests per minute per job even when the whole regional fleet shares one
+Cloud NAT address. Tune both threshold variables from observed traffic before
+raising remote concurrency; LiteLLM remains the per-job spend and model-scope
+control. Load-balancer request logging samples 10% by default; temporarily set
+`TF_VAR_runtime_edge_log_sample_rate=1` for a bounded diagnostic window.
+
+After those checks pass, move the runtime output without restricting the direct
+origin:
+
+```bash
+export TF_VAR_runtime_edge_cutover_enabled=true
+terraform -chdir="$REPO_ROOT/infra/litellm/gcp" plan
+terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
+terraform -chdir="$REPO_ROOT/infra/litellm/gcp" output -raw runtime_gateway_url
+```
+
+Restart every API and worker process from that protected output and prove a new
+budget-limited job uses it. Existing jobs can still use the direct `run.app`
+origin during this phase. Before closing that origin, cordon every
+launch-producing API route at the deployment ingress: `POST /jobs`,
+`POST /jobs/*/retry-agent`, `POST /run-groups`, and
+`POST /run-groups/*/retry` must return a maintenance response while reads,
+cancellation, and worker callbacks remain available. Keep the cordon active
+through the final apply and proof. Do not restrict ingress if the deployment
+cannot enforce this route-specific cordon.
+
+Only after the cordon is proved, every caller uses the protected output, and
+`job_submissions` has no non-terminal rows holding the direct origin:
+
+```bash
+export TF_VAR_runtime_edge_ingress_restricted=true
+terraform -chdir="$REPO_ROOT/infra/litellm/gcp" plan
+terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
+```
+
+Cloud Run ingress is now `internal-and-cloud-load-balancing`; direct internet
+requests to `run.app` no longer reach the facade. Prove the protected origin and
+the direct-origin rejection, then remove the launch-route cordon. To roll back,
+restore the cordon, unset `TF_VAR_runtime_edge_ingress_restricted`, apply and
+prove the direct origin, then unset `TF_VAR_runtime_edge_cutover_enabled`, apply,
+restart callers from the direct output, and only then reopen submissions or
+remove edge resources.
+
+Treat `runtime_edge_domain` as immutable while caller cutover is enabled. To
+change hostnames, first complete the rollback above so the direct origin is
+active, then change the domain, apply, publish the new DNS record, and wait for
+the replacement certificate to become `ACTIVE` before repeating cutover. Never
+point active callers at a newly replaced certificate that is still provisioning.
 
 Management isolation is a two-stage cutover. First plan/apply with
 `TF_VAR_legacy_public_management_enabled=true` to create and verify the runtime
