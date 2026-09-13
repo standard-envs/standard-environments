@@ -11,6 +11,7 @@ function perMillionTokens(value: string): string {
 
   const [, sign, integer, fraction = "", exponentText = "0"] = match;
   const digits = `${integer}${fraction}`;
+  if (/^0+$/.test(digits)) return "0";
   const decimalIndex = integer.length + Number(exponentText) + 6;
   const ungroupedInteger =
     decimalIndex <= 0

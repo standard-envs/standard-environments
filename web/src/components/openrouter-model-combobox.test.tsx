@@ -1000,7 +1000,15 @@ describe("OpenRouterModelCombobox", () => {
       <OpenRouterModelCombobox
         id="target-0-model"
         label="claude model"
-        agent={agent({ credentialProvider: "anthropic" })}
+        agent={agent({
+          credentialProvider: "anthropic",
+          gatewayModels: {
+            state: "gateway_proven",
+            choices: ["acme/one"],
+            freshness: "fresh",
+            models: [model("acme/one")],
+          },
+        })}
         value=""
         onSelect={vi.fn()}
         searchModels={searchModels}
@@ -1014,7 +1022,13 @@ describe("OpenRouterModelCombobox", () => {
           .getByRole("status"),
       ).toHaveTextContent("The operator has not added an API key for OpenRouter"),
     );
-    expect(screen.queryByText(/API key for Anthropic/)).toBeNull();
+    const option = screen.getByRole("option", { name: /acme\/one/ });
+    expect(option).toHaveAccessibleName(
+      expect.stringContaining("OpenRouter"),
+    );
+    expect(option).not.toHaveAccessibleName(
+      expect.stringContaining("API key for Anthropic"),
+    );
   });
 
   it("disables a fresh embedded row and still shows the unavailable banner once the live check reports unavailable (PR 236, Codex P2)", async () => {

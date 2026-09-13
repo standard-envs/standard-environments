@@ -556,8 +556,12 @@ export function OpenRouterModelCombobox({
                 : option.availabilityReason;
             const reasonLabel = isSelfHosted && reason
               ? probeReasonLabel(reason)
-              : (catalogUnavailableReasonLabel(reason, agent.credentialProvider) ??
-                reason);
+              : (catalogUnavailableReasonLabel(
+                  reason,
+                  haveLiveResult && reason === liveResult?.reason
+                    ? "openrouter"
+                    : agent.credentialProvider,
+                ) ?? reason);
             const isCurrent =
               option.providerModelId === value &&
               (credentialId

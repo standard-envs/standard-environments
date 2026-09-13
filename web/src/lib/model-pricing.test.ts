@@ -11,4 +11,13 @@ describe("modelTokenPriceLabel", () => {
       }),
     ).toBe("$0.0000004 input · $0.000000000001 output / 1M tokens");
   });
+
+  it("normalizes zero before expanding a valid positive exponent", () => {
+    expect(
+      modelTokenPriceLabel({
+        inputUsdPerToken: "0E+999999999",
+        outputUsdPerToken: "0",
+      }),
+    ).toBe("$0 input · $0 output / 1M tokens");
+  });
 });
