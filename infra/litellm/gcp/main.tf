@@ -156,7 +156,7 @@ resource "google_secret_manager_secret_iam_member" "catalog_sync_reads" {
 
 resource "google_service_account_iam_member" "control_plane_impersonator" {
   for_each           = var.control_plane_impersonator_members
-  service_account_id = "projects/${var.project_id}/serviceAccounts/${local.name}-control@${var.project_id}.iam.gserviceaccount.com"
+  service_account_id = google_service_account.control_plane.name
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = each.value
 }

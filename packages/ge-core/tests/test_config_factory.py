@@ -143,9 +143,13 @@ def test_retired_litellm_gateways_keep_their_own_admin_keys(tmp_path: Path) -> N
     assert lifecycle._proxies["https://retired-gateway.test"]._master_key == (
         "retired-master"
     )
+    assert (
+        lifecycle._proxies["https://retired-gateway.test"]._identity_token_provider
+        is None
+    )
 
 
-def test_factory_adds_cloud_run_identity_only_to_current_gateway(
+def test_factory_adds_cloud_run_identity_to_configured_gateways(
     tmp_path: Path,
 ) -> None:
     services = build_services(
@@ -159,6 +163,7 @@ def test_factory_adds_cloud_run_identity_only_to_current_gateway(
                     RetiredLiteLlmGatewaySettings(
                         base_url="https://retired-gateway.test",
                         master_key="retired-master",
+                        identity_token_audience="https://retired-gateway.test",
                     )
                 ],
             ),
@@ -170,7 +175,7 @@ def test_factory_adds_cloud_run_identity_only_to_current_gateway(
     current = lifecycle._proxies["https://current-gateway.test"]
     retired = lifecycle._proxies["https://retired-gateway.test"]
     assert current._identity_token_provider is not None
-    assert retired._identity_token_provider is None
+    assert retired._identity_token_provider is not None
 
 
 def test_factory_does_not_require_optional_harbor_at_startup(tmp_path: Path) -> None:

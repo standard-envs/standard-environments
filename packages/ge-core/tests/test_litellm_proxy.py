@@ -178,6 +178,19 @@ async def test_proxy_sanitizes_identity_token_failure() -> None:
     assert not await client.is_ready()
 
 
+async def test_proxy_does_not_relabel_programming_failures_as_unreachable() -> None:
+    def respond(_request: httpx.Request) -> httpx.Response:
+        raise ValueError("programming failure")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+
+        with pytest.raises(ValueError, match="programming failure"):
+            await client.is_ready()
+
+
 async def test_mint_creates_a_budgeted_run_scoped_key() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/key/generate"

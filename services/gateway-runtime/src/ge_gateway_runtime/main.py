@@ -34,6 +34,12 @@ _ALLOWED_EXACT: Mapping[str, frozenset[str]] = {
     "/v1/responses/compact": frozenset({"POST"}),
 }
 _ALLOWED_MODEL_PREFIXES = ("/v1/models/",)
+_UPSTREAM_TIMEOUT = httpx.Timeout(
+    connect=10.0,
+    read=None,
+    write=30.0,
+    pool=10.0,
+)
 _FORWARDED_REQUEST_HEADERS = frozenset(
     {
         "accept",
@@ -45,6 +51,7 @@ _FORWARDED_REQUEST_HEADERS = frozenset(
         "openai-organization",
         "openai-project",
         "user-agent",
+        "x-api-key",
         "x-request-id",
     }
 )
@@ -140,7 +147,7 @@ def create_app(
     if identity is None:
         raise RuntimeError("GE_GATEWAY_UPSTREAM_AUDIENCE is required")
     owned_client = http is None
-    client = http or httpx.AsyncClient(timeout=None)
+    client = http or httpx.AsyncClient(timeout=_UPSTREAM_TIMEOUT)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -190,7 +197,7 @@ def create_app(
             upstream_response.headers, allowed=_FORWARDED_RESPONSE_HEADERS
         )
         return StreamingResponse(
-            upstream_response.aiter_raw(),
+            upstream_response.aiter_bytes(),
             status_code=upstream_response.status_code,
             headers=response_headers,
             background=BackgroundTask(upstream_response.aclose),

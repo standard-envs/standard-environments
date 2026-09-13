@@ -230,6 +230,7 @@ class RetiredLiteLlmGatewaySettings(BaseModel):
 
     base_url: str = Field(min_length=1)
     master_key: str = Field(min_length=1)
+    identity_token_audience: str | None = None
 
 
 _SEED_PROOF_RELATIVE = Path("okf") / "research" / "gateway-smokes.json"

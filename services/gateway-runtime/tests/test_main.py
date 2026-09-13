@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -16,6 +17,34 @@ class ByteStream(httpx.AsyncByteStream):
     async def __aiter__(self) -> AsyncIterator[bytes]:
         for chunk in self._chunks:
             yield chunk
+
+
+def test_owned_upstream_client_bounds_transport_without_limiting_stream_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    observed_timeout: httpx.Timeout | None = None
+
+    def async_client(*, timeout: httpx.Timeout) -> object:
+        nonlocal observed_timeout
+        observed_timeout = timeout
+        return object()
+
+    monkeypatch.setattr(httpx, "AsyncClient", async_client)
+    create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=_unused_identity,
+    )
+
+    assert observed_timeout is not None
+    assert observed_timeout.connect == 10.0
+    assert observed_timeout.write == 30.0
+    assert observed_timeout.pool == 10.0
+    assert observed_timeout.read is None
+
+
+async def _unused_identity() -> str:
+    return "unused"
 
 
 @pytest.mark.parametrize(
@@ -112,6 +141,48 @@ async def test_proxy_preserves_virtual_key_and_replaces_forged_cloud_run_identit
     assert seen.headers["x-serverless-authorization"] == "Bearer trusted-id-token"
     assert "cookie" not in seen.headers
     assert json.loads(seen.content) == {"model": "job-model", "messages": []}
+
+
+@pytest.mark.asyncio
+async def test_proxy_forwards_anthropic_api_key_without_other_secrets() -> None:
+    seen: httpx.Request | None = None
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal seen
+        seen = request
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            stream=ByteStream(b'{"content":[]}'),
+        )
+
+    async def identity() -> str:
+        return "trusted-id-token"
+
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        response = await client.post(
+            "/v1/messages",
+            headers={
+                "x-api-key": "anthropic-virtual-key",
+                "x-internal-secret": "must-not-forward",
+                "x-serverless-authorization": "Bearer forged-token",
+            },
+            json={"model": "job-model", "messages": []},
+        )
+
+    assert response.status_code == 200
+    assert seen is not None
+    assert seen.headers["x-api-key"] == "anthropic-virtual-key"
+    assert seen.headers["x-serverless-authorization"] == "Bearer trusted-id-token"
+    assert "x-internal-secret" not in seen.headers
 
 
 @pytest.mark.asyncio
@@ -267,3 +338,39 @@ async def test_streaming_response_is_forwarded_incrementally() -> None:
     assert response.content == b"data: one\n\ndata: two\n\n"
     assert response.headers["content-type"].startswith("text/event-stream")
     assert "x-secret" not in response.headers
+
+
+@pytest.mark.asyncio
+async def test_compressed_upstream_response_is_decoded_when_encoding_is_filtered() -> (
+    None
+):
+    content = b'{"choices":[{"message":{"content":"decoded"}}]}'
+    compressed = gzip.compress(content)
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        midpoint = len(compressed) // 2
+        return httpx.Response(
+            200,
+            headers={
+                "content-encoding": "gzip",
+                "content-type": "application/json",
+            },
+            stream=ByteStream(compressed[:midpoint], compressed[midpoint:]),
+        )
+
+    async def identity() -> str:
+        return "trusted-id-token"
+
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        response = await client.post("/v1/chat/completions", json={})
+
+    assert response.content == content
+    assert "content-encoding" not in response.headers

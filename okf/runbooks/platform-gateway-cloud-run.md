@@ -144,10 +144,9 @@ Restart only when `job_submissions` has no non-terminal rows: virtual keys are
 minted on the control plane a job started on, and a key minted on the laptop
 gateway is unknown to the Cloud Run one. To keep old routes closable during a
 switch, set `GE_METER__LITELLM_RETIRED_GATEWAYS` to a JSON list of objects,
-each with both the previous `base_url` and its `master_key` (settings
-validation requires both, and closing a virtual key needs the old key to
-authenticate), for example
-`[{"base_url":"https://old-gateway.example","master_key":"<old-master-key>"}]`.
+each with the previous `base_url`, its `master_key`, and the optional
+`identity_token_audience` when that service is IAM-private, for example
+`[{"base_url":"https://old-gateway.example","master_key":"<old-master-key>","identity_token_audience":"https://old-gateway.example"}]`.
 Keep the old master key available until every old route releases.
 
 Never echo the master key into a log or a transcript, and do not read it from

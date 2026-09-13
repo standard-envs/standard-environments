@@ -1,4 +1,10 @@
-mock_provider "google" {}
+mock_provider "google" {
+  mock_resource "google_service_account" {
+    defaults = {
+      name = "projects/ge-security-test/serviceAccounts/mock-control@ge-security-test.iam.gserviceaccount.com"
+    }
+  }
+}
 mock_provider "random" {}
 
 variables {
@@ -39,10 +45,10 @@ run "runtime_facade_is_public_and_management_origin_is_private" {
   assert {
     condition = alltrue([
       for grant in google_service_account_iam_member.control_plane_impersonator :
-      grant.service_account_id == "projects/${var.project_id}/serviceAccounts/ge-litellm-poc-control@${var.project_id}.iam.gserviceaccount.com" &&
+      grant.service_account_id == google_service_account.control_plane.name &&
       grant.role == "roles/iam.serviceAccountTokenCreator" &&
       grant.member != "allUsers"
-    ])
+    ]) && google_service_account.control_plane.account_id == "ge-litellm-poc-control"
     error_message = "Only named operators may mint tokens as the management client."
   }
 

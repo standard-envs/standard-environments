@@ -13,6 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ge_cli._harbor import resolve_trial_dirs
+from ge_core.adapters.cloud_run_identity import CloudRunIdentityTokenProvider
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
@@ -217,6 +218,13 @@ async def run_gateway_smoke(
         base_url=control_plane,
         master_key=key,
         runtime_base_url=settings.meter.litellm_runtime_base_url,
+        identity_token_provider=(
+            CloudRunIdentityTokenProvider(
+                settings.meter.litellm_identity_token_audience
+            )
+            if settings.meter.litellm_identity_token_audience
+            else None
+        ),
     )
     snapshot = discover_harness_registry()
     plan = HarnessRegistryView.from_snapshot(snapshot).gateway_smoke_plan(

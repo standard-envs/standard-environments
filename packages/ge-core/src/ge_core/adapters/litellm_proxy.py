@@ -513,11 +513,16 @@ class LiteLlmProxyClient:
         accept_missing_model: bool = False,
     ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self._master_key}"}
-        try:
-            if self._identity_token_provider is not None:
+        if self._identity_token_provider is not None:
+            try:
                 headers["X-Serverless-Authorization"] = (
                     f"Bearer {await self._identity_token_provider()}"
                 )
+            except Exception:
+                raise LiteLlmProxyError(
+                    "LiteLLM identity token was unavailable"
+                ) from None
+        try:
             if self._http is not None:
                 response = await self._http.request(
                     method,
@@ -540,7 +545,7 @@ class LiteLlmProxyClient:
             )
             if not (missing_key or missing_model):
                 response.raise_for_status()
-        except Exception as exc:
+        except httpx.HTTPError as exc:
             status = (
                 exc.response.status_code
                 if isinstance(exc, httpx.HTTPStatusError)
