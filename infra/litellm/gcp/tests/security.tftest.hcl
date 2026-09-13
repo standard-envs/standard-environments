@@ -27,6 +27,7 @@ run "runtime_facade_is_public_and_management_origin_is_private" {
   assert {
     condition = (
       google_cloud_run_v2_service_iam_member.runtime_public.member == "allUsers" &&
+      google_cloud_run_v2_service.runtime_proxy.invoker_iam_disabled &&
       length(google_cloud_run_v2_service_iam_member.public) == 0 &&
       google_cloud_run_v2_service_iam_member.runtime_public.name == google_cloud_run_v2_service.runtime_proxy.name &&
       google_cloud_run_v2_service_iam_member.runtime_invokes_gateway.name == google_cloud_run_v2_service.gateway.name &&
