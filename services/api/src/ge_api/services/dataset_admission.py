@@ -87,19 +87,6 @@ _APPROVED_ORACLE_CALIBRATIONS: dict[tuple[str, str], _OracleCalibrationApproval]
 }
 
 
-def has_oracle_calibration_approval(
-    definition: DatasetPipelineDefinition,
-) -> bool:
-    """Whether full admission has a server-owned calibration to evaluate."""
-    approval = _APPROVED_ORACLE_CALIBRATIONS.get(
-        (definition.source_id, definition.source_revision)
-    )
-    return (
-        approval is not None
-        and definition.catalog_dataset_id == approval.catalog_dataset_id
-    )
-
-
 _APPROVED_BLOCKER_CODES = frozenset(
     {
         "catalog_readiness:generated",
@@ -2914,7 +2901,7 @@ def validate_dataset_admission(
     catalog_root: Path,
     definition: DatasetPipelineDefinition,
     *,
-    mode: Literal["sync", "full"],
+    mode: Literal["sync", "full", "calibration"],
     limits: ImportLimits = _DEFAULT_IMPORT_LIMITS,
 ) -> AdmissionReport:
     receipt_path = definition.admission_path
@@ -2971,7 +2958,7 @@ def _validate_receipt_bytes(
     receipt_path: PurePosixPath,
     receipt_bytes: bytes,
     definition: DatasetPipelineDefinition,
-    mode: Literal["sync", "full"],
+    mode: Literal["sync", "full", "calibration"],
     limits: ImportLimits,
 ) -> AdmissionReport:
     receipt_digest = _digest_bytes(receipt_bytes)
@@ -3047,7 +3034,11 @@ def _validate_receipt_bytes(
     source_manifest_digest: str | None = None
     license_evidence: tuple[tuple[str, str], ...] = ()
     approved_oracle_calibration = False
-    if mode == "full":
+    full_validation = mode == "full" or (
+        mode == "calibration"
+        and receipt.execution_evidence.oracle.calibration is not None
+    )
+    if full_validation:
         context = _ValidationContext(
             root_fd=root_fd,
             definition=definition,
@@ -3135,7 +3126,6 @@ __all__ = [
     "TabularInventory",
     "admission_report_from_document",
     "build_admission_report",
-    "has_oracle_calibration_approval",
     "parse_source_publication_date",
     "validate_dataset_admission",
 ]

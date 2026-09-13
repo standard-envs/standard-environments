@@ -537,15 +537,10 @@ def test_generated_catalog_readiness_requires_an_approved_full_calibration(
         '{"oracle":"calibrated"}\n', encoding="utf-8"
     )
     (root / "catalog.json").write_bytes(_catalog_bytes(entry, schema_version="1.1"))
-    monkeypatch.setattr(
-        dataset_catalog_module,
-        "has_oracle_calibration_approval",
-        lambda definition: True,
-    )
 
     def validate(catalog_root, definition, *, mode):
         del catalog_root, definition
-        assert mode == "full"
+        assert mode == "calibration"
         return build_admission_report(
             decision="pass",
             receipt_path=PurePosixPath("generated/admission.json"),

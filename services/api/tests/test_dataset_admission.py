@@ -3627,11 +3627,20 @@ def test_full_validation_accepts_digest_pinned_derivation_oracle_calibration(
         ),
     )
 
-    report = validate_dataset_admission(tmp_path, definition, mode="full")
+    report = validate_dataset_admission(tmp_path, definition, mode="calibration")
 
     assert report.decision == "pass"
     assert report.findings == ()
     assert report.approved_oracle_calibration is True
+
+    monkeypatch.delitem(
+        admission_module._APPROVED_ORACLE_CALIBRATIONS,
+        (definition.source_id, definition.source_revision),
+    )
+    unapproved = validate_dataset_admission(tmp_path, definition, mode="calibration")
+
+    assert "oracle_calibration:approval_mismatch" in _codes(unapproved)
+    assert unapproved.approved_oracle_calibration is False
 
 
 def test_full_validation_rejects_calibration_when_an_unapproved_task_is_added(
