@@ -93,6 +93,18 @@ When present they carry compact canonical `choices`; the API intentionally omits
 the repeated full `models` metadata from each harness row. Price authority stays
 in the server-side admission catalog.
 
+## Shared Model Lists (PR 236)
+
+The list envelope is `AgentRosterPage`: a `Page[AgentRosterRead]` plus
+`shared_models`, a table keyed by content hash. After paging, every catalog
+whose `models` list appears more than once on the page (`model_catalog`,
+`gateway_models`, `self_hosted_models`, each `model_routes[].catalog`) carries
+`models_ref` and an empty `models`; the full rows live once in
+`shared_models[models_ref]`. `choices` stay inline so selection never depends
+on the table, and a page with no repeats omits `shared_models`. The web client
+hydrates references in `fetchAgentRoster` and refuses a dangling one. Measured
+on the dev roster: 18.2 MB became 0.37 MB for 53 agents.
+
 ## Example Gateway-Proven Item
 
 ```json
