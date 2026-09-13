@@ -614,8 +614,10 @@ describe("trial traces", () => {
         truncated: false,
         text: JSON.stringify({
           schema_version: "ATIF-v1.2",
-          agent: { name: "goose" },
+          session_id: "sealed-session",
+          agent: { name: "goose", model_name: "openai/openrouter/ling:free" },
           steps: [{ step_id: 1, source: "agent", message: '{"type":"message",…}' }],
+          final_metrics: { total_steps: 1, total_cost_usd: 0.42, total_prompt_tokens: 7040 },
         }),
       },
       [`/trials/${TRIAL}/artifacts/projected-transcript`]: {
@@ -631,10 +633,16 @@ describe("trial traces", () => {
 
     const source = await fetchRecordedTrajectory(TRIAL);
 
-    expect(source?.kind === "trajectory" && source.trajectory.steps.length).toBe(2);
-    expect(source?.kind === "trajectory" && source.trajectory.steps[1]?.message).toBe(
-      "folded turn",
-    );
+    expect(source?.kind).toBe("trajectory");
+    if (source?.kind !== "trajectory") return;
+    expect(source.trajectory.steps.length).toBe(2);
+    expect(source.trajectory.steps[1]?.message).toBe("folded turn");
+    // Codex P2 (PR 359): the fold supplies steps, the sealed document keeps its
+    // metadata, so cost and token totals do not vanish from the Transcript tab.
+    expect(source.trajectory.final_metrics?.total_cost_usd).toBe(0.42);
+    expect(source.trajectory.session_id).toBe("sealed-session");
+    expect(source.trajectory.agent.model_name).toBe("openai/openrouter/ling:free");
+    expect(source.trajectory.agent.version).toBe("unknown");
   });
 
   it("keeps a single-step trajectory when no projection exists, and never asks for a structured one", async () => {

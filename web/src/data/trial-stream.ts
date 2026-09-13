@@ -917,7 +917,7 @@ export async function fetchRecordedTrajectory(
 }
 
 /** One agent step holding a whole run is the goose ATIF shape at any size; the
- *  server's fold wins when it exists, otherwise the sealed document stands. */
+ *  server's fold supplies the steps, the sealed document keeps its metadata. */
 async function refolded(
   trialId: string,
   trajectory: AtifTrajectory,
@@ -925,7 +925,21 @@ async function refolded(
   const single = trajectory.steps.length === 1 && trajectory.steps[0]?.source === "agent";
   if (!single) return trajectory;
   const projected = await fetchProjectedTranscript(trialId).catch(() => null);
-  return projected ?? trajectory;
+  if (!projected) return trajectory;
+  // Mirrors the API's `_authoritative_or_projected_trajectory`: top-level fields
+  // (final_metrics, session_id) stay sealed; empty sealed agent fields defer to the fold.
+  const sealedAgent = Object.fromEntries(
+    Object.entries(trajectory.agent).filter(
+      ([, value]) => value !== null && value !== undefined && value !== "" &&
+        !(typeof value === "object" && Object.keys(value as object).length === 0),
+    ),
+  );
+  return {
+    ...trajectory,
+    schema_version: projected.schema_version,
+    agent: { ...projected.agent, ...sealedAgent } as AtifTrajectory["agent"],
+    steps: projected.steps,
+  };
 }
 
 const rewardRowSchema = z.object({
