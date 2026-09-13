@@ -301,6 +301,17 @@
             "title": "Models",
             "type": "array"
           },
+          "models_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Models Ref"
+          },
           "observed_at": {
             "anyOf": [
               {
@@ -568,6 +579,48 @@
           }
         },
         "title": "AgentRetryRequest",
+        "type": "object"
+      },
+      "AgentRosterPage": {
+        "description": "A roster page whose repeated model lists are sent once (PR 236).",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRosterRead"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "shared_models": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/AgentCatalogModelRead"
+              },
+              "type": "array"
+            },
+            "title": "Shared Models",
+            "type": "object"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset"
+        ],
+        "title": "AgentRosterPage",
         "type": "object"
       },
       "AgentRosterRead": {
@@ -7321,37 +7374,6 @@
         "title": "OperatorRetryReason",
         "type": "string"
       },
-      "Page_AgentRosterRead_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/AgentRosterRead"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "limit": {
-            "title": "Limit",
-            "type": "integer"
-          },
-          "offset": {
-            "title": "Offset",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items",
-          "total",
-          "limit",
-          "offset"
-        ],
-        "title": "Page[AgentRosterRead]",
-        "type": "object"
-      },
       "Page_CatalogAppRead_": {
         "properties": {
           "items": {
@@ -13066,7 +13088,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Page_AgentRosterRead_"
+                  "$ref": "#/components/schemas/AgentRosterPage"
                 }
               }
             },

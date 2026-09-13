@@ -2058,6 +2058,9 @@ class AgentModelCatalogRead(BaseModel):
     freshness: CatalogFreshness | None = None
     reason: CatalogUnavailableReason | None = None
     models: list[AgentCatalogModelRead] = Field(default_factory=list)
+    #: When set, ``models`` is empty here and the full list is the page's
+    #: ``shared_models[models_ref]``: one copy per distinct list, not per agent.
+    models_ref: str | None = None
     observed_at: datetime | None = None
     fresh_until: datetime | None = None
     stale_until: datetime | None = None
@@ -2132,6 +2135,12 @@ class AgentModelRouteRead(BaseModel):
     credential_label: str | None = None
     gateway: Literal["litellm"]
     catalog: AgentModelCatalogRead
+
+
+class AgentRosterPage(Page[AgentRosterRead]):
+    """A roster page whose repeated model lists are sent once (PR 236)."""
+
+    shared_models: dict[str, list[AgentCatalogModelRead]] = Field(default_factory=dict)
 
 
 # --------------------------------------------------------------------------

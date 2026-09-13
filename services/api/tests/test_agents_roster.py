@@ -190,6 +190,13 @@ def _service_with_fake_http_provider(provider_id: str, slugs: list[str]):
     )
 
 
+def _catalog_models(page: dict, catalog: dict) -> list[dict]:
+    """Rows inline or, when the page sent the list once, by `models_ref` (PR 236)."""
+    if catalog.get("models_ref"):
+        return page["shared_models"][catalog["models_ref"]]
+    return catalog["models"]
+
+
 async def test_initial_harness_registry_failure_keeps_the_exact_error(
     api_app, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2063,7 +2070,8 @@ def test_agents_openapi_contract_is_a_page() -> None:
         "$ref"
     ]
 
-    assert schema_ref.endswith("/Page_AgentRosterRead_")
+    # A Page[AgentRosterRead] plus `shared_models` (PR 236).
+    assert schema_ref.endswith("/AgentRosterPage")
     assert {
         parameter["name"]
         for parameter in operation["parameters"]
@@ -3047,7 +3055,12 @@ async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesse
         "openrouter/openai/gpt-4.1"
     ]
     assert by_name["trae-agent"]["model_catalog"]["freshness"] == "fresh"
-    assert by_name["trae-agent"]["model_catalog"]["models"][0]["is_free"] is True
+    assert (
+        _catalog_models(response.json(), by_name["trae-agent"]["model_catalog"])[0][
+            "is_free"
+        ]
+        is True
+    )
     assert by_name["aider"]["state"] == "unavailable"
     assert by_name["aider"]["model_catalog"]["choices"] == []
     assert by_name["claude-code"]["model_catalog"]["choices"] == []

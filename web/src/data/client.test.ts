@@ -656,6 +656,118 @@ describe("fetchAgentRoster", () => {
     expect(JSON.stringify(item)).not.toContain("deployment");
   });
 
+  it("hydrates model lists sent once on the page and referenced per catalog (PR 236)", async () => {
+    const model = {
+      provider_model_id: "acme/platform",
+      harbor_model_name: "openrouter/acme/platform",
+      display_name: "Acme Platform",
+      context_length: 32000,
+      input_modalities: ["text"],
+      output_modalities: ["text"],
+      supported_parameters: [],
+      price: null,
+      efforts: [],
+      default_effort: null,
+      is_free: false,
+      available: true,
+      availability_reason: null,
+    };
+    const referenced = {
+      state: "gateway_proven",
+      choices: ["openrouter/acme/platform"],
+      models: [],
+      models_ref: "k1",
+      provider_total: 1,
+    };
+    const row = {
+      name: "goose",
+      state: "available",
+      credential_provider: null,
+      credential_kinds: [],
+      satisfying_credential_id: null,
+      satisfying_credential_source: null,
+      reason: null,
+      routing: {
+        classification: "shared-routing",
+        routing_mechanism: "resolved_model_connection",
+        accepted_providers: ["openai"],
+        model_name_separator: "/",
+        credential_channel: "model_connection",
+        source_sha256: "proof",
+        gateway_blocker: null,
+        gateway_smoke_proven: true,
+        gateway_smoke_model: "openrouter/acme/platform",
+        evidence_freshness: "fresh",
+        evidence_error: null,
+      },
+      model_catalog: referenced,
+      gateway_models: referenced,
+      model_routes: [
+        { funding_route: "platform", gateway: "litellm", catalog: referenced },
+      ],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            items: [row],
+            total: 1,
+            limit: 50,
+            offset: 0,
+            shared_models: { k1: [model] },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    const item = (await client.fetchAgentRoster()).items[0];
+    const expected = [expect.objectContaining({ providerModelId: "acme/platform" })];
+    expect(item.modelCatalog.models).toEqual(expected);
+    expect(item.gatewayModels?.models).toEqual(expected);
+    expect(item.modelRoutes?.[0]?.catalog.models).toEqual(expected);
+  });
+
+  it("refuses a roster whose catalog references a missing shared list", async () => {
+    const row = {
+      name: "goose",
+      state: "available",
+      credential_provider: null,
+      credential_kinds: [],
+      satisfying_credential_id: null,
+      satisfying_credential_source: null,
+      reason: null,
+      routing: {
+        classification: "shared-routing",
+        routing_mechanism: "resolved_model_connection",
+        accepted_providers: ["openai"],
+        model_name_separator: "/",
+        credential_channel: "model_connection",
+        source_sha256: "proof",
+        gateway_blocker: null,
+        gateway_smoke_proven: true,
+        gateway_smoke_model: "openrouter/acme/platform",
+        evidence_freshness: "fresh",
+        evidence_error: null,
+      },
+      model_catalog: { state: "gateway_proven", choices: ["x"], models_ref: "gone" },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ items: [row], total: 1, limit: 50, offset: 0 }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      ),
+    );
+
+    await expect(client.fetchAgentRoster()).rejects.toThrow(
+      "missing shared model list gone",
+    );
+  });
+
   it("loads and maps the caller-specific server roster", async () => {
     const fetch = vi.fn().mockResolvedValue(
       new Response(

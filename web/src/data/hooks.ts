@@ -555,6 +555,9 @@ export function useAgentRoster(devUserId: string) {
   return useQuery({
     queryKey: queryKeys.agents(devUserId),
     queryFn: ({ signal }) => api.fetchAgentRoster(signal),
+    // The roster is the launcher's heaviest fetch; a minute of reuse matches
+    // the judge catalog below instead of refetching on every mount and focus.
+    staleTime: 60_000,
     select: (page) => page.items,
   });
 }

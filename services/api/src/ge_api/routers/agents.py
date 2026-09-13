@@ -18,14 +18,14 @@ from ge_api.deps import (
 )
 from ge_api.schemas import (
     AgentCatalogModelRead,
-    AgentRosterRead,
+    AgentRosterPage,
     OpenRouterModelSearchRead,
-    Page,
 )
 from ge_api.services.agent_catalog import list_agent_catalog
 from ge_api.services.agents import list_agent_roster
 from ge_api.services.endpoints import endpoint_catalog
 from ge_api.services.model_catalogs import single_provider_catalog
+from ge_api.services.roster_payload import dedupe_roster_models
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.adapters.model_catalogs import rank_and_filter_models
 from ge_core.agent_catalog import AgentCatalog
@@ -48,7 +48,7 @@ def agent_catalog(principal: CurrentUser) -> AgentCatalog:
 
 @router.get(
     "",
-    response_model=Page[AgentRosterRead],
+    response_model=AgentRosterPage,
     response_model_exclude_unset=True,
     summary="List native Harbor agents and caller-specific availability",
 )
@@ -61,7 +61,7 @@ async def list_agents(
     services: CoreServices,
     limit: Annotated[int, Query(ge=1)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
-) -> Page[AgentRosterRead]:
+) -> AgentRosterPage:
     limit = min(limit, settings.max_page_size)
     platform_gateway_models: list[CatalogModel] = []
     if (
@@ -102,11 +102,14 @@ async def list_agents(
         self_hosted_catalog=await endpoint_catalog(session, user_id=principal.user_id),
         cheaperinference_byok_enabled=(services.settings.cheaperinference_byok_enabled),
     )
-    return Page(
-        items=roster[offset : offset + limit],
+    items, shared_models = dedupe_roster_models(roster[offset : offset + limit])
+    return AgentRosterPage(
+        items=items,
         total=len(roster),
         limit=limit,
         offset=offset,
+        # Set only when something repeats, so a plain page keeps its old shape.
+        **({"shared_models": shared_models} if shared_models else {}),
     )
 
 

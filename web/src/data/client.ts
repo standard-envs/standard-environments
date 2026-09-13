@@ -270,6 +270,8 @@ const agentModelCatalogWireSchema = z.object({
   freshness: z.enum(["fresh", "stale", "unavailable"]).nullable().optional(),
   reason: catalogReasonWireSchema.nullable().optional(),
   models: z.array(agentCatalogModelWireSchema).optional(),
+  // The page's `shared_models[models_ref]` carries the list once (PR 236).
+  models_ref: z.string().min(1).nullable().optional(),
   observed_at: z.string().datetime({ offset: true }).nullable().optional(),
   fresh_until: z.string().datetime({ offset: true }).nullable().optional(),
   stale_until: z.string().datetime({ offset: true }).nullable().optional(),
@@ -361,6 +363,9 @@ const agentRosterPageWireSchema = z.object({
   total: z.number().int().nonnegative(),
   limit: z.number().int().positive(),
   offset: z.number().int().nonnegative(),
+  shared_models: z
+    .record(z.string(), z.array(agentCatalogModelWireSchema))
+    .default({}),
 });
 
 export const credentialWireSchema = z
@@ -850,17 +855,41 @@ function catalogModelFromWire(
   };
 }
 
+type SharedModels = Record<
+  string,
+  readonly z.infer<typeof agentCatalogModelWireSchema>[]
+>;
+
+/** A referenced list is hydrated from the page table; a dangling reference
+ *  is a server bug and must not read as "no models". */
+function catalogModelsFromWire(
+  wire: z.infer<typeof agentModelCatalogWireSchema>,
+  shared: SharedModels,
+): readonly z.infer<typeof agentCatalogModelWireSchema>[] | undefined {
+  if (wire.models && wire.models.length > 0) return wire.models;
+  if (wire.models_ref) {
+    const models = shared[wire.models_ref];
+    if (!models) {
+      throw new Error(
+        `Agent roster referenced missing shared model list ${wire.models_ref}.`,
+      );
+    }
+    return models;
+  }
+  return wire.models;
+}
+
 function modelCatalogFromWire(
   wire: z.infer<typeof agentModelCatalogWireSchema>,
+  shared: SharedModels = {},
 ): AgentModelCatalog {
+  const models = catalogModelsFromWire(wire, shared);
   return {
     state: wire.state,
     choices: wire.choices,
     ...(wire.freshness ? { freshness: wire.freshness } : {}),
     ...(wire.reason ? { reason: wire.reason } : {}),
-    ...(wire.models
-      ? { models: wire.models.map(catalogModelFromWire) }
-      : {}),
+    ...(models ? { models: models.map(catalogModelFromWire) } : {}),
     ...(wire.observed_at ? { observedAt: wire.observed_at } : {}),
     ...(wire.fresh_until ? { freshUntil: wire.fresh_until } : {}),
     ...(wire.stale_until ? { staleUntil: wire.stale_until } : {}),
@@ -908,6 +937,7 @@ export async function fetchAgentRoster(
     ) {
       throw new Error("Agent roster changed during pagination; refresh it.");
     }
+    Object.assign(wire.shared_models, next.shared_models);
     for (const agent of next.items) {
       if (names.has(agent.name))
         throw new Error("Agent roster contains duplicate names.");
@@ -958,12 +988,22 @@ export async function fetchAgentRoster(
           ? { evidenceError: agent.routing.evidence_error }
           : {}),
       },
-      modelCatalog: modelCatalogFromWire(agent.model_catalog),
+      modelCatalog: modelCatalogFromWire(agent.model_catalog, wire.shared_models),
       ...(agent.gateway_models
-        ? { gatewayModels: modelCatalogFromWire(agent.gateway_models) }
+        ? {
+            gatewayModels: modelCatalogFromWire(
+              agent.gateway_models,
+              wire.shared_models,
+            ),
+          }
         : {}),
       ...(agent.self_hosted_models
-        ? { selfHostedModels: modelCatalogFromWire(agent.self_hosted_models) }
+        ? {
+            selfHostedModels: modelCatalogFromWire(
+              agent.self_hosted_models,
+              wire.shared_models,
+            ),
+          }
         : {}),
       ...(agent.model_routes.length > 0
         ? {
@@ -977,7 +1017,7 @@ export async function fetchAgentRoster(
                 ? { credentialLabel: route.credential_label }
                 : {}),
               gateway: route.gateway,
-              catalog: modelCatalogFromWire(route.catalog),
+              catalog: modelCatalogFromWire(route.catalog, wire.shared_models),
             })),
           }
         : {}),
