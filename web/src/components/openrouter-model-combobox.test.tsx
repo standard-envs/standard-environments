@@ -1002,6 +1002,17 @@ describe("OpenRouterModelCombobox", () => {
         label="claude model"
         agent={agent({
           credentialProvider: "anthropic",
+          modelCatalog: {
+            state: "credential_derived",
+            choices: ["native/only"],
+            freshness: "fresh",
+            models: [
+              model("native/only", {
+                available: false,
+                availabilityReason: "platform_key_missing",
+              }),
+            ],
+          },
           gatewayModels: {
             state: "gateway_proven",
             choices: ["acme/one"],
@@ -1027,6 +1038,9 @@ describe("OpenRouterModelCombobox", () => {
       expect.stringContaining("OpenRouter"),
     );
     expect(option).not.toHaveAccessibleName(
+      expect.stringContaining("API key for Anthropic"),
+    );
+    expect(screen.getByRole("option", { name: /native\/only/ })).toHaveAccessibleName(
       expect.stringContaining("API key for Anthropic"),
     );
   });

@@ -254,6 +254,7 @@ export function OpenRouterModelCombobox({
         ...option,
         available: false,
         availabilityReason: liveResult.reason ?? option.availabilityReason,
+        availabilityReasonFromLive: Boolean(liveResult.reason),
       }));
     }
     const overlay = liveItems.map((model) => ({
@@ -297,6 +298,7 @@ export function OpenRouterModelCombobox({
               ...option,
               available: false,
               availabilityReason: liveResult.reason ?? option.availabilityReason,
+              availabilityReasonFromLive: Boolean(liveResult.reason),
             }
           : option,
       );
@@ -373,6 +375,7 @@ export function OpenRouterModelCombobox({
             ...idOnlyOption(value, liveRoute),
             available: false,
             availabilityReason: liveResult?.reason,
+            availabilityReasonFromLive: Boolean(liveResult?.reason),
           }
         : idOnlyOption(value, liveRoute)
       : undefined);
@@ -558,7 +561,7 @@ export function OpenRouterModelCombobox({
               ? probeReasonLabel(reason)
               : (catalogUnavailableReasonLabel(
                   reason,
-                  haveLiveResult && reason === liveResult?.reason
+                  option.availabilityReasonFromLive
                     ? "openrouter"
                     : agent.credentialProvider,
                 ) ?? reason);
