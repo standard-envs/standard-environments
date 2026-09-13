@@ -70,43 +70,31 @@ def _keyless(credentials: Any) -> None:
         _keyless(source)
 
 
-_IAM_SUFFIX = ".iam.gserviceaccount.com"
 _SOURCE_LOCK = threading.Lock()
-_SOURCES: dict[str | None, Any] = {}
-
-
-def quota_project_of(puller: str) -> str | None:
-    """`name@PROJECT.iam.gserviceaccount.com` -> PROJECT; None for any other shape."""
-    domain = puller.partition("@")[2]
-    if not domain.endswith(_IAM_SUFFIX):
-        return None
-    return domain[: -len(_IAM_SUFFIX)] or None
+_SOURCE: list[Any] = []
 
 
 def forget_source_credentials() -> None:
     """Test seam: drop the per-process ambient-credential cache."""
     with _SOURCE_LOCK:
-        _SOURCES.clear()
+        _SOURCE.clear()
 
 
-def _source_credentials(puller: str) -> Any:
-    """Ambient credentials resolved once per process and quota project: a fresh
-    `google.auth.default()` per mint re-warns about SDK user credentials each time."""
-    quota_project = quota_project_of(puller)
+def _source_credentials() -> Any:
+    """Ambient credentials resolved once per process; a fresh `google.auth.default()`
+    per mint re-warned about SDK user credentials on every call. No quota project is
+    derived: billing the puller's project needs `serviceusage.services.use` there."""
     with _SOURCE_LOCK:
-        source = _SOURCES.get(quota_project)
-        if source is None:
-            source, _ = google.auth.default(
-                scopes=[CLOUD_PLATFORM_SCOPE], quota_project_id=quota_project
-            )
+        if not _SOURCE:
+            source, _ = google.auth.default(scopes=[CLOUD_PLATFORM_SCOPE])
             _keyless(source)
-            _SOURCES[quota_project] = source
-    return source
+            _SOURCE.append(source)
+        return _SOURCE[0]
 
 
 def worker_credentials(puller: str) -> Any:
     return impersonated_credentials.Credentials(
-        source_credentials=_source_credentials(puller),
+        source_credentials=_source_credentials(),
         target_principal=puller,
         target_scopes=[CLOUD_PLATFORM_SCOPE],
         lifetime=3600,
@@ -127,9 +115,8 @@ def refresh_token(
     return PullToken(str(credentials.token), credentials.expiry.replace(tzinfo=UTC))
 
 
-#: `_ensure` keeps a stored secret only while it has more than this left; a
-#: cached token is handed out only while it clears the same bar plus a buffer,
-#: so a reused token is never one `_ensure` would reject on the next pass.
+#: `_ensure` keeps a stored secret only while it has more than this left; a cached
+#: token is reused only while it clears the same bar plus a buffer (PR 358 round 1).
 SECRET_FRESHNESS_FLOOR = timedelta(minutes=20)
 MINT_MINIMUM_LIFETIME = timedelta(minutes=10)
 TOKEN_REUSE_MARGIN = SECRET_FRESHNESS_FLOOR + timedelta(minutes=2)

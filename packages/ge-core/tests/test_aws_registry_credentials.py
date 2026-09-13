@@ -286,9 +286,7 @@ def _fresh_source_cache():
     forget_source_credentials()
 
 
-def test_worker_credentials_resolve_ambient_credentials_once_with_a_quota_project(
-    monkeypatch,
-):
+def test_worker_credentials_resolve_ambient_credentials_once(monkeypatch):
     from google.oauth2 import credentials as user_credentials
 
     from ge_core.aws_batch import registry_credentials as module
@@ -306,10 +304,11 @@ def test_worker_credentials_resolve_ambient_credentials_once_with_a_quota_projec
     second = module.worker_credentials(puller)
 
     assert len(calls) == 1
-    assert calls[0]["quota_project_id"] == "general-envs-poc-20260824"
+    # Devin round 2: no derived quota project; a cross-project worker holds only
+    # serviceAccountTokenCreator on the puller, not serviceusage.services.use.
+    assert "quota_project_id" not in calls[0]
     # impersonated_credentials copies its source, so compare the mint inputs.
     assert first._target_principal == second._target_principal == puller
-    assert module.quota_project_of("someone@example.com") is None
 
 
 def test_service_account_key_is_still_refused_and_never_cached(monkeypatch):
@@ -321,7 +320,7 @@ def test_service_account_key_is_still_refused_and_never_cached(monkeypatch):
     monkeypatch.setattr(module.google.auth, "default", lambda **_: (keyed, None))
     with pytest.raises(ValueError, match="keyless"):
         module.worker_credentials("p@x.iam.gserviceaccount.com")
-    assert module._SOURCES == {}
+    assert module._SOURCE == []
 
 
 async def test_worker_token_source_reuses_a_live_token_and_remints_near_expiry(
