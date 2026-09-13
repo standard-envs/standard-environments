@@ -41,6 +41,11 @@ This runbook specifies the end-to-end operational procedure for onboarding a new
 - Administrative access to Google Cloud Artifact Registry (`us-east1-docker.pkg.dev/general-environments/...`).
 - A Linux x86_64 host (e.g. Beast build server) with Docker and `gcloud` CLI installed.
 - Local repository clone with dependencies installed (`mise run setup` or `uv sync`).
+- Gateway-backed harnesses require the API and worker to use the IAM-private
+  `gateway_url` plus its identity-token audience for management, and the public
+  `runtime_gateway_url` for sandbox inference. Follow the platform-gateway
+  section of `infra/gcpbatch/README.md`; never give a Batch VM the private
+  management origin as its runtime address.
 
 ## Step 1: Validate Task Shape and Configuration
 Ensure all tasks in the dataset follow the canonical two-phase shape:
