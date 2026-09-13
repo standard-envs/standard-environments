@@ -346,8 +346,7 @@ export function harnessOptionLabel(
   return `${agent.name} — ${providers} · ${route}${mechanism ? ` · ${mechanism}` : ""}${blocker}${evidence}${reason ? ` — ${reason}` : ""}`;
 }
 
-/** Friendly text for a catalog's `reason` (191): the direct-API-key providers
- * (`claude-code`, `openai`, `google`) show this instead of the raw enum. */
+/** Friendly labels for catalog refusal reasons (ticket 191). */
 const CATALOG_UNAVAILABLE_REASON_LABEL: Record<CatalogUnavailableReason, string> = {
   credential_unusable: "Add an API key to enumerate models.",
   harbor_unavailable: "Harbor is unavailable.",
@@ -363,10 +362,9 @@ const CATALOG_UNAVAILABLE_REASON_LABEL: Record<CatalogUnavailableReason, string>
     "The provider rejected the operator's enumeration key; only the operator can fix this.",
 };
 
-/** `provider` names the provider in the two operator-key reasons (191); every
- * other reason ignores it. */
+/** `provider` names the provider in operator-key refusal messages. */
 export function catalogUnavailableReasonLabel(
-  reason: CatalogUnavailableReason | undefined,
+  reason: CatalogUnavailableReason | string | undefined,
   provider?: CredentialProvider,
 ): string | undefined {
   if (!reason) return undefined;
@@ -376,5 +374,6 @@ export function catalogUnavailableReasonLabel(
   if (reason === "platform_key_unusable" && provider) {
     return `${providerLabel(provider)} rejected the operator's enumeration key; only the operator can fix this.`;
   }
-  return CATALOG_UNAVAILABLE_REASON_LABEL[reason];
+  if (!Object.hasOwn(CATALOG_UNAVAILABLE_REASON_LABEL, reason)) return undefined;
+  return CATALOG_UNAVAILABLE_REASON_LABEL[reason as CatalogUnavailableReason];
 }

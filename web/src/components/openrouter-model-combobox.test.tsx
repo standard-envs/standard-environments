@@ -601,7 +601,7 @@ describe("OpenRouterModelCombobox", () => {
     await waitFor(() => expect(searchModels).toHaveBeenCalled());
     const option = await screen.findByRole("option", { name: /ling-3\.0-flash-sante/ });
     await waitFor(() => expect(option).toBeDisabled());
-    expect(option).toHaveAttribute("title", expect.stringMatching(/provider_unavailable/));
+    expect(option).toHaveAttribute("title", "The provider is unavailable.");
     // The retained smoke model's proof is the route's, so it stays launchable.
     expect(screen.getByRole("option", { name: /ling-3\.0-flash-fin/ })).not.toBeDisabled();
   });
@@ -874,6 +874,85 @@ describe("OpenRouterModelCombobox", () => {
     await waitFor(() => expect(screen.getByText(/stale catalog/)).toBeInTheDocument());
   });
 
+  it("formats exponent prices per million tokens and explains an expired cache", async () => {
+    const stale = {
+      ...model("aion-labs/aion-2-0"),
+      price: {
+        inputUsdPerToken: "7.90698E-7",
+        outputUsdPerToken: "0.000001581396",
+        requestUsd: null,
+        imageUsd: null,
+        webSearchUsd: null,
+        internalReasoningUsd: null,
+        inputCacheReadUsdPerToken: null,
+        inputCacheWriteUsdPerToken: null,
+        currency: "USD" as const,
+        tokenUnit: "token" as const,
+        requestUnit: "request" as const,
+        imageUnit: "image" as const,
+        observedAt: "2026-09-13T12:00:00Z",
+      },
+      available: false,
+      availabilityReason: "cache_expired" as const,
+    };
+
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: {
+            state: "credential_derived",
+            choices: [],
+            freshness: "stale",
+            reason: "cache_expired",
+            models: [stale],
+          },
+        })}
+        value="aion-labs/aion-2-0"
+        onSelect={vi.fn()}
+      />,
+    );
+
+    const option = screen.getByRole("option", { name: /aion-labs\/aion-2-0/ });
+    expect(option).toHaveTextContent(
+      "$0.790698 input · $1.581396 output / 1M tokens",
+    );
+    expect(option).toHaveTextContent(
+      "The cached catalog expired before it could refresh.",
+    );
+    expect(option).not.toHaveTextContent("7.90698E-7");
+    expect(option).not.toHaveTextContent("cache_expired");
+  });
+
+  it("uses endpoint credential guidance for an unavailable self-hosted row", () => {
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          selfHostedModels: {
+            state: "runtime_default",
+            choices: ["sh-12345678-local"],
+            freshness: "fresh",
+            models: [
+              model("sh-12345678-local", {
+                available: false,
+                availabilityReason: "credential_unusable",
+              }),
+            ],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+
+    const option = screen.getByRole("option", { name: /sh-12345678-local/ });
+    expect(option).toHaveTextContent("the stored server token was refused");
+    expect(option).not.toHaveTextContent("Add an API key to enumerate models");
+  });
+
   it("shows an explicit catalog-unavailable state from a successful but empty live result, not \"No models match\" (ticket 169 §4)", async () => {
     const searchModels = vi.fn().mockResolvedValue({
       items: [],
@@ -899,9 +978,71 @@ describe("OpenRouterModelCombobox", () => {
     );
 
     await waitFor(() =>
-      expect(screen.getByText(/catalog unavailable: credential_unusable/)).toBeInTheDocument(),
+      expect(
+        within(screen.getByRole("listbox", { name: "aider model results" }))
+          .getByRole("status"),
+      ).toHaveTextContent("Add an API key to enumerate models."),
     );
     expect(screen.queryByText(/No models match/)).toBeNull();
+  });
+
+  it("attributes live operator-key failures to OpenRouter instead of the harness provider", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "unavailable",
+      reason: "platform_key_missing",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="claude model"
+        agent={agent({
+          credentialProvider: "anthropic",
+          modelCatalog: {
+            state: "credential_derived",
+            choices: ["native/only"],
+            freshness: "fresh",
+            models: [
+              model("native/only", {
+                available: false,
+                availabilityReason: "platform_key_missing",
+              }),
+            ],
+          },
+          gatewayModels: {
+            state: "gateway_proven",
+            choices: ["acme/one"],
+            freshness: "fresh",
+            models: [model("acme/one")],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("listbox", { name: "claude model results" }))
+          .getByRole("status"),
+      ).toHaveTextContent("The operator has not added an API key for OpenRouter"),
+    );
+    const option = screen.getByRole("option", { name: /acme\/one/ });
+    expect(option).toHaveAccessibleName(
+      expect.stringContaining("OpenRouter"),
+    );
+    expect(option).not.toHaveAccessibleName(
+      expect.stringContaining("API key for Anthropic"),
+    );
+    expect(screen.getByRole("option", { name: /native\/only/ })).toHaveAccessibleName(
+      expect.stringContaining("API key for Anthropic"),
+    );
   });
 
   it("disables a fresh embedded row and still shows the unavailable banner once the live check reports unavailable (PR 236, Codex P2)", async () => {
@@ -934,7 +1075,10 @@ describe("OpenRouterModelCombobox", () => {
     );
 
     await waitFor(() =>
-      expect(screen.getByText(/catalog unavailable: credential_unusable/)).toBeInTheDocument(),
+      expect(
+        within(screen.getByRole("listbox", { name: "aider model results" }))
+          .getByRole("status"),
+      ).toHaveTextContent("Add an API key to enumerate models."),
     );
     const row = screen.getByRole("option", { name: /acme\/one/ });
     expect(row).toBeVisible();

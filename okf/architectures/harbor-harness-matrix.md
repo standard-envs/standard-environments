@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-13T14:23:26Z"
+timestamp: "2026-09-13T15:08:03Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "controller"
-  at: "2026-09-13T14:23:26Z"
-  method: "PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR330 direct-policy registry, PR346 native credential selection, and PR348 CheaperInference BYOK routing. Source-bound admission, ordered-route credentials, roster/catalog behavior, and focused web/core/API/worker checks passed."
+  at: "2026-09-13T15:08:03Z"
+  method: "Model prices render as USD per million tokens without exponent notation and catalog refusal codes use readable labels; web type-check, lint, 1466 tests, and production build passed. Prior roster compaction and routing verification remains unchanged."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -210,6 +210,9 @@ Model route labels use the roster provider name. Unpriced native API-key models
 say **metered by the provider**; other unpriced options say **pricing unavailable**
 rather than assuming a subscription. A usable alternate route suppresses a
 refusal left over from a failed route; disabled rows retain their current reason.
+Priced rows convert the server's per-token decimals to USD per million tokens,
+avoiding scientific notation while preserving the server snapshot. Catalog
+refusal codes render through the shared user-facing reason map.
 
 
 ## Harness enablement and task MCP tools (2026-09-08)
