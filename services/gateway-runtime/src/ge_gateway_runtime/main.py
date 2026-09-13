@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import Protocol, cast
 
@@ -9,7 +9,6 @@ import httpx
 import uvicorn
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from starlette.background import BackgroundTask
 
 from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 
@@ -95,6 +94,14 @@ def _forwarded_headers(
     source: Mapping[str, str], *, allowed: frozenset[str]
 ) -> dict[str, str]:
     return {name: value for name, value in source.items() if name.lower() in allowed}
+
+
+async def _stream_and_close(response: httpx.Response) -> AsyncIterator[bytes]:
+    try:
+        async for chunk in response.aiter_bytes():
+            yield chunk
+    finally:
+        await response.aclose()
 
 
 def create_app(
@@ -183,10 +190,9 @@ def create_app(
             upstream_response.headers, allowed=_FORWARDED_RESPONSE_HEADERS
         )
         return StreamingResponse(
-            upstream_response.aiter_bytes(),
+            _stream_and_close(upstream_response),
             status_code=upstream_response.status_code,
             headers=response_headers,
-            background=BackgroundTask(upstream_response.aclose),
         )
 
     return app

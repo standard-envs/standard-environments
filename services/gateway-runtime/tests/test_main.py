@@ -7,7 +7,11 @@ from collections.abc import AsyncIterator
 
 import httpx
 import pytest
-from ge_gateway_runtime.main import create_app, runtime_route_allowed
+from ge_gateway_runtime.main import (
+    _stream_and_close,
+    create_app,
+    runtime_route_allowed,
+)
 
 
 class ByteStream(httpx.AsyncByteStream):
@@ -17,6 +21,31 @@ class ByteStream(httpx.AsyncByteStream):
     async def __aiter__(self) -> AsyncIterator[bytes]:
         for chunk in self._chunks:
             yield chunk
+
+
+class FailingByteStream(httpx.AsyncByteStream):
+    def __init__(self) -> None:
+        self.closed = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield b"first"
+        raise RuntimeError("upstream stream failed")
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+@pytest.mark.asyncio
+async def test_stream_failure_closes_upstream_response() -> None:
+    stream = FailingByteStream()
+    response = httpx.Response(200, stream=stream)
+    chunks = _stream_and_close(response)
+
+    assert await anext(chunks) == b"first"
+    with pytest.raises(RuntimeError, match="upstream stream failed"):
+        await anext(chunks)
+
+    assert stream.closed
 
 
 def test_owned_upstream_client_bounds_transport_without_limiting_stream_reads(
