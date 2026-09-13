@@ -232,6 +232,44 @@ async def test_proxy_forwards_anthropic_api_key_without_other_secrets() -> None:
 
 
 @pytest.mark.asyncio
+async def test_proxy_preserves_compressed_request_content_encoding() -> None:
+    seen: httpx.Request | None = None
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal seen
+        seen = request
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    async def identity() -> str:
+        return "trusted-id-token"
+
+    content = gzip.compress(b'{"model":"job-model","messages":[]}')
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            headers={
+                "content-encoding": "gzip",
+                "content-type": "application/json",
+            },
+            content=content,
+        )
+
+    assert response.status_code == 200
+    assert seen is not None
+    assert seen.headers["content-encoding"] == "gzip"
+    assert seen.headers["content-type"] == "application/json"
+    assert seen.content == content
+
+
+@pytest.mark.asyncio
 async def test_management_route_is_rejected_without_contacting_upstream() -> None:
     contacted = False
 

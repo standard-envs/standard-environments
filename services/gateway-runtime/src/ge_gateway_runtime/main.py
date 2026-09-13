@@ -42,6 +42,7 @@ _FORWARDED_REQUEST_HEADERS = frozenset(
         "anthropic-beta",
         "anthropic-version",
         "authorization",
+        "content-encoding",
         "content-type",
         "openai-beta",
         "openai-organization",
