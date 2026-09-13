@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-13T16:40:12.933530+00:00",
+    "extracted_at": "2026-09-13T17:04:54.497422+00:00",
     "root_path": ".",
     "node_count": 345,
     "edge_count": 859,
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-13T14:23:26Z",
+      "timestamp": "2026-09-13T16:40:55Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ed19b9b831343e0d9875c5ddaa63f2cefde718d5f873d341ccf0cef55bc1ae8b",
+        "sha256": "87f8fe83614d0562220a7b571772786a1f8aedc5432ac3384e271ccb6970ea56",
         "word_count": 3105,
         "verified_count": 1
       }
@@ -1673,12 +1673,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-13T14:23:27Z",
+      "timestamp": "2026-09-13T16:40:55Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6f872ea3af2437a36f1c179279a32bd5995cc9a56df4bd64d004ba41f8f4486b",
+        "sha256": "b5a77b09fb23fd7140063fe6408e259207276218c53a90c8a8269ffad894504c",
         "word_count": 2316,
         "verified_count": 1
       }

@@ -600,6 +600,105 @@ describe("trial traces", () => {
     ).toBe("embedded");
   });
 
+  it("re-folds a small single-step trajectory when the server offers a projection", async () => {
+    /* GCP trial 945fa7c1 (2026-09-13): a 2.2 MB goose ATIF is one agent step,
+       well under the truncation cap, and rendered as a raw terminal blob. */
+    const fetchMock = routed({
+      [`/trials/${TRIAL}`]: { harbor_payload: null },
+      [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
+        name: "agent/trajectory.json",
+        kind: "agent-trajectory",
+        media_type: "application/json",
+        size_bytes: 2_205_351,
+        modified_at: "2026-09-13T16:06:18Z",
+        truncated: false,
+        text: JSON.stringify({
+          schema_version: "ATIF-v1.2",
+          session_id: "sealed-session",
+          agent: { name: "goose", model_name: "openai/openrouter/ling:free" },
+          steps: [{ step_id: 1, source: "agent", message: '{"type":"message",…}' }],
+          final_metrics: { total_steps: 1, total_cost_usd: 0.42, total_prompt_tokens: 7040 },
+        }),
+      },
+      [`/trials/${TRIAL}/artifacts/projected-transcript`]: {
+        schema_version: "ATIF-v1.7-preview",
+        agent: { name: "goose", version: "unknown", model_name: null, extra: {} },
+        steps: [
+          { step_id: 1, source: "system", message: "Loading recipe: harbor-task" },
+          { step_id: 2, source: "agent", message: "folded turn" },
+        ],
+      },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const source = await fetchRecordedTrajectory(TRIAL);
+
+    expect(source?.kind).toBe("trajectory");
+    if (source?.kind !== "trajectory") return;
+    expect(source.trajectory.steps.length).toBe(2);
+    expect(source.trajectory.steps[1]?.message).toBe("folded turn");
+    // Codex P2 (PR 359): the fold supplies steps, the sealed document keeps its
+    // metadata, so cost and token totals do not vanish from the Transcript tab.
+    expect(source.trajectory.final_metrics?.total_cost_usd).toBe(0.42);
+    expect(source.trajectory.session_id).toBe("sealed-session");
+    expect(source.trajectory.agent.model_name).toBe("openai/openrouter/ling:free");
+    expect(source.trajectory.agent.version).toBe("unknown");
+  });
+
+  it("keeps a single-step trajectory when no projection exists, and never asks for a structured one", async () => {
+    const single = routed({
+      [`/trials/${TRIAL}`]: { harbor_payload: null },
+      [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
+        name: "agent/trajectory.json",
+        kind: "agent-trajectory",
+        media_type: "application/json",
+        size_bytes: 120,
+        modified_at: "2026-09-13T16:06:18Z",
+        truncated: false,
+        text: JSON.stringify({
+          schema_version: "ATIF-v1.7",
+          agent: { name: "grok-build" },
+          steps: [{ step_id: 1, source: "agent", message: "the only step" }],
+        }),
+      },
+    });
+    vi.stubGlobal("fetch", single);
+    const kept = await fetchRecordedTrajectory(TRIAL);
+    expect(kept?.kind === "trajectory" && kept.trajectory.steps[0]?.message).toBe(
+      "the only step",
+    );
+    expect(single).toHaveBeenCalledWith(
+      expect.stringContaining("/artifacts/projected-transcript"),
+      expect.anything(),
+    );
+
+    const structured = routed({
+      [`/trials/${TRIAL}`]: { harbor_payload: null },
+      [`/trials/${TRIAL}/artifacts/agent/trajectory.json`]: {
+        name: "agent/trajectory.json",
+        kind: "agent-trajectory",
+        media_type: "application/json",
+        size_bytes: 200,
+        modified_at: "2026-09-13T16:06:18Z",
+        truncated: false,
+        text: JSON.stringify({
+          schema_version: "ATIF-v1.7",
+          agent: { name: "antigravity-cli" },
+          steps: [
+            { step_id: 1, source: "user", message: "do it" },
+            { step_id: 2, source: "agent", message: "done" },
+          ],
+        }),
+      },
+    });
+    vi.stubGlobal("fetch", structured);
+    await fetchRecordedTrajectory(TRIAL);
+    expect(structured).not.toHaveBeenCalledWith(
+      expect.stringContaining("/artifacts/projected-transcript"),
+      expect.anything(),
+    );
+  });
+
   it("prefers the re-folded projection over downloading an oversize trajectory", async () => {
     /* Harbor's goose ATIF is a single oversize agent step (181); the server
        re-derives folded steps from the raw transcript, and that must win
@@ -621,6 +720,8 @@ describe("trial traces", () => {
           schema_version: "ATIF-v1.7-preview",
           agent: { name: "goose", version: "unknown", model_name: null, extra: {} },
           steps: [{ step_id: 1, source: "agent", message: "folded turn" }],
+          session_id: "sealed-session",
+          final_metrics: { total_steps: 1, total_cost_usd: 0.42 },
         },
       };
       if (!(path in payloads)) return new Response("null", { status: 404 });
@@ -634,6 +735,10 @@ describe("trial traces", () => {
     expect(source?.kind === "trajectory" && source.trajectory.steps[0]?.message).toBe(
       "folded turn",
     );
+    // Devin (PR 359): above the artifact cap the server's fold is the only copy of
+    // the sealed metadata the browser can reach, so it must arrive with the steps.
+    expect(source?.kind === "trajectory" && source.trajectory.final_metrics?.total_cost_usd).toBe(0.42);
+    expect(source?.kind === "trajectory" && source.trajectory.session_id).toBe("sealed-session");
     expect(fetchMock).not.toHaveBeenCalledWith(
       expect.stringContaining("/download"),
       expect.anything(),

@@ -176,6 +176,9 @@ class ProjectedTranscriptRead(BaseModel):
     schema_version: str
     agent: ProjectedTranscriptAgent
     steps: list[dict[str, Any]]
+    #: Sealed top-level metadata the fold must not lose (PR 359 review).
+    session_id: str | None = None
+    final_metrics: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -684,8 +687,8 @@ def read_artifact(
 def project_oversized_transcript(
     trial_dir: Path, agent_name: str
 ) -> ProjectedTranscriptRead | None:
-    """Re-fold `agent/<name>.txt` when the sealed trajectory is one oversize agent
-    step (181); ``None`` covers every way this trial does not qualify."""
+    """Re-fold `agent/<name>.txt` when the sealed trajectory is one agent step of
+    any size (181; goose folds every run that way); ``None`` = not eligible."""
     if not _AGENT_NAME.fullmatch(agent_name):
         return None
     if agent_name not in SAME_FILE_PROJECTED_AGENTS:
@@ -717,7 +720,8 @@ def project_oversized_transcript(
         if cached is not None:
             return cached
         # Cache miss only: the sealed document is read and parsed once per identity.
-        if not _single_oversize_agent_step(trial_dir):
+        sealed = _single_agent_step_trajectory(trial_dir)
+        if sealed is None:
             return None
         if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
             return None
@@ -741,10 +745,16 @@ def project_oversized_transcript(
     if not projection.steps:
         return None  # nothing recognized: the bounded tail beats an empty fold
     # Scrub the kilobytes that leave the server, not the megabytes read (PR 243).
+    session_id = sealed.get("session_id")
+    final_metrics = sealed.get("final_metrics")
     projected = ProjectedTranscriptRead(
         schema_version="ATIF-v1.7-preview",
         agent=ProjectedTranscriptAgent(**_scrub_document(projection.agent)),
         steps=[_scrub_step(step) for step in projection.steps],
+        session_id=scrub(session_id) if isinstance(session_id, str) else None,
+        final_metrics=(
+            _scrub_document(final_metrics) if isinstance(final_metrics, dict) else None
+        ),
     )
     _PROJECTION_CACHE.put(cache_key, projected)
     return projected
@@ -836,9 +846,9 @@ class _ProjectionCache:
 _PROJECTION_CACHE = _ProjectionCache()
 
 
-def _single_oversize_agent_step(trial_dir: Path) -> bool:
-    """Cheaply confirm the sealed trajectory is the shape this fallback is
-    for, without loading a document the client already cannot render."""
+def _single_agent_step_trajectory(trial_dir: Path) -> dict[str, Any] | None:
+    """The sealed document's top-level metadata when it is one agent step (goose's
+    shape at every size); None otherwise. The parsed step itself is not retained."""
     entry = _Entry(
         name="agent/trajectory.json",
         kind="agent-trajectory",
@@ -848,31 +858,34 @@ def _single_oversize_agent_step(trial_dir: Path) -> bool:
     )
     opened = _open_entry(entry)
     if opened is None:
-        return False
+        return None
     descriptor, file_stat = opened
     try:
-        if file_stat.st_size <= MAX_ARTIFACT_BYTES:
-            return False
         if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
-            return False  # fail closed: the shape cannot be established cheaply
+            return None  # fail closed: the shape cannot be established cheaply
         payload = _read_exact(descriptor, file_stat)
     except OSError:
-        return False
+        return None
     finally:
         os.close(descriptor)
     if payload is None:
-        return False
+        return None
     try:
         document = json.loads(payload)
     except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
-        return False
+        return None
     steps = document.get("steps") if isinstance(document, dict) else None
-    return (
+    single = (
         isinstance(steps, list)
         and len(steps) == 1
         and isinstance(steps[0], dict)
         and steps[0].get("source") == "agent"
     )
+    if not single or not isinstance(document, dict):
+        return None
+    # Only the two small fields the fold ships; the multi-megabyte step is dropped
+    # here so it is not resident while the raw transcript is read and projected.
+    return {key: document.get(key) for key in ("session_id", "final_metrics")}
 
 
 #: A terminal SSE fallback never ships one string past this (PR 243).

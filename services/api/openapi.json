@@ -7838,9 +7838,32 @@
           "agent": {
             "$ref": "#/components/schemas/ProjectedTranscriptAgent"
           },
+          "final_metrics": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Metrics"
+          },
           "schema_version": {
             "title": "Schema Version",
             "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
           },
           "steps": {
             "items": {
@@ -20003,7 +20026,7 @@
     },
     "/trials/{trial_id}/artifacts/projected-transcript": {
       "get": {
-        "description": "A retained trial's raw transcript, re-folded for an unreadably large\nsealed trajectory (181). Declared before the greedy `{name:path}` route.",
+        "description": "A retained trial's raw transcript re-folded when the sealed trajectory is\none agent step, any size (181). Declared before the greedy `{name:path}` route.",
         "operationId": "getTrialProjectedTranscript",
         "parameters": [
           {
@@ -20039,7 +20062,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Re-fold an oversize single-step transcript (181)",
+        "summary": "Re-fold a single-agent-step transcript at any size (181)",
         "tags": [
           "trials"
         ]
