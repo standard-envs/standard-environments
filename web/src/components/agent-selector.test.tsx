@@ -580,10 +580,10 @@ describe("AgentSelector", () => {
       screen.getByRole("listbox", { name: "aider model results" }),
     ).getAllByRole("option");
     expect(choices[0]).toHaveTextContent("Free");
-    expect(choices[0]).toHaveTextContent("$0 input · $0 output / token");
+    expect(choices[0]).toHaveTextContent("$0 input · $0 output / 1M tokens");
     expect(choices[1]).toHaveTextContent("Paid");
     expect(choices[1]).toHaveTextContent(
-      "$0.00000125 input · $0.00001 output / token",
+      "$1.25 input · $10 output / 1M tokens",
     );
     const capabilities = screen.getByText(
       /131,072 context · text → text · tools/,
@@ -593,7 +593,7 @@ describe("AgentSelector", () => {
     expect(capabilities).toBeVisible();
   });
 
-  it("keeps stale and unavailable models visible, disabled, with the exact server reason", () => {
+  it("keeps stale and unavailable models visible, disabled, with a readable reason", () => {
     const staleReason = "cache_expired" as const;
     const fresh = openRouterAgent("aider", [
       model("vendor/stale", { available: false, reason: staleReason }),
@@ -614,10 +614,18 @@ describe("AgentSelector", () => {
     );
 
     const option = screen.getByRole("option", {
-      name: new RegExp(`vendor/stale.*${staleReason}`),
+      name: /vendor\/stale.*cached catalog expired before it could refresh/i,
     });
     expect(option).toBeDisabled();
-    expect(screen.getByRole("status", { name: "" })).toHaveTextContent(staleReason);
+    expect(option).toHaveAttribute(
+      "title",
+      "The cached catalog expired before it could refresh.",
+    );
+    expect(option).not.toHaveTextContent(staleReason);
+    expect(option).not.toHaveAttribute("title", staleReason);
+    expect(screen.getByRole("status", { name: "" })).toHaveTextContent(
+      "The cached catalog expired before it could refresh.",
+    );
   });
 
   it("renders a server-only model canary without a frontend or fixture fallback", () => {
@@ -1073,7 +1081,11 @@ describe("self-hosted models beside a stale native catalog", () => {
       screen.getByRole("option", { name: new RegExp(ALIAS) }),
     ).toBeDisabled();
     expect(screen.getByRole("option", { name: new RegExp(ALIAS) })).toHaveAccessibleName(
-      expect.stringContaining("provider_unavailable"),
+      expect.stringContaining("the server could not be reached"),
+    );
+    expect(screen.getByRole("option", { name: new RegExp(ALIAS) })).toHaveAttribute(
+      "title",
+      "the server could not be reached",
     );
   });
 
