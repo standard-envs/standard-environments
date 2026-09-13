@@ -100,10 +100,10 @@ variable "runtime_edge_ban_requests_per_minute" {
   default     = 12000
   validation {
     condition = (
-      var.runtime_edge_ban_requests_per_minute >= var.runtime_edge_rate_limit_requests_per_minute &&
+      var.runtime_edge_ban_requests_per_minute > var.runtime_edge_rate_limit_requests_per_minute &&
       var.runtime_edge_ban_requests_per_minute <= 1000000
     )
-    error_message = "runtime_edge_ban_requests_per_minute must be at least the rate-limit ceiling and no more than 1000000."
+    error_message = "runtime_edge_ban_requests_per_minute must be greater than the rate-limit ceiling and no more than 1000000."
   }
 }
 

@@ -189,12 +189,12 @@ run "runtime_edge_ingress_restriction_requires_cutover" {
   expect_failures = [var.runtime_edge_ingress_restricted]
 }
 
-run "runtime_edge_ban_threshold_cannot_undercut_throttling" {
+run "runtime_edge_ban_threshold_must_exceed_throttling" {
   command = plan
 
   variables {
     runtime_edge_rate_limit_requests_per_minute = 6000
-    runtime_edge_ban_requests_per_minute        = 5999
+    runtime_edge_ban_requests_per_minute        = 6000
   }
 
   expect_failures = [var.runtime_edge_ban_requests_per_minute]

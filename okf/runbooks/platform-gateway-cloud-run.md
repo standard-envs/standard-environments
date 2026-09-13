@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - gcp-batch
   - terraform
-timestamp: "2026-09-13T19:15:00Z"
+timestamp: "2026-09-13T20:05:00Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -22,10 +22,15 @@ sources:
   - "infra/control-plane/modules/cloud-sql/main.tf"
   - "packages/ge-core/src/ge_core/config.py"
 verified:
-  by: "controller"
-  at: "2026-09-13T19:15:00Z"
-  method: "Terraform contract tests: staged edge and protected cutover behavior pass without changing the management origin."
-  status: pass
+  - by: "controller"
+    at: "2026-09-13T16:10:00Z"
+    method: "PR357 source review reconciled deployment steps with the inference-only runtime facade and IAM-only management cutover."
+    status: pass
+  - by: "controller"
+    at: "2026-09-13T20:05:00Z"
+    method: "Terraform contract tests and a read-only live-state plan verify the staged edge procedure without applying it."
+    status: warning
+    details: "DNS, certificate, Cloud Armor, protected inference, and final direct-origin rejection checks are intentionally pending."
 related:
   - "okf/architectures/platform-gateway.md"
   - "okf/runbooks/isolated-worktree-dev-stack.md"

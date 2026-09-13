@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-13T19:15:00Z"
+timestamp: "2026-09-13T20:05:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -25,10 +25,15 @@ sources:
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
 verified:
-  by: "controller"
-  at: "2026-09-13T19:15:00Z"
-  method: "Terraform contract tests: edge staging preserves the direct runtime origin; cutover selects the protected hostname and restricts direct Cloud Run ingress."
-  status: pass
+  - by: "controller"
+    at: "2026-09-13T18:21:48Z"
+    method: "PR361 live verification: disabling the Cloud Run invoker IAM check made the runtime facade publicly reachable while its route allowlist continued to reject management paths."
+    status: pass
+  - by: "controller"
+    at: "2026-09-13T20:05:00Z"
+    method: "Terraform contract tests and a read-only live-state plan verify additive edge staging and the split caller/ingress controls."
+    status: warning
+    details: "Managed-certificate activation, protected inference, Cloud Armor enforcement, and direct-origin rejection remain live rollout gates."
 stale_after: "2027-09-03"
 related:
   - "okf/architectures/two-vm-gcp-batch.md"
