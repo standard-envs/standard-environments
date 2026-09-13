@@ -48,6 +48,7 @@ class _OracleCalibrationApproval:
     task_identity_count: int
     task_identity_digest: str
     task_tree_set_digest: str
+    conversion_mapping_digest: str
     controls: tuple[tuple[str, float, str], ...]
 
 
@@ -65,6 +66,9 @@ _APPROVED_ORACLE_CALIBRATIONS: dict[tuple[str, str], _OracleCalibrationApproval]
         ),
         task_tree_set_digest=(
             "sha256:56274503256898eb13ecc10b4b139e847a802cd48bab6a653056b9e7af6f3e1b"
+        ),
+        conversion_mapping_digest=(
+            "sha256:8392f4e5da41b5df5264cb700abf913907575639061979530c294c087b9df7c2"
         ),
         controls=(
             (
@@ -1599,6 +1603,23 @@ def _task_tree_set_digest(task_trees: dict[str, str]) -> str:
     return _digest_bytes(encoded)
 
 
+def _conversion_mapping_digest(rows: list[_ConversionIndexRow]) -> str:
+    encoded = (
+        json.dumps(
+            [
+                row.model_dump(mode="json")
+                for row in sorted(rows, key=lambda row: row.harbor_name)
+            ],
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+        + b"\n"
+    )
+    return _digest_bytes(encoded)
+
+
 def _manifest_task_identities(
     manifest_bytes: bytes,
 ) -> tuple[list[str], bool]:
@@ -2711,44 +2732,10 @@ def _oracle_evidence_complete(
     covered: set[str],
 ) -> bool:
     calibration = reference.calibration
-    if calibration is not None:
-        approved = _APPROVED_ORACLE_CALIBRATIONS.get(
-            (context.definition.source_id, context.definition.source_revision)
-        )
-        source_digests = frozenset(
-            str(artifact.digest)
-            for artifact in context.receipt.source_inventory.artifacts
-        )
-        conversion_rows = {
-            row.harbor_name: str(row.task_tree_digest)
-            for row in context.conversion_rows
-        }
-        declared = {
-            control.task_id: (
-                control.expected_reward,
-                conversion_rows.get(control.task_id),
-            )
-            for control in calibration.controls
-        }
-        approved_controls = (
-            {}
-            if approved is None
-            else {
-                task_id: (reward, task_tree_digest)
-                for task_id, reward, task_tree_digest in approved.controls
-            }
-        )
-        if (
-            approved is None
-            or source_digests != approved.source_artifact_digests
-            or len(context.conversion_rows) != approved.task_identity_count
-            or len(context.task_identities) != approved.task_identity_count
-            or _task_identity_set_digest(context.task_identities)
-            != approved.task_identity_digest
-            or _task_tree_set_digest(conversion_rows) != approved.task_tree_set_digest
-            or declared != approved_controls
-        ):
-            return False
+    if calibration is not None and not _oracle_calibration_approved(
+        context, calibration
+    ):
+        return False
     document, digest_matches = _read_evidence(context, reference)
     if document is None or not digest_matches:
         return False
@@ -2757,6 +2744,44 @@ def _oracle_evidence_complete(
         context.task_identities,
         covered,
         calibration=calibration,
+    )
+
+
+def _oracle_calibration_approved(
+    context: _ValidationContext, calibration: OracleCalibrationPolicy
+) -> bool:
+    approved = _APPROVED_ORACLE_CALIBRATIONS.get(
+        (context.definition.source_id, context.definition.source_revision)
+    )
+    if approved is None:
+        return False
+    source_digests = frozenset(
+        str(artifact.digest) for artifact in context.receipt.source_inventory.artifacts
+    )
+    conversion_rows = {
+        row.harbor_name: str(row.task_tree_digest) for row in context.conversion_rows
+    }
+    declared = {
+        control.task_id: (
+            control.expected_reward,
+            conversion_rows.get(control.task_id),
+        )
+        for control in calibration.controls
+    }
+    approved_controls = {
+        task_id: (reward, task_tree_digest)
+        for task_id, reward, task_tree_digest in approved.controls
+    }
+    return (
+        source_digests == approved.source_artifact_digests
+        and len(context.conversion_rows) == approved.task_identity_count
+        and len(context.task_identities) == approved.task_identity_count
+        and _task_identity_set_digest(context.task_identities)
+        == approved.task_identity_digest
+        and _task_tree_set_digest(conversion_rows) == approved.task_tree_set_digest
+        and _conversion_mapping_digest(context.conversion_rows)
+        == approved.conversion_mapping_digest
+        and declared == approved_controls
     )
 
 
@@ -2782,10 +2807,24 @@ def _validate_execution_evidence(
         document, digest_matches = _read_evidence(context, reference)
         if document is not None and digest_matches:
             real_task_ids |= _real_agent_task_ids(document) or set()
+    oracle_authorized = (
+        evidence.oracle.calibration is None
+        or _oracle_calibration_approved(context, evidence.oracle.calibration)
+    )
+    if not oracle_authorized:
+        findings.append(
+            _execution_finding(
+                "oracle_calibration:approval_mismatch",
+                evidence.oracle.path.as_posix(),
+                "oracle calibration does not match a server-owned approval",
+            )
+        )
     for kind, gate_reference, code in (
         ("nop", evidence.nop, "execution_evidence:nop_incomplete"),
         ("oracle", evidence.oracle, "execution_evidence:oracle_incomplete"),
     ):
+        if kind == "oracle" and not oracle_authorized:
+            continue
         complete = (
             _oracle_evidence_complete(context, gate_reference, real_task_ids)
             if isinstance(gate_reference, OracleEvidenceReference)

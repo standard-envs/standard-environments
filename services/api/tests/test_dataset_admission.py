@@ -325,6 +325,17 @@ def _task_identity_digest(*task_names: str) -> str:
     return _digest(_canonical_bytes(sorted(task_names)))
 
 
+def _conversion_mapping_digest(*rows: dict[str, object]) -> str:
+    return admission_module._conversion_mapping_digest(
+        [
+            admission_module._ConversionIndexRow.model_validate_json(
+                _canonical_bytes(row)
+            )
+            for row in rows
+        ]
+    )
+
+
 def _write_valid_catalog(
     catalog_root: Path,
 ) -> tuple[DatasetPipelineDefinition, dict[str, object]]:
@@ -3607,6 +3618,9 @@ def test_full_validation_accepts_digest_pinned_derivation_oracle_calibration(
             task_tree_set_digest=admission_module._task_tree_set_digest(
                 {task_id: str(_conversion_index_row()["task_tree_digest"])}
             ),
+            conversion_mapping_digest=_conversion_mapping_digest(
+                _conversion_index_row()
+            ),
             controls=((task_id, 0.75, _conversion_index_row()["task_tree_digest"]),),
         ),
     )
@@ -3660,13 +3674,17 @@ def test_full_validation_rejects_calibration_when_an_unapproved_task_is_added(
             task_tree_set_digest=admission_module._task_tree_set_digest(
                 {task_id: str(_conversion_index_row()["task_tree_digest"])}
             ),
+            conversion_mapping_digest=_conversion_mapping_digest(
+                _conversion_index_row()
+            ),
             controls=((task_id, 0.75, _conversion_index_row()["task_tree_digest"]),),
         ),
     )
 
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
-    assert "execution_evidence:oracle_incomplete" in _codes(report)
+    assert "oracle_calibration:approval_mismatch" in _codes(report)
+    assert "execution_evidence:oracle_incomplete" not in _codes(report)
 
 
 @pytest.mark.parametrize(
@@ -3675,6 +3693,7 @@ def test_full_validation_rejects_calibration_when_an_unapproved_task_is_added(
         "source_digest",
         "task_identity_count",
         "task_identity_digest",
+        "conversion_mapping_digest",
         "task_tree_digest",
         "task_tree_set_digest",
     ],
@@ -3721,12 +3740,15 @@ def test_full_validation_rejects_calibration_for_untrusted_content(
     task_tree_set_digest = admission_module._task_tree_set_digest(
         {task_id: task_tree_digest}
     )
+    conversion_mapping_digest = _conversion_mapping_digest(_conversion_index_row())
     if approval_mismatch == "source_digest":
         source_digests = frozenset({"sha256:" + "0" * 64})
     elif approval_mismatch == "task_identity_count":
         task_identity_count = 2
     elif approval_mismatch == "task_identity_digest":
         task_identity_digest = "sha256:" + "0" * 64
+    elif approval_mismatch == "conversion_mapping_digest":
+        conversion_mapping_digest = "sha256:" + "0" * 64
     elif approval_mismatch == "task_tree_digest":
         task_tree_digest = "sha256:" + "0" * 64
     else:
@@ -3739,13 +3761,41 @@ def test_full_validation_rejects_calibration_for_untrusted_content(
             task_identity_count=task_identity_count,
             task_identity_digest=task_identity_digest,
             task_tree_set_digest=task_tree_set_digest,
+            conversion_mapping_digest=conversion_mapping_digest,
             controls=((task_id, 0.75, task_tree_digest),),
         ),
     )
 
     report = validate_dataset_admission(tmp_path, definition, mode="full")
 
-    assert "execution_evidence:oracle_incomplete" in _codes(report)
+    assert "oracle_calibration:approval_mismatch" in _codes(report)
+    assert "execution_evidence:oracle_incomplete" not in _codes(report)
+
+
+def test_conversion_mapping_digest_binds_each_source_to_its_task() -> None:
+    original = [
+        _conversion_index_row("incident-1"),
+        _conversion_index_row("incident-2"),
+    ]
+    permuted = copy.deepcopy(original)
+    source_fields = (
+        "source_artifact",
+        "source_identity",
+        "source_task_id",
+        "source_values_digest",
+    )
+    for field in source_fields:
+        permuted[0][field], permuted[1][field] = (
+            permuted[1][field],
+            permuted[0][field],
+        )
+
+    assert {
+        str(row["harbor_name"]): str(row["task_tree_digest"]) for row in original
+    } == {str(row["harbor_name"]): str(row["task_tree_digest"]) for row in permuted}
+    assert _conversion_mapping_digest(*original) != _conversion_mapping_digest(
+        *permuted
+    )
 
 
 # --- sampled gate evidence: 3 nop + 3 oracle + 3 real trials on the SAME tasks ---

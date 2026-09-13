@@ -186,10 +186,12 @@ The platform accepts calibration only when its server-owned registry contains
 the exact source ID, immutable source revision, rehashed source-inventory
 digests, admitted task count, task-identity digest, an aggregate digest over
 every admitted task ID and rederived task-tree digest, and the calibrated
-controls and rewards. The enclosing admission receipt, complete conversion
-index, and control rows must match that approval exactly; producer-authored
-identity strings or evidence cannot create or widen an exception by adding or
-rewriting an uncalibrated task.
+controls and rewards. It also binds a canonical digest of every complete
+source-to-task conversion row, so source members cannot be permuted among
+otherwise approved task trees. The enclosing admission receipt, complete
+conversion index, and control rows must match that approval exactly;
+producer-authored identity strings or evidence cannot create or widen an
+exception by adding or rewriting an uncalibrated task.
 Expected rewards must be finite and strictly between zero and one; a perfect
 oracle uses the ordinary contract and a zero-reward oracle remains incomplete.
 Full admission also rejects an empty or duplicate control scope, a policy that
@@ -241,7 +243,7 @@ The API (`services/api`) reads the catalog from `ApiSettings.dataset_catalog_roo
 3. Derive blockers. `generated` and `blocked` readiness become `catalog_readiness:generated` / `catalog_readiness:blocked`; a missing receipt becomes `admission_receipt:missing`; otherwise `validate_dataset_admission(..., mode="sync")` re-validates the receipt and contributes its finding codes (`admission_receipt:digest_mismatch`, `source_inventory:*`, `conversion_index:coverage_mismatch`, `output_inventory:*`, `metadata:*`, `execution_evidence:*`, `license_evidence:*`).
 4. `replace_catalog_snapshot` replaces the registry rows and reports `active` (every entry) and `blocked` (entries with at least one blocker) counts plus the catalog digest.
 
-A definition with blockers stays registered but cannot start a run: `start_run` raises `PipelineBlocked` (HTTP 409 `pipeline_blocked` with the reason list). `force_add: true` on the run request bypasses only blockers whose codes start with `execution_evidence:`, and only when the receipt otherwise validates with the full task-tree set; every other blocker is hard.
+A definition with blockers stays registered but cannot start a run: `start_run` raises `PipelineBlocked` (HTTP 409 `pipeline_blocked` with the reason list). `force_add: true` on the run request bypasses only blockers whose codes start with `execution_evidence:`, and only when the receipt otherwise validates with the full task-tree set; every other blocker is hard. A calibrated oracle that does not exactly match a server-owned approval emits `oracle_calibration:approval_mismatch`, which is an authorization failure and cannot be forced.
 
 ## Stage 5: Temporal `DatasetPublishWorkflow`
 
