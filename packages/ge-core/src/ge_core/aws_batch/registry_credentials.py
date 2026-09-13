@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import threading
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -69,11 +70,30 @@ def _keyless(credentials: Any) -> None:
         _keyless(source)
 
 
+_SOURCE_LOCK = threading.Lock()
+_SOURCE: list[Any] = []
+
+
+def forget_source_credentials() -> None:
+    """Test seam: drop the per-process ambient-credential cache."""
+    with _SOURCE_LOCK:
+        _SOURCE.clear()
+
+
+def _source_credentials() -> Any:
+    """Ambient credentials resolved once per process (no derived quota project:
+    billing the puller's project would need `serviceusage.services.use` there)."""
+    with _SOURCE_LOCK:
+        if not _SOURCE:
+            source, _ = google.auth.default(scopes=[CLOUD_PLATFORM_SCOPE])
+            _keyless(source)
+            _SOURCE.append(source)
+        return _SOURCE[0]
+
+
 def worker_credentials(puller: str) -> Any:
-    source, _ = google.auth.default(scopes=[CLOUD_PLATFORM_SCOPE])
-    _keyless(source)
     return impersonated_credentials.Credentials(
-        source_credentials=source,
+        source_credentials=_source_credentials(),
         target_principal=puller,
         target_scopes=[CLOUD_PLATFORM_SCOPE],
         lifetime=3600,
@@ -94,14 +114,38 @@ def refresh_token(
     return PullToken(str(credentials.token), credentials.expiry.replace(tzinfo=UTC))
 
 
+#: `_ensure` keeps a stored secret only while it has more than this left; a cached
+#: token is reused only while it clears the same bar plus a buffer (PR 358 round 1).
+SECRET_FRESHNESS_FLOOR = timedelta(minutes=20)
+MINT_MINIMUM_LIFETIME = timedelta(minutes=10)
+TOKEN_REUSE_MARGIN = SECRET_FRESHNESS_FLOOR + timedelta(minutes=2)
+
+
 class WorkerTokenSource:
-    def __init__(self, puller: str):
+    """One impersonated pull token per source, reused until `TOKEN_REUSE_MARGIN`
+    before expiry instead of a new IAM mint (and ADC resolve) on every call."""
+
+    def __init__(
+        self, puller: str, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    ):
         self.puller = puller
+        self._clock = clock
+        self._token: PullToken | None = None
+        self._lock = asyncio.Lock()
 
     async def __call__(self) -> PullToken:
-        return await asyncio.to_thread(
-            lambda: refresh_token(worker_credentials(self.puller))
-        )
+        async with self._lock:
+            cached = self._token
+            if (
+                cached is not None
+                and cached.expires_at > self._clock() + TOKEN_REUSE_MARGIN
+            ):
+                return cached
+            token = await asyncio.to_thread(
+                lambda: refresh_token(worker_credentials(self.puller))
+            )
+            self._token = token
+            return token
 
 
 class RegistryCredentials:
@@ -131,7 +175,7 @@ class RegistryCredentials:
             if (
                 data.get("username") == "oauth2accesstoken"
                 and data.get("password")
-                and expires > self.clock() + timedelta(minutes=20)
+                and expires > self.clock() + SECRET_FRESHNESS_FLOOR
             ):
                 return
         except ClientError as exc:
@@ -140,7 +184,7 @@ class RegistryCredentials:
         except (ValueError, KeyError, TypeError):
             pass
         token = await self.mint()
-        if token.expires_at < self.clock() + timedelta(minutes=10):
+        if token.expires_at < self.clock() + MINT_MINIMUM_LIFETIME:
             raise RuntimeError("registry token has insufficient remaining lifetime")
         await self.clients.call(
             "secretsmanager",

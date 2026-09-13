@@ -275,3 +275,122 @@ def test_source_token_transport_caps_each_refresh_request(monkeypatch):
     )
     assert refresh_token(credentials, request_timeout=10).value == "synthetic"
     assert request.call_args.kwargs["timeout"] == 10
+
+
+@pytest.fixture(autouse=True)
+def _fresh_source_cache():
+    from ge_core.aws_batch.registry_credentials import forget_source_credentials
+
+    forget_source_credentials()
+    yield
+    forget_source_credentials()
+
+
+def test_worker_credentials_resolve_ambient_credentials_once(monkeypatch):
+    from google.oauth2 import credentials as user_credentials
+
+    from ge_core.aws_batch import registry_credentials as module
+
+    calls: list[dict] = []
+
+    def fake_default(**kwargs):
+        calls.append(kwargs)
+        return user_credentials.Credentials(token=None, client_id="sdk-user"), None
+
+    monkeypatch.setattr(module.google.auth, "default", fake_default)
+    puller = "ge-puller@general-envs-poc-20260824.iam.gserviceaccount.com"
+
+    first = module.worker_credentials(puller)
+    second = module.worker_credentials(puller)
+
+    assert len(calls) == 1
+    # Devin round 2: no derived quota project; a cross-project worker holds only
+    # serviceAccountTokenCreator on the puller, not serviceusage.services.use.
+    assert "quota_project_id" not in calls[0]
+    # impersonated_credentials copies its source, so compare the mint inputs.
+    assert first._target_principal == second._target_principal == puller
+
+
+def test_service_account_key_is_still_refused_and_never_cached(monkeypatch):
+    from google.oauth2 import service_account
+
+    from ge_core.aws_batch import registry_credentials as module
+
+    keyed = service_account.Credentials.__new__(service_account.Credentials)
+    monkeypatch.setattr(module.google.auth, "default", lambda **_: (keyed, None))
+    with pytest.raises(ValueError, match="keyless"):
+        module.worker_credentials("p@x.iam.gserviceaccount.com")
+    assert module._SOURCE == []
+
+
+async def test_worker_token_source_reuses_a_live_token_and_remints_near_expiry(
+    monkeypatch,
+):
+    from ge_core.aws_batch import registry_credentials as module
+
+    now = datetime(2026, 9, 13, 16, 0, tzinfo=UTC)
+    minted: list[PullToken] = []
+
+    def fake_refresh(_credentials, **_):
+        token = PullToken(f"tok-{len(minted)}", now + timedelta(hours=1))
+        minted.append(token)
+        return token
+
+    monkeypatch.setattr(module, "worker_credentials", lambda _puller: object())
+    monkeypatch.setattr(module, "refresh_token", fake_refresh)
+    source = module.WorkerTokenSource("p@x.iam.gserviceaccount.com", clock=lambda: now)
+
+    first, second = await asyncio.gather(source(), source())
+    assert first is second and len(minted) == 1
+
+    now = now + timedelta(minutes=30)  # 30 min left: still reused
+    assert (await source()) is first and len(minted) == 1
+
+    now = now + timedelta(minutes=9)  # 21 min left: under the 22-minute margin
+    third = await source()
+    assert third.value == "tok-1" and len(minted) == 2
+
+
+async def test_a_secret_ensure_rejects_is_never_refilled_with_the_same_cached_token(
+    monkeypatch,
+):
+    """Devin review round 1: reuse must stop before `_ensure`'s freshness floor,
+    or every maintenance pass rewrites the same token as a new secret version."""
+    from ge_core.aws_batch import registry_credentials as module
+
+    now = datetime(2026, 9, 13, 16, 0, tzinfo=UTC)
+    minted: list[PullToken] = []
+
+    def fake_refresh(_credentials, **_):
+        token = PullToken(f"tok-{len(minted)}", now + timedelta(hours=1))
+        minted.append(token)
+        return token
+
+    monkeypatch.setattr(module, "worker_credentials", lambda _puller: object())
+    monkeypatch.setattr(module, "refresh_token", fake_refresh)
+    source = module.WorkerTokenSource("p@x.iam.gserviceaccount.com", clock=lambda: now)
+    stale = await source()
+
+    now = stale.expires_at - timedelta(minutes=19)  # `_ensure` rejects this secret
+    clients = AsyncMock()
+    clients.call.side_effect = [
+        {
+            "SecretString": json.dumps(
+                {
+                    "username": "oauth2accesstoken",
+                    "password": stale.value,
+                    "expires_at": stale.expires_at.isoformat(),
+                }
+            )
+        },
+        {},
+    ]
+    credentials = RegistryCredentials(
+        clients, mint=source, lock=unlocked, clock=lambda: now
+    )
+    await credentials.ensure("us-east-2", "arn:secret")
+
+    put = clients.call.call_args_list[-1]
+    assert put.args[2] == "put_secret_value"
+    written = json.loads(put.kwargs["SecretString"])
+    assert written["password"] != stale.value and len(minted) == 2
