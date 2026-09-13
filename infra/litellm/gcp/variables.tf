@@ -31,6 +31,34 @@ variable "catalog_sync_image" {
   }
 }
 
+variable "runtime_proxy_image" {
+  description = "Digest-pinned public inference facade image."
+  type        = string
+  validation {
+    condition     = can(regex("^[a-z0-9-]+-docker\\.pkg\\.dev/.+@sha256:[0-9a-f]{64}$", var.runtime_proxy_image))
+    error_message = "runtime_proxy_image must be an Artifact Registry digest."
+  }
+}
+
+variable "management_invoker_members" {
+  description = "Additional IAM members allowed to call LiteLLM management directly."
+  type        = set(string)
+  default     = []
+  validation {
+    condition = alltrue([
+      for member in var.management_invoker_members :
+      can(regex("^(serviceAccount|user|group):[^[:space:]]+$", member))
+    ])
+    error_message = "management_invoker_members entries must be explicit IAM principals."
+  }
+}
+
+variable "legacy_public_management_enabled" {
+  description = "Temporary first-stage cutover switch; false is the secure steady state."
+  type        = bool
+  default     = false
+}
+
 # Upstream provider credential the gateway spends; pass as TF_VAR_openrouter_api_key.
 variable "openrouter_api_key" {
   type      = string

@@ -10,6 +10,7 @@ from dataclasses import asdict
 import httpx
 
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
+from ge_core.adapters.cloud_run_identity import CloudRunIdentityTokenProvider
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 
 
@@ -21,11 +22,15 @@ def _required(name: str) -> str:
 
 
 async def _main() -> None:
+    audience = os.environ.get("GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE")
     async with httpx.AsyncClient(timeout=30.0) as http:
         proxy = LiteLlmProxyClient(
             base_url=_required("GE_METER__LITELLM_BASE_URL"),
             master_key=_required("GE_METER__LITELLM_MASTER_KEY"),
             http=http,
+            identity_token_provider=(
+                CloudRunIdentityTokenProvider(audience) if audience else None
+            ),
         )
         result = await sync_cheaperinference_catalog(
             proxy=proxy,

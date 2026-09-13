@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-13T14:43:04.140323+00:00",
+    "extracted_at": "2026-09-13T15:49:46.998378+00:00",
     "root_path": ".",
-    "node_count": 345,
-    "edge_count": 859,
-    "density": 0.007238,
+    "node_count": 348,
+    "edge_count": 866,
+    "density": 0.007171,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -249,8 +249,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cfda0ddd0b361a90d24cd54fa44ba7508a22693ccdeab1b0b6d0c38249c0eaa9",
-        "word_count": 1205,
+        "sha256": "4e1259bad188af9e658ffdf5509c67af50c3d1519f6e7c17a46663736fa10c6a",
+        "word_count": 1285,
         "verified_count": 1
       }
     },
@@ -695,15 +695,15 @@
         "metering",
         "lanes"
       ],
-      "description": "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin.",
+      "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-11T23:15:24Z",
+      "timestamp": "2026-09-13T00:00:00Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fc7d78464b58b0774c83a128945e7ec68aa8d1badb9d50f3bd842819c3f53ce9",
-        "word_count": 2379,
+        "sha256": "187a81edd8621a53bdbf21bc128300c4cec795ed1b7e75bb4f5c0fc0dd6b044d",
+        "word_count": 2407,
         "verified_count": 1
       }
     },
@@ -1068,6 +1068,32 @@
         "sha256": "59d134d8005014aa7c3d308041398efb470bc7d5211777b5f1f49a8778cb4846",
         "word_count": 3636,
         "verified_count": 1
+      }
+    },
+    {
+      "id": "okf/research/litellm-runtime-route-inventory.md",
+      "label": "LiteLLM 1.97.0 Runtime Route Inventory",
+      "concept_type": "research",
+      "file_type": "okf_concept",
+      "domain": "research",
+      "source_file": "okf/research/litellm-runtime-route-inventory.md",
+      "status": "draft",
+      "tags": [
+        "litellm",
+        "cloud-run",
+        "security",
+        "byok"
+      ],
+      "description": "Route inventory used to define the public inference facade allowlist while keeping LiteLLM management IAM-only.",
+      "resource": "services/gateway-runtime/src/ge_gateway_runtime/main.py",
+      "timestamp": "2026-09-13T00:00:00Z",
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {
+        "sha256": "0f695b4e91fb56b0b244c50440de108c479ec0e043e19d328f816130c576ee75",
+        "word_count": 280,
+        "verified_count": 0
       }
     },
     {
@@ -1597,8 +1623,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "98419148de10ed4706c1c833f6d96f425ff06745a45d81b3b7d93e961542e549",
-        "word_count": 2057,
+        "sha256": "cdee9cd93a3b61016c77ed6f0135c108aa9fd0419bc3c3cbdb0e32a1b0d78250",
+        "word_count": 2169,
         "verified_count": 1
       }
     },
@@ -5932,6 +5958,63 @@
       "metadata": {}
     },
     {
+      "id": "infra/litellm/gcp/variables.tf",
+      "label": "Variables",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/litellm/gcp/variables.tf",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/litellm/gcp/variables.tf",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/gateway-runtime/src/ge_gateway_runtime/main.py",
+      "label": "Main",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/gateway-runtime/src/ge_gateway_runtime/main.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/gateway-runtime/src/ge_gateway_runtime/main.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "infra/litellm/gcp/tests/security.tftest.hcl",
+      "label": "Security.Tftest",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "infra/litellm/gcp/tests/security.tftest.hcl",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: infra/litellm/gcp/tests/security.tftest.hcl",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "packages/ge-core/tests/test_self_hosted_probe.py",
       "label": "Test Self Hosted Probe",
       "concept_type": "SourceCode",
@@ -6494,25 +6577,6 @@
         "codebase"
       ],
       "description": "Referenced target: infra/litellm/sync_cheaperinference.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "infra/litellm/gcp/tests/security.tftest.hcl",
-      "label": "Security.Tftest",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "infra/litellm/gcp/tests/security.tftest.hcl",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: infra/litellm/gcp/tests/security.tftest.hcl",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -7210,6 +7274,16 @@
     {
       "source": "okf/research/wheel-104d81c8-evidence/README.md",
       "target": "okf/research/harbor-gateway-route-matrix.md",
+      "relation": "contains",
+      "confidence": "INFERRED",
+      "confidence_score": 0.75,
+      "provenance": "hierarchy:domain_containment",
+      "weight": 0.4,
+      "metadata": {}
+    },
+    {
+      "source": "okf/research/wheel-104d81c8-evidence/README.md",
+      "target": "okf/research/litellm-runtime-route-inventory.md",
       "relation": "contains",
       "confidence": "INFERRED",
       "confidence_score": 0.75,
@@ -9302,7 +9376,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 166,
+        "line_number": 179,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -9316,7 +9390,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source build networking",
-        "line_number": 175,
+        "line_number": 188,
         "raw_target": "../../docs/source-build-network.md"
       }
     },
@@ -12122,7 +12196,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 291,
+        "line_number": 294,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -12136,7 +12210,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 291,
+        "line_number": 294,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12150,7 +12224,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 330,
+        "line_number": 333,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -15132,6 +15206,78 @@
       }
     },
     {
+      "source": "okf/research/litellm-runtime-route-inventory.md",
+      "target": "infra/litellm/gcp/variables.tf",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/litellm/gcp/variables.tf"
+      }
+    },
+    {
+      "source": "okf/research/litellm-runtime-route-inventory.md",
+      "target": "services/gateway-runtime/src/ge_gateway_runtime/main.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/gateway-runtime/src/ge_gateway_runtime/main.py"
+      }
+    },
+    {
+      "source": "okf/research/litellm-runtime-route-inventory.md",
+      "target": "infra/litellm/gcp/tests/security.tftest.hcl",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "infra/litellm/gcp/tests/security.tftest.hcl"
+      }
+    },
+    {
+      "source": "okf/research/litellm-runtime-route-inventory.md",
+      "target": "services/gateway-runtime/src/ge_gateway_runtime/main.py",
+      "relation": "implements_resource",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:resource",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/gateway-runtime/src/ge_gateway_runtime/main.py"
+      }
+    },
+    {
+      "source": "okf/research/litellm-runtime-route-inventory.md",
+      "target": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+      }
+    },
+    {
+      "source": "okf/research/litellm-runtime-route-inventory.md",
+      "target": "okf/runbooks/platform-gateway-cloud-run.md",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "okf/runbooks/platform-gateway-cloud-run.md"
+      }
+    },
+    {
       "source": "okf/research/local-model-server-facts.md",
       "target": "packages/ge-core/src/ge_core/adapters/self_hosted_probe.py",
       "relation": "sources_from",
@@ -16675,7 +16821,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Cloud SQL instance settings",
-        "line_number": 232,
+        "line_number": 250,
         "raw_target": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance"
       }
     },

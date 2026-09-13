@@ -269,6 +269,8 @@ class MeterSettings(BaseModel):
     default_balance_usd: float | None = None
     litellm_base_url: str | None = None
     litellm_master_key: str | None = None
+    #: Cloud Run audience for IAM-authenticated management requests.
+    litellm_identity_token_audience: str | None = None
     #: The gateway address agent containers dial when it differs from the
     #: control-plane URL (local Docker: `http://host.docker.internal:4000`).
     litellm_runtime_base_url: str | None = None

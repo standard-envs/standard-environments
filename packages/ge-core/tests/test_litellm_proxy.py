@@ -138,6 +138,46 @@ async def test_proxy_readiness_uses_the_pinned_public_endpoint() -> None:
         assert await client.is_ready()
 
 
+async def test_proxy_preserves_master_key_and_adds_cloud_run_identity() -> None:
+    calls = 0
+
+    async def identity() -> str:
+        nonlocal calls
+        calls += 1
+        return "short-lived-identity-token"
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.headers["authorization"] == "Bearer sk-master"
+        assert request.headers["x-serverless-authorization"] == (
+            "Bearer short-lived-identity-token"
+        )
+        return httpx.Response(200, json={"status": "healthy"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = LiteLlmProxyClient(
+            base_url="https://gateway.test",
+            master_key="sk-master",
+            identity_token_provider=identity,
+            http=http,
+        )
+        assert await client.is_ready()
+
+    assert calls == 1
+
+
+async def test_proxy_sanitizes_identity_token_failure() -> None:
+    async def identity() -> str:
+        raise RuntimeError("credential file /secret/path was unreadable")
+
+    client = LiteLlmProxyClient(
+        base_url="https://gateway.test",
+        master_key="sk-master",
+        identity_token_provider=identity,
+    )
+
+    assert not await client.is_ready()
+
+
 async def test_mint_creates_a_budgeted_run_scoped_key() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/key/generate"

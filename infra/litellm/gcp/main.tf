@@ -111,6 +111,11 @@ resource "google_service_account" "gateway" {
   display_name = "GE LiteLLM gateway (Cloud Run)"
 }
 
+resource "google_service_account" "runtime_proxy" {
+  account_id   = "${local.name}-runtime"
+  display_name = "GE LiteLLM inference-only runtime facade"
+}
+
 resource "google_service_account" "catalog_sync" {
   account_id   = "${local.name}-catalog-sync"
   display_name = "GE CheaperInference catalog sync"
@@ -243,9 +248,93 @@ resource "google_cloud_run_v2_service" "gateway" {
   ]
 }
 
-# Authentication is LiteLLM's own master and virtual keys; the URL is public.
+moved {
+  from = google_cloud_run_v2_service_iam_member.public
+  to   = google_cloud_run_v2_service_iam_member.public[0]
+}
+
 resource "google_cloud_run_v2_service_iam_member" "public" {
+  count    = var.legacy_public_management_enabled ? 1 : 0
   name     = google_cloud_run_v2_service.gateway.name
+  location = var.region
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
+# Only the facade, catalog sync, and named GE control-plane principals can
+# invoke the management origin. LiteLLM keys remain a second auth layer.
+resource "google_cloud_run_v2_service_iam_member" "runtime_invokes_gateway" {
+  name     = google_cloud_run_v2_service.gateway.name
+  location = var.region
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.runtime_proxy.email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "catalog_invokes_gateway" {
+  name     = google_cloud_run_v2_service.gateway.name
+  location = var.region
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.catalog_sync.email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "management_invoker" {
+  for_each = var.management_invoker_members
+  name     = google_cloud_run_v2_service.gateway.name
+  location = var.region
+  role     = "roles/run.invoker"
+  member   = each.value
+}
+
+resource "google_cloud_run_v2_service" "runtime_proxy" {
+  name                = "${local.name}-runtime"
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = false
+
+  template {
+    service_account                  = google_service_account.runtime_proxy.email
+    timeout                          = "900s"
+    max_instance_request_concurrency = 80
+    scaling {
+      min_instance_count = var.min_instances
+      max_instance_count = var.max_instances
+    }
+
+    containers {
+      image = var.runtime_proxy_image
+      ports {
+        container_port = 8080
+      }
+      resources {
+        limits            = { cpu = "1", memory = "512Mi" }
+        cpu_idle          = true
+        startup_cpu_boost = true
+      }
+      env {
+        name  = "GE_GATEWAY_UPSTREAM_URL"
+        value = google_cloud_run_v2_service.gateway.uri
+      }
+      env {
+        name  = "GE_GATEWAY_UPSTREAM_AUDIENCE"
+        value = google_cloud_run_v2_service.gateway.uri
+      }
+      startup_probe {
+        initial_delay_seconds = 1
+        period_seconds        = 5
+        failure_threshold     = 12
+        http_get {
+          path = "/healthz"
+          port = 8080
+        }
+      }
+    }
+  }
+
+  depends_on = [google_cloud_run_v2_service_iam_member.runtime_invokes_gateway]
+}
+
+resource "google_cloud_run_v2_service_iam_member" "runtime_public" {
+  name     = google_cloud_run_v2_service.runtime_proxy.name
   location = var.region
   role     = "roles/run.invoker"
   member   = "allUsers"
@@ -277,6 +366,10 @@ resource "google_cloud_run_v2_job" "catalog_sync" {
           value = google_cloud_run_v2_service.gateway.uri
         }
         env {
+          name  = "GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE"
+          value = google_cloud_run_v2_service.gateway.uri
+        }
+        env {
           name = "GE_METER__LITELLM_MASTER_KEY"
           value_source {
             secret_key_ref {
@@ -299,6 +392,7 @@ resource "google_cloud_run_v2_job" "catalog_sync" {
   }
 
   depends_on = [
+    google_cloud_run_v2_service_iam_member.catalog_invokes_gateway,
     google_secret_manager_secret_iam_member.catalog_sync_reads,
     google_secret_manager_secret_version.master_key,
     google_secret_manager_secret_version.cheaperinference_api_key,

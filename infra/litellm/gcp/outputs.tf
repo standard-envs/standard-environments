@@ -1,5 +1,11 @@
 output "gateway_url" {
-  value = google_cloud_run_v2_service.gateway.uri
+  description = "IAM-authenticated LiteLLM management origin."
+  value       = google_cloud_run_v2_service.gateway.uri
+}
+
+output "runtime_gateway_url" {
+  description = "Public inference-only origin for job virtual keys."
+  value       = google_cloud_run_v2_service.runtime_proxy.uri
 }
 
 output "master_key_secret" {

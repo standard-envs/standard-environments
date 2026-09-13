@@ -22,6 +22,7 @@ import google.cloud.storage as storage
 from google.oauth2 import service_account
 
 from ge_core.adapters.api_key_identity import ApiKeyIdentity
+from ge_core.adapters.cloud_run_identity import CloudRunIdentityTokenProvider
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
 from ge_core.adapters.gcp_batch_runner import GcpBatchClients, GcpBatchRunner
@@ -323,10 +324,18 @@ def build_services(
     if resolved.meter.litellm_base_url and resolved.meter.litellm_master_key:
         if not isinstance(secrets, ReservedSecretStore):
             raise TypeError("LiteLLM routing requires a reserved secret store")
+        identity_token_provider = (
+            CloudRunIdentityTokenProvider(
+                resolved.meter.litellm_identity_token_audience
+            )
+            if resolved.meter.litellm_identity_token_audience
+            else None
+        )
         litellm_proxy = LiteLlmProxyClient(
             base_url=resolved.meter.litellm_base_url,
             master_key=resolved.meter.litellm_master_key,
             runtime_base_url=resolved.meter.litellm_runtime_base_url,
+            identity_token_provider=identity_token_provider,
         )
         gateway_route_lifecycle = LiteLlmRouteLifecycle(
             proxy=litellm_proxy,

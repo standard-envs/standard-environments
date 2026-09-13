@@ -15,6 +15,7 @@ dependencies = [
     # Un-parked 2026-08-17: the converted corpus exists, so the loader is real.
     "ge-adapter-apex",
     "ge-okf",
+    "ge-gateway-runtime",
 ]
 
 [tool.uv]
@@ -47,6 +48,7 @@ ge-criteria = { workspace = true }
 ge-cli = { workspace = true }
 ge-adapter-apex = { workspace = true }
 ge-okf = { workspace = true }
+ge-gateway-runtime = { workspace = true }
 
 [dependency-groups]
 dev = [

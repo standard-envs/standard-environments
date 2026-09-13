@@ -36,8 +36,9 @@ depends_on:
 
 # Runbook: Platform Gateway on Cloud Run
 
-The platform LiteLLM gateway lives in `infra/litellm/gcp`: a Cloud Run v2
-service `ge-litellm-<env>`, a Cloud SQL Postgres 16 instance
+The platform LiteLLM gateway lives in `infra/litellm/gcp`: an IAM-only Cloud Run
+management service `ge-litellm-<env>`, a public inference-only facade
+`ge-litellm-<env>-runtime`, a Cloud SQL Postgres 16 instance
 `ge-litellm-<env>-pg`, five Secret Manager secrets, and a scheduled catalog
 sync Cloud Run Job with separate execution and invocation identities.
 Background and alternatives: ADR-0007. First deployed 2026-09-03 to
@@ -50,10 +51,18 @@ REPO_ROOT=$(git rev-parse --show-toplevel)
 export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"     # from ~/.env, never a tfvars file
 set -a; source "$REPO_ROOT/.env"; set +a
 export TF_VAR_cheaperinference_api_key="$CI_API_KEY"
+export TF_VAR_runtime_proxy_image="us-east1-docker.pkg.dev/<project>/ge/gateway-runtime@sha256:<digest>"
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" init -backend-config=bucket=<project>-tfstate
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" plan
 terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 ```
+
+Management isolation is a two-stage cutover. First plan/apply with
+`TF_VAR_legacy_public_management_enabled=true` to create and verify the runtime
+facade without removing the old invocation grant. Point and restart the API and
+workers using section 2, prove mint/infer/usage/revoke, then unset that variable
+and review the final plan that removes the management `allUsers` member. Never
+leave the legacy switch enabled after the final negative-route checks.
 
 > The provider keys reach Terraform as variables and are written into
 > `google_secret_manager_secret_version` resource, so it is persisted in the
@@ -112,15 +121,22 @@ pin. Only tags of the form `v<ver>` exist on ghcr.io for `litellm-database`
 
 ## 2. Point a stack at it
 
-Every API and worker process needs the same two values; unset the runtime
-overrides because the public origin is the runtime address too:
+Every API and worker process needs the management origin, its audience, the
+master key, and the separate public runtime origin:
 
 ```bash
 export GE_METER__LITELLM_BASE_URL=$(terraform -chdir=infra/litellm/gcp output -raw gateway_url)
 export GE_METER__LITELLM_MASTER_KEY=$(gcloud secrets versions access latest \
   --secret=$(terraform -chdir=infra/litellm/gcp output -raw master_key_secret))
-unset GE_METER__LITELLM_RUNTIME_BASE_URL GE_METER__LITELLM_RUNTIME_BASE_URLS
+export GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE="$GE_METER__LITELLM_BASE_URL"
+export GE_METER__LITELLM_RUNTIME_BASE_URL=$(terraform -chdir=infra/litellm/gcp output -raw runtime_gateway_url)
+unset GE_METER__LITELLM_RUNTIME_BASE_URLS
 ```
+
+The process must run as a principal listed in `management_invoker_members`.
+Cloud Run uses its attached service account. For a local process, use
+`gcloud auth application-default login --impersonate-service-account=<approved-sa>`
+and set `GOOGLE_APPLICATION_CREDENTIALS` to that ADC file.
 
 Restart only when `job_submissions` has no non-terminal rows: virtual keys are
 minted on the control plane a job started on, and a key minted on the laptop
@@ -141,11 +157,13 @@ any recording of it); fetch it from Secret Manager in the launching shell.
 ```bash
 set -o pipefail
 URL=$(terraform -chdir=infra/litellm/gcp output -raw gateway_url)
-curl -s "$URL/health/liveliness"                                     # "I'm alive!"
-curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $GE_METER__LITELLM_MASTER_KEY" "$URL/v1/models"   # 200
-curl -s -o /dev/null -w '%{http_code}\n' "$URL/v1/models"             # 401: unauthenticated callers are refused
-curl -s -H "Authorization: Bearer $GE_METER__LITELLM_MASTER_KEY" "$URL/model/info" \
+RUNTIME=$(terraform -chdir=infra/litellm/gcp output -raw runtime_gateway_url)
+IDENTITY=$(gcloud auth print-identity-token --audiences="$URL")
+curl -s -o /dev/null -w '%{http_code}\n' "$URL/model/info"            # 403: direct unauthenticated origin is private
+curl -s -H "X-Serverless-Authorization: Bearer $IDENTITY" \
+  -H "Authorization: Bearer $GE_METER__LITELLM_MASTER_KEY" "$URL/model/info" \
   | jq '[.data[] | select(.model_name | startswith("cheaperinference/"))] | length'
+curl -s -o /dev/null -w '%{http_code}\n' "$RUNTIME/model/info"        # 404: facade rejects management
 ```
 
 Then launch one gateway-routed run on each lane. On `gcpbatch` the trial's
@@ -239,7 +257,7 @@ make the gateway HTTP service private. The provider documents the controls in
 | --- | --- | --- |
 | GE database | Separate instance; backups and PITR enabled; seven retained backups and seven days of transaction logs; dual deletion protection; connector enforcement; runtime and migrator IAM accounts | Live backup success, effective database grants, impersonation policy and isolated restore rehearsal |
 | LiteLLM database | Connector mount and client IAM; proposed enforced connector/encrypted transport and dual deletion protection; backups still disabled | Approved backup/PITR retention and cost, live connector verification, separate recovery exercise |
-| Gateway HTTP administration | Public Cloud Run origin; LiteLLM master/virtual-key authentication; the same origin serves runtime inference and management | Negative management tests with unauthenticated and tenant keys, restricted management path, direct-origin bypass denial |
+| Gateway HTTP administration | LiteLLM origin has named IAM invokers; a secretless public facade allowlists runtime inference routes | Protected plan, live negative management tests, direct-origin bypass denial, and a budgeted inference canary |
 | Gateway database role | One password-based `litellm` database user; startup image owns migration behavior | Inspect pinned image's runtime/migration requirements, then split and verify actual SQL privileges without breaking startup |
 | Encryption and secret recovery | Master key, database URL, platform upstream key and config are in Secret Manager; secret versions also occur in Terraform state | Determine actual stored-record encryption and required key/salt versions, designate operator access, prove decryption after isolated restore |
 
@@ -260,12 +278,12 @@ terraform -chdir=infra/litellm/gcp validate
 terraform -chdir=infra/litellm/gcp test
 ```
 
-Local results (2026-09-05): pinned Google 7.33.0 and random 3.7.2 providers
-initialized without a backend; formatting and validation passed; one mock-provider
-security contract passed. The contract checks both deletion protections, required
-connectors, encrypted transport, absence of authorized networks and the existing
-Cloud Run socket mount/client permission. The changed runbook validates with no
-OKF errors or warnings.
+Local results (2026-09-13): pinned Google 7.33.0 and random 3.7.2 providers
+initialized without a backend; formatting and validation passed; three
+mock-provider contracts passed. They check the public/private IAM split, the
+facade's absence of secrets and database mounts, catalog-sync identity, both
+deletion protections, required connectors, encrypted transport, and the existing
+Cloud Run socket mount/client permission.
 
 At deployment review, inspect a protected live plan for only the intended instance
 settings and no replacement. Confirm Cloud Run's connection path and any operator

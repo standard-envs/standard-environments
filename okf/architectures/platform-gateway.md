@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Platform Gateway Architecture"
-description: "How the budgeted LiteLLM gateway is reached from every execution lane: control-plane and runtime addresses, the per-lane address registry, the reachability refusals at submit and claim, and the Cloud Run deployment that gives all lanes one public origin."
+description: "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes."
 resource: "packages/ge-core/src/ge_core/config.py"
 tags:
   - architecture
@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-09-11T23:15:24Z"
+timestamp: "2026-09-13T00:00:00Z"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -78,8 +78,11 @@ job submission through the ordinary gateway path.
 | Runtime | The agent and judge processes inside the sandbox | `GE_METER__LITELLM_RUNTIME_BASE_URL`, per lane `GE_METER__LITELLM_RUNTIME_BASE_URLS` |
 
 Both are validated as bare http(s) origins (`validated_runtime_base_url`).
-With the Cloud Run gateway the two are the same public origin and the runtime
-settings stay unset. They differ only when the gateway is local: the laptop
+In Cloud Run they are different origins. The management origin requires an
+audience-bound IAM token in `X-Serverless-Authorization` plus the LiteLLM
+master key in `Authorization`. The public runtime facade has no secrets or
+database access and forwards only explicit inference routes, preserving the
+job virtual key in `Authorization`. They can be the same only locally: the laptop
 reaches it at `127.0.0.1:4000`, a Docker Desktop container at
 `host.docker.internal:4000`, and a GCP Batch VM not at all.
 
@@ -110,7 +113,7 @@ GE_METER__LITELLM_RUNTIME_BASE_URLS='{"gcpbatch":"https://<public-origin>"}'
 
 One row per lane rather than a branch per lane (principal intuition 9). It
 exists for the development topology, a laptop gateway plus a tunnel for the
-gcpbatch lane, and is unnecessary once every lane dials the Cloud Run origin.
+gcpbatch lane, and is unnecessary when every lane uses the shared runtime facade.
 
 ## Reachability refusals
 
