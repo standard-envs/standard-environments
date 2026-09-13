@@ -184,10 +184,12 @@ control:
 
 The platform accepts calibration only when its server-owned registry contains
 the exact source ID, immutable source revision, rehashed source-inventory
-digests, task IDs, rederived task-tree digests, and rewards. The enclosing
-admission receipt and control rows must match that approval exactly;
-producer-authored identity strings or evidence cannot create or widen an
-exception.
+digests, admitted task count, task-identity digest, an aggregate digest over
+every admitted task ID and rederived task-tree digest, and the calibrated
+controls and rewards. The enclosing admission receipt, complete conversion
+index, and control rows must match that approval exactly; producer-authored
+identity strings or evidence cannot create or widen an exception by adding or
+rewriting an uncalibrated task.
 Expected rewards must be finite and strictly between zero and one; a perfect
 oracle uses the ordinary contract and a zero-reward oracle remains incomplete.
 Full admission also rejects an empty or duplicate control scope, a policy that

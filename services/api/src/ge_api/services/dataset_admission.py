@@ -45,6 +45,9 @@ _DEFAULT_IMPORT_LIMITS = ImportLimits()
 @dataclass(frozen=True, slots=True)
 class _OracleCalibrationApproval:
     source_artifact_digests: frozenset[str]
+    task_identity_count: int
+    task_identity_digest: str
+    task_tree_set_digest: str
     controls: tuple[tuple[str, float, str], ...]
 
 
@@ -55,6 +58,13 @@ _APPROVED_ORACLE_CALIBRATIONS: dict[tuple[str, str], _OracleCalibrationApproval]
     ): _OracleCalibrationApproval(
         source_artifact_digests=frozenset(
             {"sha256:1a7d3b4ce0b071a063ed1dcc87370e8a04d1b487ea2fe0a8e300f1d0bd178b79"}
+        ),
+        task_identity_count=42,
+        task_identity_digest=(
+            "sha256:14684891703046ae76b03876dbf9c77acba53c2950952aa683349494c7bbe260"
+        ),
+        task_tree_set_digest=(
+            "sha256:56274503256898eb13ecc10b4b139e847a802cd48bab6a653056b9e7af6f3e1b"
         ),
         controls=(
             (
@@ -1572,6 +1582,23 @@ def _task_identity_set_digest(task_identities: set[str]) -> str:
     return _digest_bytes(encoded)
 
 
+def _task_tree_set_digest(task_trees: dict[str, str]) -> str:
+    encoded = (
+        json.dumps(
+            [
+                {"digest": task_trees[identity], "identity": identity}
+                for identity in sorted(task_trees)
+            ],
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+        + b"\n"
+    )
+    return _digest_bytes(encoded)
+
+
 def _manifest_task_identities(
     manifest_bytes: bytes,
 ) -> tuple[list[str], bool]:
@@ -2718,6 +2745,11 @@ def _oracle_evidence_complete(
         if (
             approved is None
             or source_digests != approved.source_artifact_digests
+            or len(context.conversion_rows) != approved.task_identity_count
+            or len(context.task_identities) != approved.task_identity_count
+            or _task_identity_set_digest(context.task_identities)
+            != approved.task_identity_digest
+            or _task_tree_set_digest(conversion_rows) != approved.task_tree_set_digest
             or declared != approved_controls
         ):
             return False

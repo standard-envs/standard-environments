@@ -423,6 +423,57 @@ def _rewrite_conversion_index(
     return _rewrite_receipt(catalog_root, definition, receipt)
 
 
+def _add_task_from_existing_source(
+    catalog_root: Path,
+    definition: DatasetPipelineDefinition,
+    receipt: dict[str, object],
+    task_id: str,
+) -> DatasetPipelineDefinition:
+    dataset_root = catalog_root / "enterpriseops"
+    task_root = dataset_root / "tasks" / task_id
+    (task_root / "tests").mkdir(parents=True)
+    (task_root / "instruction.md").write_text(
+        str(_harbor_task(task_id)["instruction"]), encoding="utf-8"
+    )
+    (task_root / "task.toml").write_bytes(_task_toml(task_id))
+    (task_root / "tests" / "test.sh").write_text(
+        "#!/bin/sh\nexit 0\n", encoding="utf-8"
+    )
+    task_ids = ("incident-1", task_id)
+    manifest_bytes = _manifest_bytes(*task_ids)
+    second_task = _harbor_task(task_id)
+    second_task["source_task_id"] = "incident-1"
+    task_index_bytes = _canonical_bytes([_harbor_task(), second_task])
+    (dataset_root / "tasks" / "dataset.toml").write_bytes(manifest_bytes)
+    (dataset_root / "task-index.json").write_bytes(task_index_bytes)
+    output = receipt["output_inventory"]
+    assert isinstance(output, dict)
+    output.update(
+        {
+            "manifest_digest": _digest(manifest_bytes),
+            "task_count": 2,
+            "task_identity_digest": _task_identity_digest(
+                *(f"enterpriseops/{item}" for item in task_ids)
+            ),
+            "task_index_digest": _digest(task_index_bytes),
+        }
+    )
+    conversion = receipt["conversion_index"]
+    assert isinstance(conversion, dict)
+    conversion["task_identity_count"] = 2
+    identity = receipt["identity"]
+    assert isinstance(identity, dict)
+    identity["expected_task_count"] = 2
+    first_row = _conversion_index_row()
+    second_row = _conversion_index_row(task_id)
+    for field in ("source_identity", "source_task_id", "source_values_digest"):
+        second_row[field] = first_row[field]
+    definition = definition.model_copy(update={"task_count": 2})
+    return _rewrite_conversion_index(
+        catalog_root, definition, receipt, [first_row, second_row]
+    )
+
+
 def _replace_source_with_parquet(
     catalog_root: Path,
     receipt: dict[str, object],
@@ -3551,6 +3602,11 @@ def test_full_validation_accepts_digest_pinned_derivation_oracle_calibration(
                 artifact["digest"]
                 for artifact in receipt["source_inventory"]["artifacts"]
             ),
+            task_identity_count=1,
+            task_identity_digest=_task_identity_digest(task_id),
+            task_tree_set_digest=admission_module._task_tree_set_digest(
+                {task_id: str(_conversion_index_row()["task_tree_digest"])}
+            ),
             controls=((task_id, 0.75, _conversion_index_row()["task_tree_digest"]),),
         ),
     )
@@ -3561,7 +3617,68 @@ def test_full_validation_accepts_digest_pinned_derivation_oracle_calibration(
     assert report.findings == ()
 
 
-@pytest.mark.parametrize("approval_mismatch", ["source_digest", "task_tree_digest"])
+def test_full_validation_rejects_calibration_when_an_unapproved_task_is_added(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_id = "enterpriseops/incident-1"
+    calibration = {
+        "controls": [{"expected_reward": 0.75, "task_id": task_id}],
+        "kind": "derivation_only_semantic_oracle",
+        "scope": "listed_tasks",
+    }
+    oracle = {
+        "calibration": calibration,
+        "kind": "oracle",
+        "scope": "sampled",
+        "status": "calibrated",
+        "task_ids": [task_id],
+        "trials": [{"exceptions": 0, "reward": 0.75, "task_id": task_id}],
+    }
+    oracle_bytes = _canonical_bytes(oracle)
+    (tmp_path / "enterpriseops/evidence/oracle.json").write_bytes(oracle_bytes)
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    reference = execution["oracle"]
+    assert isinstance(reference, dict)
+    reference["calibration"] = calibration
+    reference["digest"] = _digest(oracle_bytes)
+    definition = _add_task_from_existing_source(
+        tmp_path, definition, receipt, "incident-2"
+    )
+    monkeypatch.setitem(
+        admission_module._APPROVED_ORACLE_CALIBRATIONS,
+        (definition.source_id, definition.source_revision),
+        admission_module._OracleCalibrationApproval(
+            source_artifact_digests=frozenset(
+                artifact["digest"]
+                for artifact in receipt["source_inventory"]["artifacts"]
+            ),
+            task_identity_count=1,
+            task_identity_digest=_task_identity_digest(task_id),
+            task_tree_set_digest=admission_module._task_tree_set_digest(
+                {task_id: str(_conversion_index_row()["task_tree_digest"])}
+            ),
+            controls=((task_id, 0.75, _conversion_index_row()["task_tree_digest"]),),
+        ),
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "execution_evidence:oracle_incomplete" in _codes(report)
+
+
+@pytest.mark.parametrize(
+    "approval_mismatch",
+    [
+        "source_digest",
+        "task_identity_count",
+        "task_identity_digest",
+        "task_tree_digest",
+        "task_tree_set_digest",
+    ],
+)
 def test_full_validation_rejects_calibration_for_untrusted_content(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -3599,15 +3716,29 @@ def test_full_validation_rejects_calibration_for_untrusted_content(
         str(artifact["digest"]) for artifact in artifacts if isinstance(artifact, dict)
     )
     task_tree_digest = str(_conversion_index_row()["task_tree_digest"])
+    task_identity_count = 1
+    task_identity_digest = _task_identity_digest(task_id)
+    task_tree_set_digest = admission_module._task_tree_set_digest(
+        {task_id: task_tree_digest}
+    )
     if approval_mismatch == "source_digest":
         source_digests = frozenset({"sha256:" + "0" * 64})
-    else:
+    elif approval_mismatch == "task_identity_count":
+        task_identity_count = 2
+    elif approval_mismatch == "task_identity_digest":
+        task_identity_digest = "sha256:" + "0" * 64
+    elif approval_mismatch == "task_tree_digest":
         task_tree_digest = "sha256:" + "0" * 64
+    else:
+        task_tree_set_digest = "sha256:" + "0" * 64
     monkeypatch.setitem(
         admission_module._APPROVED_ORACLE_CALIBRATIONS,
         (definition.source_id, definition.source_revision),
         admission_module._OracleCalibrationApproval(
             source_artifact_digests=source_digests,
+            task_identity_count=task_identity_count,
+            task_identity_digest=task_identity_digest,
+            task_tree_set_digest=task_tree_set_digest,
             controls=((task_id, 0.75, task_tree_digest),),
         ),
     )
