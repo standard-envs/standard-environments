@@ -3,12 +3,32 @@ interface TokenPrice {
   readonly outputUsdPerToken: string;
 }
 
-const PER_MILLION_FORMAT = new Intl.NumberFormat("en-US", {
-  maximumFractionDigits: 6,
-});
+const DECIMAL = /^([+-]?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
 
 function perMillionTokens(value: string): string {
-  return PER_MILLION_FORMAT.format(Number(value) * 1_000_000);
+  const match = DECIMAL.exec(value.trim());
+  if (!match) return value;
+
+  const [, sign, integer, fraction = "", exponentText = "0"] = match;
+  const digits = `${integer}${fraction}`;
+  const decimalIndex = integer.length + Number(exponentText) + 6;
+  const ungroupedInteger =
+    decimalIndex <= 0
+      ? "0"
+      : decimalIndex >= digits.length
+        ? `${digits}${"0".repeat(decimalIndex - digits.length)}`
+        : digits.slice(0, decimalIndex);
+  const fractional =
+    decimalIndex <= 0
+      ? `${"0".repeat(-decimalIndex)}${digits}`
+      : decimalIndex < digits.length
+        ? digits.slice(decimalIndex)
+        : "";
+  const normalizedInteger = ungroupedInteger.replace(/^0+(?=\d)/, "");
+  const normalizedFraction = fractional.replace(/0+$/, "");
+  const isZero = normalizedInteger === "0" && normalizedFraction === "";
+  const groupedInteger = normalizedInteger.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${sign === "-" && !isZero ? "-" : ""}${groupedInteger}${normalizedFraction ? `.${normalizedFraction}` : ""}`;
 }
 
 export function modelTokenPriceLabel(price: TokenPrice): string {

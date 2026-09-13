@@ -1076,7 +1076,7 @@ describe("self-hosted models beside a stale native catalog", () => {
       screen.getByRole("option", { name: new RegExp(ALIAS) }),
     ).toBeDisabled();
     expect(screen.getByRole("option", { name: new RegExp(ALIAS) })).toHaveAccessibleName(
-      expect.stringContaining("The provider is unavailable."),
+      expect.stringContaining("the server could not be reached"),
     );
   });
 

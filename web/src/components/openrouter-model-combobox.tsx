@@ -24,6 +24,7 @@ import {
   type ModelRoute,
   type OpenRouterModelOption,
 } from "@/lib/model-search";
+import { probeReasonLabel } from "@/lib/self-hosted";
 import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 20;
@@ -550,9 +551,10 @@ export function OpenRouterModelCombobox({
               : isSelfHosted
                 ? (selfHostedReason ?? option.availabilityReason)
                 : option.availabilityReason;
-            const reasonLabel =
-              catalogUnavailableReasonLabel(reason, agent.credentialProvider) ??
-              reason;
+            const reasonLabel = isSelfHosted && reason
+              ? probeReasonLabel(reason)
+              : (catalogUnavailableReasonLabel(reason, agent.credentialProvider) ??
+                reason);
             const isCurrent =
               option.providerModelId === value &&
               (credentialId

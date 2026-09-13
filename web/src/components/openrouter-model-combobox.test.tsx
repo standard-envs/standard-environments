@@ -925,6 +925,34 @@ describe("OpenRouterModelCombobox", () => {
     expect(option).not.toHaveTextContent("cache_expired");
   });
 
+  it("uses endpoint credential guidance for an unavailable self-hosted row", () => {
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          selfHostedModels: {
+            state: "runtime_default",
+            choices: ["sh-12345678-local"],
+            freshness: "fresh",
+            models: [
+              model("sh-12345678-local", {
+                available: false,
+                availabilityReason: "credential_unusable",
+              }),
+            ],
+          },
+        })}
+        value=""
+        onSelect={vi.fn()}
+      />,
+    );
+
+    const option = screen.getByRole("option", { name: /sh-12345678-local/ });
+    expect(option).toHaveTextContent("the stored server token was refused");
+    expect(option).not.toHaveTextContent("Add an API key to enumerate models");
+  });
+
   it("shows an explicit catalog-unavailable state from a successful but empty live result, not \"No models match\" (ticket 169 §4)", async () => {
     const searchModels = vi.fn().mockResolvedValue({
       items: [],
