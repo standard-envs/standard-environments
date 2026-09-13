@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-13T16:49:06.388773+00:00",
+    "extracted_at": "2026-09-13T16:58:44.137336+00:00",
     "root_path": ".",
     "node_count": 348,
     "edge_count": 866,
@@ -702,8 +702,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "187a81edd8621a53bdbf21bc128300c4cec795ed1b7e75bb4f5c0fc0dd6b044d",
-        "word_count": 2407,
+        "sha256": "ca577b1c362ef00336c91000b6870f108e1e21f4f33e3aafd979cb2834d018e2",
+        "word_count": 2463,
         "verified_count": 1
       }
     },
@@ -1623,8 +1623,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ce5f5ad9951977337d4846dce2f104e43b971da3346c8c63ce62b298eb39703c",
-        "word_count": 2167,
+        "sha256": "3e4fcafc146af14f95157ac670a307bfb27b850bdc2ef6c7cb8bf0c9e327f056",
+        "word_count": 2178,
         "verified_count": 1
       }
     },
@@ -12196,7 +12196,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 294,
+        "line_number": 300,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -12210,7 +12210,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 294,
+        "line_number": 300,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12224,7 +12224,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 333,
+        "line_number": 339,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -16821,7 +16821,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Cloud SQL instance settings",
-        "line_number": 251,
+        "line_number": 252,
         "raw_target": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance"
       }
     },

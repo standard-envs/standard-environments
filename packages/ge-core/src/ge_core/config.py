@@ -231,6 +231,19 @@ class RetiredLiteLlmGatewaySettings(BaseModel):
     base_url: str = Field(min_length=1)
     master_key: str = Field(min_length=1)
     identity_token_audience: str | None = None
+    runtime_base_url: str | None = None
+
+    @field_validator("runtime_base_url")
+    @classmethod
+    def runtime_base_url_is_bare_origin(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        parsed = urlsplit(value.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("retired runtime base URL must be http(s)")
+        if parsed.path.strip("/") or parsed.query or parsed.fragment:
+            raise ValueError("retired runtime base URL must be a bare origin")
+        return value
 
 
 _SEED_PROOF_RELATIVE = Path("okf") / "research" / "gateway-smokes.json"
@@ -307,6 +320,11 @@ class MeterSettings(BaseModel):
     def cloud_unreachable_host(self, environment: str) -> str | None:
         """The gateway host a cloud VM on `environment` could never dial, else None."""
         url = self.runtime_base_url_for(environment) or self.litellm_base_url
+        return self.unreachable_gateway_host(url)
+
+    @staticmethod
+    def unreachable_gateway_host(url: str | None) -> str | None:
+        """Return a host that cannot be dialed from a cloud runner, if present."""
         host = urlsplit(url).hostname if url else None
         if not host:
             return None

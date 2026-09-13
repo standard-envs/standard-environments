@@ -115,6 +115,12 @@ One row per lane rather than a branch per lane (principal intuition 9). It
 exists for the development topology, a laptop gateway plus a tunnel for the
 gcpbatch lane, and is unnecessary when every lane uses the shared runtime facade.
 
+Retired gateway entries retain their own `runtime_base_url` because their
+virtual keys belong to the retired LiteLLM database. The worker applies lane
+overrides only to routes owned by the current gateway; an omitted retired
+runtime origin falls back to its management origin for legacy local topology.
+Cloud runners still refuse an unreachable retired runtime address before launch.
+
 ## Reachability refusals
 
 `MeterSettings.cloud_unreachable_host(lane)` returns the gateway host a cloud VM

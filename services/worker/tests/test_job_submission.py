@@ -2708,6 +2708,42 @@ async def test_gcpbatch_gateway_job_dials_the_lane_address(
     assert len(lifecycle.prepared) == 1
 
 
+async def test_retired_gateway_job_keeps_its_retired_runtime_address(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    class RetiredGatewayRoutes(RecordingGatewayRoutes):
+        async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
+            assert route.gateway_id == "https://retired-control.example"
+            return GatewayRuntime(
+                key="sk-retired", base_url="https://retired-runtime.example"
+            )
+
+    lifecycle = RetiredGatewayRoutes()
+    service = _with_meter(
+        make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / "retired-gateway-lane-address",
+            storage=bundle_storage,
+            gateway_route_lifecycle=lifecycle,
+        ),
+        litellm_runtime_base_urls={"gcpbatch": "https://current-runtime.example"},
+    )
+    job = await _claimed_gateway_job(
+        session, ingested_task, service, lifecycle, "gcpbatch"
+    )
+    assert job.gateway_route is not None
+    job.gateway_route.gateway_id = "https://retired-control.example"
+    job.gateway_route.token_id = "retired-token"
+    await session.flush()
+
+    runtime = await service._gateway_runtime(session, job)
+
+    assert runtime is not None
+    assert runtime.base_url == "https://retired-runtime.example"
+    assert lifecycle.prepared == []
+
+
 async def test_docker_gateway_job_keeps_the_docker_host_address(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

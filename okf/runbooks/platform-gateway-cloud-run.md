@@ -145,8 +145,9 @@ minted on the control plane a job started on, and a key minted on the laptop
 gateway is unknown to the Cloud Run one. To keep old routes closable during a
 switch, set `GE_METER__LITELLM_RETIRED_GATEWAYS` to a JSON list of objects,
 each with the previous `base_url`, its `master_key`, and the optional
-`identity_token_audience` when that service is IAM-private, for example
-`[{"base_url":"https://old-gateway.example","master_key":"<old-master-key>","identity_token_audience":"https://old-gateway.example"}]`.
+`identity_token_audience` when that service is IAM-private. Include its public
+`runtime_base_url` when management and runtime use separate origins, for example
+`[{"base_url":"https://old-admin.example","runtime_base_url":"https://old-runtime.example","master_key":"<old-master-key>","identity_token_audience":"https://old-admin.example"}]`.
 Keep the old master key available until every old route releases.
 
 Never echo the master key into a log or a transcript, and do not read it from

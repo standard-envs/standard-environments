@@ -129,6 +129,7 @@ def test_retired_litellm_gateways_keep_their_own_admin_keys(tmp_path: Path) -> N
                     RetiredLiteLlmGatewaySettings(
                         base_url="https://retired-gateway.test",
                         master_key="retired-master",
+                        runtime_base_url="https://retired-runtime.test",
                     )
                 ],
             ),
@@ -142,6 +143,12 @@ def test_retired_litellm_gateways_keep_their_own_admin_keys(tmp_path: Path) -> N
     )
     assert lifecycle._proxies["https://retired-gateway.test"]._master_key == (
         "retired-master"
+    )
+    assert (
+        lifecycle._proxies["https://retired-gateway.test"]
+        .runtime("sk-retired")
+        .base_url
+        == "https://retired-runtime.test"
     )
     assert (
         lifecycle._proxies["https://retired-gateway.test"]._identity_token_provider
@@ -176,6 +183,35 @@ def test_factory_adds_cloud_run_identity_to_configured_gateways(
     retired = lifecycle._proxies["https://retired-gateway.test"]
     assert current._identity_token_provider is not None
     assert retired._identity_token_provider is not None
+
+
+def test_retired_litellm_gateway_defaults_runtime_to_management_origin(
+    tmp_path: Path,
+) -> None:
+    services = build_services(
+        Settings(
+            data_dir=tmp_path,
+            meter=MeterSettings(
+                litellm_base_url="https://current-gateway.test",
+                litellm_master_key="current-master",
+                litellm_retired_gateways=[
+                    RetiredLiteLlmGatewaySettings(
+                        base_url="https://retired-gateway.test",
+                        master_key="retired-master",
+                    )
+                ],
+            ),
+        )
+    )
+
+    lifecycle = services.gateway_route_lifecycle
+    assert isinstance(lifecycle, LiteLlmRouteLifecycle)
+    assert (
+        lifecycle._proxies["https://retired-gateway.test"]
+        .runtime("sk-retired")
+        .base_url
+        == "https://retired-gateway.test"
+    )
 
 
 def test_factory_does_not_require_optional_harbor_at_startup(tmp_path: Path) -> None:

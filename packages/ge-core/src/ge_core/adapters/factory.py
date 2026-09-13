@@ -344,6 +344,7 @@ def build_services(
                 LiteLlmProxyClient(
                     base_url=gateway.base_url,
                     master_key=gateway.master_key,
+                    runtime_base_url=gateway.runtime_base_url,
                     identity_token_provider=(
                         CloudRunIdentityTokenProvider(gateway.identity_token_audience)
                         if gateway.identity_token_audience
