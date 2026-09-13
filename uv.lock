@@ -31,8 +31,10 @@ members = [
     "ge-adapter-apex",
     "ge-api",
     "ge-cli",
+    "ge-cloud-run-identity",
     "ge-core",
     "ge-criteria",
+    "ge-gateway-runtime",
     "ge-okf",
     "ge-orchestrator",
     "ge-worker",
@@ -1094,11 +1096,40 @@ requires-dist = [
 dev = [{ name = "pytest", specifier = "==9.1.1" }]
 
 [[package]]
+name = "ge-cloud-run-identity"
+version = "0.1.0"
+source = { editable = "packages/ge-cloud-run-identity" }
+dependencies = [
+    { name = "google-auth" },
+    { name = "requests" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "google-auth", specifier = "==2.57.0" },
+    { name = "requests", specifier = "==2.34.2" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = "==9.1.1" },
+    { name = "pytest-asyncio", specifier = "==1.4.0" },
+]
+
+[[package]]
 name = "ge-core"
 version = "0.1.0"
 source = { editable = "packages/ge-core" }
 dependencies = [
     { name = "boto3" },
+    { name = "ge-cloud-run-identity" },
+    { name = "google-auth" },
     { name = "google-cloud-batch" },
     { name = "google-cloud-compute" },
     { name = "google-cloud-secret-manager" },
@@ -1111,6 +1142,7 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "pyjwt", extra = ["crypto"] },
     { name = "pyyaml" },
+    { name = "requests" },
     { name = "tomlkit" },
 ]
 
@@ -1123,6 +1155,8 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "boto3", specifier = "==1.43.78" },
+    { name = "ge-cloud-run-identity", editable = "packages/ge-cloud-run-identity" },
+    { name = "google-auth", specifier = "==2.57.0" },
     { name = "google-cloud-batch", specifier = "==0.22.2" },
     { name = "google-cloud-compute", specifier = "==1.51.0" },
     { name = "google-cloud-secret-manager", specifier = "==2.30.0" },
@@ -1135,6 +1169,7 @@ requires-dist = [
     { name = "pydantic-settings", specifier = "==2.15.0" },
     { name = "pyjwt", extras = ["crypto"], specifier = "==2.13.0" },
     { name = "pyyaml", specifier = "==6.0.3" },
+    { name = "requests", specifier = "==2.34.2" },
     { name = "tomlkit", specifier = "==0.13.3" },
 ]
 
@@ -1220,6 +1255,39 @@ requires-dist = [
     { name = "xls2xlsx", marker = "extra == 'spreadsheet'", specifier = "==0.2.0" },
 ]
 provides-extras = ["spreadsheet", "documents", "database", "structured", "all"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = "==9.1.1" },
+    { name = "pytest-asyncio", specifier = "==1.4.0" },
+]
+
+[[package]]
+name = "ge-gateway-runtime"
+version = "0.1.0"
+source = { editable = "services/gateway-runtime" }
+dependencies = [
+    { name = "fastapi" },
+    { name = "ge-cloud-run-identity" },
+    { name = "httpx" },
+    { name = "starlette" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", specifier = "==0.141.1" },
+    { name = "ge-cloud-run-identity", editable = "packages/ge-cloud-run-identity" },
+    { name = "httpx", specifier = "==0.28.1" },
+    { name = "starlette", specifier = "==1.6.0" },
+    { name = "uvicorn", extras = ["standard"], specifier = "==0.52.3" },
+]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1336,8 +1404,10 @@ dependencies = [
     { name = "ge-adapter-apex" },
     { name = "ge-api" },
     { name = "ge-cli" },
+    { name = "ge-cloud-run-identity" },
     { name = "ge-core" },
     { name = "ge-criteria", extra = ["all"] },
+    { name = "ge-gateway-runtime" },
     { name = "ge-okf" },
     { name = "ge-orchestrator" },
     { name = "ge-worker" },
@@ -1359,8 +1429,10 @@ requires-dist = [
     { name = "ge-adapter-apex", editable = "packages/ge-adapter-apex" },
     { name = "ge-api", editable = "services/api" },
     { name = "ge-cli", editable = "cli" },
+    { name = "ge-cloud-run-identity", editable = "packages/ge-cloud-run-identity" },
     { name = "ge-core", editable = "packages/ge-core" },
     { name = "ge-criteria", extras = ["all"], editable = "packages/ge-criteria" },
+    { name = "ge-gateway-runtime", editable = "services/gateway-runtime" },
     { name = "ge-okf", editable = "packages/ge-okf" },
     { name = "ge-orchestrator", editable = "services/orchestrator" },
     { name = "ge-worker", editable = "services/worker" },

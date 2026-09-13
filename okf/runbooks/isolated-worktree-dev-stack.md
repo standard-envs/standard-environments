@@ -119,8 +119,10 @@ Put it in the environment file both the API and the worker load, or export it
 in each shell before starting them: the value is read at process start, and a
 worker without it keeps the Docker-only runtime URL and refuses the lane's
 gateway jobs. The durable answer is the Cloud Run gateway in
-`infra/litellm/gcp`: one public origin for control plane and runtime alike, so
-the map is not needed.
+`infra/litellm/gcp`: an IAM-private management origin plus a public inference
+facade from the `runtime_gateway_url` output. Set the management identity-token
+audience and shared runtime URL as documented there; the per-lane map is then
+not needed.
 
 ## 5. Every worker serves every registered lane
 
@@ -335,4 +337,3 @@ must be running for "publishing images now" to be true.
 - `GE_GCPBATCH__QUOTA_HOLD_TOTAL_SECONDS` (default 14400): an attempt held by
   the project's own quota does not spend the 1800 s placement budget; this is
   its own ceiling before it fails as `capacity_unavailable`.
-

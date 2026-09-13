@@ -1,0 +1,28 @@
+[project]
+name = "ge-gateway-runtime"
+version = "0.1.0"
+description = "Inference-only facade for the platform LiteLLM gateway."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.141.1",
+    "ge-cloud-run-identity",
+    "httpx==0.28.1",
+    "starlette==1.6.0",
+    "uvicorn[standard]==0.52.3",
+]
+
+[project.scripts]
+ge-gateway-runtime = "ge_gateway_runtime.main:run"
+
+[build-system]
+requires = ["hatchling==1.32.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ge_gateway_runtime"]
+
+[dependency-groups]
+dev = [
+    "pytest==9.1.1",
+    "pytest-asyncio==1.4.0",
+]

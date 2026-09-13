@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from ipaddress import ip_address
@@ -34,6 +34,7 @@ logger = logging.getLogger(__name__)
 # update -> "Authentication Error, model not found".
 _MISSING_MODEL = re.compile(r"(Model with id=\S+ not found in db|, model not found$)")
 _PLATFORM_CATALOG_CACHE_SECONDS = 30.0
+IdentityTokenProvider = Callable[[], Awaitable[str]]
 
 
 class LiteLlmProxyError(RuntimeError):
@@ -175,6 +176,7 @@ class LiteLlmProxyClient:
         http: httpx.AsyncClient | None = None,
         timeout_seconds: float = 10.0,
         runtime_base_url: str | None = None,
+        identity_token_provider: IdentityTokenProvider | None = None,
     ) -> None:
         self._base_url = self._validated_base_url(base_url)
         self._runtime_base_url = (
@@ -185,6 +187,7 @@ class LiteLlmProxyClient:
         self._master_key = master_key
         self._http = http
         self._timeout = timeout_seconds
+        self._identity_token_provider = identity_token_provider
         self._platform_model_cache: dict[
             str, tuple[float, tuple[CatalogModel, ...]]
         ] = {}
@@ -510,6 +513,15 @@ class LiteLlmProxyClient:
         accept_missing_model: bool = False,
     ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self._master_key}"}
+        if self._identity_token_provider is not None:
+            try:
+                headers["X-Serverless-Authorization"] = (
+                    f"Bearer {await self._identity_token_provider()}"
+                )
+            except Exception:
+                raise LiteLlmProxyError(
+                    "LiteLLM identity token was unavailable"
+                ) from None
         try:
             if self._http is not None:
                 response = await self._http.request(
@@ -533,7 +545,7 @@ class LiteLlmProxyClient:
             )
             if not (missing_key or missing_model):
                 response.raise_for_status()
-        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        except httpx.HTTPError as exc:
             status = (
                 exc.response.status_code
                 if isinstance(exc, httpx.HTTPStatusError)

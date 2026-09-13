@@ -11,7 +11,7 @@ tags:
   - cloud-sql
   - gcp-batch
   - metering
-timestamp: "2026-09-11T20:37:00Z"
+timestamp: "2026-09-13T16:10:00Z"
 status: stable
 sources:
   - "infra/litellm/gcp/main.tf"
@@ -23,8 +23,8 @@ sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
 verified:
   by: "controller"
-  at: "2026-09-11T20:37:00Z"
-  method: "PR348 late security review: cache prices reach transient LiteLLM registrations and stale queued prices are refused before activation. Focused core/API/worker plus migration checks passed; no new live acceptance is claimed."
+  at: "2026-09-13T16:10:00Z"
+  method: "PR357 source review: the ADR was reconciled with the inference-only runtime facade and IAM-only management topology. Live apply remains pending."
   status: pass
 related:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -66,10 +66,10 @@ and the platform must refuse, loudly, a lane it cannot serve.
 
 ## Decision
 
-1. **One public gateway origin.** LiteLLM runs as a Cloud Run v2 service
-   (`ge-litellm-<env>`) in the batch project. Both `GE_METER__LITELLM_BASE_URL`
-   (control plane: key mint and revoke) and the runtime address agents dial are
-   that one https origin, so the per-lane split disappears in production.
+1. **Separate management and runtime origins.** LiteLLM runs as an IAM-only
+   Cloud Run v2 service (`ge-litellm-<env>`). A public service
+   (`ge-litellm-<env>-runtime`) forwards only explicit inference routes. It has
+   no master key, provider credential, database access, or secret mount.
 2. **Cloud SQL Postgres holds the keys.** Virtual keys, their budgets and spend,
    and the self-hosted models registered through the relay (ADR-0006) live in
    LiteLLM's own Postgres. Cloud Run instances are ephemeral and horizontally
@@ -117,6 +117,20 @@ the [gateway runbook](../runbooks/platform-gateway-cloud-run.md#7-authbyok-harde
 records those gates. No infrastructure apply or key/salt rotation accompanied this
 amendment.
 
+## Management isolation amendment (2026-09-13)
+
+The public-origin decision is superseded. API, worker, and catalog-sync calls
+to LiteLLM require Cloud Run IAM and the LiteLLM master key as independent
+credentials. The runtime facade authenticates to the private origin with its
+own service account while preserving the job virtual key for LiteLLM. Its
+allowlist contains text inference, embeddings, Anthropic messages, Responses,
+and model discovery; management, UI, documentation, key, user, team, budget,
+and spend routes are rejected before any upstream request.
+
+This amendment is implemented and locally verified only. A protected plan,
+apply, and live negative-route checks remain required before calling the live
+estate isolated.
+
 ## Alternatives considered
 
 - **Tunnel the laptop gateway** (ngrok, cloudflared). Zero infrastructure and
@@ -133,10 +147,9 @@ amendment.
 
 ## Consequences
 
-- Every lane, including the laptop Docker lane, dials the same public origin.
-  The gateway is reachable from the internet; authentication is LiteLLM's own
-  master and virtual keys, so the master key must stay in Secret Manager and
-  the operator's shell only.
+- Every lane dials the public runtime facade. Only approved control-plane
+  identities can reach the direct LiteLLM origin, where its master key remains
+  a second authentication layer.
 - Switching control planes strands the virtual keys minted on the old one.
   Drain running jobs first or list the old gateway under
   `GE_METER__LITELLM_RETIRED_GATEWAYS` until its routes close.

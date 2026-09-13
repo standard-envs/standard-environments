@@ -546,7 +546,8 @@ class JobService:
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
             raise RuntimeError("job requires a platform gateway route")
-        if job.environment != RunnerEnvironment.DOCKER.value:
+        current_gateway = row.gateway_id == lifecycle.gateway_id
+        if current_gateway and job.environment != RunnerEnvironment.DOCKER.value:
             unreachable = self._services.settings.meter.cloud_unreachable_host(
                 job.environment
             )
@@ -646,9 +647,19 @@ class JobService:
             row.token_id = activated.token_id
         runtime = await lifecycle.runtime(self._gateway_route(row))
         meter = self._services.settings.meter
-        lane_url = meter.runtime_base_url_for(job.environment)
-        if lane_url:
-            runtime = replace(runtime, base_url=validated_runtime_base_url(lane_url))
+        if current_gateway:
+            lane_url = meter.runtime_base_url_for(job.environment)
+            if lane_url:
+                runtime = replace(
+                    runtime, base_url=validated_runtime_base_url(lane_url)
+                )
+        elif job.environment != RunnerEnvironment.DOCKER.value:
+            unreachable = meter.unreachable_gateway_host(runtime.base_url)
+            if unreachable is not None:
+                raise GatewayUnreachableFromLane(
+                    f"gateway address {unreachable} is not reachable from "
+                    f"{job.environment}; configure the retired runtime base URL"
+                )
         try:
             protocol = GatewayProtocol(row.protocol)
         except ValueError:

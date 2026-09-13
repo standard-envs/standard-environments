@@ -10,14 +10,14 @@ tags:
   - docker
   - terraform
   - verification
-timestamp: "2026-09-09T21:45:41Z"
+timestamp: "2026-09-13T17:37:00Z"
 status: stable
 sources:
   - "docs/benchmark-onboarding.md"
 verified:
-  by: "claude/lane-233b-gateway"
-  at: "2026-09-09T21:45:41Z"
-  method: "233b round two: ensure_ready checks every enabled region's runner image schema once per digest (test_ensure_ready_refuses_a_non_home_region_stale_image); sources re-verified by the focused suites after the frozen-channel change; then as before: source-inspection; re-attested for ticket 187, which changed only the rebuild-hint command (GE_BATCH_REGISTRY now defaults from .env) and its version-skew paragraph; the onboarding steps this runbook documents are unchanged"
+  by: "controller"
+  at: "2026-09-13T17:37:00Z"
+  method: "PR357 source review: Batch onboarding now distinguishes the IAM-private LiteLLM management origin from the public inference facade. Prior evidence: 233b round two re-verified regional runner-image readiness and frozen gateway-channel behavior; ticket 187 re-attested the rebuild-hint command and version-skew guidance."
   status: pass
 stale_after: "2027-08-29"
 related:
@@ -41,6 +41,11 @@ This runbook specifies the end-to-end operational procedure for onboarding a new
 - Administrative access to Google Cloud Artifact Registry (`us-east1-docker.pkg.dev/general-environments/...`).
 - A Linux x86_64 host (e.g. Beast build server) with Docker and `gcloud` CLI installed.
 - Local repository clone with dependencies installed (`mise run setup` or `uv sync`).
+- Gateway-backed harnesses require the API and worker to use the IAM-private
+  `gateway_url` plus its identity-token audience for management, and the public
+  `runtime_gateway_url` for sandbox inference. Follow the platform-gateway
+  section of `infra/gcpbatch/README.md`; never give a Batch VM the private
+  management origin as its runtime address.
 
 ## Step 1: Validate Task Shape and Configuration
 Ensure all tasks in the dataset follow the canonical two-phase shape:

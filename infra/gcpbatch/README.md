@@ -190,27 +190,31 @@ Addresses and names in the POC estate:
 
 | What | Value |
 |---|---|
-| Gateway origin (control plane and runtime) | `https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app` (`terraform -chdir=infra/litellm/gcp output -raw gateway_url`) |
-| Cloud Run service | `ge-litellm-poc`, `us-east1`, min 1 instance, 2 GiB, public ingress, auth by LiteLLM keys |
+| Management origin | `terraform -chdir=infra/litellm/gcp output -raw gateway_url` (Cloud Run IAM plus the LiteLLM master key) |
+| Runtime origin | `terraform -chdir=infra/litellm/gcp output -raw runtime_gateway_url` (public inference-only facade plus per-job virtual keys) |
+| Cloud Run services | `ge-litellm-poc` for private management and `ge-litellm-poc-runtime` for public inference, both in `us-east1` |
 | Key store | Cloud SQL `ge-litellm-poc-pg`, Postgres 16, `db-f1-micro`, Enterprise edition, connector socket only |
-| Secrets (Secret Manager) | `ge-litellm-poc-master-key`, `-database-url`, `-openrouter-api-key`, `-config` |
-| Service account | `ge-litellm-poc@<project>.iam.gserviceaccount.com` (cloudsql.client + accessor on those four) |
+| Secrets (Secret Manager) | `ge-litellm-poc-master-key`, `-database-url`, provider keys, and `-config` |
+| Service accounts | Gateway, runtime facade, and the `management_client_service_account` output use separate least-privilege identities |
 | Image | `us-east1-docker.pkg.dev/<project>/ge/litellm-database@sha256:0433844d…` (mirror of ghcr `litellm-database:v1.97.0`) |
-| Health | `GET /health/liveliness` → `"I'm alive!"`; `GET /v1/models` without a key → 401 |
+| Health | Private gateway `GET /health/liveliness`; public facade `GET /healthz`; unauthenticated management is denied |
 
 How a VM reaches it: `ge-batch-vpc` has deny-all ingress and allow-all egress
 through Cloud NAT (`ge-batch-nat`, one per region in `var.regions`), so the VM
-dials the public Cloud Run origin over NAT. Nothing in this root needs to
-change for the gateway; a new placement region only needs its NAT, which the
-`regions` map already creates.
+dials the public runtime facade over NAT. API and worker control-plane calls use
+the private management origin with an audience-bound identity token. Nothing in
+this root needs to change for the gateway; a new placement region only needs
+its NAT, which the `regions` map already creates.
 
-Settings the API and every worker carry (the runtime address equals the
-control plane, so the runtime keys stay unset):
+Settings the API and every worker carry:
 
-```
-GE_METER__LITELLM_BASE_URL=https://ge-litellm-poc-c6na6kiwtq-ue.a.run.app
-GE_METER__LITELLM_MASTER_KEY=<gcloud secrets versions access latest --secret=ge-litellm-poc-master-key>
-# unset: GE_METER__LITELLM_RUNTIME_BASE_URL, GE_METER__LITELLM_RUNTIME_BASE_URLS
+```bash
+export GE_METER__LITELLM_BASE_URL=$(terraform -chdir=infra/litellm/gcp output -raw gateway_url)
+export GE_METER__LITELLM_MASTER_KEY=$(gcloud secrets versions access latest \
+  --secret=$(terraform -chdir=infra/litellm/gcp output -raw master_key_secret))
+export GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE="$GE_METER__LITELLM_BASE_URL"
+export GE_METER__LITELLM_RUNTIME_BASE_URL=$(terraform -chdir=infra/litellm/gcp output -raw runtime_gateway_url)
+unset GE_METER__LITELLM_RUNTIME_BASE_URLS
 ```
 
 The address travels worker → `SecretPayload.gateway_runtime` (Secret Manager,
@@ -241,4 +245,3 @@ budget (`placement_total_seconds`) pauses, and `quota_hold_total_seconds`
 (default 4 h) bounds the hold before the attempt fails as
 `capacity_unavailable`. Raise `CPUS_ALL_REGIONS` in the console to widen the
 wave; the cap (32 vCPUs) allows eight n2-standard-4 VMs at once.
-

@@ -1,7 +1,7 @@
 # LiteLLM gateway on Cloud Run
 
-The platform gateway as one public https origin that every lane can dial: the
-laptop Docker lane and GCP Batch VMs alike. Before this root existed the only
+The platform gateway as a private management origin plus a public,
+inference-only origin that every lane can dial. Before this root existed the only
 gateway ran on a laptop at `host.docker.internal:4000`, which a Batch VM
 cannot resolve, so every gateway-routed gcpbatch trial made zero model calls
 (ticket 166).
@@ -12,6 +12,8 @@ What it creates, all in the batch project:
   `litellm-database` image mirrored into the `ge` Artifact Registry repo,
   `--config /config/config.yaml` from `../config.yaml`, min 1 instance so the
   worker's 10 s control-plane calls never hit a cold start.
+- Cloud Run v2 service `ge-litellm-<env>-runtime` with no secrets or database
+  access. It forwards only the reviewed inference route allowlist to LiteLLM.
 - Cloud SQL Postgres 16 (`db-f1-micro`, 10 GB) for LiteLLM's keys, budgets and
   registered models, reached over the Cloud SQL connector socket.
 - Secret Manager secrets for the master key (generated), database URL,
@@ -21,18 +23,26 @@ What it creates, all in the batch project:
   every six hours through Cloud Scheduler. Its identity can read only the
   LiteLLM master key and CheaperInference key.
 
-Roughly $15/month idle. Authentication is LiteLLM's own master and virtual
-keys; the URL is public and unauthenticated at the Cloud Run layer.
+The management service requires Cloud Run IAM plus the LiteLLM master key.
+Only the runtime facade is public; job virtual keys still enforce model scope
+and budget inside LiteLLM.
 
 ## Apply
 
 ```bash
 export TF_VAR_openrouter_api_key="$OPENROUTER_API_KEY"
 export TF_VAR_cheaperinference_api_key="$CI_API_KEY"
+export TF_VAR_runtime_proxy_image="us-east1-docker.pkg.dev/<project>/ge/gateway-runtime@sha256:<digest>"
 cd infra/litellm/gcp
 terraform init -backend-config=bucket=<project>-tfstate
 terraform apply
 ```
+
+For the live cutover, first apply with
+`TF_VAR_legacy_public_management_enabled=true`, update the API and workers to
+use the new management IAM audience and runtime output, then apply again with
+the switch unset. The secure steady state is `false`; it removes `allUsers`
+from the LiteLLM service after callers have moved.
 
 `catalog_sync_image` must point at the immutable Artifact Registry digest built
 from this checkout. The build script uses the same exact-pinned dependencies as
@@ -42,6 +52,13 @@ the runner images but selects the catalog-only entrypoint:
 uv run python scripts/build_batch_runner_image.py \
   --registry us-east1-docker.pkg.dev/<project>/ge \
   --repository catalog-sync --image-version <commit> --provider catalogsync
+```
+
+Build the runtime facade from its small package and reviewed lockfile:
+
+```bash
+uv run python scripts/build_gateway_runtime_image.py \
+  --registry us-east1-docker.pkg.dev/<project>/ge
 ```
 
 The scheduled sync is idempotent and retires only stale rows marked
@@ -65,13 +82,17 @@ gcloud artifacts docker images describe us-east1-docker.pkg.dev/<project>/ge/lit
 ```bash
 GE_METER__LITELLM_BASE_URL=$(terraform output -raw gateway_url)
 GE_METER__LITELLM_MASTER_KEY=$(gcloud secrets versions access latest --secret=$(terraform output -raw master_key_secret))
-unset GE_METER__LITELLM_RUNTIME_BASE_URL GE_METER__LITELLM_RUNTIME_BASE_URLS
+GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE="$GE_METER__LITELLM_BASE_URL"
+GE_METER__LITELLM_RUNTIME_BASE_URL=$(terraform output -raw runtime_gateway_url)
+unset GE_METER__LITELLM_RUNTIME_BASE_URLS
 ```
 
-Both the API and every worker need the same three. With one public origin the
-runtime address equals the control-plane address, so the per-lane map
-`GE_METER__LITELLM_RUNTIME_BASE_URLS` is only for a laptop gateway plus a
-tunnel (`{"gcpbatch": "https://<tunnel>"}`). Submit and the worker both refuse
+The API and workers use the `management_client_service_account` output. A
+deployed process can run as that identity; members in
+`control_plane_impersonator_members` can create a local impersonated ADC file.
+Additional deployed identities can be listed in `management_invoker_members`. The public
+runtime origin is passed to sandbox jobs without any IAM credential. Submit and
+the worker both refuse
 a gcpbatch gateway job whose address is `host.docker.internal`, `localhost`
 or a loopback IP.
 

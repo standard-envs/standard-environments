@@ -47,6 +47,22 @@ def test_python_shards_cover_every_configured_suite_exactly_once():
     assert len(selected) == len(set(selected))
 
 
+def test_python_type_gate_covers_every_workspace_source_root():
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    configured = set(config["tool"]["mypy"]["mypy_path"])
+    workspace = {
+        str(path.relative_to(ROOT))
+        for parent in (ROOT / "packages", ROOT / "services")
+        for path in parent.glob("*/src")
+    }
+    workspace.add("cli/src")
+    assert configured == workspace
+
+    recipe = (ROOT / "Makefile").read_text().partition("type-py:\n")[2]
+    recipe = recipe.partition("\n\n")[0]
+    assert configured <= set(recipe.split())
+
+
 @pytest.mark.parametrize(
     ("python_selected", "web_selected", "python_result", "web_result", "passed"),
     [
@@ -109,8 +125,18 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
     ("paths", "surfaces", "web"),
     [
         (["services/api/src/ge_api/main.py"], {"api-1", "api-2"}, False),
+        (
+            ["services/gateway-runtime/src/ge_gateway_runtime/main.py"],
+            {"gateway-runtime"},
+            False,
+        ),
         (["services/worker/src/ge_worker/service.py"], {"worker"}, False),
         (["packages/ge-core/tests/test_deleted.py"], {"core"}, False),
+        (
+            ["packages/ge-cloud-run-identity/src/ge_cloud_run_identity/token.py"],
+            {"tools"},
+            False,
+        ),
         (["web/src/components/example.tsx"], set(), True),
         (
             ["services/api/src/ge_api/main.py", "web/src/example.test.ts"],
@@ -133,7 +159,7 @@ def test_pr_selects_only_owned_surfaces(paths, surfaces, web):
 
 def test_shared_python_configuration_selects_all_python_but_not_web():
     selected = plan(["pyproject.toml"])
-    assert len(selected["matrix"]["include"]) == 5
+    assert len(selected["matrix"]["include"]) == 6
     assert not selected["web"]
 
 

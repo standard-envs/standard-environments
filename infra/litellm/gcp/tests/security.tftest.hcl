@@ -1,4 +1,10 @@
-mock_provider "google" {}
+mock_provider "google" {
+  mock_resource "google_service_account" {
+    defaults = {
+      name = "projects/ge-security-test/serviceAccounts/mock-control@ge-security-test.iam.gserviceaccount.com"
+    }
+  }
+}
 mock_provider "random" {}
 
 variables {
@@ -6,6 +12,59 @@ variables {
   openrouter_api_key       = "synthetic-test-only"
   cheaperinference_api_key = "synthetic-ci-test-only"
   catalog_sync_image       = "example.invalid/catalog-sync@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  runtime_proxy_image      = "us-east1-docker.pkg.dev/ge-security-test/ge/gateway-runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  management_invoker_members = [
+    "serviceAccount:ge-worker@ge-security-test.iam.gserviceaccount.com",
+  ]
+  control_plane_impersonator_members = [
+    "user:operator@example.com",
+  ]
+}
+
+run "runtime_facade_is_public_and_management_origin_is_private" {
+  command = apply
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service_iam_member.runtime_public.member == "allUsers" &&
+      length(google_cloud_run_v2_service_iam_member.public) == 0 &&
+      google_cloud_run_v2_service_iam_member.runtime_public.name == google_cloud_run_v2_service.runtime_proxy.name &&
+      google_cloud_run_v2_service_iam_member.runtime_invokes_gateway.name == google_cloud_run_v2_service.gateway.name &&
+      google_cloud_run_v2_service_iam_member.runtime_invokes_gateway.member == "serviceAccount:${google_service_account.runtime_proxy.email}" &&
+      google_cloud_run_v2_service_iam_member.catalog_invokes_gateway.member == "serviceAccount:${google_service_account.catalog_sync.email}" &&
+      google_cloud_run_v2_service_iam_member.control_plane_invokes_gateway.member == "serviceAccount:${google_service_account.control_plane.email}" &&
+      alltrue([
+        for grant in google_cloud_run_v2_service_iam_member.management_invoker :
+        grant.member != "allUsers" && grant.name == google_cloud_run_v2_service.gateway.name
+      ])
+    )
+    error_message = "Only the inference facade may be public; management requires named identities."
+  }
+
+
+  assert {
+    condition = alltrue([
+      for grant in google_service_account_iam_member.control_plane_impersonator :
+      grant.service_account_id == google_service_account.control_plane.name &&
+      grant.role == "roles/iam.serviceAccountTokenCreator" &&
+      grant.member != "allUsers"
+    ]) && google_service_account.control_plane.account_id == "ge-litellm-poc-control"
+    error_message = "Only named operators may mint tokens as the management client."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.runtime_proxy.template[0].service_account == google_service_account.runtime_proxy.email &&
+      length(google_cloud_run_v2_service.runtime_proxy.template[0].volumes) == 0 &&
+      length(google_cloud_run_v2_service.runtime_proxy.template[0].containers[0].volume_mounts) == 0 &&
+      length(google_cloud_run_v2_service.runtime_proxy.template[0].containers[0].env) == 2 &&
+      alltrue([
+        for env in google_cloud_run_v2_service.runtime_proxy.template[0].containers[0].env :
+        length(env.value_source) == 0 && env.value == google_cloud_run_v2_service.gateway.uri
+      ])
+    )
+    error_message = "The public facade must have no secrets or database volumes and may know only its upstream origin."
+  }
 }
 
 run "catalog_sync_is_scheduled_and_least_privilege" {
@@ -20,6 +79,14 @@ run "catalog_sync_is_scheduled_and_least_privilege" {
       google_cloud_scheduler_job.catalog_sync.http_target[0].oauth_token[0].service_account_email == google_service_account.catalog_scheduler.email
     )
     error_message = "Catalog sync must run every six hours using the scheduler identity."
+  }
+
+  assert {
+    condition = one([
+      for env in google_cloud_run_v2_job.catalog_sync.template[0].template[0].containers[0].env :
+      env.value if env.name == "GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE"
+    ]) == google_cloud_run_v2_service.gateway.uri
+    error_message = "Catalog sync must send an audience-bound Cloud Run identity token."
   }
 
   assert {

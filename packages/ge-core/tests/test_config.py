@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from ge_core.config import GcpBatchSettings, IdentitySettings, MeterSettings, Settings
+from ge_core.config import (
+    GcpBatchSettings,
+    IdentitySettings,
+    MeterSettings,
+    RetiredLiteLlmGatewaySettings,
+    Settings,
+)
 
 
 def _settings_from_env(monkeypatch: pytest.MonkeyPatch, **env: str) -> Settings:
@@ -197,6 +203,19 @@ def test_an_ipv4_mapped_loopback_is_unreachable_from_a_gcpbatch_vm() -> None:
     url = "http://[::ffff:127.0.0.1]:4000"
     meter = MeterSettings(litellm_runtime_base_url=url)
     assert meter.cloud_unreachable_host("gcpbatch") == "::ffff:127.0.0.1"
+
+
+@pytest.mark.parametrize(
+    "url",
+    ("retired.example", "https://retired.example/v1", "ftp://retired.example"),
+)
+def test_retired_gateway_runtime_must_be_a_bare_http_origin(url: str) -> None:
+    with pytest.raises(ValueError, match="retired runtime base URL"):
+        RetiredLiteLlmGatewaySettings(
+            base_url="https://retired-admin.example",
+            master_key="sk-retired",
+            runtime_base_url=url,
+        )
 
 
 def test_empty_api_key_prefix_is_rejected_at_startup() -> None:

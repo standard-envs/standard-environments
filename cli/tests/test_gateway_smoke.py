@@ -116,6 +116,7 @@ def _settings(
     tmp_path: Path,
     runtime_base_url: str | None = None,
     base_url: str = "http://127.0.0.1:4000",
+    identity_token_audience: str | None = None,
 ) -> Settings:
     return Settings(
         data_dir=tmp_path / "data",
@@ -123,6 +124,7 @@ def _settings(
             litellm_base_url=base_url,
             litellm_master_key="sk-test-gateway-secret",
             litellm_runtime_base_url=runtime_base_url,
+            litellm_identity_token_audience=identity_token_audience,
         ),
     )
 
@@ -217,8 +219,19 @@ async def test_operator_smoke_records_only_a_successful_sanitized_trial(
     )
     proof_path = tmp_path / "gateway-smokes.json"
 
+    original_client = _gateway_smoke.LiteLlmProxyClient
+    client_kwargs: dict[str, object] = {}
+
+    def build_client(**kwargs):
+        client_kwargs.update(kwargs)
+        return original_client(**kwargs)
+
+    monkeypatch.setattr(_gateway_smoke, "LiteLlmProxyClient", build_client)
     proof = await _gateway_smoke.run_gateway_smoke(
-        settings=_settings(tmp_path),
+        settings=_settings(
+            tmp_path,
+            identity_token_audience="https://management.example",
+        ),
         task=task,
         harness="goose",
         gateway_model="openrouter/inclusionai/ling-3.0-flash-fin:free",
@@ -228,6 +241,7 @@ async def test_operator_smoke_records_only_a_successful_sanitized_trial(
     )
 
     assert proof.harness == "goose"
+    assert client_kwargs["identity_token_provider"] is not None
     assert runner.cleaned is True
     assert runner.spec.gateway_runtime.key == "sk-test-scoped-smoke"
     assert scoped_gateway_key.mint.await_args.kwargs == {
