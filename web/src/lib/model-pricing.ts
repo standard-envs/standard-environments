@@ -4,15 +4,24 @@ interface TokenPrice {
 }
 
 const DECIMAL = /^([+-]?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/;
+const MAX_EXPANSION_DIGITS = 64;
 
-function perMillionTokens(value: string): string {
+function perMillionTokens(value: string): string | null {
   const match = DECIMAL.exec(value.trim());
-  if (!match) return value;
+  if (!match) return null;
 
   const [, sign, integer, fraction = "", exponentText = "0"] = match;
   const digits = `${integer}${fraction}`;
   if (/^0+$/.test(digits)) return "0";
-  const decimalIndex = integer.length + Number(exponentText) + 6;
+  const exponent = Number(exponentText);
+  if (!Number.isSafeInteger(exponent)) return null;
+  const decimalIndex = integer.length + exponent + 6;
+  if (
+    decimalIndex < -MAX_EXPANSION_DIGITS ||
+    decimalIndex > digits.length + MAX_EXPANSION_DIGITS
+  ) {
+    return null;
+  }
   const ungroupedInteger =
     decimalIndex <= 0
       ? "0"
@@ -33,5 +42,8 @@ function perMillionTokens(value: string): string {
 }
 
 export function modelTokenPriceLabel(price: TokenPrice): string {
-  return `$${perMillionTokens(price.inputUsdPerToken)} input · $${perMillionTokens(price.outputUsdPerToken)} output / 1M tokens`;
+  const input = perMillionTokens(price.inputUsdPerToken);
+  const output = perMillionTokens(price.outputUsdPerToken);
+  if (input === null || output === null) return "pricing unavailable";
+  return `$${input} input · $${output} output / 1M tokens`;
 }

@@ -374,6 +374,6 @@ export function catalogUnavailableReasonLabel(
   if (reason === "platform_key_unusable" && provider) {
     return `${providerLabel(provider)} rejected the operator's enumeration key; only the operator can fix this.`;
   }
-  if (!(reason in CATALOG_UNAVAILABLE_REASON_LABEL)) return undefined;
+  if (!Object.hasOwn(CATALOG_UNAVAILABLE_REASON_LABEL, reason)) return undefined;
   return CATALOG_UNAVAILABLE_REASON_LABEL[reason as CatalogUnavailableReason];
 }

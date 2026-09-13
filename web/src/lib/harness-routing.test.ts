@@ -333,6 +333,10 @@ describe("catalogUnavailableReasonLabel", () => {
     expect(catalogUnavailableReasonLabel(undefined)).toBeUndefined();
   });
 
+  it("rejects inherited object property names as unknown reasons", () => {
+    expect(catalogUnavailableReasonLabel("__proto__")).toBeUndefined();
+  });
+
   it("names the provider when the operator has no platform key at all (191)", () => {
     expect(
       catalogUnavailableReasonLabel("platform_key_missing", "anthropic"),

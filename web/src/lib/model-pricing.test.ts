@@ -20,4 +20,13 @@ describe("modelTokenPriceLabel", () => {
       }),
     ).toBe("$0 input · $0 output / 1M tokens");
   });
+
+  it.each(["1e999999999", "1e-999999999"])(
+    "rejects an unsafe exponent (%s) without expanding it",
+    (inputUsdPerToken) => {
+      expect(
+        modelTokenPriceLabel({ inputUsdPerToken, outputUsdPerToken: "0" }),
+      ).toBe("pricing unavailable");
+    },
+  );
 });
