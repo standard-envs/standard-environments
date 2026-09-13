@@ -81,9 +81,8 @@ def forget_source_credentials() -> None:
 
 
 def _source_credentials() -> Any:
-    """Ambient credentials resolved once per process; a fresh `google.auth.default()`
-    per mint re-warned about SDK user credentials on every call. No quota project is
-    derived: billing the puller's project needs `serviceusage.services.use` there."""
+    """Ambient credentials resolved once per process (no derived quota project:
+    billing the puller's project would need `serviceusage.services.use` there)."""
     with _SOURCE_LOCK:
         if not _SOURCE:
             source, _ = google.auth.default(scopes=[CLOUD_PLATFORM_SCOPE])
