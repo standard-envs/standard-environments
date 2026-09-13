@@ -30,12 +30,26 @@ def _require_clean_checkout(allow_dirty: bool) -> None:
         )
 
 
-def _stage(context: Path) -> str:
+def _stage(context: Path) -> tuple[str, str]:
     stage = context / "stage"
     stage.mkdir()
     subprocess.run(
         ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage)],
         cwd=PACKAGE,
+        check=True,
+    )
+    subprocess.run(
+        [
+            "uv",
+            "build",
+            "--quiet",
+            "--wheel",
+            "--package",
+            "ge-cloud-run-identity",
+            "--out-dir",
+            str(stage),
+        ],
+        cwd=REPO_ROOT,
         check=True,
     )
     requirements = subprocess.run(
@@ -48,6 +62,8 @@ def _stage(context: Path) -> str:
             "--no-dev",
             "--no-emit-package",
             "ge-gateway-runtime",
+            "--no-emit-package",
+            "ge-cloud-run-identity",
             "--no-hashes",
             "--no-header",
             "--no-annotate",
@@ -61,7 +77,10 @@ def _stage(context: Path) -> str:
     wheels = list(stage.glob("ge_gateway_runtime-*.whl"))
     if len(wheels) != 1:
         raise SystemExit("expected exactly one ge-gateway-runtime wheel")
-    return wheels[0].name
+    identity_wheels = list(stage.glob("ge_cloud_run_identity-*.whl"))
+    if len(identity_wheels) != 1:
+        raise SystemExit("expected exactly one ge-cloud-run-identity wheel")
+    return wheels[0].name, identity_wheels[0].name
 
 
 def _pushed_ref(metadata: Path, tag: str) -> str:
@@ -88,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
 
     with tempfile.TemporaryDirectory(prefix="gateway-runtime-") as tmp:
         context = Path(tmp)
-        wheel = _stage(context)
+        wheel, identity_wheel = _stage(context)
         metadata = context / "metadata.json"
         command = [
             "docker",
@@ -102,6 +121,8 @@ def main(argv: list[str] | None = None) -> int:
             str(DOCKERFILE),
             "--build-arg",
             f"GE_GATEWAY_RUNTIME_WHEEL={wheel}",
+            "--build-arg",
+            f"GE_CLOUD_RUN_IDENTITY_WHEEL={identity_wheel}",
             "--build-arg",
             f"GE_SOURCE_COMMIT={source_commit}",
         ]

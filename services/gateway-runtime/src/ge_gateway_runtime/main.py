@@ -1,20 +1,17 @@
 from __future__ import annotations
 
-import asyncio
 import os
-import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
-from typing import Protocol
+from typing import Protocol, cast
 
-import google.auth.jwt
 import httpx
 import uvicorn
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from google.auth.transport.requests import Request as GoogleAuthRequest
-from google.oauth2 import id_token
 from starlette.background import BackgroundTask
+
+from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 
 TokenProvider = Callable[[], Awaitable[str]]
 
@@ -100,33 +97,6 @@ def _forwarded_headers(
     return {name: value for name, value in source.items() if name.lower() in allowed}
 
 
-class GoogleIdTokenProvider:
-    """Short-lived Cloud Run identity tokens, cached without exposing the token."""
-
-    def __init__(self, audience: str) -> None:
-        self._audience = audience
-        self._token: str | None = None
-        self._expires_at = 0.0
-        self._lock = asyncio.Lock()
-
-    async def __call__(self) -> str:
-        if self._token is not None and time.time() < self._expires_at - 60:
-            return self._token
-        async with self._lock:
-            if self._token is not None and time.time() < self._expires_at - 60:
-                return self._token
-            token = await asyncio.to_thread(
-                id_token.fetch_id_token, GoogleAuthRequest(), self._audience
-            )
-            claims = google.auth.jwt.decode(token, verify=False)
-            expires_at = claims.get("exp")
-            if not isinstance(expires_at, (int, float)):
-                raise RuntimeError("Cloud Run identity token has no expiry")
-            self._token = token
-            self._expires_at = float(expires_at)
-            return token
-
-
 def create_app(
     *,
     upstream_base_url: str | None = None,
@@ -134,26 +104,42 @@ def create_app(
     token_provider: TokenProvider | None = None,
     http: _AsyncHttpClient | None = None,
 ) -> FastAPI:
-    upstream = (
-        upstream_base_url or os.environ.get("GE_GATEWAY_UPSTREAM_URL", "")
-    ).rstrip("/")
+    configured_upstream = (
+        upstream_base_url
+        if upstream_base_url is not None
+        else os.environ.get("GE_GATEWAY_UPSTREAM_URL", "")
+    )
+    upstream = configured_upstream.rstrip("/")
     audience = upstream_audience or os.environ.get("GE_GATEWAY_UPSTREAM_AUDIENCE")
     if not upstream:
         raise RuntimeError("GE_GATEWAY_UPSTREAM_URL is required")
     parsed = httpx.URL(upstream)
-    if parsed.scheme != "https" or not parsed.host or parsed.query or parsed.fragment:
+    if (
+        parsed.scheme != "https"
+        or not parsed.host
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+    ):
         raise RuntimeError("gateway upstream must be a bare HTTPS origin")
-    identity = token_provider or (GoogleIdTokenProvider(audience) if audience else None)
+    identity = token_provider or (
+        CloudRunIdentityTokenProvider(audience) if audience else None
+    )
     if identity is None:
         raise RuntimeError("GE_GATEWAY_UPSTREAM_AUDIENCE is required")
-    owned_client = http is None
-    client = http or httpx.AsyncClient(timeout=_UPSTREAM_TIMEOUT)
+    if http is None:
+        new_client = httpx.AsyncClient(timeout=_UPSTREAM_TIMEOUT)
+        owned_client: httpx.AsyncClient | None = new_client
+        client: _AsyncHttpClient = cast(_AsyncHttpClient, new_client)
+    else:
+        owned_client = None
+        client = http
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         yield
-        if owned_client:
-            await client.aclose()
+        if owned_client is not None:
+            await owned_client.aclose()
 
     app = FastAPI(
         title="GE gateway runtime",

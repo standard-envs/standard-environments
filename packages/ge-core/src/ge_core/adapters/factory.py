@@ -21,8 +21,8 @@ from dataclasses import dataclass, field
 import google.cloud.storage as storage
 from google.oauth2 import service_account
 
+from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 from ge_core.adapters.api_key_identity import ApiKeyIdentity
-from ge_core.adapters.cloud_run_identity import CloudRunIdentityTokenProvider
 from ge_core.adapters.dev_identity import DevHeaderIdentity
 from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
 from ge_core.adapters.gcp_batch_runner import GcpBatchClients, GcpBatchRunner

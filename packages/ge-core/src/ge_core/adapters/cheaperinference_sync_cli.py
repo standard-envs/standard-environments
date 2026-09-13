@@ -9,8 +9,8 @@ from dataclasses import asdict
 
 import httpx
 
+from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
-from ge_core.adapters.cloud_run_identity import CloudRunIdentityTokenProvider
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 
 

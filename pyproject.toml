@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 # The root depends on every workspace member so a bare `uv sync` at the repo
 # root produces an environment that can run all of them.
 dependencies = [
+    "ge-cloud-run-identity",
     "ge-core",
     "ge-criteria[all]",
     "ge-api",
@@ -40,6 +41,7 @@ types-protobuf = "2026-08-30T15:30:00Z"
 members = ["packages/*", "services/*", "cli"]
 
 [tool.uv.sources]
+ge-cloud-run-identity = { workspace = true }
 ge-core = { workspace = true }
 ge-api = { workspace = true }
 ge-worker = { workspace = true }
@@ -84,7 +86,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 "cli/src/ge_cli/main.py" = ["B008"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["ge_core", "ge_criteria", "ge_adapter_apex", "ge_api", "ge_worker", "ge_orchestrator", "ge_cli", "ge_okf"]
+known-first-party = ["ge_cloud_run_identity", "ge_core", "ge_criteria", "ge_adapter_apex", "ge_api", "ge_worker", "ge_orchestrator", "ge_cli", "ge_okf"]
 
 [tool.mypy]
 python_version = "3.13"
@@ -92,8 +94,10 @@ mypy_path = [
     "packages/ge-core/src",
     "packages/ge-criteria/src",
     "packages/ge-adapter-apex/src",
+    "packages/ge-cloud-run-identity/src",
     "packages/ge-okf/src",
     "services/api/src",
+    "services/gateway-runtime/src",
     "services/worker/src",
     "services/orchestrator/src",
     "cli/src",
@@ -115,10 +119,12 @@ disable_error_code = ["prop-decorator"]
 [tool.pytest.ini_options]
 testpaths = [
     "packages/ge-adapter-apex/tests",
+    "packages/ge-cloud-run-identity/tests",
     "packages/ge-core/tests",
     "packages/ge-criteria/tests",
     "packages/ge-okf/tests",
     "services/api/tests",
+    "services/gateway-runtime/tests",
     "services/orchestrator/tests",
     "services/worker/tests",
     "cli/tests",

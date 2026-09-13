@@ -20,12 +20,13 @@ FULL_MATRIX = (
     {"surface": "api-1", "paths": "services/api", "shard": 0},
     {"surface": "api-2", "paths": "services/api", "shard": 1},
     {"surface": "worker", "paths": "services/worker"},
+    {"surface": "gateway-runtime", "paths": "services/gateway-runtime"},
     {"surface": "core", "paths": "packages/ge-core"},
     {
         "surface": "tools",
         "paths": (
-            "packages/ge-criteria packages/ge-adapter-apex packages/ge-okf "
-            "services/orchestrator cli"
+            "packages/ge-criteria packages/ge-adapter-apex "
+            "packages/ge-cloud-run-identity packages/ge-okf services/orchestrator cli"
         ),
     },
 )

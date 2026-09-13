@@ -48,6 +48,23 @@ async def _unused_identity() -> str:
 
 
 @pytest.mark.parametrize(
+    "upstream",
+    (
+        "https://litellm-admin.example/management",
+        "https://litellm-admin.example?tenant=secret",
+        "https://litellm-admin.example#fragment",
+    ),
+)
+def test_upstream_must_be_a_bare_https_origin(upstream: str) -> None:
+    with pytest.raises(RuntimeError, match="bare HTTPS origin"):
+        create_app(
+            upstream_base_url=upstream,
+            upstream_audience="https://litellm-admin.example",
+            token_provider=_unused_identity,
+        )
+
+
+@pytest.mark.parametrize(
     ("method", "path"),
     [
         ("POST", "/v1/chat/completions"),

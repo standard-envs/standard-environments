@@ -5,9 +5,8 @@ description = "Inference-only facade for the platform LiteLLM gateway."
 requires-python = ">=3.12"
 dependencies = [
     "fastapi==0.141.1",
-    "google-auth==2.57.0",
+    "ge-cloud-run-identity",
     "httpx==0.28.1",
-    "requests==2.34.2",
     "starlette==1.6.0",
     "uvicorn[standard]==0.52.3",
 ]

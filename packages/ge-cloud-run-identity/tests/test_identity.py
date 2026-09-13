@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from ge_core.adapters.cloud_run_identity import CloudRunIdentityTokenProvider
+from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 
 
 @pytest.mark.asyncio
@@ -17,11 +17,9 @@ async def test_identity_token_is_cached_until_refresh_window(monkeypatch) -> Non
         assert audience == "https://management.example"
         return "secret-id-token"
 
+    monkeypatch.setattr("ge_cloud_run_identity.id_token.fetch_id_token", fetch)
     monkeypatch.setattr(
-        "ge_core.adapters.cloud_run_identity.id_token.fetch_id_token", fetch
-    )
-    monkeypatch.setattr(
-        "ge_core.adapters.cloud_run_identity.google.auth.jwt.decode",
+        "ge_cloud_run_identity.google.auth.jwt.decode",
         lambda _token, verify: {"exp": time.time() + 600},
     )
     provider = CloudRunIdentityTokenProvider("https://management.example")
@@ -34,11 +32,11 @@ async def test_identity_token_is_cached_until_refresh_window(monkeypatch) -> Non
 @pytest.mark.asyncio
 async def test_identity_token_without_expiry_is_rejected(monkeypatch) -> None:
     monkeypatch.setattr(
-        "ge_core.adapters.cloud_run_identity.id_token.fetch_id_token",
+        "ge_cloud_run_identity.id_token.fetch_id_token",
         lambda _request, _audience: "secret-id-token",
     )
     monkeypatch.setattr(
-        "ge_core.adapters.cloud_run_identity.google.auth.jwt.decode",
+        "ge_cloud_run_identity.google.auth.jwt.decode",
         lambda _token, verify: {},
     )
     provider = CloudRunIdentityTokenProvider("https://management.example")

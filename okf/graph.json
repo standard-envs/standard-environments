@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-13T16:22:13.219853+00:00",
+    "extracted_at": "2026-09-13T16:32:03.128539+00:00",
     "root_path": ".",
     "node_count": 348,
     "edge_count": 866,
@@ -355,17 +355,17 @@
       ],
       "description": "Real operator-run results, test reduction, and remaining GUI acceptance.",
       "resource": null,
-      "timestamp": "2026-09-10T17:54:08Z",
+      "timestamp": "2026-09-13T16:33:00Z",
       "stale_after": "2026-12-09T00:00:00Z",
       "is_stale": false,
       "trust_tier": "unverified",
       "metadata": {
-        "sha256": "2790edc4e179ee543c0529e028f922dd884172a3611eaa745b1c6c486c7b53b8",
-        "word_count": 817,
+        "sha256": "9f5b68fa09c30859fa0f0b00a7a246b0e1ac0ee9c2ec7124894ba8c33f5e4dc8",
+        "word_count": 836,
         "verified_count": 0,
         "generated": {
           "by": "process:direct-harbor-functional-runs",
-          "at": "2026-09-10T17:54:08Z",
+          "at": "2026-09-13T16:33:00Z",
           "tool": null,
           "metadata": {}
         }

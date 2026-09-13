@@ -13,7 +13,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from ge_cli._harbor import resolve_trial_dirs
-from ge_core.adapters.cloud_run_identity import CloudRunIdentityTokenProvider
+from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings

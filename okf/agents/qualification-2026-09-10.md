@@ -15,7 +15,7 @@ covers:
   - "packages/ge-core/tests/test_*port*.py"
 generated:
   by: "process:direct-harbor-functional-runs"
-  at: "2026-09-10T17:54:08Z"
+  at: "2026-09-13T16:33:00Z"
 stale_after: "2026-12-09T00:00:00Z"
 related:
   - "okf/agents/README.md"
@@ -33,7 +33,9 @@ estimate. No Archipelago installation or external runner was used.
 
 Runs were serial, with one task/attempt per job, a 240-second outer timeout and
 a model-restricted, short-lived $0.10 key revoked by its LiteLLM token ID in the
-cleanup path. The timeout covers Harbor submission and trial polling, and mint
+cleanup path. When the management origin is IAM-private, the operator supplies
+its configured audience-bound identity token alongside the LiteLLM master key.
+The timeout covers Harbor submission and trial polling, and mint
 and revoke handshakes finish under cancellation so a partially completed
 operator command cannot strand a usable key. Submission gets a five-second
 post-deadline settlement window to return a handle for termination; after that,
