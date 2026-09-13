@@ -154,12 +154,16 @@ class AwsBatchRunner:
         self._contract_reasons_cache: tuple[float, list[str]] | None = None
         #: `finished_at` of the newest succeeded build the API side has applied.
         self.contract_cache_marker: datetime | None = None
-        self.registry_credentials = (
-            RegistryCredentials(
-                self.clients,
-                mint=WorkerTokenSource(settings.registry.puller_service_account),
-            )
+        #: One token source per lane: every registry read and mint shares its
+        #: cached pull token instead of impersonating the puller again.
+        self._token_source = (
+            WorkerTokenSource(settings.registry.puller_service_account)
             if settings.registry is not None
+            else None
+        )
+        self.registry_credentials = (
+            RegistryCredentials(self.clients, mint=self._token_source)
+            if self._token_source is not None
             else None
         )
 
@@ -265,8 +269,8 @@ class AwsBatchRunner:
         if not self._schema_checked:
             # 229a #7: refuse a runner image whose baked schema disagrees,
             # the way the GCP lane does before launch.
-            assert self.settings.registry is not None
-            source = WorkerTokenSource(self.settings.registry.puller_service_account)
+            assert self._token_source is not None
+            source = self._token_source
 
             async def token() -> str:
                 return (await source()).value
@@ -395,7 +399,8 @@ class AwsBatchRunner:
         if self.settings.registry is None:
             return []
         try:
-            source = WorkerTokenSource(self.settings.registry.puller_service_account)
+            source = self._token_source
+            assert source is not None
 
             async def token() -> str:
                 return (await source()).value
