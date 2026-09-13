@@ -10,7 +10,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from ge_api.services.dataset_admission import validate_dataset_admission
+from ge_api.services.dataset_admission import (
+    has_oracle_calibration_approval,
+    validate_dataset_admission,
+)
 from ge_core.dataset_pipeline import (
     CATALOG_ADAPTER_NAME,
     CATALOG_ADAPTER_VERSION,
@@ -179,12 +182,30 @@ def load_catalog_snapshot(catalog_root: Path) -> ParsedCatalogSnapshot:
     snapshot = parse_catalog_snapshot(raw)
     entries: list[CatalogPipelineEntry] = []
     for entry in snapshot.entries:
+        # A calibrated oracle is the one narrow path by which a generated
+        # catalog row can become runnable at sync. Full admission authenticates
+        # the server-owned source scope, publication identity, manifest bytes,
+        # task mapping, and control rewards. The producer's verification label
+        # is never consulted here.
+        mode: Literal["sync", "full"] = (
+            "full"
+            if entry.definition.readiness == "generated"
+            and has_oracle_calibration_approval(entry.definition)
+            else "sync"
+        )
         report = validate_dataset_admission(
             catalog_root,
             entry.definition,
-            mode="sync",
+            mode=mode,
         )
         definition = entry.definition
+        calibration_promoted = (
+            definition.readiness == "generated"
+            and report.decision == "pass"
+            and report.approved_oracle_calibration
+        )
+        if calibration_promoted:
+            definition = definition.model_copy(update={"readiness": "runnable"})
         if definition.admission_path is not None:
             definition = definition.model_copy(
                 update={"admission_decision": report.decision}
@@ -193,6 +214,7 @@ def load_catalog_snapshot(catalog_root: Path) -> ParsedCatalogSnapshot:
             blocker
             for blocker in entry.blockers
             if blocker != "admission_receipt:unchecked"
+            and not (calibration_promoted and blocker == "catalog_readiness:generated")
         )
         blockers = tuple(
             dict.fromkeys(

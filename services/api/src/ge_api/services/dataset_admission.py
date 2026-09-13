@@ -44,6 +44,8 @@ _DEFAULT_IMPORT_LIMITS = ImportLimits()
 
 @dataclass(frozen=True, slots=True)
 class _OracleCalibrationApproval:
+    catalog_dataset_id: str
+    manifest_digest: str
     source_artifact_digests: frozenset[str]
     task_identity_count: int
     task_identity_digest: str
@@ -57,6 +59,10 @@ _APPROVED_ORACLE_CALIBRATIONS: dict[tuple[str, str], _OracleCalibrationApproval]
         "deccan-ai/dra-bench",
         "0433d1c0775249ab768eeded9575011b77dd52be",
     ): _OracleCalibrationApproval(
+        catalog_dataset_id="dra-bench/dra-bench",
+        manifest_digest=(
+            "sha256:35d434c507516234c7e57372e122243209f55be87ff988abf350da80e28facd1"
+        ),
         source_artifact_digests=frozenset(
             {"sha256:1a7d3b4ce0b071a063ed1dcc87370e8a04d1b487ea2fe0a8e300f1d0bd178b79"}
         ),
@@ -79,6 +85,21 @@ _APPROVED_ORACLE_CALIBRATIONS: dict[tuple[str, str], _OracleCalibrationApproval]
         ),
     ),
 }
+
+
+def has_oracle_calibration_approval(
+    definition: DatasetPipelineDefinition,
+) -> bool:
+    """Whether full admission has a server-owned calibration to evaluate."""
+    approval = _APPROVED_ORACLE_CALIBRATIONS.get(
+        (definition.source_id, definition.source_revision)
+    )
+    return (
+        approval is not None
+        and definition.catalog_dataset_id == approval.catalog_dataset_id
+    )
+
+
 _APPROVED_BLOCKER_CODES = frozenset(
     {
         "catalog_readiness:generated",
@@ -485,6 +506,9 @@ class AdmissionReport:
     #: (path, digest) for every already-verified README/LICENSE source-inventory
     #: artifact (ticket 134 P2-a) -- curation re-hashes against these.
     license_evidence: tuple[tuple[str, str], ...] = ()
+    # Runtime-only authorization result. It is derived from the same receipt
+    # bytes as this report and deliberately omitted from persisted report bytes.
+    approved_oracle_calibration: bool = False
 
 
 @dataclass(slots=True)
@@ -516,6 +540,7 @@ def build_admission_report(
     task_trees: tuple[AdmissionTaskTree, ...] = (),
     source_manifest_digest: str | None = None,
     license_evidence: tuple[tuple[str, str], ...] = (),
+    approved_oracle_calibration: bool = False,
 ) -> AdmissionReport:
     if (decision == "pass" and findings) or (decision == "blocked" and not findings):
         raise ValueError("report decision and findings must agree")
@@ -574,6 +599,7 @@ def build_admission_report(
         task_trees=task_trees,
         source_manifest_digest=source_manifest_digest,
         license_evidence=license_evidence,
+        approved_oracle_calibration=approved_oracle_calibration,
     )
 
 
@@ -2773,7 +2799,10 @@ def _oracle_calibration_approved(
         for task_id, reward, task_tree_digest in approved.controls
     }
     return (
-        source_digests == approved.source_artifact_digests
+        context.definition.catalog_dataset_id == approved.catalog_dataset_id
+        and str(context.receipt.output_inventory.manifest_digest)
+        == approved.manifest_digest
+        and source_digests == approved.source_artifact_digests
         and len(context.conversion_rows) == approved.task_identity_count
         and len(context.task_identities) == approved.task_identity_count
         and _task_identity_set_digest(context.task_identities)
@@ -3017,6 +3046,7 @@ def _validate_receipt_bytes(
     task_trees: tuple[AdmissionTaskTree, ...] = ()
     source_manifest_digest: str | None = None
     license_evidence: tuple[tuple[str, str], ...] = ()
+    approved_oracle_calibration = False
     if mode == "full":
         context = _ValidationContext(
             root_fd=root_fd,
@@ -3045,6 +3075,11 @@ def _validate_receipt_bytes(
         )
         source_manifest_digest = receipt.output_inventory.manifest_digest
         license_evidence = _license_evidence(receipt)
+        calibration = receipt.execution_evidence.oracle.calibration
+        approved_oracle_calibration = (
+            calibration is not None
+            and _oracle_calibration_approved(context, calibration)
+        )
     if findings:
         return build_admission_report(
             decision="blocked",
@@ -3055,6 +3090,7 @@ def _validate_receipt_bytes(
             task_trees=task_trees,
             source_manifest_digest=source_manifest_digest,
             license_evidence=license_evidence,
+            approved_oracle_calibration=approved_oracle_calibration,
         )
     return build_admission_report(
         decision="pass",
@@ -3065,6 +3101,7 @@ def _validate_receipt_bytes(
         task_trees=task_trees,
         source_manifest_digest=source_manifest_digest,
         license_evidence=license_evidence,
+        approved_oracle_calibration=approved_oracle_calibration,
     )
 
 
@@ -3098,6 +3135,7 @@ __all__ = [
     "TabularInventory",
     "admission_report_from_document",
     "build_admission_report",
+    "has_oracle_calibration_approval",
     "parse_source_publication_date",
     "validate_dataset_admission",
 ]

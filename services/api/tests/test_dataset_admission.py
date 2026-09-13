@@ -3609,6 +3609,8 @@ def test_full_validation_accepts_digest_pinned_derivation_oracle_calibration(
         admission_module._APPROVED_ORACLE_CALIBRATIONS,
         (definition.source_id, definition.source_revision),
         admission_module._OracleCalibrationApproval(
+            catalog_dataset_id=definition.catalog_dataset_id,
+            manifest_digest=str(receipt["output_inventory"]["manifest_digest"]),
             source_artifact_digests=frozenset(
                 artifact["digest"]
                 for artifact in receipt["source_inventory"]["artifacts"]
@@ -3629,6 +3631,7 @@ def test_full_validation_accepts_digest_pinned_derivation_oracle_calibration(
 
     assert report.decision == "pass"
     assert report.findings == ()
+    assert report.approved_oracle_calibration is True
 
 
 def test_full_validation_rejects_calibration_when_an_unapproved_task_is_added(
@@ -3665,6 +3668,8 @@ def test_full_validation_rejects_calibration_when_an_unapproved_task_is_added(
         admission_module._APPROVED_ORACLE_CALIBRATIONS,
         (definition.source_id, definition.source_revision),
         admission_module._OracleCalibrationApproval(
+            catalog_dataset_id=definition.catalog_dataset_id,
+            manifest_digest=str(receipt["output_inventory"]["manifest_digest"]),
             source_artifact_digests=frozenset(
                 artifact["digest"]
                 for artifact in receipt["source_inventory"]["artifacts"]
@@ -3691,6 +3696,8 @@ def test_full_validation_rejects_calibration_when_an_unapproved_task_is_added(
     "approval_mismatch",
     [
         "source_digest",
+        "catalog_dataset_id",
+        "manifest_digest",
         "task_identity_count",
         "task_identity_digest",
         "conversion_mapping_digest",
@@ -3741,8 +3748,14 @@ def test_full_validation_rejects_calibration_for_untrusted_content(
         {task_id: task_tree_digest}
     )
     conversion_mapping_digest = _conversion_mapping_digest(_conversion_index_row())
+    catalog_dataset_id = definition.catalog_dataset_id
+    manifest_digest = str(receipt["output_inventory"]["manifest_digest"])
     if approval_mismatch == "source_digest":
         source_digests = frozenset({"sha256:" + "0" * 64})
+    elif approval_mismatch == "catalog_dataset_id":
+        catalog_dataset_id = "other/dataset"
+    elif approval_mismatch == "manifest_digest":
+        manifest_digest = "sha256:" + "0" * 64
     elif approval_mismatch == "task_identity_count":
         task_identity_count = 2
     elif approval_mismatch == "task_identity_digest":
@@ -3757,6 +3770,8 @@ def test_full_validation_rejects_calibration_for_untrusted_content(
         admission_module._APPROVED_ORACLE_CALIBRATIONS,
         (definition.source_id, definition.source_revision),
         admission_module._OracleCalibrationApproval(
+            catalog_dataset_id=catalog_dataset_id,
+            manifest_digest=manifest_digest,
             source_artifact_digests=source_digests,
             task_identity_count=task_identity_count,
             task_identity_digest=task_identity_digest,
@@ -3770,6 +3785,93 @@ def test_full_validation_rejects_calibration_for_untrusted_content(
 
     assert "oracle_calibration:approval_mismatch" in _codes(report)
     assert "execution_evidence:oracle_incomplete" not in _codes(report)
+
+
+@pytest.mark.parametrize(
+    ("renamed_dataset_id", "renamed_version"),
+    [
+        ("trusted-looking/renamed", "1.0.0"),
+        ("enterpriseops/enterpriseops", "9.9.9"),
+    ],
+)
+def test_full_validation_rejects_calibration_when_publication_identity_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    renamed_dataset_id: str,
+    renamed_version: str,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_id = "enterpriseops/incident-1"
+    calibration = {
+        "controls": [{"expected_reward": 0.75, "task_id": task_id}],
+        "kind": "derivation_only_semantic_oracle",
+        "scope": "listed_tasks",
+    }
+    oracle = {
+        "calibration": calibration,
+        "kind": "oracle",
+        "scope": "sampled",
+        "status": "calibrated",
+        "task_ids": [task_id],
+        "trials": [{"exceptions": 0, "reward": 0.75, "task_id": task_id}],
+    }
+    oracle_bytes = _canonical_bytes(oracle)
+    (tmp_path / "enterpriseops/evidence/oracle.json").write_bytes(oracle_bytes)
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    reference = execution["oracle"]
+    assert isinstance(reference, dict)
+    reference["calibration"] = calibration
+    reference["digest"] = _digest(oracle_bytes)
+
+    output = receipt["output_inventory"]
+    identity = receipt["identity"]
+    assert isinstance(output, dict)
+    assert isinstance(identity, dict)
+    approved_manifest_digest = str(output["manifest_digest"])
+    approved_dataset_id = definition.catalog_dataset_id
+    monkeypatch.setitem(
+        admission_module._APPROVED_ORACLE_CALIBRATIONS,
+        (definition.source_id, definition.source_revision),
+        admission_module._OracleCalibrationApproval(
+            catalog_dataset_id=approved_dataset_id,
+            manifest_digest=approved_manifest_digest,
+            source_artifact_digests=frozenset(
+                artifact["digest"]
+                for artifact in receipt["source_inventory"]["artifacts"]
+            ),
+            task_identity_count=1,
+            task_identity_digest=_task_identity_digest(task_id),
+            task_tree_set_digest=admission_module._task_tree_set_digest(
+                {task_id: str(_conversion_index_row()["task_tree_digest"])}
+            ),
+            conversion_mapping_digest=_conversion_mapping_digest(
+                _conversion_index_row()
+            ),
+            controls=((task_id, 0.75, _conversion_index_row()["task_tree_digest"]),),
+        ),
+    )
+
+    manifest_bytes = (
+        _manifest_bytes("incident-1")
+        .replace(
+            b'name = "enterpriseops/enterpriseops"',
+            f'name = "{renamed_dataset_id}"'.encode(),
+        )
+        .replace(b'version = "1.0.0"', f'version = "{renamed_version}"'.encode())
+    )
+    (tmp_path / "enterpriseops/tasks/dataset.toml").write_bytes(manifest_bytes)
+    output["manifest_digest"] = _digest(manifest_bytes)
+    identity["catalog_dataset_id"] = renamed_dataset_id
+    definition = definition.model_copy(
+        update={"catalog_dataset_id": renamed_dataset_id}
+    )
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "oracle_calibration:approval_mismatch" in _codes(report)
+    assert report.approved_oracle_calibration is False
 
 
 def test_conversion_mapping_digest_binds_each_source_to_its_task() -> None:

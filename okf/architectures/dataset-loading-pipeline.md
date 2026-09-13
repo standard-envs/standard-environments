@@ -183,10 +183,11 @@ control:
 ```
 
 The platform accepts calibration only when its server-owned registry contains
-the exact source ID, immutable source revision, rehashed source-inventory
-digests, admitted task count, task-identity digest, an aggregate digest over
-every admitted task ID and rederived task-tree digest, and the calibrated
-controls and rewards. It also binds a canonical digest of every complete
+the exact catalog dataset ID, output manifest digest, source ID, immutable
+source revision, rehashed source-inventory digests, admitted task count,
+task-identity digest, an aggregate digest over every admitted task ID and
+rederived task-tree digest, and the calibrated controls and rewards. It also
+binds a canonical digest of every complete
 source-to-task conversion row, so source members cannot be permuted among
 otherwise approved task trees. The enclosing admission receipt, complete
 conversion index, and control rows must match that approval exactly;
@@ -240,10 +241,24 @@ The API (`services/api`) reads the catalog from `ApiSettings.dataset_catalog_roo
 
 1. Parse `catalog.json` as a closed model (schema `1.0` or `1.1`; unknown keys and unknown readiness values are refused with `catalog_invalid`, duplicate logical keys with `catalog_duplicate`, an unreadable file with `catalog_unreadable`).
 2. Build one `DatasetPipelineDefinition` per entry (`ge_core.dataset_pipeline`): catalog id, dataset/tasks/manifest/task-index paths, source identity, family, readiness, task count, the catalog adapter name/version, a `mapping_digest` over the entry, and the admission path/digest when present.
-3. Derive blockers. `generated` and `blocked` readiness become `catalog_readiness:generated` / `catalog_readiness:blocked`; a missing receipt becomes `admission_receipt:missing`; otherwise `validate_dataset_admission(..., mode="sync")` re-validates the receipt and contributes its finding codes (`admission_receipt:digest_mismatch`, `source_inventory:*`, `conversion_index:coverage_mismatch`, `output_inventory:*`, `metadata:*`, `execution_evidence:*`, `license_evidence:*`).
+3. Derive blockers. `generated` and `blocked` readiness become `catalog_readiness:generated` / `catalog_readiness:blocked`; a missing receipt becomes `admission_receipt:missing`; otherwise `validate_dataset_admission(..., mode="sync")` re-validates the receipt and contributes its finding codes (`admission_receipt:digest_mismatch`, `source_inventory:*`, `conversion_index:coverage_mismatch`, `output_inventory:*`, `metadata:*`, `execution_evidence:*`, `license_evidence:*`). A `generated` definition whose source has a server-owned oracle-calibration approval takes the full validation path instead. Only a passing full report whose exact receipt, catalog dataset ID, output manifest digest, source/task mapping, and control rows match that approval is synchronized with effective `runnable` readiness. A producer-authored `verification.json` value such as `oracle: "calibrated"` is neither read nor trusted by this promotion.
 4. `replace_catalog_snapshot` replaces the registry rows and reports `active` (every entry) and `blocked` (entries with at least one blocker) counts plus the catalog digest.
 
 A definition with blockers stays registered but cannot start a run: `start_run` raises `PipelineBlocked` (HTTP 409 `pipeline_blocked` with the reason list). `force_add: true` on the run request bypasses only blockers whose codes start with `execution_evidence:`, and only when the receipt otherwise validates with the full task-tree set; every other blocker is hard. A calibrated oracle that does not exactly match a server-owned approval emits `oracle_calibration:approval_mismatch`, which is an authorization failure and cannot be forced.
+
+After deploying a new calibration approval, refresh the selected bundle's
+catalog receipt digest and synchronize it. For DRA this is intentionally scoped
+to one bundle:
+
+```bash
+bin/harbor-catalog --root /mnt/HDD14TB/datasets/harbor-datasets \
+  --dataset dra-bench --update-catalog build
+ge dataset-pipeline-sync --catalog /mnt/HDD14TB/datasets/harbor-datasets
+```
+
+The first command deterministically preserves every unselected catalog entry;
+the second performs the full server-owned calibration validation before the
+stored definition becomes runnable.
 
 ## Stage 5: Temporal `DatasetPublishWorkflow`
 

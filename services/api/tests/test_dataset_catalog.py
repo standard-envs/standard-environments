@@ -7,6 +7,8 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
+import ge_api.services.dataset_catalog as dataset_catalog_module
+from ge_api.services.dataset_admission import build_admission_report
 from ge_api.services.dataset_catalog import (
     CatalogCheckoutRefused,
     load_catalog_snapshot,
@@ -509,3 +511,84 @@ def test_catalog_load_accepts_a_pass_receipt_with_a_scoped_nop_exception_policy(
     assert snapshot.entries[0].blockers == ()
     assert snapshot.entries[0].definition.admission_decision == "pass"
     assert maintenance_blockers(snapshot.entries[0]) == ()
+
+
+@pytest.mark.parametrize("approved_calibration", [False, True])
+def test_generated_catalog_readiness_requires_an_approved_full_calibration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    approved_calibration: bool,
+) -> None:
+    root = tmp_path / "catalog"
+    entry = _entry(
+        dataset_id="example/generated",
+        manifest_path="generated/tasks/dataset.toml",
+        tasks_path="generated/tasks",
+        readiness="generated",
+    )
+    receipt_bytes = _receipt_bytes(entry)
+    entry["admission"] = {
+        "path": "generated/admission.json",
+        "digest": _digest(receipt_bytes),
+    }
+    (root / "generated").mkdir(parents=True)
+    (root / "generated/admission.json").write_bytes(receipt_bytes)
+    (root / "generated/verification.json").write_text(
+        '{"oracle":"calibrated"}\n', encoding="utf-8"
+    )
+    (root / "catalog.json").write_bytes(_catalog_bytes(entry, schema_version="1.1"))
+    monkeypatch.setattr(
+        dataset_catalog_module,
+        "has_oracle_calibration_approval",
+        lambda definition: True,
+    )
+
+    def validate(catalog_root, definition, *, mode):
+        del catalog_root, definition
+        assert mode == "full"
+        return build_admission_report(
+            decision="pass",
+            receipt_path=PurePosixPath("generated/admission.json"),
+            receipt_digest=_digest(receipt_bytes),
+            findings=(),
+            approved_oracle_calibration=approved_calibration,
+        )
+
+    monkeypatch.setattr(dataset_catalog_module, "validate_dataset_admission", validate)
+
+    loaded = load_catalog_snapshot(root).entries[0]
+
+    assert loaded.definition.readiness == (
+        "runnable" if approved_calibration else "generated"
+    )
+    assert loaded.blockers == (
+        () if approved_calibration else ("catalog_readiness:generated",)
+    )
+
+
+def test_bare_calibrated_verification_never_triggers_full_catalog_admission(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "catalog"
+    entry = _entry(
+        dataset_id="example/generated",
+        manifest_path="generated/tasks/dataset.toml",
+        tasks_path="generated/tasks",
+        readiness="generated",
+    )
+    receipt_bytes = _receipt_bytes(entry)
+    entry["admission"] = {
+        "path": "generated/admission.json",
+        "digest": _digest(receipt_bytes),
+    }
+    (root / "generated").mkdir(parents=True)
+    (root / "generated/admission.json").write_bytes(receipt_bytes)
+    (root / "generated/verification.json").write_text(
+        '{"oracle":"calibrated"}\n', encoding="utf-8"
+    )
+    (root / "catalog.json").write_bytes(_catalog_bytes(entry, schema_version="1.1"))
+
+    loaded = load_catalog_snapshot(root).entries[0]
+
+    assert loaded.definition.readiness == "generated"
+    assert loaded.blockers == ("catalog_readiness:generated",)
