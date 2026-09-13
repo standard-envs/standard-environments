@@ -14,7 +14,10 @@ export function CredentialsSettingsSection() {
     error,
     endpointsLoading,
     endpointsError,
-  } = useVault(identity.userId, { credentialOptions: true });
+  } = useVault(identity.userId, {
+    credentialOptions: true,
+    agentRoster: true,
+  });
 
   return (
     <div className="mx-auto max-w-3xl p-4">

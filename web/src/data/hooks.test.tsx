@@ -16,6 +16,8 @@ import * as authoringApi from "./authoring-client";
 import * as datasetApi from "./dataset-client";
 import * as forkComparisonApi from "./fork-comparison-client";
 import * as streamApi from "./trial-stream";
+import { settingsLayout } from "./layouts";
+import { MODULE_REGISTRY } from "@/modules/registry";
 import {
   MAX_STEP_CHARS,
   boundedStepText,
@@ -1134,6 +1136,81 @@ describe("useVault", () => {
       ),
     );
     expect(list.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("supplies the roster only when asked, so the settings page pays for it and the launcher does not", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+    const roster = vi.spyOn(api, "fetchAgentRoster").mockResolvedValue({
+      items: [
+        {
+          name: "goose",
+          state: "available",
+          credentialKinds: [],
+          modelCatalog: { state: "gateway_proven", choices: [] },
+          routing: {
+            classification: "shared-routing",
+            acceptedProviders: [],
+            credentialChannel: "harbor_env",
+            selfHostedSmokeProven: true,
+            evidenceFreshness: "fresh",
+          },
+        },
+      ],
+      total: 1,
+      limit: 500,
+      offset: 0,
+    });
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+
+    const silent = renderHook(() => useVault("dev-contributor"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() =>
+      expect(silent.result.current.resources.endpoints).toEqual([]),
+    );
+    expect(roster).not.toHaveBeenCalled();
+    expect("agentRoster" in silent.result.current.resources).toBe(false);
+
+    const asked = renderHook(
+      () => useVault("dev-contributor", { agentRoster: true }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() =>
+      expect(asked.result.current.resources.agentRoster).toHaveLength(1),
+    );
+    expect(asked.result.current.resources.agentRoster?.[0]?.name).toBe("goose");
+  });
+
+  it("supplies every resource the settings layout's modules require (PR 348 regression)", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentialOptions").mockResolvedValue([]);
+    vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(
+      () =>
+        useVault("dev-contributor", { credentialOptions: true, agentRoster: true }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() =>
+      expect(mounted.result.current.resources.endpoints).toEqual([]),
+    );
+    await waitFor(() =>
+      expect(mounted.result.current.resources.agentRoster).toEqual([]),
+    );
+
+    const supplied = new Set(
+      Object.entries(mounted.result.current.resources)
+        .filter(([, value]) => value !== undefined)
+        .map(([key]) => key),
+    );
+    for (const instance of settingsLayout.slots.main.instances) {
+      const manifest = MODULE_REGISTRY[instance.moduleId];
+      expect(manifest, instance.moduleId).toBeDefined();
+      for (const key of manifest!.requires) {
+        expect(supplied.has(key), `${instance.moduleId} requires ${key}`).toBe(true);
+      }
+    }
   });
 });
 
