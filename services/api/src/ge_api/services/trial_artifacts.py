@@ -847,8 +847,8 @@ _PROJECTION_CACHE = _ProjectionCache()
 
 
 def _single_agent_step_trajectory(trial_dir: Path) -> dict[str, Any] | None:
-    """The sealed document when it is one agent step (the goose ATIF shape at
-    every size, so projected at every size); None for any other shape."""
+    """The sealed document's top-level metadata when it is one agent step (goose's
+    shape at every size); None otherwise. The parsed step itself is not retained."""
     entry = _Entry(
         name="agent/trajectory.json",
         kind="agent-trajectory",
@@ -881,7 +881,11 @@ def _single_agent_step_trajectory(trial_dir: Path) -> dict[str, Any] | None:
         and isinstance(steps[0], dict)
         and steps[0].get("source") == "agent"
     )
-    return document if single and isinstance(document, dict) else None
+    if not single or not isinstance(document, dict):
+        return None
+    # Only the two small fields the fold ships; the multi-megabyte step is dropped
+    # here so it is not resident while the raw transcript is read and projected.
+    return {key: document.get(key) for key in ("session_id", "final_metrics")}
 
 
 #: A terminal SSE fallback never ships one string past this (PR 243).
