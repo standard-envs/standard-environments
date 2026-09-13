@@ -275,3 +275,75 @@ def test_source_token_transport_caps_each_refresh_request(monkeypatch):
     )
     assert refresh_token(credentials, request_timeout=10).value == "synthetic"
     assert request.call_args.kwargs["timeout"] == 10
+
+
+@pytest.fixture(autouse=True)
+def _fresh_source_cache():
+    from ge_core.aws_batch.registry_credentials import forget_source_credentials
+
+    forget_source_credentials()
+    yield
+    forget_source_credentials()
+
+
+def test_worker_credentials_resolve_ambient_credentials_once_with_a_quota_project(
+    monkeypatch,
+):
+    from google.oauth2 import credentials as user_credentials
+
+    from ge_core.aws_batch import registry_credentials as module
+
+    calls: list[dict] = []
+
+    def fake_default(**kwargs):
+        calls.append(kwargs)
+        return user_credentials.Credentials(token=None, client_id="sdk-user"), None
+
+    monkeypatch.setattr(module.google.auth, "default", fake_default)
+    puller = "ge-puller@general-envs-poc-20260824.iam.gserviceaccount.com"
+
+    first = module.worker_credentials(puller)
+    second = module.worker_credentials(puller)
+
+    assert len(calls) == 1
+    assert calls[0]["quota_project_id"] == "general-envs-poc-20260824"
+    # impersonated_credentials copies its source, so compare the mint inputs.
+    assert first._target_principal == second._target_principal == puller
+    assert module.quota_project_of("someone@example.com") is None
+
+
+def test_service_account_key_is_still_refused_and_never_cached(monkeypatch):
+    from google.oauth2 import service_account
+
+    from ge_core.aws_batch import registry_credentials as module
+
+    keyed = service_account.Credentials.__new__(service_account.Credentials)
+    monkeypatch.setattr(module.google.auth, "default", lambda **_: (keyed, None))
+    with pytest.raises(ValueError, match="keyless"):
+        module.worker_credentials("p@x.iam.gserviceaccount.com")
+    assert module._SOURCES == {}
+
+
+async def test_worker_token_source_reuses_a_live_token_and_remints_near_expiry(
+    monkeypatch,
+):
+    from ge_core.aws_batch import registry_credentials as module
+
+    now = datetime(2026, 9, 13, 16, 0, tzinfo=UTC)
+    minted: list[PullToken] = []
+
+    def fake_refresh(_credentials, **_):
+        token = PullToken(f"tok-{len(minted)}", now + timedelta(hours=1))
+        minted.append(token)
+        return token
+
+    monkeypatch.setattr(module, "worker_credentials", lambda _puller: object())
+    monkeypatch.setattr(module, "refresh_token", fake_refresh)
+    source = module.WorkerTokenSource("p@x.iam.gserviceaccount.com", clock=lambda: now)
+
+    first, second = await asyncio.gather(source(), source())
+    assert first is second and len(minted) == 1
+
+    now = now + timedelta(minutes=46)  # 14 min left: under the 15-minute margin
+    third = await source()
+    assert third.value == "tok-1" and len(minted) == 2

@@ -830,9 +830,8 @@ async def test_a_probe_setup_failure_surfaces_as_a_readiness_reason_not_a_crash(
         async def __call__(self):
             raise ValueError("worker credential secret is malformed JSON")
 
-    monkeypatch.setattr(
-        "ge_core.adapters.aws_batch_runner.WorkerTokenSource", BrokenTokenSource
-    )
+    # The lane builds its one token source at construction; swap that instance.
+    runner._token_source = BrokenTokenSource("puller@x.iam.gserviceaccount.com")
 
     reasons = await runner.contract_reasons()
 

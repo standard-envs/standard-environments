@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import threading
 from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -69,11 +70,43 @@ def _keyless(credentials: Any) -> None:
         _keyless(source)
 
 
+_IAM_SUFFIX = ".iam.gserviceaccount.com"
+_SOURCE_LOCK = threading.Lock()
+_SOURCES: dict[str | None, Any] = {}
+
+
+def quota_project_of(puller: str) -> str | None:
+    """`name@PROJECT.iam.gserviceaccount.com` -> PROJECT; None for any other shape."""
+    domain = puller.partition("@")[2]
+    if not domain.endswith(_IAM_SUFFIX):
+        return None
+    return domain[: -len(_IAM_SUFFIX)] or None
+
+
+def forget_source_credentials() -> None:
+    """Test seam: drop the per-process ambient-credential cache."""
+    with _SOURCE_LOCK:
+        _SOURCES.clear()
+
+
+def _source_credentials(puller: str) -> Any:
+    """Ambient credentials resolved once per process and quota project: a fresh
+    `google.auth.default()` per mint re-warns about SDK user credentials each time."""
+    quota_project = quota_project_of(puller)
+    with _SOURCE_LOCK:
+        source = _SOURCES.get(quota_project)
+        if source is None:
+            source, _ = google.auth.default(
+                scopes=[CLOUD_PLATFORM_SCOPE], quota_project_id=quota_project
+            )
+            _keyless(source)
+            _SOURCES[quota_project] = source
+    return source
+
+
 def worker_credentials(puller: str) -> Any:
-    source, _ = google.auth.default(scopes=[CLOUD_PLATFORM_SCOPE])
-    _keyless(source)
     return impersonated_credentials.Credentials(
-        source_credentials=source,
+        source_credentials=_source_credentials(puller),
         target_principal=puller,
         target_scopes=[CLOUD_PLATFORM_SCOPE],
         lifetime=3600,
@@ -94,14 +127,35 @@ def refresh_token(
     return PullToken(str(credentials.token), credentials.expiry.replace(tzinfo=UTC))
 
 
+#: A reused token must still clear `RegistryCredentials._ensure`'s 10-minute floor.
+TOKEN_REUSE_MARGIN = timedelta(minutes=15)
+
+
 class WorkerTokenSource:
-    def __init__(self, puller: str):
+    """One impersonated pull token per source, reused until `TOKEN_REUSE_MARGIN`
+    before expiry instead of a new IAM mint (and ADC resolve) on every call."""
+
+    def __init__(
+        self, puller: str, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    ):
         self.puller = puller
+        self._clock = clock
+        self._token: PullToken | None = None
+        self._lock = asyncio.Lock()
 
     async def __call__(self) -> PullToken:
-        return await asyncio.to_thread(
-            lambda: refresh_token(worker_credentials(self.puller))
-        )
+        async with self._lock:
+            cached = self._token
+            if (
+                cached is not None
+                and cached.expires_at > self._clock() + TOKEN_REUSE_MARGIN
+            ):
+                return cached
+            token = await asyncio.to_thread(
+                lambda: refresh_token(worker_credentials(self.puller))
+            )
+            self._token = token
+            return token
 
 
 class RegistryCredentials:
