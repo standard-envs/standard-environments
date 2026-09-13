@@ -438,7 +438,10 @@ export function OpenRouterModelCombobox({
   const effectiveReason = haveLiveResult ? liveResult!.reason : agent.modelCatalog.reason;
   const liveUnavailable = haveLiveResult && effectiveFreshness === "unavailable";
   const effectiveReasonLabel =
-    catalogUnavailableReasonLabel(effectiveReason, agent.credentialProvider) ??
+    catalogUnavailableReasonLabel(
+      effectiveReason,
+      haveLiveResult ? "openrouter" : agent.credentialProvider,
+    ) ??
     effectiveReason;
 
   const matchTotal = haveLiveResult ? liveResult!.total : agent.modelCatalog.providerTotal;

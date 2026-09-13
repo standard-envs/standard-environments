@@ -986,6 +986,37 @@ describe("OpenRouterModelCombobox", () => {
     expect(screen.queryByText(/No models match/)).toBeNull();
   });
 
+  it("attributes live operator-key failures to OpenRouter instead of the harness provider", async () => {
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 20,
+      offset: 0,
+      providerTotal: 0,
+      freshness: "unavailable",
+      reason: "platform_key_missing",
+    });
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="claude model"
+        agent={agent({ credentialProvider: "anthropic" })}
+        value=""
+        onSelect={vi.fn()}
+        searchModels={searchModels}
+        debounceMs={0}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole("listbox", { name: "claude model results" }))
+          .getByRole("status"),
+      ).toHaveTextContent("The operator has not added an API key for OpenRouter"),
+    );
+    expect(screen.queryByText(/API key for Anthropic/)).toBeNull();
+  });
+
   it("disables a fresh embedded row and still shows the unavailable banner once the live check reports unavailable (PR 236, Codex P2)", async () => {
     const searchModels = vi.fn().mockResolvedValue({
       items: [],
