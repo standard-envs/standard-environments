@@ -344,6 +344,54 @@ async def test_worker_token_source_reuses_a_live_token_and_remints_near_expiry(
     first, second = await asyncio.gather(source(), source())
     assert first is second and len(minted) == 1
 
-    now = now + timedelta(minutes=46)  # 14 min left: under the 15-minute margin
+    now = now + timedelta(minutes=30)  # 30 min left: still reused
+    assert (await source()) is first and len(minted) == 1
+
+    now = now + timedelta(minutes=9)  # 21 min left: under the 22-minute margin
     third = await source()
     assert third.value == "tok-1" and len(minted) == 2
+
+
+async def test_a_secret_ensure_rejects_is_never_refilled_with_the_same_cached_token(
+    monkeypatch,
+):
+    """Devin review round 1: reuse must stop before `_ensure`'s freshness floor,
+    or every maintenance pass rewrites the same token as a new secret version."""
+    from ge_core.aws_batch import registry_credentials as module
+
+    now = datetime(2026, 9, 13, 16, 0, tzinfo=UTC)
+    minted: list[PullToken] = []
+
+    def fake_refresh(_credentials, **_):
+        token = PullToken(f"tok-{len(minted)}", now + timedelta(hours=1))
+        minted.append(token)
+        return token
+
+    monkeypatch.setattr(module, "worker_credentials", lambda _puller: object())
+    monkeypatch.setattr(module, "refresh_token", fake_refresh)
+    source = module.WorkerTokenSource("p@x.iam.gserviceaccount.com", clock=lambda: now)
+    stale = await source()
+
+    now = stale.expires_at - timedelta(minutes=19)  # `_ensure` rejects this secret
+    clients = AsyncMock()
+    clients.call.side_effect = [
+        {
+            "SecretString": json.dumps(
+                {
+                    "username": "oauth2accesstoken",
+                    "password": stale.value,
+                    "expires_at": stale.expires_at.isoformat(),
+                }
+            )
+        },
+        {},
+    ]
+    credentials = RegistryCredentials(
+        clients, mint=source, lock=unlocked, clock=lambda: now
+    )
+    await credentials.ensure("us-east-2", "arn:secret")
+
+    put = clients.call.call_args_list[-1]
+    assert put.args[2] == "put_secret_value"
+    written = json.loads(put.kwargs["SecretString"])
+    assert written["password"] != stale.value and len(minted) == 2

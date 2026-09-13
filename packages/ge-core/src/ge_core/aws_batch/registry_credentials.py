@@ -127,8 +127,12 @@ def refresh_token(
     return PullToken(str(credentials.token), credentials.expiry.replace(tzinfo=UTC))
 
 
-#: A reused token must still clear `RegistryCredentials._ensure`'s 10-minute floor.
-TOKEN_REUSE_MARGIN = timedelta(minutes=15)
+#: `_ensure` keeps a stored secret only while it has more than this left; a
+#: cached token is handed out only while it clears the same bar plus a buffer,
+#: so a reused token is never one `_ensure` would reject on the next pass.
+SECRET_FRESHNESS_FLOOR = timedelta(minutes=20)
+MINT_MINIMUM_LIFETIME = timedelta(minutes=10)
+TOKEN_REUSE_MARGIN = SECRET_FRESHNESS_FLOOR + timedelta(minutes=2)
 
 
 class WorkerTokenSource:
@@ -185,7 +189,7 @@ class RegistryCredentials:
             if (
                 data.get("username") == "oauth2accesstoken"
                 and data.get("password")
-                and expires > self.clock() + timedelta(minutes=20)
+                and expires > self.clock() + SECRET_FRESHNESS_FLOOR
             ):
                 return
         except ClientError as exc:
@@ -194,7 +198,7 @@ class RegistryCredentials:
         except (ValueError, KeyError, TypeError):
             pass
         token = await self.mint()
-        if token.expires_at < self.clock() + timedelta(minutes=10):
+        if token.expires_at < self.clock() + MINT_MINIMUM_LIFETIME:
             raise RuntimeError("registry token has insufficient remaining lifetime")
         await self.clients.call(
             "secretsmanager",
