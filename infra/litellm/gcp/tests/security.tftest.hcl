@@ -10,6 +10,9 @@ variables {
   management_invoker_members = [
     "serviceAccount:ge-worker@ge-security-test.iam.gserviceaccount.com",
   ]
+  control_plane_impersonator_members = [
+    "user:operator@example.com",
+  ]
 }
 
 run "runtime_facade_is_public_and_management_origin_is_private" {
@@ -23,12 +26,24 @@ run "runtime_facade_is_public_and_management_origin_is_private" {
       google_cloud_run_v2_service_iam_member.runtime_invokes_gateway.name == google_cloud_run_v2_service.gateway.name &&
       google_cloud_run_v2_service_iam_member.runtime_invokes_gateway.member == "serviceAccount:${google_service_account.runtime_proxy.email}" &&
       google_cloud_run_v2_service_iam_member.catalog_invokes_gateway.member == "serviceAccount:${google_service_account.catalog_sync.email}" &&
+      google_cloud_run_v2_service_iam_member.control_plane_invokes_gateway.member == "serviceAccount:${google_service_account.control_plane.email}" &&
       alltrue([
         for grant in google_cloud_run_v2_service_iam_member.management_invoker :
         grant.member != "allUsers" && grant.name == google_cloud_run_v2_service.gateway.name
       ])
     )
     error_message = "Only the inference facade may be public; management requires named identities."
+  }
+
+
+  assert {
+    condition = alltrue([
+      for grant in google_service_account_iam_member.control_plane_impersonator :
+      grant.service_account_id == "projects/${var.project_id}/serviceAccounts/ge-litellm-poc-control@${var.project_id}.iam.gserviceaccount.com" &&
+      grant.role == "roles/iam.serviceAccountTokenCreator" &&
+      grant.member != "allUsers"
+    ])
+    error_message = "Only named operators may mint tokens as the management client."
   }
 
   assert {

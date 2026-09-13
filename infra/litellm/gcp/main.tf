@@ -116,6 +116,11 @@ resource "google_service_account" "runtime_proxy" {
   display_name = "GE LiteLLM inference-only runtime facade"
 }
 
+resource "google_service_account" "control_plane" {
+  account_id   = "${local.name}-control"
+  display_name = "GE LiteLLM management client"
+}
+
 resource "google_service_account" "catalog_sync" {
   account_id   = "${local.name}-catalog-sync"
   display_name = "GE CheaperInference catalog sync"
@@ -147,6 +152,13 @@ resource "google_secret_manager_secret_iam_member" "catalog_sync_reads" {
   secret_id = google_secret_manager_secret.gateway[each.value].id
   role      = "roles/secretmanager.secretAccessor"
   member    = "serviceAccount:${google_service_account.catalog_sync.email}"
+}
+
+resource "google_service_account_iam_member" "control_plane_impersonator" {
+  for_each           = var.control_plane_impersonator_members
+  service_account_id = "projects/${var.project_id}/serviceAccounts/${local.name}-control@${var.project_id}.iam.gserviceaccount.com"
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = each.value
 }
 
 # -- service ------------------------------------------------------------------
@@ -275,6 +287,13 @@ resource "google_cloud_run_v2_service_iam_member" "catalog_invokes_gateway" {
   location = var.region
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.catalog_sync.email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "control_plane_invokes_gateway" {
+  name     = google_cloud_run_v2_service.gateway.name
+  location = var.region
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.control_plane.email}"
 }
 
 resource "google_cloud_run_v2_service_iam_member" "management_invoker" {

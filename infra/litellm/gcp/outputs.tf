@@ -8,6 +8,11 @@ output "runtime_gateway_url" {
   value       = google_cloud_run_v2_service.runtime_proxy.uri
 }
 
+output "management_client_service_account" {
+  description = "Canonical API/worker identity for LiteLLM management calls."
+  value       = google_service_account.control_plane.email
+}
+
 output "master_key_secret" {
   description = "gcloud secrets versions access latest --secret=<this> prints the master key."
   value       = google_secret_manager_secret.gateway["master-key"].secret_id

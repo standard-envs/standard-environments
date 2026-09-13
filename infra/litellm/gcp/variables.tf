@@ -54,6 +54,19 @@ variable "management_invoker_members" {
   }
 }
 
+variable "control_plane_impersonator_members" {
+  description = "IAM members allowed to impersonate the canonical LiteLLM management client."
+  type        = set(string)
+  default     = []
+  validation {
+    condition = alltrue([
+      for member in var.control_plane_impersonator_members :
+      can(regex("^(serviceAccount|user|group):[^[:space:]]+$", member))
+    ])
+    error_message = "control_plane_impersonator_members entries must be explicit IAM principals."
+  }
+}
+
 variable "legacy_public_management_enabled" {
   description = "Temporary first-stage cutover switch; false is the secure steady state."
   type        = bool

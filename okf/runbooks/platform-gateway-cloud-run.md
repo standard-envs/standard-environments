@@ -133,10 +133,12 @@ export GE_METER__LITELLM_RUNTIME_BASE_URL=$(terraform -chdir=infra/litellm/gcp o
 unset GE_METER__LITELLM_RUNTIME_BASE_URLS
 ```
 
-The process must run as a principal listed in `management_invoker_members`.
-Cloud Run uses its attached service account. For a local process, use
-`gcloud auth application-default login --impersonate-service-account=<approved-sa>`
-and set `GOOGLE_APPLICATION_CREDENTIALS` to that ADC file.
+The process should run as the `management_client_service_account` output.
+Members explicitly listed in `control_plane_impersonator_members` may create a
+local ADC file with
+`gcloud auth application-default login --impersonate-service-account=<management-client-sa>`.
+Set `GOOGLE_APPLICATION_CREDENTIALS` to that file. Additional deployed service
+accounts may instead be listed in `management_invoker_members`.
 
 Restart only when `job_submissions` has no non-terminal rows: virtual keys are
 minted on the control plane a job started on, and a key minted on the laptop

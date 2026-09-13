@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-13T15:49:46.998378+00:00",
+    "extracted_at": "2026-09-13T15:51:53.906798+00:00",
     "root_path": ".",
     "node_count": 348,
     "edge_count": 866,
@@ -1623,8 +1623,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "cdee9cd93a3b61016c77ed6f0135c108aa9fd0419bc3c3cbdb0e32a1b0d78250",
-        "word_count": 2169,
+        "sha256": "e8320b9887fe52e4f2d84433eac6a0c1be9ec730931113b4e2a637040429759a",
+        "word_count": 2175,
         "verified_count": 1
       }
     },
@@ -16821,7 +16821,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Cloud SQL instance settings",
-        "line_number": 250,
+        "line_number": 252,
         "raw_target": "https://registry.terraform.io/providers/hashicorp/google/7.33.0/docs/resources/sql_database_instance"
       }
     },

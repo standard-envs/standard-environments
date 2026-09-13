@@ -87,9 +87,10 @@ GE_METER__LITELLM_RUNTIME_BASE_URL=$(terraform output -raw runtime_gateway_url)
 unset GE_METER__LITELLM_RUNTIME_BASE_URLS
 ```
 
-The API and workers need Application Default Credentials for a principal in
-`management_invoker_members`. Cloud Run obtains these from its service account;
-local processes can use an impersonated-service-account ADC file. The public
+The API and workers use the `management_client_service_account` output. A
+deployed process can run as that identity; members in
+`control_plane_impersonator_members` can create a local impersonated ADC file.
+Additional deployed identities can be listed in `management_invoker_members`. The public
 runtime origin is passed to sandbox jobs without any IAM credential. Submit and
 the worker both refuse
 a gcpbatch gateway job whose address is `host.docker.internal`, `localhost`
