@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-11T20:37:00Z"
+timestamp: "2026-09-13T14:23:27Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-11T20:37:00Z"
-  method: "Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
+  at: "2026-09-13T14:23:27Z"
+  method: "PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"

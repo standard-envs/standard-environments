@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-11T20:25:00Z"
+timestamp: "2026-09-13T14:23:27Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -19,9 +19,9 @@ sources:
   - "services/api/src/ge_api/services/agents.py"
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
 verified:
-  by: "claude/lane-229d-admission"
-  at: "2026-09-11T20:25:00Z"
-  method: "PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
+  by: "controller"
+  at: "2026-09-13T14:23:27Z"
+  method: "PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
   status: pass
 stale_after: "2027-08-31"
 related:

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-11T23:16:22.454643+00:00",
+    "extracted_at": "2026-09-13T14:23:27.474975+00:00",
     "root_path": ".",
     "node_count": 345,
     "edge_count": 859,
@@ -558,8 +558,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bbd327ba50f57a2d60c31c08d19bbb40489fa235d29a31ed7afb3b4fd4550abb",
-        "word_count": 4080,
+        "sha256": "f8fb92c9e24fe6fa1d64c0c8f94d1cacad5123055400134e3a35969d7c2e2435",
+        "word_count": 4321,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -615,12 +615,12 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-11T20:35:00Z",
+      "timestamp": "2026-09-13T14:23:26Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "8ac1e713059a44878a4d9a18efc0741d5a154d89eeecc56c2d014a659cc7effe",
+        "sha256": "3068b135ccaf49be608b4ac678498fc0460479502cda596955e72097171909df",
         "word_count": 2095,
         "verified_count": 1
       }
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-11T20:37:00Z",
+      "timestamp": "2026-09-13T14:23:26Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1f5896635aeeed4a55699c2bb14765e302438ec9d3b67b72dcf0d26229bc6371",
+        "sha256": "ed19b9b831343e0d9875c5ddaa63f2cefde718d5f873d341ccf0cef55bc1ae8b",
         "word_count": 3105,
         "verified_count": 1
       }
@@ -749,12 +749,12 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-11T20:37:00Z",
+      "timestamp": "2026-09-13T14:23:27Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "aeeabd47f38596861a23ce7b4e22fa7022999cebbc406ccd922a7907ac6d4e59",
+        "sha256": "a674e740dfa2e82fad00f1b7f14aaaa332f08890bbd3c93f7379f8b7c6f1891d",
         "word_count": 2825,
         "verified_count": 1
       }
@@ -777,17 +777,17 @@
       ],
       "description": "Living threat model for the multi-user benchmark, agent execution, credential routing, evidence, and cloud-control surfaces of General Environments.",
       "resource": null,
-      "timestamp": "2026-09-05T18:36:35Z",
+      "timestamp": "2026-09-13T14:23:27Z",
       "stale_after": "2026-09-19T00:00:00-04:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2f494a151056e204609a8deaa2e7d00ea7c18d2edca27286f0c6206e6dbbdaa0",
+        "sha256": "08611f01df12ad6ec02e0abbf2f1c7b1cb79a9ed0950fbb8bbe5c37f3e800ebc",
         "word_count": 5335,
         "verified_count": 1,
         "generated": {
-          "by": "process:security-threat-model-openrouter-catalog-update",
-          "at": "2026-09-05T18:36:35Z",
+          "by": "controller",
+          "at": "2026-09-13T14:23:27Z",
           "tool": null,
           "metadata": {}
         }
@@ -978,12 +978,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-11T19:47:00Z",
+      "timestamp": "2026-09-13T14:23:27Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d950e9580823e0ccdac341cb00e2993c58ee48d2593cefef45f7f070d2d47b56",
+        "sha256": "2cd7c426f092d140646212094789d4c04b61f84541a504dab7cfaab9a233b09d",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1673,12 +1673,12 @@
       ],
       "description": "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment.",
       "resource": null,
-      "timestamp": "2026-09-10T20:05:00Z",
+      "timestamp": "2026-09-13T14:23:27Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6eff7c3334c6b330c9c239b11416f96ba4c2d33f180069d35455c30dee4c2282",
+        "sha256": "6f872ea3af2437a36f1c179279a32bd5995cc9a56df4bd64d004ba41f8f4486b",
         "word_count": 2316,
         "verified_count": 1
       }
@@ -1726,12 +1726,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-11T20:25:00Z",
+      "timestamp": "2026-09-13T14:23:27Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fb6fe5da64ed4d135036771a92d9c8e82c5c7f48ac86314942f3faeff26d44f6",
+        "sha256": "739c283dc1ca7b0ed213a0872970504a0d2f3e8d537f4503e70dda5e184e7b9b",
         "word_count": 1037,
         "verified_count": 1
       }
@@ -11273,7 +11273,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "conversion-import-boundary.md",
-        "line_number": 194,
+        "line_number": 218,
         "raw_target": "conversion-import-boundary.md"
       }
     },
@@ -11287,7 +11287,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "temporal-orchestration.md",
-        "line_number": 194,
+        "line_number": 218,
         "raw_target": "temporal-orchestration.md"
       }
     },
@@ -11301,7 +11301,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-vm-gcp-batch.md",
-        "line_number": 213,
+        "line_number": 237,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -11315,7 +11315,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "content-addressed-storage.md",
-        "line_number": 213,
+        "line_number": 237,
         "raw_target": "content-addressed-storage.md"
       }
     },
@@ -11329,7 +11329,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 317,
+        "line_number": 341,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },

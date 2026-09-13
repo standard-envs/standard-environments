@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-11T20:35:00Z"
+timestamp: "2026-09-13T14:23:26Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "controller"
-  at: "2026-09-11T20:35:00Z"
-  method: "Combined PR330 direct-policy registry, PR346 native credential selection, and PR348 CheaperInference BYOK routing. Source-bound admission, ordered-route credentials, roster/catalog behavior, and focused web/core/API/worker checks passed."
+  at: "2026-09-13T14:23:26Z"
+  method: "PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR330 direct-policy registry, PR346 native credential selection, and PR348 CheaperInference BYOK routing. Source-bound admission, ordered-route credentials, roster/catalog behavior, and focused web/core/API/worker checks passed."
   status: pass
 stale_after: "2027-03-07"
 related:
