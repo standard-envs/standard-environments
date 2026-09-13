@@ -617,7 +617,12 @@ describe("AgentSelector", () => {
       name: /vendor\/stale.*cached catalog expired before it could refresh/i,
     });
     expect(option).toBeDisabled();
+    expect(option).toHaveAttribute(
+      "title",
+      "The cached catalog expired before it could refresh.",
+    );
     expect(option).not.toHaveTextContent(staleReason);
+    expect(option).not.toHaveAttribute("title", staleReason);
     expect(screen.getByRole("status", { name: "" })).toHaveTextContent(
       "The cached catalog expired before it could refresh.",
     );
@@ -1077,6 +1082,10 @@ describe("self-hosted models beside a stale native catalog", () => {
     ).toBeDisabled();
     expect(screen.getByRole("option", { name: new RegExp(ALIAS) })).toHaveAccessibleName(
       expect.stringContaining("the server could not be reached"),
+    );
+    expect(screen.getByRole("option", { name: new RegExp(ALIAS) })).toHaveAttribute(
+      "title",
+      "the server could not be reached",
     );
   });
 

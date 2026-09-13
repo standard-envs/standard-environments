@@ -24,6 +24,7 @@ import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox"
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import type { OpenRouterModelOption } from "@/lib/model-search";
 import { modelTokenPriceLabel } from "@/lib/model-pricing";
+import { probeReasonLabel } from "@/lib/self-hosted";
 
 function firstSelfHostedModel(agent: AgentRosterEntry): string | undefined {
   if (!selfHostedCatalogFresh(agent)) return undefined;
@@ -227,14 +228,23 @@ function modelLabel(
   const price = model.price
     ? modelTokenPriceLabel(model.price)
     : unpricedLabel(agent, target);
-  const unavailableReason = catalogUnavailableReasonLabel(
-    model.availabilityReason,
-    agent.credentialProvider,
-  );
+  const unavailableReason = modelUnavailableReason(model, agent);
   const reason = model.available
     ? ""
-    : ` — ${unavailableReason ?? model.availabilityReason ?? "unavailable"}`;
+    : ` — ${unavailableReason ?? "unavailable"}`;
   return `${model.displayName} (${model.providerModelId}) — ${tier} · ${price}${reason}`;
+}
+
+function modelUnavailableReason(
+  model: AgentCatalogModel,
+  agent: AgentRosterEntry,
+): string | undefined {
+  return (
+    catalogUnavailableReasonLabel(
+      model.availabilityReason,
+      agent.credentialProvider,
+    ) ?? model.availabilityReason
+  );
 }
 
 /** The caller's self-hosted models this harness may run, grouped. */
@@ -245,17 +255,23 @@ function SelfHostedOptions({ agent }: { agent: AgentRosterEntry }) {
   const reason = agent.selfHostedModels?.reason;
   return (
     <optgroup label="Self-hosted servers">
-      {models.map((model) => (
-        <option
-          key={model.providerModelId}
-          value={model.providerModelId}
-          disabled={!fresh || !model.available}
-          title={fresh ? model.availabilityReason : reason}
-        >
-          {model.displayName} ({model.providerModelId})
-          {fresh ? "" : ` — ${reason ?? "stale"}`}
-        </option>
-      ))}
+      {models.map((model) => {
+        const refusal = fresh ? model.availabilityReason : reason;
+        const refusalLabel = refusal ? probeReasonLabel(refusal) : undefined;
+        return (
+          <option
+            key={model.providerModelId}
+            value={model.providerModelId}
+            disabled={!fresh || !model.available}
+            title={refusalLabel}
+          >
+            {model.displayName} ({model.providerModelId})
+            {!fresh || !model.available
+              ? ` — ${refusalLabel ?? "unavailable"}`
+              : ""}
+          </option>
+        );
+      })}
     </optgroup>
   );
 }
@@ -748,7 +764,7 @@ export function AgentSelector({
                           key={model.providerModelId}
                           value={model.providerModelId}
                           disabled={!model.available}
-                          title={model.availabilityReason}
+                          title={modelUnavailableReason(model, agent)}
                         >
                           {modelLabel(model, agent, target)}
                         </option>
@@ -758,7 +774,7 @@ export function AgentSelector({
                           key={`gateway-${model.providerModelId}`}
                           value={model.providerModelId}
                           disabled={!model.available}
-                          title={model.availabilityReason}
+                          title={modelUnavailableReason(model, agent)}
                         >
                           {modelLabel(model, agent, target)} — Platform LiteLLM
                         </option>
