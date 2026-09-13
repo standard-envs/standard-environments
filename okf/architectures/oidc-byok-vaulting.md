@@ -10,7 +10,7 @@ tags:
   - byok
   - credentials
   - token-isolation
-timestamp: "2026-09-11T19:02:59Z"
+timestamp: "2026-09-13T15:15:18Z"
 status: stable
 sources:
   - ".notes/Research/sandbox-providers-and-byok.md"
@@ -18,9 +18,9 @@ sources:
   - ".notes/tickets/PROGRESS.md"
   - ".notes/acceptance/p1-118-ticket113/README.md"
 verified:
-  by: "claude/controller-191"
-  at: "2026-09-11T19:02:59Z"
-  method: "Re-attested for CheaperInference user BYOK: API keys are accepted as a vault credential kind but deliberately cannot materialize into Harbor; the API resolves them only into LiteLLM gateway routes. Credential, job, and run-group regressions plus the affected Python gate passed."
+  by: "controller"
+  at: "2026-09-13T15:15:18Z"
+  method: "settings vault re-supplies agentRoster to the self-hosted-servers module (348 regression); then as before: Re-attested for CheaperInference user BYOK: API keys are accepted as a vault credential kind but deliberately cannot materialize into Harbor; the API resolves them only into LiteLLM gateway routes. Credential, job, and run-group regressions plus the affected Python gate passed."
   status: pass
 stale_after: "2027-08-29"
 related:
