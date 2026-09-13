@@ -366,7 +366,7 @@ const CATALOG_UNAVAILABLE_REASON_LABEL: Record<CatalogUnavailableReason, string>
 /** `provider` names the provider in the two operator-key reasons (191); every
  * other reason ignores it. */
 export function catalogUnavailableReasonLabel(
-  reason: CatalogUnavailableReason | undefined,
+  reason: CatalogUnavailableReason | string | undefined,
   provider?: CredentialProvider,
 ): string | undefined {
   if (!reason) return undefined;
@@ -376,5 +376,6 @@ export function catalogUnavailableReasonLabel(
   if (reason === "platform_key_unusable" && provider) {
     return `${providerLabel(provider)} rejected the operator's enumeration key; only the operator can fix this.`;
   }
-  return CATALOG_UNAVAILABLE_REASON_LABEL[reason];
+  if (!(reason in CATALOG_UNAVAILABLE_REASON_LABEL)) return undefined;
+  return CATALOG_UNAVAILABLE_REASON_LABEL[reason as CatalogUnavailableReason];
 }

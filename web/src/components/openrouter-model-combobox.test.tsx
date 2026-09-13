@@ -601,7 +601,7 @@ describe("OpenRouterModelCombobox", () => {
     await waitFor(() => expect(searchModels).toHaveBeenCalled());
     const option = await screen.findByRole("option", { name: /ling-3\.0-flash-sante/ });
     await waitFor(() => expect(option).toBeDisabled());
-    expect(option).toHaveAttribute("title", expect.stringMatching(/provider_unavailable/));
+    expect(option).toHaveAttribute("title", "The provider is unavailable.");
     // The retained smoke model's proof is the route's, so it stays launchable.
     expect(screen.getByRole("option", { name: /ling-3\.0-flash-fin/ })).not.toBeDisabled();
   });
@@ -874,6 +874,57 @@ describe("OpenRouterModelCombobox", () => {
     await waitFor(() => expect(screen.getByText(/stale catalog/)).toBeInTheDocument());
   });
 
+  it("formats exponent prices per million tokens and explains an expired cache", async () => {
+    const stale = {
+      ...model("aion-labs/aion-2-0"),
+      price: {
+        inputUsdPerToken: "7.90698E-7",
+        outputUsdPerToken: "0.000001581396",
+        requestUsd: null,
+        imageUsd: null,
+        webSearchUsd: null,
+        internalReasoningUsd: null,
+        inputCacheReadUsdPerToken: null,
+        inputCacheWriteUsdPerToken: null,
+        currency: "USD" as const,
+        tokenUnit: "token" as const,
+        requestUnit: "request" as const,
+        imageUnit: "image" as const,
+        observedAt: "2026-09-13T12:00:00Z",
+      },
+      available: false,
+      availabilityReason: "cache_expired" as const,
+    };
+
+    render(
+      <OpenRouterModelCombobox
+        id="target-0-model"
+        label="aider model"
+        agent={agent({
+          modelCatalog: {
+            state: "credential_derived",
+            choices: [],
+            freshness: "stale",
+            reason: "cache_expired",
+            models: [stale],
+          },
+        })}
+        value="aion-labs/aion-2-0"
+        onSelect={vi.fn()}
+      />,
+    );
+
+    const option = screen.getByRole("option", { name: /aion-labs\/aion-2-0/ });
+    expect(option).toHaveTextContent(
+      "$0.790698 input · $1.581396 output / 1M tokens",
+    );
+    expect(option).toHaveTextContent(
+      "The cached catalog expired before it could refresh.",
+    );
+    expect(option).not.toHaveTextContent("7.90698E-7");
+    expect(option).not.toHaveTextContent("cache_expired");
+  });
+
   it("shows an explicit catalog-unavailable state from a successful but empty live result, not \"No models match\" (ticket 169 §4)", async () => {
     const searchModels = vi.fn().mockResolvedValue({
       items: [],
@@ -899,7 +950,10 @@ describe("OpenRouterModelCombobox", () => {
     );
 
     await waitFor(() =>
-      expect(screen.getByText(/catalog unavailable: credential_unusable/)).toBeInTheDocument(),
+      expect(
+        within(screen.getByRole("listbox", { name: "aider model results" }))
+          .getByRole("status"),
+      ).toHaveTextContent("Add an API key to enumerate models."),
     );
     expect(screen.queryByText(/No models match/)).toBeNull();
   });
@@ -934,7 +988,10 @@ describe("OpenRouterModelCombobox", () => {
     );
 
     await waitFor(() =>
-      expect(screen.getByText(/catalog unavailable: credential_unusable/)).toBeInTheDocument(),
+      expect(
+        within(screen.getByRole("listbox", { name: "aider model results" }))
+          .getByRole("status"),
+      ).toHaveTextContent("Add an API key to enumerate models."),
     );
     const row = screen.getByRole("option", { name: /acme\/one/ });
     expect(row).toBeVisible();

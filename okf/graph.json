@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-13T14:43:04.140323+00:00",
+    "extracted_at": "2026-09-13T15:08:21.671841+00:00",
     "root_path": ".",
     "node_count": 345,
     "edge_count": 859,
@@ -615,13 +615,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-13T14:23:26Z",
+      "timestamp": "2026-09-13T15:08:03Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "3068b135ccaf49be608b4ac678498fc0460479502cda596955e72097171909df",
-        "word_count": 2095,
+        "sha256": "b0c3dad1b990c88760f5603854b4bd12f42d5ffd49e531b408d784efd6f1a3f3",
+        "word_count": 2125,
         "verified_count": 1
       }
     },

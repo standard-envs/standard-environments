@@ -23,6 +23,7 @@ import {
 import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import type { OpenRouterModelOption } from "@/lib/model-search";
+import { modelTokenPriceLabel } from "@/lib/model-pricing";
 
 function firstSelfHostedModel(agent: AgentRosterEntry): string | undefined {
   if (!selfHostedCatalogFresh(agent)) return undefined;
@@ -224,11 +225,15 @@ function modelLabel(
 ): string {
   const tier = model.isFree ? "Free" : "Paid";
   const price = model.price
-    ? `$${model.price.inputUsdPerToken} input · $${model.price.outputUsdPerToken} output / ${model.price.tokenUnit}`
+    ? modelTokenPriceLabel(model.price)
     : unpricedLabel(agent, target);
+  const unavailableReason = catalogUnavailableReasonLabel(
+    model.availabilityReason,
+    agent.credentialProvider,
+  );
   const reason = model.available
     ? ""
-    : ` — ${model.availabilityReason ?? "unavailable"}`;
+    : ` — ${unavailableReason ?? model.availabilityReason ?? "unavailable"}`;
   return `${model.displayName} (${model.providerModelId}) — ${tier} · ${price}${reason}`;
 }
 
@@ -629,7 +634,10 @@ export function AgentSelector({
           const unavailableReason = selfHostedTarget
             ? undefined
             : selectedModel && !selectedModel.available
-              ? selectedModel.availabilityReason
+              ? (catalogUnavailableReasonLabel(
+                  selectedModel.availabilityReason,
+                  agent.credentialProvider,
+                ) ?? selectedModel.availabilityReason)
               : agent.modelCatalog.freshness &&
                   agent.modelCatalog.freshness !== "fresh"
                 ? (catalogUnavailableReasonLabel(

@@ -8,7 +8,11 @@ import {
   type OpenRouterModelSearchResult,
 } from "@/data/client";
 import { providerLabel } from "@/lib/credential-catalog";
-import { gatewayModelId } from "@/lib/harness-routing";
+import {
+  catalogUnavailableReasonLabel,
+  gatewayModelId,
+} from "@/lib/harness-routing";
+import { modelTokenPriceLabel } from "@/lib/model-pricing";
 import {
   catalogModelToOption,
   byokModelOptions,
@@ -48,7 +52,7 @@ function routeLabel(
 function optionSummary(option: OpenRouterModelOption, agent: AgentRosterEntry): string {
   const tier = option.isFree === undefined ? "" : option.isFree ? "Free" : "Paid";
   const price = option.price
-    ? `$${option.price.inputUsdPerToken} input · $${option.price.outputUsdPerToken} output / ${option.price.tokenUnit}`
+    ? modelTokenPriceLabel(option.price)
     : option.routes.length === 1 && option.routes[0] === "direct" && agent.satisfyingCredentialSource === "byo_api_key"
       ? "metered by the provider"
       : "pricing unavailable";
@@ -432,6 +436,9 @@ export function OpenRouterModelCombobox({
     : agent.modelCatalog.freshness;
   const effectiveReason = haveLiveResult ? liveResult!.reason : agent.modelCatalog.reason;
   const liveUnavailable = haveLiveResult && effectiveFreshness === "unavailable";
+  const effectiveReasonLabel =
+    catalogUnavailableReasonLabel(effectiveReason, agent.credentialProvider) ??
+    effectiveReason;
 
   const matchTotal = haveLiveResult ? liveResult!.total : agent.modelCatalog.providerTotal;
   const hasMore =
@@ -527,7 +534,7 @@ export function OpenRouterModelCombobox({
       >
         {liveUnavailable ? (
           <p role="status" className="px-1 py-1 font-mono text-[10.5px] text-warn">
-            catalog unavailable: {effectiveReason ?? "unknown reason"}
+            {effectiveReasonLabel ?? "Catalog unavailable."}
           </p>
         ) : null}
         {rows.length === 0 && !liveUnavailable ? (
@@ -543,6 +550,9 @@ export function OpenRouterModelCombobox({
               : isSelfHosted
                 ? (selfHostedReason ?? option.availabilityReason)
                 : option.availabilityReason;
+            const reasonLabel =
+              catalogUnavailableReasonLabel(reason, agent.credentialProvider) ??
+              reason;
             const isCurrent =
               option.providerModelId === value &&
               (credentialId
@@ -554,10 +564,10 @@ export function OpenRouterModelCombobox({
                 type="button"
                 id={`${id}-option-${index}`}
                 role="option"
-                aria-label={optionAccessibleName({ ...option, available: enabled, availabilityReason: reason }, agent)}
+                aria-label={optionAccessibleName({ ...option, available: enabled, availabilityReason: reasonLabel }, agent)}
                 aria-selected={isCurrent}
                 disabled={!enabled}
-                title={reason}
+                title={reasonLabel}
                 onMouseEnter={() => setActive(index)}
                 onClick={() => {
                   if (enabled) select(option);
@@ -574,7 +584,7 @@ export function OpenRouterModelCombobox({
                   <span className="text-[10px] text-faint">
                     {[optionSummary(option, agent), option.routes.map((route) => routeLabel(route, agent, option)).join(" + ")].filter(Boolean).join(" · ")}
                   </span>
-                  {reason ? <span className="text-[10px] text-warn">{reason}</span> : null}
+                  {reasonLabel ? <span className="text-[10px] text-warn">{reasonLabel}</span> : null}
                 </span>
                 {isCurrent ? <span aria-hidden="true" className="shrink-0 font-semibold">✓ Selected</span> : null}
               </button>
