@@ -851,13 +851,13 @@ async def list_trial_artifacts(
 @router.get(
     "/{trial_id}/artifacts/projected-transcript",
     response_model=ProjectedTranscriptRead,
-    summary="Re-fold an oversize single-step transcript (181)",
+    summary="Re-fold a single-agent-step transcript at any size (181)",
 )
 async def get_trial_projected_transcript(
     principal: CurrentUser, session: DbSession, trial_id: UUID
 ) -> ProjectedTranscriptRead:
-    """A retained trial's raw transcript, re-folded for an unreadably large
-    sealed trajectory (181). Declared before the greedy `{name:path}` route."""
+    """A retained trial's raw transcript re-folded when the sealed trajectory is
+    one agent step, any size (181). Declared before the greedy `{name:path}` route."""
     resolved = await resolve_trial_artifacts(session, principal, trial_id)
     if resolved is None:
         raise HTTPException(
