@@ -684,8 +684,8 @@ def read_artifact(
 def project_oversized_transcript(
     trial_dir: Path, agent_name: str
 ) -> ProjectedTranscriptRead | None:
-    """Re-fold `agent/<name>.txt` when the sealed trajectory is one oversize agent
-    step (181); ``None`` covers every way this trial does not qualify."""
+    """Re-fold `agent/<name>.txt` when the sealed trajectory is one agent step of
+    any size (181; goose folds every run that way); ``None`` = not eligible."""
     if not _AGENT_NAME.fullmatch(agent_name):
         return None
     if agent_name not in SAME_FILE_PROJECTED_AGENTS:
@@ -717,7 +717,7 @@ def project_oversized_transcript(
         if cached is not None:
             return cached
         # Cache miss only: the sealed document is read and parsed once per identity.
-        if not _single_oversize_agent_step(trial_dir):
+        if not _single_agent_step_trajectory(trial_dir):
             return None
         if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
             return None
@@ -836,9 +836,9 @@ class _ProjectionCache:
 _PROJECTION_CACHE = _ProjectionCache()
 
 
-def _single_oversize_agent_step(trial_dir: Path) -> bool:
-    """Cheaply confirm the sealed trajectory is the shape this fallback is
-    for, without loading a document the client already cannot render."""
+def _single_agent_step_trajectory(trial_dir: Path) -> bool:
+    """The sealed trajectory is one agent step: the whole-run-in-one-message
+    shape the goose ATIF writes at every size, so it is projected at every size."""
     entry = _Entry(
         name="agent/trajectory.json",
         kind="agent-trajectory",
@@ -851,8 +851,6 @@ def _single_oversize_agent_step(trial_dir: Path) -> bool:
         return False
     descriptor, file_stat = opened
     try:
-        if file_stat.st_size <= MAX_ARTIFACT_BYTES:
-            return False
         if file_stat.st_size > MAX_PROJECTABLE_TRANSCRIPT_BYTES:
             return False  # fail closed: the shape cannot be established cheaply
         payload = _read_exact(descriptor, file_stat)

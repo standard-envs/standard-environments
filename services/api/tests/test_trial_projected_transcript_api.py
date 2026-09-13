@@ -1,4 +1,4 @@
-"""181: a retained trial's oversize single-step trajectory re-folds structured.
+"""181: a retained trial's single-step trajectory re-folds structured (any size).
 
 Harbor's goose ATIF collapses a whole run into one agent step, so the sealed
 `trajectory.json` for a real goose trial is unreadably large (5-25 MB single
@@ -70,6 +70,7 @@ def _write_trial(
     *,
     agent_name: str,
     trajectory_step_bytes: int,
+    structured: bool = False,
 ) -> Path:
     job_dir = root / str(job_id)
     output_dir = job_dir / "jobs" / str(job_id)
@@ -87,13 +88,20 @@ def _write_trial(
             {
                 "schema_version": "ATIF-v1.2",
                 "agent": {"name": agent_name, "model_name": None, "extra": {}},
-                "steps": [
-                    {
-                        "step_id": 1,
-                        "source": "agent",
-                        "message": "x" * trajectory_step_bytes,
-                    }
-                ],
+                "steps": (
+                    [
+                        {"step_id": 1, "source": "user", "message": "do the task"},
+                        {"step_id": 2, "source": "agent", "message": "done"},
+                    ]
+                    if structured
+                    else [
+                        {
+                            "step_id": 1,
+                            "source": "agent",
+                            "message": "x" * trajectory_step_bytes,
+                        }
+                    ]
+                ),
             }
         )
     )
@@ -109,6 +117,7 @@ async def _run(
     agent_name: str,
     trajectory_step_bytes: int,
     trial_name: str = "widget__abc1234",
+    structured: bool = False,
 ) -> Trial:
     job_id = uuid4()
     output_dir = _write_trial(
@@ -117,6 +126,7 @@ async def _run(
         trial_name,
         agent_name=agent_name,
         trajectory_step_bytes=trajectory_step_bytes,
+        structured=structured,
     )
     session.add(
         JobSubmission(
@@ -185,12 +195,43 @@ async def test_oversize_single_step_goose_trial_projects_structured(
     assert all("{" not in (step["message"] or "") for step in body["steps"])
 
 
-async def test_small_trajectory_is_not_eligible_for_projection(
+async def test_a_single_step_goose_trajectory_under_the_cap_still_projects(
     client, session, users, tmp_path
 ) -> None:
+    """A 2 MB goose run rendered as one raw terminal blob (2026-09-13, GCP
+    trial 945fa7c1): the fold must not depend on the document being oversize."""
     task = await _task(session, name="goose-small")
     trial = await _run(
-        session, tmp_path, task=task, agent_name="goose", trajectory_step_bytes=10
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=2 * 1024 * 1024,
+    )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    sources = [step["source"] for step in response.json()["steps"]]
+    assert sources[0] == "system" and "agent" in sources
+
+
+async def test_a_structured_trajectory_is_never_projected(
+    client, session, users, tmp_path
+) -> None:
+    """Only the one-agent-step shape is re-folded; a real multi-step ATIF is
+    the evidence and stays untouched."""
+    task = await _task(session, name="goose-structured")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=10,
+        structured=True,
     )
 
     response = await client.get(
@@ -532,13 +573,13 @@ async def test_a_cached_projection_does_not_reparse_the_trajectory(
 
     module._PROJECTION_CACHE.clear()
     shape_checks: list[Path] = []
-    real_check = module._single_oversize_agent_step
+    real_check = module._single_agent_step_trajectory
 
     def counting_check(trial_dir: Path) -> bool:
         shape_checks.append(trial_dir)
         return real_check(trial_dir)
 
-    monkeypatch.setattr(module, "_single_oversize_agent_step", counting_check)
+    monkeypatch.setattr(module, "_single_agent_step_trajectory", counting_check)
     task = await _task(session, name="goose-cached-shape")
     trial = await _run(
         session,
@@ -580,7 +621,10 @@ async def test_a_rewritten_trajectory_invalidates_the_cached_projection(
             {
                 "schema_version": "ATIF-v1.2",
                 "agent": {"name": "goose"},
-                "steps": [{"step_id": 1, "source": "agent", "message": "small"}],
+                "steps": [
+                    {"step_id": 1, "source": "user", "message": "do the task"},
+                    {"step_id": 2, "source": "agent", "message": "done"},
+                ],
             }
         )
     )

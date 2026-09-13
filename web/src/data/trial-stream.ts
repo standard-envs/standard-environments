@@ -885,7 +885,7 @@ export async function fetchRecordedTrajectory(
 ): Promise<RecordedTrajectory | null> {
   const detail = await traceJson(`/trials/${encodeURIComponent(trialId)}`);
   const embedded = embeddedTrajectory(detail);
-  if (embedded) return { kind: "trajectory", trajectory: embedded };
+  if (embedded) return { kind: "trajectory", trajectory: await refolded(trialId, embedded) };
   const artifact = await fetchTrialTrace(trialId, "agent/trajectory.json");
   if (artifact === null) return null;
   if (artifact.truncated) {
@@ -911,7 +911,21 @@ export async function fetchRecordedTrajectory(
     return { kind: "truncated", text: artifact.text, sizeBytes: artifact.sizeBytes };
   }
   const trajectory = parseRecordedTrajectoryText(artifact.text);
-  return trajectory ? { kind: "trajectory", trajectory } : null;
+  return trajectory
+    ? { kind: "trajectory", trajectory: await refolded(trialId, trajectory) }
+    : null;
+}
+
+/** One agent step holding a whole run is the goose ATIF shape at any size; the
+ *  server's fold wins when it exists, otherwise the sealed document stands. */
+async function refolded(
+  trialId: string,
+  trajectory: AtifTrajectory,
+): Promise<AtifTrajectory> {
+  const single = trajectory.steps.length === 1 && trajectory.steps[0]?.source === "agent";
+  if (!single) return trajectory;
+  const projected = await fetchProjectedTranscript(trialId).catch(() => null);
+  return projected ?? trajectory;
 }
 
 const rewardRowSchema = z.object({
