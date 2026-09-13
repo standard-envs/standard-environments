@@ -2079,6 +2079,7 @@ def test_agents_openapi_contract_is_a_page() -> None:
     } == {
         "limit",
         "offset",
+        "compact_models",
     }
 
 

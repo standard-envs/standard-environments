@@ -1,9 +1,5 @@
-"""Send each distinct catalog model list once per roster page.
-
-The same 200-model platform catalog used to ride along three times per agent
-(catalog, gateway models, platform route) for every proven harness: 53 agents
-made a 19 MB page. Lists that repeat are hoisted into ``shared_models`` and
-referenced by content hash; the web client hydrates them back."""
+"""Send each distinct catalog model list once per roster page (ticket 236);
+clients opt in with `compact_models` and hydrate `models_ref` from the table."""
 
 from __future__ import annotations
 

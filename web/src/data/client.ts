@@ -365,7 +365,7 @@ const agentRosterPageWireSchema = z.object({
   offset: z.number().int().nonnegative(),
   shared_models: z
     .record(z.string(), z.array(agentCatalogModelWireSchema))
-    .default({}),
+    .default(() => ({})),
 });
 
 export const credentialWireSchema = z
@@ -903,7 +903,9 @@ function modelCatalogFromWire(
 export async function fetchAgentRoster(
   signal?: AbortSignal,
 ): Promise<Page<AgentRosterEntry>> {
-  const response = await fetch(`${API_BASE_URL}/agents?limit=500`, {
+  const response = await fetch(
+    `${API_BASE_URL}/agents?limit=500&compact_models=true`,
+    {
     method: "GET",
     signal,
   });
@@ -921,7 +923,7 @@ export async function fetchAgentRoster(
   while (wire.items.length < wire.total) {
     const offset = wire.items.length;
     const nextResponse = await fetch(
-      `${API_BASE_URL}/agents?offset=${offset}&limit=${wire.limit}`,
+      `${API_BASE_URL}/agents?offset=${offset}&limit=${wire.limit}&compact_models=true`,
       { method: "GET", signal },
     );
     const nextPayload: unknown = await nextResponse.json().catch(() => null);
@@ -937,7 +939,7 @@ export async function fetchAgentRoster(
     ) {
       throw new Error("Agent roster changed during pagination; refresh it.");
     }
-    Object.assign(wire.shared_models, next.shared_models);
+    wire.shared_models = { ...wire.shared_models, ...next.shared_models };
     for (const agent of next.items) {
       if (names.has(agent.name))
         throw new Error("Agent roster contains duplicate names.");

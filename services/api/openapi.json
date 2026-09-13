@@ -13081,6 +13081,16 @@
               "title": "Offset",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "compact_models",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Compact Models",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

@@ -729,6 +729,91 @@ describe("fetchAgentRoster", () => {
     expect(item.modelRoutes?.[0]?.catalog.models).toEqual(expected);
   });
 
+  it("does not let one fetch's shared table leak into the next (CodeRabbit, PR 354)", async () => {
+    const routing = {
+      classification: "shared-routing",
+      routing_mechanism: "resolved_model_connection",
+      accepted_providers: ["openai"],
+      model_name_separator: "/",
+      credential_channel: "model_connection",
+      source_sha256: "proof",
+      gateway_blocker: null,
+      gateway_smoke_proven: true,
+      gateway_smoke_model: "openrouter/acme/platform",
+      evidence_freshness: "fresh",
+      evidence_error: null,
+    };
+    const base = {
+      state: "available",
+      credential_provider: null,
+      credential_kinds: [],
+      satisfying_credential_id: null,
+      satisfying_credential_source: null,
+      reason: null,
+      routing,
+    };
+    const model = {
+      provider_model_id: "acme/platform",
+      harbor_model_name: "openrouter/acme/platform",
+      display_name: "Acme Platform",
+      is_free: false,
+      available: true,
+    };
+    const pageWithoutTable = {
+      items: [{ ...base, name: "goose", model_catalog: { state: "gateway_proven", choices: [] } }],
+      total: 2,
+      limit: 1,
+      offset: 0,
+    };
+    const secondPage = {
+      items: [
+        {
+          ...base,
+          name: "aider",
+          model_catalog: { state: "gateway_proven", choices: ["x"], models_ref: "k1" },
+        },
+      ],
+      total: 2,
+      limit: 1,
+      offset: 1,
+      shared_models: { k1: [model] },
+    };
+    const staleReference = {
+      items: [
+        {
+          ...base,
+          name: "goose",
+          model_catalog: { state: "gateway_proven", choices: ["x"], models_ref: "k1" },
+        },
+      ],
+      total: 1,
+      limit: 50,
+      offset: 0,
+    };
+    const respond = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(respond(pageWithoutTable))
+        .mockResolvedValueOnce(respond(secondPage))
+        .mockResolvedValueOnce(respond(staleReference)),
+    );
+
+    const first = await client.fetchAgentRoster();
+    expect(first.items[1]?.modelCatalog.models).toEqual([
+      expect.objectContaining({ providerModelId: "acme/platform" }),
+    ]);
+    // A fresh fetch whose page never sent k1 must not find it left over.
+    await expect(client.fetchAgentRoster()).rejects.toThrow(
+      "missing shared model list k1",
+    );
+  });
+
   it("refuses a roster whose catalog references a missing shared list", async () => {
     const row = {
       name: "goose",
@@ -931,7 +1016,7 @@ describe("fetchAgentRoster", () => {
     for (const agent of page.items) {
       expect(() => agentRosterSchema.parse(agent)).not.toThrow();
     }
-    expect(fetch).toHaveBeenCalledWith(apiUrl("/agents?limit=500"), {
+    expect(fetch).toHaveBeenCalledWith(apiUrl("/agents?limit=500&compact_models=true"), {
       method: "GET",
       signal: undefined,
     });
@@ -966,8 +1051,8 @@ describe("fetchAgentRoster", () => {
       "three",
     ]);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-      apiUrl("/agents?limit=500"),
-      apiUrl("/agents?offset=2&limit=2"),
+      apiUrl("/agents?limit=500&compact_models=true"),
+      apiUrl("/agents?offset=2&limit=2&compact_models=true"),
     ]);
   });
 

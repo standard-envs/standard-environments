@@ -61,6 +61,7 @@ async def list_agents(
     services: CoreServices,
     limit: Annotated[int, Query(ge=1)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
+    compact_models: Annotated[bool, Query()] = False,
 ) -> AgentRosterPage:
     limit = min(limit, settings.max_page_size)
     platform_gateway_models: list[CatalogModel] = []
@@ -102,7 +103,12 @@ async def list_agents(
         self_hosted_catalog=await endpoint_catalog(session, user_id=principal.user_id),
         cheaperinference_byok_enabled=(services.settings.cheaperinference_byok_enabled),
     )
-    items, shared_models = dedupe_roster_models(roster[offset : offset + limit])
+    # Opt-in (ticket 236): a client that does not send the flag keeps every
+    # list inline, so an older web build never reads an empty `models`.
+    items = roster[offset : offset + limit]
+    shared_models: dict[str, list[AgentCatalogModelRead]] = {}
+    if compact_models:
+        items, shared_models = dedupe_roster_models(items)
     return AgentRosterPage(
         items=items,
         total=len(roster),
