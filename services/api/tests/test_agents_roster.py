@@ -3463,12 +3463,16 @@ async def test_choice_catalogs_enumerate_with_their_own_credential_on_scoped_row
             return catalog_for(credential.credential_id, "other-account-model")
 
     def credential(credential_id: UUID) -> SimpleNamespace:
+        # The fields credential_ref() and credential_health() read off a row.
         return SimpleNamespace(
             credential_id=credential_id,
             label="key",
             provider=CredentialProvider.OPENAI,
             kind=CredentialKind.API_KEY,
             user_id="contributor",
+            secret_ref=f"vault://{credential_id}",
+            expires_at=None,
+            revoked_at=None,
         )
 
     served = {"openai": catalog_for(preferred_id, "preferred-account-model")}
