@@ -231,7 +231,7 @@ def _routing_facts(
     )
 
 
-def _native_catalog_for(
+async def _native_catalog_for(
     selected: UserCredential,
     *,
     definition: Any,
@@ -246,7 +246,20 @@ def _native_catalog_for(
     served_row = served.get(row.id) if row is not None else None
     if served_row is None:
         cred_row = provider_by_credential_path.get((selected.provider, selected.kind))
-        served_row = served.get(cred_row.id) if cred_row is not None else None
+        if cred_row is not None:
+            row, served_row = cred_row, served.get(cred_row.id)
+    if (
+        row is not None
+        and selected.kind in row.catalog_credential_kinds
+        and (served_row is None or served_row.credential_id != selected.credential_id)
+    ):
+        # Account-scoped catalog (PR 379 review): enumerate with this credential,
+        # not with the one `credential_scope` picked for the whole path.
+        served_row = await catalogs.catalog(
+            row.id,
+            credential=credential_ref(selected),
+            freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
+        )
     if served_row is not None:
         return _live_catalog(served_row, list(served_row.models))
     static = catalog_by_credential_path.get((selected.provider, selected.kind))
@@ -369,6 +382,19 @@ async def list_agent_roster(
         ]
         runnable_selected = preferred_credential(runnable)
 
+        choice_catalogs = await asyncio.gather(
+            *(
+                _native_catalog_for(
+                    credential,
+                    definition=definition,
+                    catalogs=catalogs,
+                    served=served,
+                    provider_by_credential_path=provider_by_credential_path,
+                    catalog_by_credential_path=catalog_by_credential_path,
+                )
+                for credential in runnable
+            )
+        )
         credential_choices = [
             AgentCredentialChoiceRead(
                 credential_id=credential.credential_id,
@@ -376,16 +402,11 @@ async def list_agent_roster(
                 source=credential_source_for(credential.kind),
                 label=credential.label,
                 preferred=credential is runnable_selected,
-                model_catalog=_native_catalog_for(
-                    credential,
-                    definition=definition,
-                    catalogs=catalogs,
-                    served=served,
-                    provider_by_credential_path=provider_by_credential_path,
-                    catalog_by_credential_path=catalog_by_credential_path,
-                ),
+                model_catalog=choice_catalog,
             )
-            for credential in runnable
+            for credential, choice_catalog in zip(
+                runnable, choice_catalogs, strict=True
+            )
         ]
         credential_choice_required = False
 
@@ -577,7 +598,7 @@ async def list_agent_roster(
             reason = None
             satisfying_id = selected.credential_id
             satisfying_source = credential_source_for(selected.kind)
-            model_catalog = _native_catalog_for(
+            model_catalog = await _native_catalog_for(
                 selected,
                 definition=definition,
                 catalogs=catalogs,

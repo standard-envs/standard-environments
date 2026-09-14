@@ -21,6 +21,7 @@ import {
   nativeRouteLabel,
   selfHostedCatalogFresh,
   agentOffersByokModel,
+  agentForCredential,
 } from "@/lib/harness-routing";
 import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
@@ -300,24 +301,6 @@ function targetForModel(
     providerModelId,
     ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
     ...nativeCredential(agent, target, gatewayRouted),
-  };
-}
-
-/** The agent as the chosen credential sees it: that choice's catalog is the
- *  native catalog, so model lists and route checks follow the pick. */
-function agentForCredential(
-  agent: AgentRosterEntry,
-  credentialId: string | undefined,
-): AgentRosterEntry {
-  const choice = credentialId
-    ? agent.credentialChoices?.find((c) => c.credentialId === credentialId)
-    : undefined;
-  if (!choice) return agent;
-  return {
-    ...agent,
-    modelCatalog: choice.modelCatalog,
-    satisfyingCredentialId: choice.credentialId,
-    satisfyingCredentialSource: choice.source,
   };
 }
 

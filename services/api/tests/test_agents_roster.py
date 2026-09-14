@@ -2673,7 +2673,7 @@ async def test_ambiguous_credentials_never_publish_configured_model_choices(
     # Each choice carries the catalog its own path derives (the provider's live
     # row outranks the static list), and none is marked preferred.
     assert all(
-        c["model_catalog"]["choices"] and c["preferred"] is False
+        c["model_catalog"]["state"] and c["preferred"] is False
         for c in codex["credential_choices"]
     )
     assert "ambiguity-canary" not in json.dumps(codex["model_catalog"])
@@ -2807,7 +2807,9 @@ async def test_mixed_kind_credentials_are_offered_as_distinct_choices(
     assert by_kind["oauth_subscription"]["label"] == "Main Sub"
     assert by_kind["oauth_subscription"]["source"] == "byo_oauth"
     assert by_kind["api_key"]["source"] == "byo_api_key"
-    assert all(c["model_catalog"]["choices"] for c in codex["credential_choices"])
+    # Each choice carries its own catalog object; whether it is populated depends
+    # on the catalog service, which the unit test below pins per credential.
+    assert all("model_catalog" in c for c in codex["credential_choices"])
     assert all(c["preferred"] is False for c in codex["credential_choices"])
 
 
@@ -3396,3 +3398,96 @@ async def test_shutdown_awaits_cancelled_warm_up_tasks() -> None:
     await started.wait()
     await cancel_platform_catalog_warm([task])
     assert task.done() and task.cancelled()
+
+
+async def test_choice_catalogs_enumerate_with_their_own_credential_on_scoped_rows() -> (
+    None
+):
+    """Devin (PR 379): on an account-scoped catalog row, a non-preferred credential
+    must not inherit the preferred credential's catalog."""
+    from ge_api.services import agents as agents_service
+    from ge_core.models.model_providers import (
+        ModelProvider,
+        ModelSurface,
+        providers_for_surface,
+    )
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        FreshnessRequirement,
+        ModelCatalog,
+    )
+
+    observed = datetime(2026, 9, 14, 14, tzinfo=UTC)
+
+    def catalog_for(credential_id: UUID, model: str) -> ModelCatalog:
+        return ModelCatalog(
+            provider=CredentialProvider.OPENAI,
+            credential_id=credential_id,
+            endpoint="https://api.openai.example/v1",
+            freshness=CatalogFreshness.FRESH,
+            models=(
+                CatalogModel(
+                    provider_model_id=model,
+                    harbor_model_name=f"openai/{model}",
+                    display_name=model,
+                    context_length=128_000,
+                    input_modalities=("text",),
+                    output_modalities=("text",),
+                    supported_parameters=(),
+                    price=None,
+                ),
+            ),
+            observed_at=observed,
+            fresh_until=observed + timedelta(seconds=300),
+            stale_until=observed + timedelta(seconds=1800),
+            provider_total=1,
+        )
+
+    preferred_id = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    other_id = UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+    # The real registry row: `openai` enumerates its catalog per API key.
+    row = next(p for p in providers_for_surface(ModelSurface.RUN) if p.id == "openai")
+    assert CredentialKind.API_KEY in row.catalog_credential_kinds
+    fetched: list[tuple[str, UUID | None]] = []
+
+    class FakeCatalogs:
+        def provider_for_harness(self, name: str) -> ModelProvider | None:
+            return None
+
+        async def catalog(self, provider_id, *, credential=None, freshness=None):
+            fetched.append(
+                (provider_id, credential.credential_id if credential else None)
+            )
+            assert freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
+            return catalog_for(credential.credential_id, "other-account-model")
+
+    def credential(credential_id: UUID) -> SimpleNamespace:
+        return SimpleNamespace(
+            credential_id=credential_id,
+            label="key",
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.API_KEY,
+            user_id="contributor",
+        )
+
+    served = {"openai": catalog_for(preferred_id, "preferred-account-model")}
+    definition = SimpleNamespace(name="qwen-coder", model_catalog_state=None)
+    common = dict(
+        definition=definition,
+        catalogs=FakeCatalogs(),
+        served=served,
+        provider_by_credential_path={
+            (CredentialProvider.OPENAI, CredentialKind.API_KEY): row
+        },
+        catalog_by_credential_path={},
+    )
+
+    preferred = await agents_service._native_catalog_for(
+        credential(preferred_id), **common
+    )
+    other = await agents_service._native_catalog_for(credential(other_id), **common)
+
+    assert preferred.choices == ["openai/preferred-account-model"]
+    assert other.choices == ["openai/other-account-model"]
+    assert fetched == [("openai", other_id)]

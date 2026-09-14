@@ -7,8 +7,7 @@ import * as client from "@/data/client";
 import {
   resolveRunTargets,
   runTargetRefusal,
-  useDelistedTargetConfirmation,
-} from "./run-setup";
+  useDelistedTargetConfirmation, selectAvailableTargets } from "./run-setup";
 
 function agent(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
   return {
@@ -543,9 +542,12 @@ describe("useDelistedTargetConfirmation", () => {
 });
 
 describe("runTargetRefusal when the roster requires a credential choice (2026-09-14)", () => {
+  // Production shape: the agent-level catalog is empty until a credential is
+  // picked; the models live on the choices (Devin, PR 379).
   const ambiguous = agent({
     satisfyingCredentialId: undefined,
     satisfyingCredentialSource: undefined,
+    modelCatalog: { state: "runtime_default", choices: [] },
     credentialChoiceRequired: true,
     credentialChoices: [
       {
@@ -579,5 +581,17 @@ describe("runTargetRefusal when the roster requires a credential choice (2026-09
         { harness: "aider", providerModelId: "acme/one", credentialId: "cred-2" },
       ]),
     ).toBeNull();
+  });
+
+  it("validates the picked model against that credential's catalog, not the empty agent one", () => {
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/one", credentialId: "cred-2" },
+    ];
+    expect(selectAvailableTargets([ambiguous], chosen)).toEqual(chosen);
+    expect(
+      runTargetRefusal([ambiguous], [
+        { harness: "aider", providerModelId: "acme/nope", credentialId: "cred-2" },
+      ]),
+    ).not.toBeNull();
   });
 });

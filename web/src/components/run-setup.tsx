@@ -40,6 +40,7 @@ import {
   nativeRouteLabel,
   harnessOptionLabel,
   modelDiscoveryOptions,
+  agentForCredential,
 } from "@/lib/harness-routing";
 
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
@@ -92,8 +93,13 @@ function targetIsCurrent(
   confirmedDelisted: ReadonlySet<string> = NO_CONFIRMED_DELISTED,
   vaultCredentials?: readonly Credential[],
 ): boolean {
-  const agent = roster.find((candidate) => candidate.name === target.harness);
-  if (!agent || agent.state !== "available") return false;
+  const rosterAgent = roster.find((candidate) => candidate.name === target.harness);
+  if (!rosterAgent || rosterAgent.state !== "available") return false;
+  // Validate against the catalog of the credential on the target (PR 379).
+  const agent = agentForCredential(
+    rosterAgent,
+    target.gateway ? undefined : target.credentialId,
+  );
   if (
     agentOffersAnyByokModel(agent, target.providerModelId) &&
     !agentOffersGatewayModel(agent, target.providerModelId) &&
@@ -295,9 +301,13 @@ export function runTargetRefusal(
     return "Platform-gateway targets must use one exact model.";
   }
   for (const target of chosenTargets) {
-    const agent = roster.find((candidate) => candidate.name === target.harness);
-    if (!agent) return "The selected harness is no longer in the server roster.";
-    if (agent.state !== "available") return agent.reason ?? "unavailable";
+    const rosterAgent = roster.find((candidate) => candidate.name === target.harness);
+    if (!rosterAgent) return "The selected harness is no longer in the server roster.";
+    if (rosterAgent.state !== "available") return rosterAgent.reason ?? "unavailable";
+    const agent = agentForCredential(
+      rosterAgent,
+      target.gateway ? undefined : target.credentialId,
+    );
     if (agent.credentialChoiceRequired && !target.gateway && !target.credentialId) {
       return `Choose a credential for ${agent.name}.`;
     }

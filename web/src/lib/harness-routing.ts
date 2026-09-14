@@ -61,6 +61,24 @@ export function agentOffersModel(
   return agent.modelCatalog.choices.includes(providerModelId);
 }
 
+/** The agent as one picked credential sees it: that choice's catalog becomes the
+ *  native catalog, so every model and route check follows the pick (PR 379). */
+export function agentForCredential(
+  agent: AgentRosterEntry,
+  credentialId: string | undefined,
+): AgentRosterEntry {
+  const choice = credentialId
+    ? agent.credentialChoices?.find((c) => c.credentialId === credentialId)
+    : undefined;
+  if (!choice) return agent;
+  return {
+    ...agent,
+    modelCatalog: choice.modelCatalog,
+    satisfyingCredentialId: choice.credentialId,
+    satisfyingCredentialSource: choice.source,
+  };
+}
+
 export function agentOffersByokModel(
   agent: AgentRosterEntry | undefined,
   providerModelId: string | undefined,
