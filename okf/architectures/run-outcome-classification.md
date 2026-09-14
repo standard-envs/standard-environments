@@ -21,7 +21,7 @@ sources:
 verified:
   by: "controller"
   at: "2026-09-15T12:48:27Z"
-  method: "launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
+  method: "launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
   status: pass
 stale_after: "2027-09-04"
 related:

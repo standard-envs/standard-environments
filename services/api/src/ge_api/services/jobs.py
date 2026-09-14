@@ -2070,14 +2070,13 @@ async def submit_task_job(
         )
     agent_kwargs: dict[str, str | int | bool] = {}
     if model_effort is not None or agent_options:
-        if (
-            normalized_targets
-            or len(effective_agents) != 1
-            or len(models or []) > 1
-            or gateway_model is not None
+        if gateway_model is not None or (
+            len(normalized_targets) != 1
+            and (len(effective_agents) != 1 or len(models or []) > 1)
         ):
             raise JobSubmissionRefused(
-                "launch options apply to one native agent and at most one model"
+                "launch options apply to one agent with at most one model, "
+                "or one exact target, never a gateway route"
             )
         option_row = (
             catalogs.provider_for_harness(effective_agents[0])

@@ -3271,11 +3271,15 @@ async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(
     )
     assert unlisted.status_code == 409, unlisted.text
     assert "reasoning_effort is not offered for the picked model" in unlisted.text
+    # One exact target may carry options since PR 388's walkthrough; two cannot.
     malformed = await client.post(
         "/jobs",
         json={
             "task_id": str(task.task_id),
-            "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-4.1"}],
+            "targets": [
+                {"harness": "codex", "provider_model_id": "openai/gpt-4.1"},
+                {"harness": "aider", "provider_model_id": "openai/gpt-4.1"},
+            ],
             "model_effort": "high",
         },
         headers=as_user("dev-contributor"),
@@ -3385,6 +3389,74 @@ async def test_submission_admits_generic_agent_options_against_the_declared_sche
             "name": "codex",
             "model_name": "openai/gpt-5.4-mini",
             "kwargs": {"reasoning_effort": "xhigh", "web_search": "live"},
+        }
+    ]
+
+
+async def test_an_exact_single_target_carries_agent_options(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """UI walkthrough (PR 388): an OpenRouter-routed harness is submitted as one
+    exact target, so its launch options must ride that path too; two targets and
+    a gateway route still refuse."""
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+    gateway = _PreparedOpenRouterGateway()
+    api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "route key",
+            "secret": "sk-or-v1-production-shaped-B7y_Ld4Rx9Fy3nRx9Fy3n",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    body = {
+        "task_id": str(task.task_id),
+        "targets": [{"harness": "aider", "provider_model_id": "openai/gpt-4.1"}],
+        "credential_id": created.json()["credential_id"],
+        "n_attempts": 1,
+    }
+
+    for extra in (
+        {
+            "targets": [
+                {"harness": "aider", "provider_model_id": "openai/gpt-4.1"},
+                {"harness": "goose", "provider_model_id": "openai/gpt-4.1"},
+            ]
+        },
+        {"gateway": "litellm"},
+    ):
+        refused = await client.post(
+            "/jobs",
+            json={**body, **extra, "agent_options": {"map_tokens": 1024}},
+            headers=as_user("dev-contributor"),
+        )
+        assert refused.status_code == 422, refused.text
+    undeclared = await client.post(
+        "/jobs",
+        json={**body, "agent_options": {"test_cmd": "make"}},
+        headers=as_user("dev-contributor"),
+    )
+    assert undeclared.status_code == 409, undeclared.text
+    assert "aider does not accept launch option test_cmd" in undeclared.text
+
+    response = await client.post(
+        "/jobs",
+        json={**body, "agent_options": {"map_tokens": "1024", "auto_test": "false"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, response.json()["job_id"])
+    assert job is not None
+    assert job.harbor_job_config["agents"] == [
+        {
+            "name": "aider",
+            "model_name": "openrouter/openai/gpt-4.1",
+            "kwargs": {"map_tokens": 1024, "auto_test": False},
         }
     ]
 

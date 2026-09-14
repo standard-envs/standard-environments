@@ -663,13 +663,15 @@ class JobSubmitRequest(BaseModel):
         elif not self.agents:
             raise ValueError("a job needs agents or an exact target matrix")
         if (self.model_effort is not None or self.agent_options) and (
-            self.targets
-            or len(self.agents) != 1
-            or len(self.models or []) > 1
-            or self.gateway is not None
+            self.gateway is not None
+            or (
+                len(self.targets or []) != 1
+                and (len(self.agents) != 1 or len(self.models or []) > 1)
+            )
         ):
             raise ValueError(
-                "launch options apply to one native agent and at most one model"
+                "launch options apply to one agent with at most one model, "
+                "or one exact target, never a gateway route"
             )
         return self
 
@@ -763,13 +765,15 @@ class RunGroupLaunchRequest(BaseModel):
         elif not self.agents:
             raise ValueError("a run group needs agents or an exact target matrix")
         if (self.model_effort is not None or self.agent_options) and (
-            self.targets
-            or len(self.agents) != 1
-            or len(self.models or []) > 1
-            or self.gateway is not None
+            self.gateway is not None
+            or (
+                len(self.targets or []) != 1
+                and (len(self.agents) != 1 or len(self.models or []) > 1)
+            )
         ):
             raise ValueError(
-                "launch options apply to one native agent and at most one model"
+                "launch options apply to one agent with at most one model, "
+                "or one exact target, never a gateway route"
             )
         return self
 

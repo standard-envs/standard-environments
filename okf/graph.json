@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T12:48:27.471489+00:00",
+    "extracted_at": "2026-09-15T12:48:28.108391+00:00",
     "root_path": ".",
     "node_count": 354,
     "edge_count": 873,
@@ -729,7 +729,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a1c807f2e8a6baf58227311f664e13aff28791f69887ae2f90f83a0579c3f023",
+        "sha256": "09ab7f7da5598073346828d775b20844a4f6aeb7698b8df3dc2b4414d5db3e8f",
         "word_count": 3224,
         "verified_count": 1
       }
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-14T21:08:52Z",
+      "timestamp": "2026-09-14T22:01:15Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "7e266cfcce7d2359bde152c4ae944af4a877ee3e7d5455d99f9b9736fa22c446",
-        "word_count": 3151,
+        "sha256": "659d8ecf54ccbd6c73afa24d54632916204ac16032602b2433ec7d2523548bb1",
+        "word_count": 3180,
         "verified_count": 1
       }
     },
@@ -978,12 +978,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-14T20:44:03Z",
+      "timestamp": "2026-09-14T22:01:15Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1e8dcc48b050c9241afbf4b6830d8b6c580bb50eb839c4e96132b660d41e69ff",
+        "sha256": "d90e0eb3c2d7fa7bb2eb1e288fb36dc63481dac4372d00239fab42c9afc5abd3",
         "word_count": 697,
         "verified_count": 1
       }
@@ -12580,7 +12580,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 195,
+        "line_number": 197,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12594,7 +12594,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 196,
+        "line_number": 198,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -12609,7 +12609,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 197,
+        "line_number": 199,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -12623,7 +12623,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 197,
+        "line_number": 199,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12637,7 +12637,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 207,
+        "line_number": 209,
         "raw_target": "aws-batch.md"
       }
     },
@@ -12651,7 +12651,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 269,
+        "line_number": 271,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
