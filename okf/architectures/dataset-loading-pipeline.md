@@ -37,11 +37,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-11T20:37:00Z"
+  at: "2026-09-14T17:58:00Z"
 verified:
-  by: "codex/pr348-currency"
-  at: "2026-09-11T20:37:00Z"
-  method: "PR348 late security review: worker gateway activation carries optional cache prices and refuses stale snapshots. Dataset loading and publication behavior are unchanged; the focused worker check passed."
+  by: "codex/pr380-review"
+  at: "2026-09-14T17:58:00Z"
+  method: "Imported trial snapshots recover through a dedicated storage adapter with manifest byte/file preflight and bounded LRU cache eviction; 48 focused storage and startup tests passed."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -58,7 +58,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-11T22:55:00Z"
+timestamp: "2026-09-14T17:58:00Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -329,6 +329,14 @@ non-empty plan resolves its publication once before resolving any trials, and
 observed counts join each task-run projection to its exact import-provenance
 publication rather than counting every publication that shares the task.
 
+The stored `output_dir` keeps the importer host's content-addressed cache path.
+After authorization, another API host decodes its digest, closes the database
+session, and recovers the exact layered snapshot through a dedicated storage
+adapter. Manifest preflight enforces per-snapshot byte and file limits. The
+local artifact cache enforces total byte and file limits and evicts its least
+recently used complete snapshots. Missing, non-layered, or over-budget snapshots
+retain the existing unavailable-artifact response.
+
 ## Configuration Reference
 
 | Setting | Where | Default / value |
@@ -336,6 +344,8 @@ publication rather than counting every publication that shares the task.
 | `ApiSettings.dataset_catalog_root` | `services/api/src/ge_api/settings.py` | `~/HDD14TB/datasets/harbor-datasets` |
 | `ApiSettings.dataset_envelope_root` | same | `~/HDD14TB/envelopes` |
 | `ApiSettings.database_url` | same | `postgresql+asyncpg://ge:ge@localhost:5432/ge` |
+| `ApiSettings.trial_artifact_snapshot_max_bytes` / `_max_files` | same | 2 GiB / 100,000 files |
+| `ApiSettings.trial_artifact_cache_max_bytes` / `_max_files` | same | 8 GiB / 250,000 files |
 | Temporal frontend | `services/orchestrator` | `localhost:7233` |
 | API | `services/api` | `localhost:8000` |
 | `GcpBatchSettings.{project,region,bucket,dataset_boot_images}` | `packages/ge-core/src/ge_core/config.py` | unset refuses `gcpbatch` at submit time |

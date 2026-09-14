@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-13T15:08:03Z"
+timestamp: "2026-09-14T17:58:00Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "controller"
-  at: "2026-09-13T15:08:03Z"
-  method: "Model prices render as USD per million tokens without exponent notation and catalog refusal codes use readable labels; web type-check, lint, 1466 tests, and production build passed. Prior roster compaction and routing verification remains unchanged."
+  by: "codex/pr380-review"
+  at: "2026-09-14T17:58:00Z"
+  method: "API dependency wiring now gives imported-trial trace recovery a dedicated storage adapter; focused startup tests prove it is distinct from the workflow storage adapter. Harness routing behavior is unchanged."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -103,6 +103,11 @@ The API `model_catalogs.py` service supplies both agent and judge catalogs. It
 selects runnable credentials by provider and skips live CLI enumeration when the
 caller lacks a runnable subscription credential. After provider I/O, it rechecks
 API-key credential health and removes catalog models if the credential was revoked.
+
+API dependency wiring separates cold imported-trial artifact recovery from the
+primary object-storage adapter. Both point at the configured CAS, while their
+independent materialization semaphores keep trace browsing from occupying the
+slots used by task preparation and authoring.
 
 **Direct-API-key catalogs (ticket 191), extended to OAuth (ticket 192).**
 Three provider rows enumerate live over HTTP rather than a local CLI probe:
