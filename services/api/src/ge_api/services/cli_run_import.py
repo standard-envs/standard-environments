@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import tarfile
@@ -44,6 +45,7 @@ from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_CACHE_MAX_FILES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    resolve_retained_output_lease,
 )
 from ge_core.bundle import digest_from_bundle_path
 from ge_core.models.market import CredentialSource
@@ -704,6 +706,8 @@ def attach_stored_cli_artifacts(
     job: JobSubmission,
     trial: Trial,
     stored: StoredCliTrialArtifacts,
+    *,
+    previous_snapshot_files: dict[str, str] | None = None,
 ) -> bool:
     """Attach an immutable snapshot while retaining the trial-tree digest.
     The output path separately content-addresses the outer stored snapshot."""
@@ -723,6 +727,7 @@ def attach_stored_cli_artifacts(
         aggregate_upgrade = _aggregate_details_only_upgrade(
             Path(job.output_dir) if job.output_dir else None,
             stored.output_dir,
+            old_files=previous_snapshot_files,
         )
         if not legacy_outer_digest and not aggregate_upgrade:
             raise CliRunImportConflict("historical artifact snapshot changed")
@@ -754,9 +759,15 @@ def _snapshot_files(root: Path | None) -> dict[str, str] | None:
     return files
 
 
-def _aggregate_details_only_upgrade(old_root: Path | None, new_root: Path) -> bool:
+def _aggregate_details_only_upgrade(
+    old_root: Path | None,
+    new_root: Path,
+    *,
+    old_files: dict[str, str] | None = None,
+) -> bool:
     """Permit the one declared v1 snapshot repair and no other byte drift."""
-    old_files = _snapshot_files(old_root)
+    if old_files is None:
+        old_files = _snapshot_files(old_root)
     new_files = _snapshot_files(new_root)
     if old_files is None or new_files is None:
         return False
@@ -792,6 +803,34 @@ def _aggregate_details_only_upgrade(old_root: Path | None, new_root: Path) -> bo
     return True
 
 
+async def _recover_snapshot_files(
+    output_dir: str | None,
+    *,
+    storage: ObjectStorage,
+    artifact_cache_root: Path,
+    max_snapshot_bytes: int,
+    max_cache_bytes: int,
+    max_snapshot_files: int,
+    max_cache_files: int,
+) -> dict[str, str] | None:
+    if output_dir is None:
+        return None
+    resolved, _cache_root, _digest, lease = await resolve_retained_output_lease(
+        output_dir,
+        storage=storage,
+        artifact_cache_root=artifact_cache_root,
+        max_snapshot_bytes=max_snapshot_bytes,
+        max_cache_bytes=max_cache_bytes,
+        max_snapshot_files=max_snapshot_files,
+        max_cache_files=max_cache_files,
+    )
+    try:
+        return await asyncio.to_thread(_snapshot_files, resolved)
+    finally:
+        if lease is not None:
+            lease.close()
+
+
 async def _preserve_artifacts(
     session: AsyncSession,
     *,
@@ -812,6 +851,15 @@ async def _preserve_artifacts(
     if job is None or trial is None:
         raise CliRunImportConflict("projected artifact owner is incomplete")
     try:
+        previous_snapshot_files = await _recover_snapshot_files(
+            job.output_dir,
+            storage=storage,
+            artifact_cache_root=artifact_cache_root,
+            max_snapshot_bytes=max_snapshot_bytes,
+            max_cache_bytes=max_cache_bytes,
+            max_snapshot_files=max_snapshot_files,
+            max_cache_files=max_cache_files,
+        )
         stored = await store_cli_trial_artifacts(
             storage,
             artifact_cache_root,
@@ -824,7 +872,12 @@ async def _preserve_artifacts(
             max_snapshot_files=max_snapshot_files,
             max_cache_files=max_cache_files,
         )
-        changed = attach_stored_cli_artifacts(job, trial, stored)
+        changed = attach_stored_cli_artifacts(
+            job,
+            trial,
+            stored,
+            previous_snapshot_files=previous_snapshot_files,
+        )
     except CliRunImportConflict:
         raise
     except (

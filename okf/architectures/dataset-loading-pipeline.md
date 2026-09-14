@@ -41,11 +41,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-14T22:01:37Z"
+  at: "2026-09-14T22:04:50Z"
 verified:
   by: "codex/pr380-review"
-  at: "2026-09-14T22:01:37Z"
-  method: "Imported trial snapshots reclaim interrupted downloads, rebind copied live controls to projected jobs, and retain bounded reservations and reader leases; 47 focused checks pass."
+  at: "2026-09-14T22:04:50Z"
+  method: "Imported trial snapshots reclaim interrupted downloads, rebind copied live controls, and recover digest-backed baselines for the declared legacy reward-details repair; 60 focused checks pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -62,7 +62,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-14T22:01:37Z"
+timestamp: "2026-09-14T22:04:50Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -354,9 +354,12 @@ snapshots are immutable and never evicted from beneath an active reader,
 including cancellation between recovery and reading. During CLI projection,
 copied live metadata and its sealed authoritative trajectory are rebound to the
 projected job UUID before upload, allowing UUID-based stream playback after a
-cross-host restore. A restore that cannot fit retains the existing
-unavailable-artifact response. Warm cache reads do not depend on object storage
-availability.
+cross-host restore. Before evaluating the one permitted legacy repair that adds
+reconstructed aggregate reward details, the importer recovers and leases the
+old digest-backed snapshot, hashes its file inventory, and then compares the new
+snapshot against that immutable baseline even if cache admission later evicts
+the local copy. A restore that cannot fit retains the existing unavailable-
+artifact response. Warm cache reads do not depend on object storage availability.
 
 ## Configuration Reference
 

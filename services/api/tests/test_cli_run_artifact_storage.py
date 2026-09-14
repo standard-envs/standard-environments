@@ -20,7 +20,10 @@ from ge_api.services.cli_run_artifact_storage import (
     StoredCliTrialArtifacts,
     store_cli_trial_artifacts,
 )
-from ge_api.services.cli_run_import import attach_stored_cli_artifacts
+from ge_api.services.cli_run_import import (
+    _recover_snapshot_files,
+    attach_stored_cli_artifacts,
+)
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     list_artifacts,
@@ -1171,6 +1174,59 @@ def test_attach_allows_only_the_aggregate_details_snapshot_upgrade(
     assert attach_stored_cli_artifacts(job, trial, stored) is True
     assert trial.artifacts_digest == stored.trial_digest
     assert job.output_dir == str(new)
+
+
+@pytest.mark.asyncio
+async def test_evicted_baseline_can_authorize_aggregate_details_upgrade(
+    tmp_path: Path,
+) -> None:
+    old = tmp_path / "old"
+    (old / "trial/verifier").mkdir(parents=True)
+    (old / "trial/result.json").write_text("{}\n")
+    storage = LocalFileStorage(tmp_path / "object-store")
+    uploaded = await storage.put_dir_layered(old)
+    remote_path = f"/other-host/cache/{uploaded.digest.replace(':', '-')}"
+    cache = tmp_path / "artifact-cache"
+    previous_files = await _recover_snapshot_files(
+        remote_path,
+        storage=storage,
+        artifact_cache_root=cache,
+        max_snapshot_bytes=1024 * 1024,
+        max_cache_bytes=1024 * 1024,
+        max_snapshot_files=100,
+        max_cache_files=100,
+    )
+    shutil.rmtree(cache)
+
+    new = tmp_path / "new"
+    shutil.copytree(old, new)
+    (new / "trial/verifier/reward-details.json").write_text(
+        json.dumps(
+            {
+                "reward": {
+                    "score": 1.0,
+                    "kind": "historical-aggregate",
+                    "source": "verifier_result.rewards",
+                    "criteria": [{"id": "historical_aggregate:reward", "value": 1.0}],
+                }
+            }
+        )
+    )
+    job = type("Job", (), {"output_dir": remote_path})()
+    trial = type("Trial", (), {"artifacts_digest": "sha256:" + "a" * 64})()
+    stored = StoredCliTrialArtifacts(
+        snapshot_digest="sha256:" + "b" * 64,
+        trial_digest="sha256:" + "c" * 64,
+        output_dir=new,
+    )
+
+    assert previous_files is not None
+    assert attach_stored_cli_artifacts(
+        job,
+        trial,
+        stored,
+        previous_snapshot_files=previous_files,
+    )
 
 
 def test_attach_normalizes_the_legacy_outer_snapshot_digest(tmp_path: Path) -> None:
