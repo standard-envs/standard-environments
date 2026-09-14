@@ -259,6 +259,29 @@ class _HandleReplaced(ValueError):
     """The durable handle was atomically replaced between stat and read."""
 
 
+def _route_identity(entries: Any) -> Any:
+    """Agent entries minus Harbor ``kwargs``: a reasoning effort rides beside
+    the admitted route and does not change it (agent model effort, 2026-09-14)."""
+    if not isinstance(entries, list):
+        return entries
+    return [
+        {key: value for key, value in entry.items() if key != "kwargs"}
+        if isinstance(entry, dict)
+        else entry
+        for entry in entries
+    ]
+
+
+def _flat_scalar_mapping(value: Any) -> bool:
+    """Absent, or a str-keyed mapping of scalars: nothing nested reaches Harbor."""
+    if value is None:
+        return True
+    return isinstance(value, dict) and all(
+        isinstance(key, str) and isinstance(item, (str, int, float, bool))
+        for key, item in value.items()
+    )
+
+
 class LocalHarborRunner:
     """`JobRunner` backed by a local `harbor` CLI."""
 
@@ -467,7 +490,7 @@ class LocalHarborRunner:
                 {"name": target.harness, "model_name": target.harbor_model_name}
                 for target in spec.model_route.targets
             ]
-            if config.get("agents") != expected_agents:
+            if _route_identity(config.get("agents")) != expected_agents:
                 raise UnsafeModelRoute(
                     "Harbor config does not match the immutable admitted model route"
                 )
@@ -477,6 +500,8 @@ class LocalHarborRunner:
         for agent in agents:
             if not isinstance(agent, dict) or not isinstance(agent.get("name"), str):
                 raise UnsafeModelRoute("Harbor agent entry must name a harness")
+            if not _flat_scalar_mapping(agent.get("kwargs")):
+                raise UnsafeModelRoute("Harbor agent kwargs must be flat scalars")
             if ":" in agent["name"] or agent.get("import_path") is not None:
                 raise UnsafeModelRoute("User-supplied agent imports are not permitted")
             binding = custom_agent_binding(agent["name"])

@@ -129,6 +129,8 @@ export function judgeRouteRefusal(
 export interface RunLaunchRequest {
   selection: string | readonly RunTargetSelection[];
   model?: string;
+  /** Reasoning effort for the single native agent (2026-09-14). */
+  modelEffort?: string;
   credentialId?: string;
   judgeCredentialId?: string;
   env?: Record<string, string>;
@@ -266,6 +268,7 @@ export function configuredRunRequest({
       : {
           selection: first.harness,
           model: cliModel ?? first.providerModelId,
+          ...(first.modelEffort ? { modelEffort: first.modelEffort } : {}),
           credentialId: first.credentialId,
           judgeCredentialId: judgeCredentialId || undefined,
           env: judgeEnv,

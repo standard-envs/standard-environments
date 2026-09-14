@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-14T17:58:00Z"
+timestamp: "2026-09-14T20:22:13Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "controller"
-  at: "2026-09-14T17:58:00Z"
-  method: "API dependency wiring gives imported-trial trace recovery a dedicated storage adapter; 48 focused startup/storage tests passed. The roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes remain selectable, and the prior web verification remains green."
+  at: "2026-09-14T20:22:13Z"
+  method: "API dependency wiring gives imported-trial artifact and live-trajectory recovery a dedicated storage adapter with leased cache admission; current-main agent reasoning-effort selection and launch plumbing are preserved. Focused storage, stream, and startup checks pass; prior roster, BYO gateway, model-price, and catalog verification remains unchanged."
   status: pass
 stale_after: "2027-03-07"
 related:

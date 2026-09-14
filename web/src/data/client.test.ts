@@ -1711,6 +1711,47 @@ describe("platform jobs", () => {
     });
   });
 
+  it("sends the reasoning effort as model_effort on a single-agent run (2026-09-14)", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3" }),
+          { status: 200 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+            submitted_at: "2026-08-19T09:00:00Z",
+            kind: "harbor_run",
+            status: "pending",
+            trial_ids: [],
+          }),
+          { status: 202 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    await client.startRun({
+      taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      agent: "codex",
+      model: "openai/gpt-5.4",
+      modelEffort: "xhigh",
+      credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+    });
+
+    const [, init] = fetch.mock.calls[1] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({
+      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      agents: ["codex"],
+      models: ["openai/gpt-5.4"],
+      model_effort: "xhigh",
+      credential_id: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+    });
+  });
+
   it("submits the exact ordered target matrix with one caller-owned credential", async () => {
     const fetch = vi
       .fn()

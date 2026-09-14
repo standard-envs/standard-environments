@@ -388,6 +388,8 @@ export interface SubmitRunGroupInput {
   readonly run: {
     readonly agents?: readonly string[];
     readonly models?: readonly string[];
+    /** Reasoning effort for the single native agent, applied to every child job. */
+    readonly modelEffort?: string;
     readonly targets?: readonly {
       readonly harness: string;
       readonly providerModelId: string;
@@ -660,6 +662,7 @@ export async function submitRunGroup(
       run: {
         ...(input.run.agents ? { agents: input.run.agents } : {}),
         ...(input.run.models ? { models: input.run.models } : {}),
+        ...(input.run.modelEffort ? { model_effort: input.run.modelEffort } : {}),
         ...(input.run.targets
           ? {
               targets: input.run.targets.map((target) => ({

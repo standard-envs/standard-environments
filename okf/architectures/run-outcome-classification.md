@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-14T15:24:00Z"
+timestamp: "2026-09-14T20:22:13Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-14T15:24:00Z"
-  method: "Imported-trial artifact recovery: the exact GCS snapshot for trial 148c0e51-d4c3-4b07-b026-d17890808dfc materialized into a clean API cache and retained all nine ATIF steps; 25 artifact-storage tests and 39 applicable artifact API tests passed; authorization-before-storage, ordinary-path, missing-snapshot, and concurrent convergence cases are pinned. Trial outcome authority is unchanged."
+  at: "2026-09-14T20:22:13Z"
+  method: "Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
   status: pass
 stale_after: "2027-09-04"
 related:

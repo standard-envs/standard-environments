@@ -134,6 +134,17 @@ def test_an_effort_selector_needs_measured_efforts() -> None:
         _row(effort_env="FAKE_EFFORT")
 
 
+def test_an_agent_effort_kwarg_needs_the_effort_selector() -> None:
+    """The agent's Harbor kwarg is one more fact on the provider row (2026-09-14):
+    codex carries it, and no row may name a kwarg without its effort selector."""
+    with pytest.raises(ValueError, match="agent effort kwarg"):
+        _row(effort_agent_kwarg="reasoning_effort")
+    codex = MODEL_PROVIDERS["codex"]
+    assert codex.effort_agent_kwarg == "reasoning_effort"
+    assert codex.effort_env == "CODEX_MODEL_EFFORT"
+    assert MODEL_PROVIDERS["claude-code"].effort_agent_kwarg is None
+
+
 # The migration-literal substring alarm that lived here is RETIRED: the
 # byte-parity test in services/api/tests/test_migrations.py
 # (test_job_env_surface_derives_from_the_provider_table) supersedes it.

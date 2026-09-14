@@ -17,8 +17,8 @@ sources:
   - "services/api/tests/test_run_groups_api.py"
 verified:
   by: "controller"
-  at: "2026-09-11T20:35:00Z"
-  method: "Combined PR347 refresh locking with PR348 CheaperInference BYOK cancellation. Recorded credential identity and job-before-credential lock order remain explicit; focused credential, API, and worker checks passed. No live migration or deployment claimed."
+  at: "2026-09-14T19:32:23Z"
+  method: "PR 384 r1: run-group test adds an effort-cohort fingerprint case; explicit-credential retry behaviour unchanged; then as before: Combined PR347 refresh locking with PR348 CheaperInference BYOK cancellation. Recorded credential identity and job-before-credential lock order remain explicit; focused credential, API, and worker checks passed. No live migration or deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"

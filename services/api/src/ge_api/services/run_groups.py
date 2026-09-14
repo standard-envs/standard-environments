@@ -128,6 +128,9 @@ class ExecutionSnapshot:
     sandbox_region: str | None
     sandbox_machine_type: str | None
     sandbox_provisioning_model: str | None
+    #: Harbor `agents[].kwargs` shared by every entry (reasoning effort); empty
+    #: for historical groups so their fingerprints are unchanged.
+    agent_kwargs: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,6 +190,9 @@ def request_intent_digest(body: RunGroupSubmitRequest) -> str:
     intent = body.model_dump(mode="json")
     if body.run.parallelism is None:
         intent["run"].pop("parallelism", None)
+    if body.run.model_effort is None:
+        # Pre-PR groups were hashed without the key; keep their replays matching.
+        intent["run"].pop("model_effort", None)
     selection = intent["selection"]
     if selection["mode"] == "subset":
         selection["task_ids"] = sorted(selection["task_ids"])
@@ -248,6 +254,11 @@ def _group_comparison_fingerprint(
                     "targets": targets,
                     "environment": environment,
                     "env": dict(snapshot.env),
+                    **(
+                        {"agent_kwargs": dict(snapshot.agent_kwargs)}
+                        if snapshot.agent_kwargs
+                        else {}
+                    ),
                 },
             ),
             judge=JudgeIdentity(
@@ -289,6 +300,9 @@ def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
     intent = body.model_dump(mode="json")
     if body.run.parallelism is None:
         intent["run"].pop("parallelism", None)
+    if body.run.model_effort is None:
+        # Pre-PR groups were hashed without the key; keep their replays matching.
+        intent["run"].pop("model_effort", None)
     intent["run"].pop("automatic_retry")
     selection = intent["selection"]
     if selection["mode"] == "subset":
@@ -317,8 +331,15 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
     attempts = job.harbor_job_config.get("n_attempts")
     if not isinstance(attempts, int) or attempts < 1:
         raise RunGroupRefused("child job has no normalized attempt policy")
+    kwargs_by_entry = {
+        tuple(sorted((str(k), str(v)) for k, v in (entry.get("kwargs") or {}).items()))
+        for entry in entries
+    }
+    if len(kwargs_by_entry) != 1:
+        raise RunGroupRefused("child job agents carry different kwargs")
     return ExecutionSnapshot(
         targets=targets,
+        agent_kwargs=next(iter(kwargs_by_entry)),
         credentials=tuple(
             sorted(
                 ((binding.role, binding.credential_id) for binding in job.credentials),

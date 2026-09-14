@@ -960,4 +960,50 @@ describe("required credential choice launch (Devin, PR 379 r7)", () => {
     );
     expect(request).not.toHaveProperty("gateway");
   });
+
+  it("carries the target's reasoning effort into the launch request (2026-09-14)", () => {
+    const credentialId = "55555555-5555-4555-8555-555555555555";
+    const start = vi.fn().mockResolvedValue({});
+    const codex: AgentRosterEntry = {
+      name: "codex",
+      state: "available",
+      credentialProvider: "openai",
+      credentialKinds: ["api_key"],
+      satisfyingCredentialId: credentialId,
+      satisfyingCredentialSource: "byo_api_key",
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["openai"],
+        credentialChannel: "model_connection",
+        gatewaySmokeProven: false,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "credential_derived", choices: ["openai/gpt-6"] },
+    };
+
+    startConfiguredRun({
+      roster: [codex],
+      selectedTargets: [
+        {
+          harness: "codex",
+          providerModelId: "openai/gpt-6",
+          credentialId,
+          credentialSource: "byo_api_key",
+          modelEffort: "xhigh",
+        },
+      ],
+      judgeSources: [],
+      judgeBackend: "",
+      judgeModel: "",
+      judgeEffort: "",
+      judgeCredentialId: "",
+      sandboxProvider: "docker",
+      start,
+    });
+
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({ selection: "codex", modelEffort: "xhigh" }),
+    );
+  });
 });
