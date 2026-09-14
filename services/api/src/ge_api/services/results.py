@@ -358,7 +358,7 @@ def _read_trial_results(
     result_paths = (
         (root / name / "result.json" for name in sorted(included_directories))
         if included_directories is not None
-        else root.glob("*/result.json")
+        else sorted(root.glob("*/result.json"))
     )
     for result_path in result_paths:
         try:

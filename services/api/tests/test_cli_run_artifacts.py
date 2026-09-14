@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 
+import ge_api.services.cli_run_artifacts as cli_run_artifacts
 from ge_api.services.cli_run_artifacts import (
     DatasetPublicationTarget,
     inventory_cli_runs,
@@ -1610,6 +1612,74 @@ def test_unknown_analyzer_target_invalidates_selected_evidence(tmp_path: Path) -
     [issue] = inventory.issues
     assert issue.code == "run_evidence_invalid"
     assert issue.detail == "analysis trial targets an unknown source trial"
+
+
+def test_analyzer_identity_must_be_unique_across_analyzer_jobs(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    run.pop("analyze_job")
+    run["analyze_jobs"] = [
+        "jobs/example/analyze/run-1",
+        "jobs/example/analyze/run-2",
+    ]
+    verification_path.write_text(json.dumps(verification))
+
+    first = jobs_root / "example/analyze/run-1"
+    second = jobs_root / "example/analyze/run-2"
+    shutil.copytree(first, second)
+    shutil.rmtree(second / "analysis-0")
+    shutil.rmtree(second / "analysis-1")
+    second_job = json.loads((second / "result.json").read_text())
+    second_job["id"] = str(uuid4())
+    second_job["n_trials"] = 1
+    (second / "result.json").write_text(json.dumps(second_job))
+    aggregate = json.loads((second / "analysis.json").read_text())
+    aggregate["results"] = aggregate["results"][2:]
+    (second / "analysis.json").write_text(json.dumps(aggregate))
+    selected = json.loads((first / "analysis-0/result.json").read_text())
+    excluded_path = second / "analysis-2/result.json"
+    excluded = json.loads(excluded_path.read_text())
+    excluded["id"] = selected["id"]
+    excluded_path.write_text(json.dumps(excluded))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "analysis job contains duplicate trial identities"
+
+
+def test_invalid_selected_path_is_rejected_before_result_loading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["../../other-job/trial"]
+    run["excluded_trials"] = [
+        "task-a__trial",
+        "task-b__trial",
+        "task-c__trial",
+    ]
+    verification_path.write_text(json.dumps(verification))
+
+    def unexpected_read(*args: object, **kwargs: object) -> None:
+        raise AssertionError("invalid selection reached the shared result reader")
+
+    monkeypatch.setattr(cli_run_artifacts, "_read_trial_results", unexpected_read)
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "selected trial is absent from the source job"
 
 
 def test_trial_payload_name_must_match_its_source_directory(tmp_path: Path) -> None:

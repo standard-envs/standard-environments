@@ -364,13 +364,14 @@ def _assert_symlink_free_analysis_job(
 
 
 def _selected_analysis_directories(
-    directory: Path, selection: _TrialSelection | None
+    directory: Path,
+    selection: _TrialSelection | None,
+    trial_ids: set[UUID],
 ) -> frozenset[str] | None:
     if selection is None:
         return None
     known_trial_names = selection.selected | selection.excluded
     included: set[str] = set()
-    trial_ids: set[UUID] = set()
     for child in directory.iterdir():
         if (
             child.is_symlink()
@@ -451,9 +452,12 @@ def _analysis_index(
     value: object,
     *,
     selection: _TrialSelection | None,
+    trial_ids: set[UUID],
 ) -> _AnalysisIndex:
     directory, job_ref = _job_directory(jobs_root, value)
-    included_directories = _selected_analysis_directories(directory, selection)
+    included_directories = _selected_analysis_directories(
+        directory, selection, trial_ids
+    )
     selected_trial_names = selection.selected if selection is not None else None
     known_trial_names = (
         selection.selected | selection.excluded if selection is not None else None
@@ -561,11 +565,13 @@ def _analysis_indexes(
         raise ValueError("analyzer job references must be strings")
     if len(values) != len(set(cast(list[str], values))):
         raise ValueError("analyzer job references must be unique")
+    trial_ids: set[UUID] = set()
     return tuple(
         _analysis_index(
             jobs_root,
             value,
             selection=selection,
+            trial_ids=trial_ids,
         )
         for value in values
     )
@@ -788,6 +794,14 @@ def _inventory_dataset(
             if path.is_dir() and (path / "lock.json").is_file()
         )
         if selection is not None:
+            if selection.selected.difference(source_trial_names):
+                raise ValueError("selected trial is absent from the source job")
+            if selection.excluded.difference(source_trial_names):
+                raise ValueError("excluded trial is absent from the source job")
+            if selection.selected.union(selection.excluded) != source_trial_names:
+                raise ValueError(
+                    "selected_trials and excluded_trials must cover the source job"
+                )
             _assert_unique_trial_identities(source_directory, source_trial_names)
         batch = _read_trial_results(
             source_directory,
@@ -803,14 +817,6 @@ def _inventory_dataset(
             ),
         )
         if selection is not None:
-            if selection.selected.difference(source_trial_names):
-                raise ValueError("selected trial is absent from the source job")
-            if selection.excluded.difference(source_trial_names):
-                raise ValueError("excluded trial is absent from the source job")
-            if selection.selected.union(selection.excluded) != source_trial_names:
-                raise ValueError(
-                    "selected_trials and excluded_trials must cover the source job"
-                )
             missing = selection.selected.difference(candidates)
             if missing:
                 raise ValueError("selected trial is absent or unreadable")
