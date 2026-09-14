@@ -371,11 +371,9 @@ def _selected_analysis_directories(
     known_trial_names = selection.selected | selection.excluded
     included: set[str] = set()
     for child in directory.iterdir():
-        if (
-            child.is_symlink()
-            or not child.is_dir()
-            or not (child / "lock.json").exists()
-        ):
+        if child.is_symlink():
+            raise ValueError("analysis trial directory is symlinked")
+        if not child.is_dir() or not (child / "lock.json").exists():
             continue
         result_path = child / "result.json"
         if result_path.is_symlink():

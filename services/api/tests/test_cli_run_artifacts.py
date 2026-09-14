@@ -1519,6 +1519,30 @@ def test_symlink_in_excluded_analyzer_trial_does_not_block_selected_trials(
     assert inventory.issues == ()
 
 
+def test_symlinked_analyzer_trial_directory_cannot_hide_selected_evidence(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    selected = jobs_root / "example/analyze/run-1/analysis-0"
+    moved = tmp_path / "selected-analyzer-attempt"
+    selected.rename(moved)
+    selected.symlink_to(moved, target_is_directory=True)
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "analysis trial directory is symlinked"
+
+
 def test_unreadable_analyzer_attempt_cannot_disappear_from_selected_evidence(
     tmp_path: Path,
 ) -> None:

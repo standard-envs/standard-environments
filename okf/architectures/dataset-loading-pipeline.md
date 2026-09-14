@@ -39,11 +39,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-14T22:23:28Z"
+  at: "2026-09-14T22:45:47Z"
 verified:
   by: "codex/pr381-review"
-  at: "2026-09-14T22:23:28Z"
-  method: "Explicit CLI-run selection validates source coverage before path construction, preserves readable UUID checks across excessive JSON, and rejects unreadable selected analyzer evidence; 65 focused checks pass."
+  at: "2026-09-14T22:45:47Z"
+  method: "Explicit CLI-run selection preserves readable UUID checks across excessive JSON and rejects unreadable or symlink-hidden selected analyzer evidence; 66 focused checks pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -60,7 +60,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-14T22:23:28Z"
+timestamp: "2026-09-14T22:45:47Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -354,8 +354,10 @@ otherwise excessive excluded payload cannot hide a collision, while any selected
 analyzer result that the shared reader cannot sanitize invalidates the run. Source
 coverage is checked before selected names construct reader paths, and analyzer
 UUID uniqueness spans every job named by `analyze_jobs`, not only each job in
-isolation. Shared result reads retain deterministic path ordering with or without
-an explicit directory subset.
+isolation. A symlinked analyzer-attempt directory is rejected before filtering
+because its target identity cannot be proven to belong only to an excluded trial.
+Shared result reads retain deterministic path ordering with or without an explicit
+directory subset.
 
 ## Configuration Reference
 
