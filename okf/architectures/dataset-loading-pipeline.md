@@ -20,6 +20,8 @@ sources:
   - resource: "services/api/src/ge_api/services/dataset_admission.py"
   - resource: "services/api/src/ge_api/services/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/services/cli_run_import.py"
+  - resource: "services/api/src/ge_api/services/cli_run_artifacts.py"
+  - resource: "services/api/src/ge_api/services/results.py"
   - resource: "services/api/src/ge_api/routers/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/db/tables/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/cli.py"
@@ -37,11 +39,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-11T20:37:00Z"
+  at: "2026-09-14T21:31:00Z"
 verified:
-  by: "codex/pr348-currency"
-  at: "2026-09-11T20:37:00Z"
-  method: "PR348 late security review: worker gateway activation carries optional cache prices and refuses stale snapshots. Dataset loading and publication behavior are unchanged; the focused worker check passed."
+  by: "codex/pr381-review"
+  at: "2026-09-14T21:31:00Z"
+  method: "Explicit CLI-run selection excludes failed source and analyzer trials only after directory, target, and UUID evidence is validated; 60 focused importer checks pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -58,7 +60,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-11T22:55:00Z"
+timestamp: "2026-09-14T21:31:00Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -328,6 +330,15 @@ apply reports still count already-observed task runs for that publication. A
 non-empty plan resolves its publication once before resolving any trials, and
 observed counts join each task-run projection to its exact import-provenance
 publication rather than counting every publication that shares the task.
+
+An accepted run may retain an explicit non-empty `selected_trials` set and a
+disjoint `excluded_trials` set whose union exactly covers its lock-backed
+source trial directories. Only selected trials are projected. Analyzer
+evidence applies the same target selection, while preflight still requires
+every lock-backed analyzer attempt to have a readable result, a valid target,
+and a UUID unique across selected and excluded directories. Malformed files
+inside a proven excluded analyzer directory do not quarantine selected trials;
+unreadable identity evidence cannot silently turn an attempt into an exclusion.
 
 ## Configuration Reference
 
