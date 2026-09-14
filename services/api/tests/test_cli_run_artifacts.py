@@ -1250,6 +1250,51 @@ def test_selected_and_excluded_trials_must_be_disjoint(tmp_path: Path) -> None:
     assert issue.detail == "selected_trials and excluded_trials must be disjoint"
 
 
+def test_excluded_trials_requires_selected_trials(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    verification["runs"][0]["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "excluded_trials requires selected_trials"
+
+
+def test_unreadable_excluded_trial_does_not_block_selected_trials(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["trials"] = run["trials"][:2]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    analysis_path = jobs_root / "example/analyze/run-1/analysis.json"
+    analysis = json.loads(analysis_path.read_text())
+    analysis["results"] = analysis["results"][:2]
+    analysis_path.write_text(json.dumps(analysis))
+    (jobs_root / "example/source/run-1/task-c__trial/result.json").write_text(
+        "{not json"
+    )
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert {trial.trial_name for trial in dataset.trials} == {
+        "task-a__trial",
+        "task-b__trial",
+    }
+    assert inventory.issues == ()
+
+
 @pytest.mark.parametrize(
     "job_ref",
     ["newest under jobs/example/source", "../outside", "/tmp/outside"],

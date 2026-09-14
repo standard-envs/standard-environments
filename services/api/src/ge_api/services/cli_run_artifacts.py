@@ -201,7 +201,10 @@ def _source_task_hints(run: Mapping[str, Any]) -> dict[str, str]:
 
 def _selected_trial_names(run: Mapping[str, Any]) -> frozenset[str] | None:
     raw_selected = run.get("selected_trials")
+    raw_excluded = run.get("excluded_trials")
     if raw_selected is None:
+        if raw_excluded is not None:
+            raise ValueError("excluded_trials requires selected_trials")
         return None
     if (
         not isinstance(raw_selected, list)
@@ -212,7 +215,6 @@ def _selected_trial_names(run: Mapping[str, Any]) -> frozenset[str] | None:
         raise ValueError("selected_trials must be a non-empty list of unique names")
     selected = frozenset(cast(list[str], raw_selected))
 
-    raw_excluded = run.get("excluded_trials")
     if raw_excluded is not None:
         if (
             not isinstance(raw_excluded, list)
@@ -655,7 +657,7 @@ def _inventory_dataset(
         ]
 
     batch = _read_trial_results(source_directory)
-    if batch.unreadable:
+    if batch.unreadable and selected_trial_names is None:
         issues.append(
             InventoryIssue(
                 dataset_id,
