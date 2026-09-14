@@ -17,8 +17,8 @@ sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "controller"
-  at: "2026-09-13T15:08:03Z"
-  method: "Model prices render as USD per million tokens without exponent notation and catalog refusal codes use readable labels; web type-check, lint, 1466 tests, and production build passed. Prior roster compaction and routing verification remains unchanged."
+  at: "2026-09-14T14:24:08Z"
+  method: "roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: Model prices render as USD per million tokens without exponent notation and catalog refusal codes use readable labels; web type-check, lint, 1466 tests, and production build passed. Prior roster compaction and routing verification remains unchanged."
   status: pass
 stale_after: "2027-03-07"
 related:
