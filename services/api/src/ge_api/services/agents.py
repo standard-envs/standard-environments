@@ -51,7 +51,11 @@ from ge_core.harbor.provider_support import (
     harness_is_credentialless,
     harness_key_path_is_reachable,
 )
-from ge_core.models.agent_roster import AgentAvailability, ModelCatalogState
+from ge_core.models.agent_roster import (
+    AgentAvailability,
+    ModelCatalogState,
+    NativeAgentDefinition,
+)
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
@@ -255,11 +259,14 @@ def _openrouter_compatible(
     ]
 
 
-def _launch_options(harness: str) -> list[LaunchOptionRead]:
-    """The pinned agent's user-facing tunables; an unpinned harness has none."""
+def _launch_options(definition: NativeAgentDefinition) -> list[LaunchOptionRead]:
+    """A degraded definition skips discovery and a loader failure yields none:
+    the roster degrades, it never turns into a 500 (Codex, PR 387)."""
+    if definition.error is not None or definition.discovery_fallback:
+        return []
     try:
-        options = user_facing_launch_options(harness)
-    except LaunchOptionRefused:
+        options = user_facing_launch_options(definition.name)
+    except (LaunchOptionRefused, ImportError, ValueError):
         return []
     return [
         LaunchOptionRead(
@@ -775,7 +782,7 @@ async def list_agent_roster(
                 credential_choices=credential_choices,
                 credential_choice_required=credential_choice_required,
                 credential_choice_overflow=credential_choice_overflow,
-                launch_options=_launch_options(definition.name),
+                launch_options=_launch_options(definition),
                 accepts_model_effort=_accepts_model_effort(catalogs, definition.name),
                 reason=reason,
                 model_catalog=model_catalog,

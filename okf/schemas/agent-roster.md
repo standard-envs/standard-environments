@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-14T20:44:03Z"
+timestamp: "2026-09-14T21:08:52Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -20,8 +20,8 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
 verified:
   by: "controller"
-  at: "2026-09-14T20:44:03Z"
-  method: "launch-options layer 2: launch_options per roster item from Harbor declarations; roster suite green; then as before: PR 384 r2: accepts_model_effort from the provider row's effort kwarg; roster suites green; then as before: PR 379 r7: workbench and launch request honour credential choices; web 928 green; then as before: PR 379 r6: credential_choices described as the offered subset; then as before: PR 379 r5: offered-only picker and OpenRouter choice rule; roster suites 70 green; then as before: PR 379 r4: credential_choice_overflow cap documented; roster suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
+  at: "2026-09-14T21:08:52Z"
+  method: "PR 387 r1: launch option discovery skips degraded definitions and swallows loader failures; then as before: launch-options layer 2: launch_options per roster item from Harbor declarations; roster suite green; then as before: PR 384 r2: accepts_model_effort from the provider row's effort kwarg; roster suites green; then as before: PR 379 r7: workbench and launch request honour credential choices; web 928 green; then as before: PR 379 r6: credential_choices described as the offered subset; then as before: PR 379 r5: offered-only picker and OpenRouter choice rule; roster suites 70 green; then as before: PR 379 r4: credential_choice_overflow cap documented; roster suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
   status: pass
 stale_after: "2027-08-31"
 related:

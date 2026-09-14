@@ -5882,6 +5882,75 @@ async def test_agent_options_separate_fingerprints_and_alias_the_effort(
     }
 
 
+async def test_a_generic_effort_option_replays_a_group_launched_with_the_alias(
+    client, session, users, fake_catalogs
+) -> None:
+    """Devin (PR 387): `model_effort` and `agent_options[<effort kwarg>]` are one
+    intent, so a replay in the other syntax returns the same group, not 409."""
+    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    dataset_id, tasks = await _benchmark(session, count=1)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "alias replay",
+            "secret": "sk-proj-" + "W8kDn3s" * 7,
+        },
+        headers=as_user(USER),
+    )
+    assert credential.status_code == 201, credential.text
+
+    def request(run: dict) -> dict:
+        return {
+            "dataset_id": str(dataset_id),
+            "selection": {"mode": "subset", "task_ids": [str(tasks[0].task_id)]},
+            "idempotency_key": "alias-replay",
+            "run": {
+                "agents": ["codex"],
+                "models": ["openai/gpt-5.4-mini"],
+                "sandbox": {"provider": "docker"},
+                **run,
+            },
+        }
+
+    alias = RunGroupSubmitRequest.model_validate(request({"model_effort": "xhigh"}))
+    generic = RunGroupSubmitRequest.model_validate(
+        request({"agent_options": {"reasoning_effort": "xhigh"}})
+    )
+    both = RunGroupSubmitRequest.model_validate(
+        request(
+            {
+                "model_effort": "xhigh",
+                "agent_options": {"reasoning_effort": "xhigh", "web_search": "live"},
+            }
+        )
+    )
+    assert run_groups_service.request_intent_digest(
+        alias
+    ) == run_groups_service.request_intent_digest(generic)
+    assert run_groups_service._legacy_default_retry_digest(
+        alias
+    ) == run_groups_service._legacy_default_retry_digest(generic)
+    # An extra generic option is a different intent.
+    assert run_groups_service.request_intent_digest(
+        both
+    ) != run_groups_service.request_intent_digest(alias)
+
+    created = await client.post(
+        "/run-groups", json=request({"model_effort": "xhigh"}), headers=as_user(USER)
+    )
+    replay = await client.post(
+        "/run-groups",
+        json=request({"agent_options": {"reasoning_effort": "xhigh"}}),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 202, created.text
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["group_id"] == created.json()["group_id"]
+
+
 async def test_group_freezes_resolved_credential_target_and_sandbox(
     client, session, users, monkeypatch, fake_catalogs
 ) -> None:

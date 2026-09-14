@@ -3818,6 +3818,43 @@ async def test_roster_publishes_launch_options_from_harbor_declarations(
         assert denied.isdisjoint(names), (item["name"], names)
 
 
+def test_roster_launch_options_degrade_with_the_definition(monkeypatch) -> None:
+    """Codex (PR 387): a degraded definition skips option discovery, and a loader
+    failure yields no options instead of turning `/agents` into a 500."""
+    from ge_api.services import agents as agents_service
+    from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+
+    degraded = NativeAgentDefinition(
+        name="codex",
+        credential_provider=None,
+        credential_kinds=(),
+        model_catalog_state=ModelCatalogState.UNKNOWN,
+        error="ImportError while loading the pinned Harbor agent class",
+    )
+    healthy = NativeAgentDefinition(
+        name="codex",
+        credential_provider=CredentialProvider.OPENAI,
+        credential_kinds=(CredentialKind.API_KEY,),
+        model_catalog_state=ModelCatalogState.RUNTIME_DEFAULT,
+    )
+    calls: list[str] = []
+
+    def must_not_load(harness: str):
+        calls.append(harness)
+        raise RuntimeError("a degraded definition must not retry the import")
+
+    monkeypatch.setattr(agents_service, "user_facing_launch_options", must_not_load)
+    assert agents_service._launch_options(degraded) == []
+    assert calls == []
+    for failure in (ModuleNotFoundError("harbor"), ValueError("custom class missing")):
+
+        def loader_fails(harness: str, failure=failure):
+            raise failure
+
+        monkeypatch.setattr(agents_service, "user_facing_launch_options", loader_fails)
+        assert agents_service._launch_options(healthy) == []
+
+
 async def test_roster_says_which_agents_accept_a_model_effort(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:

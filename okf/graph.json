@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T12:48:26.763126+00:00",
+    "extracted_at": "2026-09-15T12:48:27.471489+00:00",
     "root_path": ".",
     "node_count": 354,
     "edge_count": 873,
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-14T20:44:03Z",
+      "timestamp": "2026-09-14T21:08:52Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "67853a33bedcf2618b6382fb2223d76290feff78cf57203d593d348a12d51846",
+        "sha256": "e795422472f241dd7350a86ee20c5a735725f4fbefdcc262289a278470c22487",
         "word_count": 942,
         "verified_count": 1
       }
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-15T12:48:26Z",
+      "timestamp": "2026-09-15T12:48:27Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "841fba856e1bc8c02ff60451d920ea58d6198284add579312d977b7c3b676ca0",
+        "sha256": "a1c807f2e8a6baf58227311f664e13aff28791f69887ae2f90f83a0579c3f023",
         "word_count": 3224,
         "verified_count": 1
       }
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-14T20:44:03Z",
+      "timestamp": "2026-09-14T21:08:52Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "624a965056f8c2f3e30876c61606c764cd9b71e05f237c5b1ef53b24162d6c15",
-        "word_count": 3116,
+        "sha256": "7e266cfcce7d2359bde152c4ae944af4a877ee3e7d5455d99f9b9736fa22c446",
+        "word_count": 3151,
         "verified_count": 1
       }
     },
@@ -1752,12 +1752,12 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-14T20:44:03Z",
+      "timestamp": "2026-09-14T21:08:52Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "746dba61aef671f2f8073a67854f9f76f7c408237cc0f364437877ea11e251e8",
+        "sha256": "5db2a4b66cdb3d6bbe138838fd42ea4e9dcc467c16aa0ad45032d597c3abf089",
         "word_count": 1558,
         "verified_count": 1
       }
@@ -12580,7 +12580,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 192,
+        "line_number": 195,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12594,7 +12594,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 193,
+        "line_number": 196,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -12609,7 +12609,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 194,
+        "line_number": 197,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -12623,7 +12623,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 194,
+        "line_number": 197,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12637,7 +12637,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 204,
+        "line_number": 207,
         "raw_target": "aws-batch.md"
       }
     },
@@ -12651,7 +12651,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 266,
+        "line_number": 269,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
