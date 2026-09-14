@@ -31,6 +31,13 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import bundle_path, digest_from_bundle_path
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.layer_manifest import decode_layer_manifest
+from ge_core.live_trajectory import (
+    LiveStreamMeta,
+    LiveStreamState,
+    make_stream_ref,
+    write_authoritative,
+    write_meta,
+)
 
 
 def _write_source(root: Path) -> tuple[Path, Path, str]:
@@ -245,13 +252,16 @@ def test_cross_process_reservation_counts_against_cache_capacity(
     cache = tmp_path / "api-cache"
     locks = cache / ".materialisation-locks"
     locks.mkdir(parents=True)
+    active_download = cache / ".downloads/snapshot-active"
+    active_download.mkdir(parents=True)
     lock_path = locks / f"sha256-{'a' * 64}"
     script = """
 import fcntl, json, pathlib, sys
 path = pathlib.Path(sys.argv[1])
 with path.open('a+b') as handle:
     fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-    handle.write(json.dumps({'bytes': 8, 'files': 2}).encode())
+    reservation = {'bytes': 8, 'files': 2, 'download': 'snapshot-active'}
+    handle.write(json.dumps(reservation).encode())
     handle.flush()
     print('ready', flush=True)
     sys.stdin.read(1)
@@ -272,11 +282,28 @@ with path.open('a+b') as handle:
             required_files=1,
             max_files=2,
         )
+        assert active_download.is_dir()
     finally:
         if process.stdin is not None:
             process.stdin.write("x")
             process.stdin.close()
         process.wait(timeout=5)
+
+
+def test_cache_admission_reclaims_abandoned_download(tmp_path: Path) -> None:
+    cache = tmp_path / "api-cache"
+    abandoned = cache / ".downloads/snapshot-abandoned"
+    abandoned.mkdir(parents=True)
+    (abandoned / "partial").write_bytes(b"partial")
+
+    assert trial_artifacts._artifact_cache_has_capacity(
+        cache,
+        required_bytes=1,
+        max_bytes=1,
+        required_files=1,
+        max_files=1,
+    )
+    assert not abandoned.exists()
 
 
 @pytest.mark.asyncio
@@ -288,9 +315,7 @@ async def test_materialisation_lock_registry_is_bounded(
 
     for ordinal in range(100):
         digest = f"sha256:{ordinal:064x}"
-        async with trial_artifacts._exclusive_snapshot_materialisation(
-            cache, digest
-        ):
+        async with trial_artifacts._exclusive_snapshot_materialisation(cache, digest):
             pass
 
     locks = cache / ".materialisation-locks"
@@ -682,6 +707,44 @@ async def test_store_cli_trial_artifacts_uploads_and_materialises_complete_snaps
         "harbor.log",
         "verifier/reward-details.json",
     }
+
+
+@pytest.mark.asyncio
+async def test_store_cli_trial_artifacts_rebinds_live_stream_identity(
+    tmp_path: Path,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    source_ref = make_stream_ref(uuid4(), trial_name)
+    trajectory = {"schema_version": "ATIF-v1.7", "steps": []}
+    write_authoritative(source_trial, trajectory, stream_ref=source_ref)
+    write_meta(
+        source_trial,
+        LiveStreamMeta(
+            stream_ref=source_ref,
+            trial_name=trial_name,
+            agent_name="codex",
+            state=LiveStreamState.COMPLETE,
+        ),
+    )
+    projected_job_id = uuid4()
+
+    stored = await store_cli_trial_artifacts(
+        LocalFileStorage(tmp_path / "object-store"),
+        tmp_path / "artifact-cache",
+        projected_job_id=projected_job_id,
+        trial_name=trial_name,
+        source_job_dir=source_job,
+        source_trial_dir=source_trial,
+    )
+
+    projected_trial = stored.output_dir / trial_name
+    projected_ref = make_stream_ref(projected_job_id, trial_name)
+    meta = json.loads((projected_trial / ".ge-live/meta.json").read_text())
+    authoritative = json.loads(
+        (projected_trial / ".ge-live/trajectory.json").read_text()
+    )
+    assert meta["stream_ref"] == projected_ref
+    assert authoritative == {"stream_ref": projected_ref, "trajectory": trajectory}
 
 
 @pytest.mark.asyncio

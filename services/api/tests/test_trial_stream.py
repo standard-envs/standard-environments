@@ -7,6 +7,7 @@ import shutil
 import threading
 from contextlib import suppress
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -21,6 +22,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.authoring import create_or_resume_draft
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.cli_run_artifact_storage import store_cli_trial_artifacts
 from ge_api.services.trial_stream import current_attempt_failure, resolve_trial_stream
 from ge_api.services.trial_stream_auth_cache import (
     TrialStreamAuthorizationCache,
@@ -997,7 +999,7 @@ async def test_imported_trial_stream_recovers_its_cross_host_snapshot(
     client, session, users, stream_task, tmp_path, api_app
 ) -> None:
     job, trial_dir = await _stream_job(session, stream_task, tmp_path)
-    _terminal_stream(job, trial_dir)
+    _terminal_stream(SimpleNamespace(job_id=uuid4()), trial_dir)
     session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
     session.add(
         Trial(
@@ -1012,9 +1014,17 @@ async def test_imported_trial_stream_recovers_its_cross_host_snapshot(
             harbor_payload={},
         )
     )
-    stored = await api_app.state.services.storage.put_dir_layered(Path(job.output_dir))
+    stored = await store_cli_trial_artifacts(
+        api_app.state.services.storage,
+        tmp_path / "import-cache",
+        projected_job_id=job.job_id,
+        trial_name=trial_dir.name,
+        source_job_dir=Path(job.output_dir),
+        source_trial_dir=trial_dir,
+    )
     shutil.rmtree(Path(job.output_dir))
-    job.output_dir = f"/other-host/cli-cache/{stored.digest.replace(':', '-')}"
+    shutil.rmtree(tmp_path / "import-cache")
+    job.output_dir = f"/other-host/cli-cache/{stored.snapshot_digest.replace(':', '-')}"
     await session.flush()
 
     response = await client.get(

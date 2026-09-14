@@ -20,7 +20,9 @@ sources:
   - resource: "services/api/src/ge_api/services/dataset_admission.py"
   - resource: "services/api/src/ge_api/services/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/services/cli_run_import.py"
+  - resource: "services/api/src/ge_api/services/cli_run_artifact_storage.py"
   - resource: "services/api/src/ge_api/services/trial_artifacts.py"
+  - resource: "services/api/src/ge_api/services/trial_stream.py"
   - resource: "services/api/src/ge_api/routers/trials.py"
   - resource: "services/api/src/ge_api/routers/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/db/tables/dataset_pipelines.py"
@@ -39,11 +41,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-14T21:28:18Z"
+  at: "2026-09-14T22:01:37Z"
 verified:
   by: "codex/pr380-review"
-  at: "2026-09-14T21:28:18Z"
-  method: "Imported trial snapshots use bounded capacity reservations, a fixed cross-process lock registry, and leases that survive admission through reading; 45 focused recovery and cancellation checks pass."
+  at: "2026-09-14T22:01:37Z"
+  method: "Imported trial snapshots reclaim interrupted downloads, rebind copied live controls to projected jobs, and retain bounded reservations and reader leases; 47 focused checks pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -60,7 +62,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-14T21:28:18Z"
+timestamp: "2026-09-14T22:01:37Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -345,10 +347,16 @@ adapter. Manifest preflight enforces per-snapshot byte and entry limits. The
 local artifact cache reserves total bytes and entries under a short
 cross-process admission lock, then downloads outside it. A fixed 256-slot lock
 registry coalesces same-digest restores without accumulating one inode per
-historical digest. Complete snapshots are immutable and never evicted from
-beneath an active reader, including cancellation between recovery and reading;
-a restore that cannot fit retains the existing unavailable-artifact response.
-Warm cache reads do not depend on object storage availability.
+historical digest. Each active reservation names its temporary download, so
+later admission removes directories left by terminated restore processes while
+preserving downloads whose process still holds its reservation lock. Complete
+snapshots are immutable and never evicted from beneath an active reader,
+including cancellation between recovery and reading. During CLI projection,
+copied live metadata and its sealed authoritative trajectory are rebound to the
+projected job UUID before upload, allowing UUID-based stream playback after a
+cross-host restore. A restore that cannot fit retains the existing
+unavailable-artifact response. Warm cache reads do not depend on object storage
+availability.
 
 ## Configuration Reference
 

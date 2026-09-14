@@ -104,7 +104,7 @@ DEFAULT_ARTIFACT_CACHE_MAX_BYTES = 8 * 1024**3
 DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES = 100_000
 DEFAULT_ARTIFACT_CACHE_MAX_FILES = 250_000
 _ARTIFACT_RECOVERY_LOCK = asyncio.Lock()
-_ARTIFACT_CACHE_RESERVATIONS: dict[Path, tuple[int, int]] = {}
+_ARTIFACT_CACHE_RESERVATIONS: dict[Path, tuple[int, int, str | None]] = {}
 _MATERIALISATION_LOCK_SHARDS = 256
 
 #: Largest raw transcript this API will fully read and re-fold (181). Above
@@ -431,15 +431,18 @@ async def _materialise_retained_bundle(
                     )
                 if not has_capacity:
                     return None, None
+                downloads = artifact_cache_root / ".downloads"
+                downloads.mkdir(mode=0o700, parents=True, exist_ok=True)
+                download_root = Path(
+                    tempfile.mkdtemp(prefix="snapshot-", dir=downloads)
+                )
                 _set_artifact_cache_reservation(
                     reservation_handle,
                     required_bytes=required_bytes,
                     required_files=required_files,
+                    download_name=download_root.name,
                 )
 
-            downloads = artifact_cache_root / ".downloads"
-            downloads.mkdir(mode=0o700, parents=True, exist_ok=True)
-            download_root = Path(tempfile.mkdtemp(prefix="snapshot-", dir=downloads))
             downloaded = await materialise_bundle(storage, digest, download_root)
 
             async with (
@@ -533,15 +536,24 @@ def _set_artifact_cache_reservation(
     *,
     required_bytes: int | None = None,
     required_files: int | None = None,
+    download_name: str | None = None,
 ) -> None:
     path = Path(handle.name)
     handle.seek(0)
     handle.truncate()
     if required_bytes is not None and required_files is not None:
-        _ARTIFACT_CACHE_RESERVATIONS[path] = (required_bytes, required_files)
+        _ARTIFACT_CACHE_RESERVATIONS[path] = (
+            required_bytes,
+            required_files,
+            download_name,
+        )
         handle.write(
             json.dumps(
-                {"bytes": required_bytes, "files": required_files},
+                {
+                    "bytes": required_bytes,
+                    "files": required_files,
+                    "download": download_name,
+                },
                 separators=(",", ":"),
             ).encode()
         )
@@ -550,7 +562,9 @@ def _set_artifact_cache_reservation(
     handle.flush()
 
 
-def _active_artifact_cache_reservations(root: Path) -> tuple[int, int]:
+def _active_artifact_cache_reservations(
+    root: Path,
+) -> tuple[int, int, frozenset[str] | None]:
     local = {
         path: required
         for path, required in _ARTIFACT_CACHE_RESERVATIONS.items()
@@ -558,11 +572,12 @@ def _active_artifact_cache_reservations(root: Path) -> tuple[int, int]:
     }
     total_bytes = sum(required[0] for required in local.values())
     total_files = sum(required[1] for required in local.values())
+    active_downloads = {required[2] for required in local.values() if required[2]}
     reservations = Path(root) / ".materialisation-locks"
     try:
         paths = tuple(reservations.iterdir())
     except OSError:
-        return 0, 0
+        return 0, 0, frozenset()
     for path in paths:
         if path in local:
             continue
@@ -581,19 +596,49 @@ def _active_artifact_cache_reservations(root: Path) -> tuple[int, int]:
                 value = json.loads(raw)
                 required_bytes = value.get("bytes")
                 required_files = value.get("files")
+                download_name = value.get("download")
                 if not isinstance(required_bytes, int) or not isinstance(
                     required_files, int
                 ):
                     raise ValueError("invalid artifact cache reservation") from None
+                if download_name is not None and (
+                    not isinstance(download_name, str)
+                    or not download_name.startswith("snapshot-")
+                    or Path(download_name).name != download_name
+                ):
+                    raise ValueError("invalid artifact cache reservation") from None
                 total_bytes += required_bytes
                 total_files += required_files
+                if download_name is not None:
+                    active_downloads.add(download_name)
             else:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         except (OSError, ValueError, json.JSONDecodeError):
-            return 2**63 - 1, 2**63 - 1
+            return 2**63 - 1, 2**63 - 1, None
         finally:
             handle.close()
-    return total_bytes, total_files
+    return total_bytes, total_files, frozenset(active_downloads)
+
+
+def _reclaim_abandoned_downloads(root: Path, active_downloads: frozenset[str]) -> bool:
+    downloads = Path(root) / ".downloads"
+    try:
+        candidates = tuple(downloads.iterdir())
+    except OSError:
+        return not downloads.exists()
+    for candidate in candidates:
+        if candidate.name in active_downloads:
+            continue
+        if (
+            not candidate.name.startswith("snapshot-")
+            or candidate.is_symlink()
+            or not candidate.is_dir()
+        ):
+            return False
+        shutil.rmtree(candidate, ignore_errors=True)
+        if candidate.exists():
+            return False
+    return True
 
 
 @asynccontextmanager
@@ -666,7 +711,13 @@ def _artifact_cache_has_capacity(
             return False
         total += size
         total_files += len(entries)
-    reserved_bytes, reserved_files = _active_artifact_cache_reservations(root)
+    reserved_bytes, reserved_files, active_downloads = (
+        _active_artifact_cache_reservations(root)
+    )
+    if active_downloads is None or not _reclaim_abandoned_downloads(
+        root, active_downloads
+    ):
+        return False
     total += reserved_bytes
     total_files += reserved_files
     return (

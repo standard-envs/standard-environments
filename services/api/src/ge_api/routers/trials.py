@@ -907,6 +907,7 @@ async def get_trial_projected_transcript(
         )
     try:
         async with _PROJECTION_SLOTS:
+
             def project() -> ProjectedTranscriptRead | None:
                 with resolved.cache_lease():
                     return project_oversized_transcript(
@@ -1021,9 +1022,7 @@ async def download_trial_artifact(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    download = await _read_resolved_artifact(
-        resolved, open_artifact_download, name
-    )
+    download = await _read_resolved_artifact(resolved, open_artifact_download, name)
     if download is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

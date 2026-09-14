@@ -20,6 +20,12 @@ from ge_api.services.trial_artifacts import (
     materialise_retained_bundle,
 )
 from ge_core.harbor.batch_evidence import strict_tree_digest
+from ge_core.live_trajectory import (
+    LiveStreamMeta,
+    make_stream_ref,
+    read_authoritative,
+    read_meta,
+)
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -61,6 +67,12 @@ class _SnapshotBudget:
             raise ValueError("historical artifact snapshot exceeds configured limits")
         self.logical_bytes += size
         self.entries += 1
+
+    def replace_size(self, *, previous: int, replacement: int) -> None:
+        logical_bytes = self.logical_bytes - previous + replacement
+        if logical_bytes > self.max_bytes:
+            raise ValueError("historical artifact snapshot exceeds configured limits")
+        self.logical_bytes = logical_bytes
 
 
 def _is_read_evidence_path(relative: Path) -> bool:
@@ -173,6 +185,51 @@ def _copy_regular_tree(source: Path, target: Path, budget: _SnapshotBudget) -> N
         budget.reserve(size=len(document.encode()))
         (target / _RETAINED_SYMLINKS_NAME).write_text(document)
         (target / _RETAINED_SYMLINKS_NAME).chmod(0o644)
+
+
+def _rebind_live_stream_identity(
+    trial_dir: Path,
+    *,
+    projected_job_id: UUID,
+    trial_name: str,
+    budget: _SnapshotBudget,
+) -> None:
+    """Bind copied live controls to the projected job that will serve them."""
+    live_dir = trial_dir / ".ge-live"
+    meta_path = live_dir / "meta.json"
+    if not meta_path.is_file():
+        return
+    live_dir.chmod(0o700)
+    meta_path.chmod(0o600)
+    trajectory_path = live_dir / "trajectory.json"
+    if trajectory_path.is_file():
+        trajectory_path.chmod(0o600)
+    meta = read_meta(trial_dir)
+    if meta is None:
+        return
+    projected_ref = make_stream_ref(projected_job_id, trial_name)
+    original_ref = meta.stream_ref
+    trajectory = read_authoritative(trial_dir, stream_ref=original_ref)
+    if trajectory is not None:
+        payload = json.dumps(
+            {"stream_ref": projected_ref, "trajectory": trajectory},
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode()
+        budget.replace_size(
+            previous=trajectory_path.stat().st_size, replacement=len(payload)
+        )
+        trajectory_path.write_bytes(payload)
+    rebound = LiveStreamMeta.model_validate(
+        {
+            **meta.model_dump(exclude={"authoritative_trajectory"}),
+            "stream_ref": projected_ref,
+        }
+    )
+    payload = rebound.model_dump_json(exclude={"authoritative_trajectory"}).encode()
+    budget.replace_size(previous=meta_path.stat().st_size, replacement=len(payload))
+    meta_path.write_bytes(payload)
 
 
 def _copy_job_log(source_job_dir: Path, target: Path, budget: _SnapshotBudget) -> None:
@@ -303,6 +360,12 @@ async def store_cli_trial_artifacts(
     budget = _SnapshotBudget(max_snapshot_bytes, max_snapshot_files)
     try:
         _copy_regular_tree(source_trial_dir, staging / trial_name, budget)
+        _rebind_live_stream_identity(
+            staging / trial_name,
+            projected_job_id=projected_job_id,
+            trial_name=trial_name,
+            budget=budget,
+        )
         _reconstruct_missing_reward_details(staging / trial_name, budget)
         _copy_job_log(source_job_dir, staging / "harbor.log", budget)
         trial_digest = strict_tree_digest(staging / trial_name)
