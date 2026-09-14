@@ -199,6 +199,32 @@ def _source_task_hints(run: Mapping[str, Any]) -> dict[str, str]:
     return hints
 
 
+def _selected_trial_names(run: Mapping[str, Any]) -> frozenset[str] | None:
+    raw_selected = run.get("selected_trials")
+    if raw_selected is None:
+        return None
+    if (
+        not isinstance(raw_selected, list)
+        or not raw_selected
+        or any(not isinstance(value, str) or not value for value in raw_selected)
+        or len(raw_selected) != len(set(raw_selected))
+    ):
+        raise ValueError("selected_trials must be a non-empty list of unique names")
+    selected = frozenset(cast(list[str], raw_selected))
+
+    raw_excluded = run.get("excluded_trials")
+    if raw_excluded is not None:
+        if (
+            not isinstance(raw_excluded, list)
+            or any(not isinstance(value, str) or not value for value in raw_excluded)
+            or len(raw_excluded) != len(set(raw_excluded))
+        ):
+            raise ValueError("excluded_trials must be a list of unique names")
+        if selected.intersection(cast(list[str], raw_excluded)):
+            raise ValueError("selected_trials and excluded_trials must be disjoint")
+    return selected
+
+
 def _uuid(value: object) -> UUID | None:
     try:
         return UUID(str(value))
@@ -617,6 +643,7 @@ def _inventory_dataset(
         if source_job_id is None:
             raise ValueError("source job has no UUID identity")
         analysis_indexes = _analysis_indexes(jobs_root, run)
+        selected_trial_names = _selected_trial_names(run)
     except (OSError, ValueError) as exc:
         return None, [
             InventoryIssue(
@@ -638,8 +665,26 @@ def _inventory_dataset(
             )
         )
     hints = _source_task_hints(run)
+    candidates = _candidate_map(batch)
+    if selected_trial_names is not None:
+        missing = selected_trial_names.difference(candidates)
+        if missing:
+            return None, [
+                *issues,
+                InventoryIssue(
+                    dataset_id,
+                    "run_evidence_invalid",
+                    "selected trial is absent from the source job",
+                    job_ref,
+                ),
+            ]
+        candidates = {
+            trial_name: candidate
+            for trial_name, candidate in candidates.items()
+            if trial_name in selected_trial_names
+        }
     trials: list[CliTrialArtifact] = []
-    for trial_name, candidate in sorted(_candidate_map(batch).items()):
+    for trial_name, candidate in sorted(candidates.items()):
         if not isinstance(candidate.result, dict):
             continue
         payload = candidate.result

@@ -1193,6 +1193,63 @@ def test_explicit_analyze_jobs_list_is_accepted(tmp_path: Path) -> None:
     assert inventory.issues == ()
 
 
+def test_explicit_trial_selection_skips_excluded_source_trials(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["trials"] = run["trials"][:2]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    analysis_path = jobs_root / "example/analyze/run-1/analysis.json"
+    analysis = json.loads(analysis_path.read_text())
+    analysis["results"] = analysis["results"][:2]
+    analysis_path.write_text(json.dumps(analysis))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert {trial.trial_name for trial in dataset.trials} == {
+        "task-a__trial",
+        "task-b__trial",
+    }
+    assert inventory.issues == ()
+
+
+def test_selected_trial_missing_from_source_job_invalidates_run(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    verification["runs"][0]["selected_trials"] = ["missing__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "selected trial is absent from the source job"
+
+
+def test_selected_and_excluded_trials_must_be_disjoint(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial"]
+    run["excluded_trials"] = ["task-a__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "selected_trials and excluded_trials must be disjoint"
+
+
 @pytest.mark.parametrize(
     "job_ref",
     ["newest under jobs/example/source", "../outside", "/tmp/outside"],
