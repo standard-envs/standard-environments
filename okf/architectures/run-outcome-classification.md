@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-15T12:48:27Z"
+timestamp: "2026-09-15T12:48:28Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-15T12:48:27Z"
-  method: "launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
+  at: "2026-09-15T12:48:28Z"
+  method: "launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
   status: pass
 stale_after: "2027-09-04"
 related:

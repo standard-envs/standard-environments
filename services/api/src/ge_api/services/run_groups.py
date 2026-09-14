@@ -5,6 +5,7 @@ Outcome counts project normalized statuses; numeric metrics stay Harbor-owned.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
@@ -78,7 +79,10 @@ from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
     SCORE_REASON_KEY,
 )
-from ge_core.harbor.launch_options import provider_row_for_harness
+from ge_core.harbor.launch_options import (
+    admit_launch_options,
+    provider_row_for_harness,
+)
 from ge_core.harbor.provider_support import harness_is_credentialless
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal
@@ -194,11 +198,20 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
     if body.run.parallelism is None:
         run.pop("parallelism", None)
     options = dict(run.get("agent_options") or {})
-    row = (
-        provider_row_for_harness(body.run.agents[0])
+    targets = body.run.targets or []
+    harness = (
+        body.run.agents[0]
         if len(body.run.agents) == 1
+        else targets[0].harness
+        if len(targets) == 1
         else None
     )
+    if harness is not None and options:
+        # Hash by declared kind, not JSON spelling ("12" and 12 are one intent);
+        # an inadmissible option hashes as sent and is refused downstream.
+        with contextlib.suppress(Exception):
+            options = dict(admit_launch_options(harness, options))
+    row = provider_row_for_harness(harness) if harness is not None else None
     kwarg = row.effort_agent_kwarg if row is not None else None
     if kwarg in options and run.get("model_effort") in (None, options[kwarg]):
         run["model_effort"] = options.pop(kwarg)

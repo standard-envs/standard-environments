@@ -5951,6 +5951,41 @@ async def test_a_generic_effort_option_replays_a_group_launched_with_the_alias(
     assert replay.json()["group_id"] == created.json()["group_id"]
 
 
+def test_canonical_intent_folds_exact_target_aliases_and_coerced_values() -> None:
+    """Devin / Codex (PR 387 r3): the sole exact target names the harness for the
+    effort alias fold, and option values hash by declared kind, not JSON spelling."""
+
+    dataset_id = str(uuid4())
+
+    def request(run: dict) -> RunGroupSubmitRequest:
+        return RunGroupSubmitRequest.model_validate(
+            {
+                "dataset_id": dataset_id,
+                "selection": {"mode": "all"},
+                "idempotency_key": "canonical",
+                "run": {"sandbox": {"provider": "docker"}, **run},
+            }
+        )
+
+    target = [{"harness": "codex", "provider_model_id": "openai/gpt-5.4"}]
+    alias = request({"targets": target, "model_effort": "high"})
+    generic = request(
+        {"targets": target, "agent_options": {"reasoning_effort": "high"}}
+    )
+    assert run_groups_service.request_intent_digest(
+        alias
+    ) == run_groups_service.request_intent_digest(generic)
+
+    typed = request({"agents": ["claude-code"], "agent_options": {"max_turns": 12}})
+    spelled = request({"agents": ["claude-code"], "agent_options": {"max_turns": "12"}})
+    assert run_groups_service.request_intent_digest(
+        typed
+    ) == run_groups_service.request_intent_digest(spelled)
+    assert run_groups_service._legacy_default_retry_digest(
+        typed
+    ) == run_groups_service._legacy_default_retry_digest(spelled)
+
+
 async def test_group_freezes_resolved_credential_target_and_sandbox(
     client, session, users, monkeypatch, fake_catalogs
 ) -> None:

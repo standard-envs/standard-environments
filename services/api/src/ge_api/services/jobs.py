@@ -1434,6 +1434,7 @@ def launch_option_kwargs(
     agent_options: Mapping[str, Any],
     model_effort: str | None = None,
     catalog_models: Sequence[CatalogModel] = (),
+    catalog_evidence: bool = True,
 ) -> dict[str, str | int | bool]:
     """Harbor ``agents[].kwargs`` admitted against the agent's declared launch
     options; ``model_effort`` aliases the row's effort kwarg for one release."""
@@ -1451,10 +1452,19 @@ def launch_option_kwargs(
         # Every fanned-out model must offer a bound value; no tiers means none.
         offered = set.intersection(*(set(m.efforts) for m in catalog_models))
         catalog_choices = {CATALOG_EFFORTS: sorted(offered)}
+    elif not catalog_evidence:
+        # An exact target carries no catalog row here: a bound option has no
+        # measured tiers to admit against, so it is refused (PR 387 r3).
+        catalog_choices = {CATALOG_EFFORTS: []}
     try:
         return admit_launch_options(agent, options, catalog_choices=catalog_choices)
     except LaunchOptionRefused as exc:
         raise JobSubmissionRefused(str(exc)) from exc
+    except (ImportError, ValueError) as exc:
+        # A Harbor import or descriptor failure is a refusal, not a 500.
+        raise JobSubmissionRefused(
+            f"launch options are unavailable for {agent}"
+        ) from exc
 
 
 def _catalog_rows_for(
@@ -2097,6 +2107,7 @@ async def submit_task_job(
                 for model in served_models
                 if model.harbor_model_name in (models or ())
             ],
+            catalog_evidence=not normalized_targets,
         )
 
     prepared_route: ModelRoute | None = None

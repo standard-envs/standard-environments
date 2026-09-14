@@ -3393,6 +3393,33 @@ async def test_submission_admits_generic_agent_options_against_the_declared_sche
     ]
 
 
+async def test_a_launch_option_loader_failure_refuses_instead_of_500(
+    client, api_app, task, tmp_path, monkeypatch
+) -> None:
+    """Devin / Codex (PR 387 r3): a Harbor import or descriptor failure while
+    admitting options is a 409 refusal, never an internal server error."""
+    from ge_api.services import jobs as jobs_service
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+
+    def broken(*args, **kwargs):
+        raise ImportError("harbor.agents.factory is not importable")
+
+    monkeypatch.setattr(jobs_service, "admit_launch_options", broken)
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["codex"],
+            "agent_options": {"web_search": "live"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "launch options are unavailable for codex" in response.text
+
+
 async def test_an_exact_single_target_carries_agent_options(
     client, api_app, session, task, tmp_path
 ) -> None:
@@ -3442,6 +3469,19 @@ async def test_an_exact_single_target_carries_agent_options(
     )
     assert undeclared.status_code == 409, undeclared.text
     assert "aider does not accept launch option test_cmd" in undeclared.text
+    # Devin / Codex (PR 387 r3): no catalog evidence rides an exact target, so a
+    # catalog-bound option is refused there instead of taking the vocabulary.
+    bound = await client.post(
+        "/jobs",
+        json={
+            **body,
+            "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-5.4"}],
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert bound.status_code == 409, bound.text
+    assert "reasoning_effort is not offered for the picked model" in bound.text
 
     response = await client.post(
         "/jobs",

@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T12:48:28.108391+00:00",
+    "extracted_at": "2026-09-15T12:48:28.801126+00:00",
     "root_path": ".",
     "node_count": 354,
     "edge_count": 873,
@@ -299,12 +299,12 @@
       ],
       "description": "Remove implicit default or sole-credential substitution from run-group retries; record unusable bindings as terminal retry refusals.",
       "resource": "services/api/src/ge_api/services/credentials.py",
-      "timestamp": "2026-09-14T21:08:52Z",
+      "timestamp": "2026-09-14T22:55:46Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e795422472f241dd7350a86ee20c5a735725f4fbefdcc262289a278470c22487",
+        "sha256": "de33d13c99963f1a90dcfa542ce007590a8dcfb6ec21c8bdf9dbee59e80bb862",
         "word_count": 942,
         "verified_count": 1
       }
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-15T12:48:27Z",
+      "timestamp": "2026-09-15T12:48:28Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "09ab7f7da5598073346828d775b20844a4f6aeb7698b8df3dc2b4414d5db3e8f",
+        "sha256": "87d2622571bdb77c17a5b6cd669b7bd980c0755cd8f8e4027b8d72a587deccc7",
         "word_count": 3224,
         "verified_count": 1
       }
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-14T22:01:15Z",
+      "timestamp": "2026-09-14T22:55:46Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "659d8ecf54ccbd6c73afa24d54632916204ac16032602b2433ec7d2523548bb1",
-        "word_count": 3180,
+        "sha256": "06722603fe943c57fa845c71187e4f290adbb7e4305b196b959e6d7d632757a3",
+        "word_count": 3237,
         "verified_count": 1
       }
     },
@@ -12580,7 +12580,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 197,
+        "line_number": 202,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12594,7 +12594,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 198,
+        "line_number": 203,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -12609,7 +12609,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 199,
+        "line_number": 204,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -12623,7 +12623,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 199,
+        "line_number": 204,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12637,7 +12637,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 209,
+        "line_number": 214,
         "raw_target": "aws-batch.md"
       }
     },
@@ -12651,7 +12651,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 271,
+        "line_number": 276,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
