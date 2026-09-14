@@ -41,7 +41,9 @@ import {
   harnessOptionLabel,
   modelDiscoveryOptions,
   agentForCredential,
+  type ModelDiscoveryOption,
 } from "@/lib/harness-routing";
+import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
 const NO_TARGET_REFUSAL = "Select at least one harness to start a run.";
@@ -537,8 +539,14 @@ export function useRunSetupController(
       gateway?: "litellm",
       credentialId?: string,
     ) => {
-      const agent = roster.find((candidate) => candidate.name === name);
-      if (!agent) return setChosenTargets([]);
+      const entry = roster.find((candidate) => candidate.name === name);
+      if (!entry) return setChosenTargets([]);
+      // A native credential pick scopes the agent to that choice's catalog
+      // (PR 379); a gateway pick leaves the agent-level view in place.
+      const agent = agentForCredential(
+        entry,
+        gateway === "litellm" ? undefined : credentialId,
+      );
       const gatewayRouted = agentUsesGatewayRoute(
         agent,
         providerModelId,
@@ -580,10 +588,15 @@ export function useRunSetupController(
       setChosenTargets((current) =>
         (current ?? selectedTargets).map((target, index) => {
           if (index !== 0) return target;
-          const agent = roster.find(
+          const entry = roster.find(
             (candidate) => candidate.name === target.harness,
           );
-          if (!agent) return target;
+          if (!entry) return target;
+          const nativePick = gateway === "litellm" ? undefined : credentialId;
+          const agent = agentForCredential(
+            entry,
+            nativePick ?? (gateway === "litellm" ? undefined : target.credentialId),
+          );
           const gatewayRouted = agentUsesGatewayRoute(
             agent,
             providerModelId,
@@ -593,11 +606,13 @@ export function useRunSetupController(
           const nativeCredentialId =
             gateway === "litellm"
               ? undefined
-              : (target.credentialId ?? agent.satisfyingCredentialId);
+              : (nativePick ?? target.credentialId ?? agent.satisfyingCredentialId);
           const credentialSource =
             gateway === "litellm"
               ? undefined
-              : (target.credentialSource ?? agent.satisfyingCredentialSource);
+              : nativePick
+                ? agent.satisfyingCredentialSource
+                : (target.credentialSource ?? agent.satisfyingCredentialSource);
           return {
             harness: target.harness,
             providerModelId,
@@ -997,6 +1012,50 @@ export interface ExecutionLaneOption {
   readonly reason?: string | null;
 }
 
+/** How a discovery option lands on an agent: a BYO gateway route funds LiteLLM
+ *  (a sole route binds its credential), otherwise the agent-level catalog, and
+ *  last a native credential choice whose scoped catalog offers it (PR 379). */
+function bindDiscoveryOption(
+  agent: AgentRosterEntry | undefined,
+  model: string,
+  option: ModelDiscoveryOption | undefined,
+  currentCredentialId?: string,
+): { offered: boolean; gateway?: "litellm"; credentialId?: string } {
+  if (!agent || !model) return { offered: false };
+  const byok = (option?.byokCredentialIds ?? []).filter((credentialId) =>
+    agentOffersByokModel(agent, model, credentialId),
+  );
+  if (byok.length > 0) {
+    return {
+      offered: true,
+      gateway: "litellm",
+      ...(byok.length === 1 ? { credentialId: byok[0] } : {}),
+    };
+  }
+  if (agentOffersModel(agent, model)) return { offered: true };
+  const native = (option?.nativeCredentialIds ?? []).filter((credentialId) =>
+    agentOffersModel(agentForCredential(agent, credentialId), model),
+  );
+  if (native.length === 0) return { offered: false };
+  const credentialId =
+    currentCredentialId && native.includes(currentCredentialId)
+      ? currentCredentialId
+      : native.length === 1
+        ? native[0]
+        : undefined;
+  return { offered: true, ...(credentialId ? { credentialId } : {}) };
+}
+
+function credentialChoiceLabel(
+  agent: AgentRosterEntry,
+  choice: NonNullable<AgentRosterEntry["credentialChoices"]>[number],
+): string {
+  const provider = agent.credentialProvider
+    ? `${providerLabel(agent.credentialProvider)} `
+    : "";
+  return `${choice.label} — ${provider}${KIND_LABEL[choice.kind]}`;
+}
+
 export function EmptyRun({
   agents,
   target,
@@ -1140,29 +1199,19 @@ export function EmptyRun({
                   const option = modelChoices.find(
                     (candidate) => candidate.id === model,
                   );
-                  const matchingByokCredentials = (
-                    option?.byokCredentialIds ?? []
-                  ).filter((credentialId) =>
-                    agentOffersByokModel(selectedAgent, model, credentialId),
-                  );
-                  const credentialId =
-                    matchingByokCredentials.length === 1
-                      ? matchingByokCredentials[0]
-                      : undefined;
-                  const offered = Boolean(
-                    selectedAgent &&
-                      (agentOffersModel(
-                        selectedAgent,
-                        model,
-                        credentialId ? "litellm" : undefined,
-                        credentialId,
-                      ) || matchingByokCredentials.length > 0),
+                  const binding = bindDiscoveryOption(
+                    selectedAgent,
+                    model,
+                    option,
+                    target?.gateway ? undefined : target?.credentialId,
                   );
                   setPendingModel(model);
-                  if (!offered) {
+                  if (!binding.offered) {
                     onPickAgent("");
-                  } else if (matchingByokCredentials.length > 0) {
-                    onPickModel(model, "litellm", credentialId);
+                  } else if (binding.gateway) {
+                    onPickModel(model, "litellm", binding.credentialId);
+                  } else if (binding.credentialId) {
+                    onPickModel(model, undefined, binding.credentialId);
                   } else {
                     onPickModel(model);
                   }
@@ -1213,21 +1262,20 @@ export function EmptyRun({
                 const option = modelChoices.find(
                   (candidate) => candidate.id === selectedModel,
                 );
-                const matchingByokCredentials = (
-                  option?.byokCredentialIds ?? []
-                ).filter((credentialId) =>
-                  agentOffersByokModel(agent, selectedModel, credentialId),
-                );
-                const credentialId =
-                  matchingByokCredentials.length === 1
-                    ? matchingByokCredentials[0]
-                    : undefined;
-                if (matchingByokCredentials.length > 0) {
+                const binding = bindDiscoveryOption(agent, selectedModel, option);
+                if (binding.gateway) {
                   onPickAgent(
                     event.target.value,
                     selectedModel || undefined,
                     "litellm",
-                    credentialId,
+                    binding.credentialId,
+                  );
+                } else if (binding.credentialId) {
+                  onPickAgent(
+                    event.target.value,
+                    selectedModel || undefined,
+                    undefined,
+                    binding.credentialId,
                   );
                 } else {
                   onPickAgent(event.target.value, selectedModel || undefined);
@@ -1244,24 +1292,9 @@ export function EmptyRun({
                 const option = modelChoices.find(
                   (candidate) => candidate.id === selectedModel,
                 );
-                const matchingByokCredentials = (
-                  option?.byokCredentialIds ?? []
-                ).filter((credentialId) =>
-                  agentOffersByokModel(agent, selectedModel, credentialId),
-                );
-                const credentialId =
-                  matchingByokCredentials.length === 1
-                    ? matchingByokCredentials[0]
-                    : undefined;
                 const offersSelectedModel =
                   !selectedModel ||
-                  agentOffersModel(
-                    agent,
-                    selectedModel,
-                    credentialId ? "litellm" : undefined,
-                    credentialId,
-                  ) ||
-                  matchingByokCredentials.length > 0;
+                  bindDiscoveryOption(agent, selectedModel, option).offered;
                 const reason =
                   baseReason ??
                   (!offersSelectedModel
@@ -1280,6 +1313,40 @@ export function EmptyRun({
               })}
             </select>
           </label>
+          {selectedAgent?.credentialChoiceRequired &&
+          selectedAgent.credentialChoices?.length &&
+          !target?.gateway ? (
+            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+              credential
+              <select
+                className="input"
+                value={target?.credentialId ?? ""}
+                onChange={(event) =>
+                  onPickAgent(
+                    selectedAgent.name,
+                    selectedModel || undefined,
+                    undefined,
+                    event.target.value || undefined,
+                  )
+                }
+              >
+                <option value="" disabled>
+                  choose a credential…
+                </option>
+                {selectedAgent.credentialChoices.map((choice) => (
+                  <option key={choice.credentialId} value={choice.credentialId}>
+                    {credentialChoiceLabel(selectedAgent, choice)}
+                  </option>
+                ))}
+              </select>
+              {selectedAgent.credentialChoiceOverflow ? (
+                <span className="text-[9px]">
+                  {selectedAgent.credentialChoiceOverflow} more usable
+                  credential(s) not listed; mark one default in Settings.
+                </span>
+              ) : null}
+            </label>
+          ) : null}
           {selectedAgent?.satisfyingCredentialId && selectedGatewayModel ? (
             <label className="grid gap-1 font-mono text-[10.5px] text-faint">
               route

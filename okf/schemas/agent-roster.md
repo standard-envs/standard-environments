@@ -20,8 +20,8 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
 verified:
   by: "controller"
-  at: "2026-09-14T15:32:56Z"
-  method: "PR 379 r6: credential_choices described as the offered subset; then as before: PR 379 r5: offered-only picker and OpenRouter choice rule; roster suites 70 green; then as before: PR 379 r4: credential_choice_overflow cap documented; roster suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
+  at: "2026-09-14T15:52:08Z"
+  method: "PR 379 r7: workbench and launch request honour credential choices; web 928 green; then as before: PR 379 r6: credential_choices described as the offered subset; then as before: PR 379 r5: offered-only picker and OpenRouter choice rule; roster suites 70 green; then as before: PR 379 r4: credential_choice_overflow cap documented; roster suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
   status: pass
 stale_after: "2027-08-31"
 related:
@@ -133,6 +133,11 @@ default, the roster no longer hides the native path. Each item carries:
   leave the agent `available` with `credential_choice_required`, each choice
   carrying the public OpenRouter catalog filtered through the pinned Harbor
   route, instead of the former "revoke extras" refusal.
+
+- Every launch surface honours the pick: the run launcher's route picker, the
+  task and draft workbench (model discovery lists choice catalogs and offers a
+  credential select), and the launch request itself reads the Harbor model name
+  from the picked choice's catalog rather than the empty agent-level one.
 
 `satisfying_credential_id` keeps its meaning: the preferred or sole runnable
 credential, and the `preferred` flag marks the same one inside the choices.

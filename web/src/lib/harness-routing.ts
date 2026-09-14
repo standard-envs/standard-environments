@@ -151,6 +151,9 @@ export interface ModelDiscoveryOption {
   /** Candidate user-funded routes; selection binds one only when exactly one
    *  valid credential offers the model on the selected harness. */
   readonly byokCredentialIds?: readonly string[];
+  /** Native credential choices whose scoped catalog offers the model; a sole
+   *  match binds the credential, several leave the pick to the caller (PR 379). */
+  readonly nativeCredentialIds?: readonly string[];
   /** Self-hosted aliases render under their own group with the server's
    *  display name; provider models keep the id as the label. */
   readonly group?: "self-hosted";
@@ -167,7 +170,7 @@ export function modelDiscoveryOptions(
     reason?: string,
     extra: Pick<
       ModelDiscoveryOption,
-      "group" | "label" | "byokCredentialIds"
+      "group" | "label" | "byokCredentialIds" | "nativeCredentialIds"
     > = {},
   ) => {
     const current = options.get(id);
@@ -177,16 +180,26 @@ export function modelDiscoveryOptions(
         ...(extra.byokCredentialIds ?? []),
       ]),
     ];
+    const nativeCredentialIds = [
+      ...new Set([
+        ...(current?.nativeCredentialIds ?? []),
+        ...(extra.nativeCredentialIds ?? []),
+      ]),
+    ];
+    const bindings = {
+      ...(byokCredentialIds.length > 0 ? { byokCredentialIds } : {}),
+      ...(nativeCredentialIds.length > 0 ? { nativeCredentialIds } : {}),
+    };
     if (!current || (!current.available && available)) {
       options.set(id, {
         id,
         available,
         ...(reason ? { reason } : {}),
         ...extra,
-        ...(byokCredentialIds.length > 0 ? { byokCredentialIds } : {}),
+        ...bindings,
       });
-    } else if (byokCredentialIds.length > 0) {
-      options.set(id, { ...current, byokCredentialIds });
+    } else if (byokCredentialIds.length > 0 || nativeCredentialIds.length > 0) {
+      options.set(id, { ...current, ...bindings });
     }
   };
   for (const agent of agents) {
@@ -237,6 +250,23 @@ export function modelDiscoveryOptions(
         group: "self-hosted",
         label: model.displayName,
       });
+    }
+    for (const choice of agent.credentialChoices ?? []) {
+      const scoped = agentForCredential(agent, choice.credentialId);
+      const bind = { nativeCredentialIds: [choice.credentialId] };
+      for (const model of choice.modelCatalog.models ?? []) {
+        retain(
+          model.providerModelId,
+          agentOffersModel(scoped, model.providerModelId),
+          model.availabilityReason ?? choice.modelCatalog.reason ?? agent.reason,
+          bind,
+        );
+      }
+      if (!choice.modelCatalog.models) {
+        for (const model of choice.modelCatalog.choices) {
+          retain(model, agentOffersModel(scoped, model), agent.reason, bind);
+        }
+      }
     }
     if (agent.modelCatalog.models) {
       for (const model of agent.modelCatalog.models) {

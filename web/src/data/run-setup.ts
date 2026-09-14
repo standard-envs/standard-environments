@@ -9,6 +9,7 @@ import type {
   SandboxProvider,
 } from "@/data/client";
 import {
+  agentForCredential,
   agentOffersGatewayModel,
   agentOffersByokModel,
   agentOffersSelfHostedModel,
@@ -210,9 +211,14 @@ export function configuredRunRequest({
   if (judgeRouteRefusal(judgeSources, judgeBackend, roster, selectedTargets)) {
     return null;
   }
-  const selectedAgents = selectedTargets.map((target) =>
-    roster.find((candidate) => candidate.name === target.harness),
-  );
+  // A picked credential choice owns the catalog the Harbor model name comes
+  // from; the agent-level catalog is empty for a required choice (Devin, PR 379).
+  const selectedAgents = selectedTargets.map((target) => {
+    const entry = roster.find((candidate) => candidate.name === target.harness);
+    return entry
+      ? agentForCredential(entry, target.gateway ? undefined : target.credentialId)
+      : undefined;
+  });
   const agent = selectedAgents[0];
   const gatewayRouted = targetsUseGateway(roster, selectedTargets);
   const routed = selectedAgents.every(

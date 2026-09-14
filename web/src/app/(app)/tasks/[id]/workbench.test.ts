@@ -796,3 +796,82 @@ describe("resolveRunTargets", () => {
     expect(resolveRunTargetRefusal(roster, [target])).toBeNull();
   });
 });
+
+describe("required credential choice launch (Devin, PR 379 r7)", () => {
+  it("submits the Harbor model name from the picked choice's catalog, not the empty agent one", () => {
+    const credentialId = "55555555-5555-4555-8555-555555555555";
+    const start = vi.fn().mockResolvedValue({});
+    const codex: AgentRosterEntry = {
+      name: "codex",
+      state: "available",
+      credentialProvider: "openai",
+      credentialKinds: ["api_key"],
+      credentialChoiceRequired: true,
+      routing: {
+        classification: "subscription-cli",
+        routingMechanism: "external_cli",
+        acceptedProviders: ["openai"],
+        credentialChannel: "model_connection",
+        gatewaySmokeProven: false,
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: { state: "runtime_default", choices: [] },
+      credentialChoices: [
+        {
+          credentialId,
+          kind: "api_key",
+          source: "byo_api_key",
+          label: "openai_api_key",
+          preferred: false,
+          modelCatalog: {
+            state: "credential_derived",
+            choices: ["openai/gpt-6"],
+            freshness: "fresh",
+            models: [
+              {
+                providerModelId: "gpt-6",
+                harborModelName: "openai/gpt-6",
+                displayName: "GPT-6",
+                contextLength: null,
+                inputModalities: ["text"],
+                outputModalities: ["text"],
+                supportedParameters: [],
+                price: null,
+                efforts: [],
+                isFree: false,
+                available: true,
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    startConfiguredRun({
+      roster: [codex],
+      selectedTargets: [
+        {
+          harness: "codex",
+          providerModelId: "gpt-6",
+          credentialId,
+          credentialSource: "byo_api_key",
+        },
+      ],
+      judgeSources: [],
+      judgeBackend: "",
+      judgeModel: "",
+      judgeEffort: "",
+      judgeCredentialId: "",
+      sandboxProvider: "docker",
+      start,
+    });
+
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selection: "codex",
+        model: "openai/gpt-6",
+        credentialId,
+      }),
+    );
+  });
+});
