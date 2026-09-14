@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-13T15:08:03Z"
+timestamp: "2026-09-14T20:22:13Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "controller"
-  at: "2026-09-14T19:12:50Z"
-  method: "agent reasoning effort: selector effort control and launch plumbing; governed paths otherwise unchanged, web suites 1030 green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: Model prices render as USD per million tokens without exponent notation and catalog refusal codes use readable labels; web type-check, lint, 1466 tests, and production build passed. Prior roster compaction and routing verification remains unchanged."
+  at: "2026-09-14T20:22:13Z"
+  method: "API dependency wiring gives imported-trial artifact and live-trajectory recovery a dedicated storage adapter with leased cache admission; current-main agent reasoning-effort selection and launch plumbing are preserved. Focused storage, stream, and startup checks pass; prior roster, BYO gateway, model-price, and catalog verification remains unchanged."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -103,6 +103,11 @@ The API `model_catalogs.py` service supplies both agent and judge catalogs. It
 selects runnable credentials by provider and skips live CLI enumeration when the
 caller lacks a runnable subscription credential. After provider I/O, it rechecks
 API-key credential health and removes catalog models if the credential was revoked.
+
+API dependency wiring separates cold imported-trial artifact recovery from the
+primary object-storage adapter. Both point at the configured CAS, while their
+independent materialization semaphores keep trace browsing from occupying the
+slots used by task preparation and authoring.
 
 **Direct-API-key catalogs (ticket 191), extended to OAuth (ticket 192).**
 Three provider rows enumerate live over HTTP rather than a local CLI probe:

@@ -191,7 +191,16 @@ async def test_follow_up_applies_candidate_datasets_concurrently(
         assert kwargs["publication_targets"] == targets
         return CliRunInventory(datasets, ())
 
-    async def apply(session, selected, actor, *, storage, artifact_cache_root: Path):
+    async def apply(
+        session,
+        selected,
+        actor,
+        *,
+        storage,
+        artifact_cache_root: Path,
+        **limits: int,
+    ):
+        assert limits
         started.append(selected.catalog_dataset_id)
         if len(started) == 2:
             both_started.set()
@@ -431,7 +440,16 @@ async def test_apply_uses_one_transaction_per_dataset(
     async def ensure_user(session, user_id: str) -> Principal:
         return ADMIN
 
-    async def apply(session, selected, actor, *, storage, artifact_cache_root: Path):
+    async def apply(
+        session,
+        selected,
+        actor,
+        *,
+        storage,
+        artifact_cache_root: Path,
+        **limits: int,
+    ):
+        assert limits
         assert storage is not None
         assert artifact_cache_root.name == "trial-artifacts"
         return _report(selected.catalog_dataset_id, dry_run=False)
@@ -473,7 +491,16 @@ async def test_apply_reports_one_artifact_failure_without_aborting_other_dataset
     async def scope():
         yield object()
 
-    async def apply(session, selected, actor, *, storage, artifact_cache_root: Path):
+    async def apply(
+        session,
+        selected,
+        actor,
+        *,
+        storage,
+        artifact_cache_root: Path,
+        **limits: int,
+    ):
+        assert limits
         if selected.catalog_dataset_id == "example/broken":
             raise CliRunArtifactError("artifact copy refused a symlink")
         return _report(selected.catalog_dataset_id, dry_run=False)

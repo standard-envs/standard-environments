@@ -75,7 +75,7 @@ from ge_api.services.model_catalogs import (
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
-from ge_core.adapters.factory import build_services
+from ge_core.adapters.factory import build_object_storage, build_services
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.config import get_settings
 
@@ -164,36 +164,55 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             key_prefix=core_settings.identity.api_key_prefix,
         ),
     )
-    app.state.model_catalogs = build_model_catalog_service(
-        app.state.services.model_gateway,
-        secret_store=app.state.services.secrets,
-        catalog_refresh_seconds=api_settings.catalog_refresh_days * 86400,
-        catalog_keys=resolved_catalog_keys(api_settings),
-    )
-    # 191: best-effort, non-blocking -- a broken platform key must not delay
-    # boot, and the TTL cache already covers every read that follows.
-    warm_tasks = schedule_platform_catalog_warm(app.state.model_catalogs)
-    cache = TrialStreamAuthorizationCache()
-    listener = TaskShareAuthorizationListener(api_settings.database_url, cache)
-    app.state.trial_stream_authorization_cache = cache
-    app.state.trial_stream_authorization_listener = listener
-    await listener.start()
-
-    logger.info(
-        "started environment=%s storage=%s identity=%s runner=%s",
-        core_settings.environment_name,
-        core_settings.storage.backend.value,
-        core_settings.identity.backend.value,
-        core_settings.runner.environment.value,
-    )
+    artifact_storage = None
+    warm_tasks = []
+    listener = None
     try:
+        # Cold trace restores must not occupy authoring and execution slots.
+        artifact_storage = build_object_storage(core_settings)
+        app.state.artifact_storage = artifact_storage
+        app.state.model_catalogs = build_model_catalog_service(
+            app.state.services.model_gateway,
+            secret_store=app.state.services.secrets,
+            catalog_refresh_seconds=api_settings.catalog_refresh_days * 86400,
+            catalog_keys=resolved_catalog_keys(api_settings),
+        )
+        # 191: best-effort, non-blocking -- a broken platform key must not delay
+        # boot, and the TTL cache already covers every read that follows.
+        warm_tasks = schedule_platform_catalog_warm(app.state.model_catalogs)
+        cache = TrialStreamAuthorizationCache()
+        listener = TaskShareAuthorizationListener(api_settings.database_url, cache)
+        app.state.trial_stream_authorization_cache = cache
+        app.state.trial_stream_authorization_listener = listener
+        await listener.start()
+
+        logger.info(
+            "started environment=%s storage=%s identity=%s runner=%s",
+            core_settings.environment_name,
+            core_settings.storage.backend.value,
+            core_settings.identity.backend.value,
+            core_settings.runner.environment.value,
+        )
         yield
     finally:
         await cancel_platform_catalog_warm(warm_tasks)
         try:
-            await listener.close()
+            if listener is not None:
+                await listener.close()
         finally:
-            await dispose_engine()
+            try:
+                first_error: Exception | None = None
+                storages = (artifact_storage, app.state.services.storage)
+                for storage in storages:
+                    try:
+                        if storage is not None and hasattr(storage, "close"):
+                            await storage.close()
+                    except Exception as exc:  # noqa: BLE001 -- close the other client
+                        first_error = first_error or exc
+                if first_error is not None:
+                    raise first_error
+            finally:
+                await dispose_engine()
 
 
 async def _validation_error_without_echo(

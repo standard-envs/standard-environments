@@ -3,9 +3,11 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import threading
 from contextlib import suppress
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -20,6 +22,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.authoring import create_or_resume_draft
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.cli_run_artifact_storage import store_cli_trial_artifacts
 from ge_api.services.trial_stream import current_attempt_failure, resolve_trial_stream
 from ge_api.services.trial_stream_auth_cache import (
     TrialStreamAuthorizationCache,
@@ -981,6 +984,47 @@ async def test_completed_trial_uuid_resolves_the_same_authoritative_stream(
             harbor_payload={},
         )
     )
+    await session.flush()
+
+    response = await client.get(
+        f"/trials/{FINAL_TRIAL_ID}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: complete" in response.text
+    assert '"message":"authoritative answer"' in response.text
+
+
+async def test_imported_trial_stream_recovers_its_cross_host_snapshot(
+    client, session, users, stream_task, tmp_path, api_app
+) -> None:
+    job, trial_dir = await _stream_job(session, stream_task, tmp_path)
+    _terminal_stream(SimpleNamespace(job_id=uuid4()), trial_dir)
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=FINAL_TRIAL_ID,
+            job_id=job.job_id,
+            trial_name=trial_dir.name,
+            task_id=stream_task.task_id,
+            task_name=stream_task.qualified_name,
+            agent_name="codex",
+            submitted_by="dev-contributor",
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={},
+        )
+    )
+    stored = await store_cli_trial_artifacts(
+        api_app.state.services.storage,
+        tmp_path / "import-cache",
+        projected_job_id=job.job_id,
+        trial_name=trial_dir.name,
+        source_job_dir=Path(job.output_dir),
+        source_trial_dir=trial_dir,
+    )
+    shutil.rmtree(Path(job.output_dir))
+    shutil.rmtree(tmp_path / "import-cache")
+    job.output_dir = f"/other-host/cli-cache/{stored.snapshot_digest.replace(':', '-')}"
     await session.flush()
 
     response = await client.get(

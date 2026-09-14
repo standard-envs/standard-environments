@@ -1925,6 +1925,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                     )
     else:
         settings = get_settings()
+        api_settings = get_api_settings()
         artifact_storage = build_object_storage(settings)
         artifact_cache_root = settings.bundle_root / "trial-artifacts"
 
@@ -1954,6 +1955,18 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                             persisted,
                             storage=artifact_storage,
                             artifact_cache_root=artifact_cache_root,
+                            max_snapshot_bytes=(
+                                api_settings.trial_artifact_snapshot_max_bytes
+                            ),
+                            max_cache_bytes=(
+                                api_settings.trial_artifact_cache_max_bytes
+                            ),
+                            max_snapshot_files=(
+                                api_settings.trial_artifact_snapshot_max_files
+                            ),
+                            max_cache_files=(
+                                api_settings.trial_artifact_cache_max_files
+                            ),
                         )
                     return report, None
                 except CliRunImportConflict as exc:
