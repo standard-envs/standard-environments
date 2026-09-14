@@ -373,6 +373,75 @@ it("submits the launch selection and rounds through the run-groups contract", as
   expect(group).toMatchObject({ groupId: GROUP_ID, nAttempts: 4 });
 });
 
+it("sends the reasoning effort as model_effort on a run group launch (2026-09-14)", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        group_id: GROUP_ID,
+        dataset_id: DATASET_ID,
+        dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
+        task_set_digest: `sha256:${"b".repeat(64)}`,
+        comparison_fingerprint: null,
+        selected_task_count: 1,
+        total_task_count: 1,
+        target_count: 1,
+        n_attempts: 1,
+        planned_trial_count: 1,
+        submitted_by: "dev-contributor",
+        created_at: "2026-09-14T12:00:00Z",
+        environment: "docker",
+        targets: [{ harness: "codex", model_name: "openai/gpt-6" }],
+        children: [],
+        progress: {
+          queued_count: 1,
+          running_count: 0,
+          terminal_count: 0,
+          succeeded_count: 0,
+          failed_count: 0,
+          cancelled_count: 0,
+        },
+        attempts: {
+          complete_count: 0,
+          scored_count: 0,
+          void_count: 0,
+          unscored_count: 0,
+          total_count: 1,
+        },
+        elapsed_seconds: null,
+        cost_usd: null,
+        harbor_aggregates: [],
+      }),
+      { status: 202, headers: { "content-type": "application/json" } },
+    ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+
+  await submitRunGroup({
+    datasetId: DATASET_ID,
+    selection: { mode: "all" },
+    idempotencyKey: "effort-intent",
+    run: {
+      agents: ["codex"],
+      models: ["openai/gpt-6"],
+      modelEffort: "xhigh",
+      credentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      nAttempts: 1,
+      sandbox: "docker",
+    },
+  });
+
+  const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+  expect(JSON.parse(init.body as string).run).toEqual({
+    agents: ["codex"],
+    models: ["openai/gpt-6"],
+    model_effort: "xhigh",
+    credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+    n_attempts: 1,
+    automatic_retry: { max_retries: 1 },
+    sandbox: { provider: "docker" },
+  });
+});
+
 it("reads the server's execution-lane registry with readiness", async () => {
   // Wire shape from RunGroupLaneReadinessRead (routers/run_groups.py).
   const fetchMock = vi.fn().mockResolvedValue(

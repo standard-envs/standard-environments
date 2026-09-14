@@ -625,3 +625,73 @@ describe("runTargetRefusal when the roster requires a credential choice (2026-09
     ).not.toBeNull();
   });
 });
+
+describe("runTargetRefusal with a reasoning effort (2026-09-14)", () => {
+  const tiered = agent({
+    acceptsModelEffort: true,
+    modelCatalog: {
+      state: "credential_derived",
+      choices: ["acme/one"],
+      freshness: "fresh",
+      models: [
+        {
+          providerModelId: "acme/one",
+          harborModelName: "openrouter/acme/one",
+          displayName: "acme/one",
+          contextLength: 32_000,
+          inputModalities: ["text"],
+          outputModalities: ["text"],
+          supportedParameters: [],
+          price: null,
+          efforts: ["low", "high"],
+          defaultEffort: "high",
+          isFree: true,
+          available: true,
+        },
+      ],
+    },
+  });
+
+  it("refuses an effort for an agent whose provider row names no effort kwarg (Codex, PR 384)", () => {
+    expect(
+      runTargetRefusal([{ ...tiered, acceptsModelEffort: false }], [
+        { harness: "aider", providerModelId: "acme/one", credentialId: "cred-1", modelEffort: "low" },
+      ]),
+    ).toBe("aider does not accept a reasoning effort.");
+  });
+
+  it("accepts an effort the picked model offers", () => {
+    expect(
+      runTargetRefusal([tiered], [
+        { harness: "aider", providerModelId: "acme/one", credentialId: "cred-1", modelEffort: "low" },
+      ]),
+    ).toBeNull();
+  });
+
+  it("refuses an effort the picked model does not offer", () => {
+    expect(
+      runTargetRefusal([tiered], [
+        { harness: "aider", providerModelId: "acme/one", credentialId: "cred-1", modelEffort: "ultra" },
+      ]),
+    ).toBe("Effort ultra is not offered for acme/one.");
+  });
+
+  it("refuses an effort on a platform-gateway target", () => {
+    const gatewayAgent = agent({
+      acceptsModelEffort: true,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      gatewayModels: {
+        state: "gateway_proven",
+        choices: ["vendor/gw"],
+        freshness: "fresh",
+      },
+    });
+    expect(
+      runTargetRefusal([gatewayAgent], [
+        { harness: "aider", providerModelId: "vendor/gw", gateway: "litellm", modelEffort: "high" },
+      ]),
+    ).toBe("Reasoning effort applies to the native route only.");
+  });
+});

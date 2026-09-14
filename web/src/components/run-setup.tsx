@@ -350,6 +350,12 @@ export function runTargetRefusal(
     if (credentialRefusal) {
       return credentialRefusal;
     }
+    if (target.modelEffort && !agent.acceptsModelEffort) {
+      return `${agent.name} does not accept a reasoning effort.`;
+    }
+    if (target.modelEffort && gatewayRouted) {
+      return "Reasoning effort applies to the native route only.";
+    }
     if (agentOffersSelfHostedModel(agent, target.providerModelId)) continue;
     if (gatewayRouted) continue;
     if (agent.modelCatalog.models) {
@@ -376,6 +382,9 @@ export function runTargetRefusal(
         // Only an explicit unavailable match refuses a fresh-catalog pick
         // (ticket 169 §2) -- absence alone is handled below.
         if (!model.available) return model.availabilityReason ?? "unavailable";
+        if (target.modelEffort && !model.efforts.includes(target.modelEffort)) {
+          return `Effort ${target.modelEffort} is not offered for ${model.providerModelId}.`;
+        }
       } else if (
         confirmedDelisted.has(
           delistedTargetKey(target.harness, target.providerModelId),

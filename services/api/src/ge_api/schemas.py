@@ -605,6 +605,9 @@ class JobSubmitRequest(BaseModel):
     expected_revision_id: UUID | None = None
     agents: list[str] = Field(default_factory=list)
     models: list[str] | None = None
+    #: Reasoning effort for the one native agent; the provider row names the
+    #: Harbor kwarg and vocabulary, the live catalog model its own tiers.
+    model_effort: str | None = Field(default=None, min_length=1, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     #: Explicit platform route. Omitted preserves direct/BYO selection.
     gateway: Literal["litellm"] | None = None
@@ -652,6 +655,15 @@ class JobSubmitRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a job needs agents or an exact target matrix")
+        if self.model_effort is not None and (
+            self.targets
+            or len(self.agents) != 1
+            or len(self.models or []) > 1
+            or self.gateway is not None
+        ):
+            raise ValueError(
+                "model_effort applies to one native agent and at most one model"
+            )
         return self
 
 
@@ -709,6 +721,8 @@ class RunGroupLaunchRequest(BaseModel):
 
     agents: list[str] = Field(default_factory=list)
     models: list[str] | None = None
+    #: Same rule as `JobSubmitRequest.model_effort`, applied to every child job.
+    model_effort: str | None = Field(default=None, min_length=1, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     gateway: Literal["litellm"] | None = None
     n_attempts: int = Field(default=1, ge=1, le=8)
@@ -738,6 +752,15 @@ class RunGroupLaunchRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a run group needs agents or an exact target matrix")
+        if self.model_effort is not None and (
+            self.targets
+            or len(self.agents) != 1
+            or len(self.models or []) > 1
+            or self.gateway is not None
+        ):
+            raise ValueError(
+                "model_effort applies to one native agent and at most one model"
+            )
         return self
 
 
@@ -2137,6 +2160,8 @@ class AgentRosterRead(BaseModel):
     credential_choice_required: bool = False
     #: Runnable credentials beyond the roster's per-agent cap (bounded expansion).
     credential_choice_overflow: int = 0
+    #: The provider row names a Harbor kwarg for reasoning effort (2026-09-14).
+    accepts_model_effort: bool = False
     routing: HarnessRoutingRead
     #: Live OpenRouter models available through a proven platform transport.
     gateway_models: AgentModelCatalogRead | None = None

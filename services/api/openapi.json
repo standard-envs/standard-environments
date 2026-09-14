@@ -663,6 +663,11 @@
       "AgentRosterRead": {
         "description": "One native agent resolved against the caller's credential metadata.",
         "properties": {
+          "accepts_model_effort": {
+            "default": false,
+            "title": "Accepts Model Effort",
+            "type": "boolean"
+          },
           "credential_choice_overflow": {
             "default": 0,
             "title": "Credential Choice Overflow",
@@ -6739,6 +6744,19 @@
             ],
             "title": "Judge Credential Id"
           },
+          "model_effort": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Effort"
+          },
           "models": {
             "anyOf": [
               {
@@ -8781,6 +8799,19 @@
               }
             ],
             "title": "Judge Credential Id"
+          },
+          "model_effort": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Effort"
           },
           "models": {
             "anyOf": [

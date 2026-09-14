@@ -274,6 +274,7 @@ export function usePlatformRun(
     async ({
       selection,
       model,
+      modelEffort,
       credentialId,
       judgeCredentialId,
       env,
@@ -295,7 +296,11 @@ export function usePlatformRun(
                 expectedRevisionId: draftSubject!.revisionId,
               }),
           ...(typeof selection === "string"
-            ? { agent: selection, ...(model ? { model } : {}) }
+            ? {
+                agent: selection,
+                ...(model ? { model } : {}),
+                ...(modelEffort ? { modelEffort } : {}),
+              }
             : {
                 targets: selection.map((target) => ({
                   harness: target.harness,

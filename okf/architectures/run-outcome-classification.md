@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-13T16:40:55Z"
-  method: "projected transcript: any single-agent-step trajectory re-folds, not only oversize ones; web asks for the fold on that shape; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK aliases are canonicalized in job aggregates before replay authentication and persistence. Trial outcome authority is unchanged; the focused API check passed."
+  at: "2026-09-14T19:12:35Z"
+  method: "hooks.ts start() forwards modelEffort; run outcome and dataset publication paths unchanged, web suites 1030 green; then as before: projected transcript: any single-agent-step trajectory re-folds, not only oversize ones; web asks for the fold on that shape; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK aliases are canonicalized in job aggregates before replay authentication and persistence. Trial outcome authority is unchanged; the focused API check passed."
   status: pass
 stale_after: "2027-09-04"
 related:
