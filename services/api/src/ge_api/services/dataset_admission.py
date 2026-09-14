@@ -84,6 +84,35 @@ _APPROVED_ORACLE_CALIBRATIONS: dict[tuple[str, str], _OracleCalibrationApproval]
             ),
         ),
     ),
+    (
+        "cais/rli-public-set",
+        "9082f6552f35a12b4c792959d8352d092de35404",
+    ): _OracleCalibrationApproval(
+        catalog_dataset_id="rli/rli",
+        manifest_digest=(
+            "sha256:847a48885754c39bb0ff2df56d01bff1ffb1f8c79315d11ea093a34568509b8e"
+        ),
+        source_artifact_digests=frozenset(
+            {"sha256:13bbc93931229ab33ea6142a4f05b117daf72c796c4b331c89210f2bb3ec2a28"}
+        ),
+        task_identity_count=10,
+        task_identity_digest=(
+            "sha256:dd334e23c62fa0f787afff866a022a4f22bc5331e755f460eb8ea0df3ad3b64b"
+        ),
+        task_tree_set_digest=(
+            "sha256:45591c3655e79217182ac2b9749612da42ad031465c5b61310fde744809456d7"
+        ),
+        conversion_mapping_digest=(
+            "sha256:0905900e20e93824ebaab02208efda3c6023a2ca9b9129dc633a5c73d2e95886"
+        ),
+        controls=(
+            (
+                "rli/apartment-interior-design-006",
+                0.909091,
+                "sha256:a78f0ed157b823f1bca9b3f5bf85f7680e67604e26b862613a4d50cb4c5deb75",
+            ),
+        ),
+    ),
 }
 
 
@@ -2668,8 +2697,8 @@ def _oracle_document_complete(
     *,
     calibration: OracleCalibrationPolicy | None = None,
 ) -> bool:
-    """Validate ordinary or explicitly calibrated semantic-oracle evidence.
-    Calibration requires digest-pinned, exception-free results at approved rewards."""
+    """Validate ordinary or calibrated semantic-oracle evidence.
+    Calibrated documents may retain only perfect ordinary controls."""
     if calibration is None:
         return (
             "calibration" not in document
@@ -2678,19 +2707,23 @@ def _oracle_document_complete(
         )
     controls = calibration.controls
     control_task_ids = [control.task_id for control in controls]
+    calibrated_ids = set(control_task_ids)
     task_ids = document.get("task_ids")
     if not (
         document.get("kind") == "oracle"
         and document.get("status") == "calibrated"
         and document.get("calibration") == calibration.model_dump(mode="json")
         and isinstance(task_ids, list)
-        and task_ids == control_task_ids
-        and set(control_task_ids).issubset(task_identities)
-        and covered.issubset(control_task_ids)
+        and task_ids
+        and all(isinstance(task_id, str) for task_id in task_ids)
+        and len(task_ids) == len(set(task_ids))
+        and calibrated_ids.issubset(task_ids)
+        and set(task_ids).issubset(task_identities)
+        and covered.issubset(task_ids)
     ):
         return False
     trials = document.get("trials")
-    if not isinstance(trials, list) or len(trials) != len(controls):
+    if not isinstance(trials, list) or len(trials) != len(task_ids):
         return False
     expected = {control.task_id: control.expected_reward for control in controls}
     observed: set[str] = set()
@@ -2705,16 +2738,16 @@ def _oracle_document_complete(
         reward = trial.get("reward")
         if not (
             isinstance(task_id, str)
-            and task_id in expected
+            and task_id in task_ids
             and task_id not in observed
             and type(reward) is float
-            and reward == expected[task_id]
+            and reward == expected.get(task_id, 1.0)
             and type(trial.get("exceptions")) is int
             and trial.get("exceptions") == 0
         ):
             return False
         observed.add(task_id)
-    return observed == set(control_task_ids)
+    return observed == set(task_ids)
 
 
 def _gate_evidence_complete(
