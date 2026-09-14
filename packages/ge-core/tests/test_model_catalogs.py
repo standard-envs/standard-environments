@@ -58,15 +58,9 @@ async def test_codex_catalog_reports_the_models_default_effort(monkeypatch) -> N
         ]
     }
 
-    class Process:
-        returncode = 0
-
-        async def communicate(self):
-            return json.dumps(payload).encode(), b""
-
     async def spawn(*args, **kwargs):
         del args, kwargs
-        return Process()
+        return _CompletedProcess(json.dumps(payload).encode())
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
@@ -104,15 +98,9 @@ async def test_one_unknown_codex_default_does_not_hide_the_other_models(
         ]
     }
 
-    class Process:
-        returncode = 0
-
-        async def communicate(self):
-            return json.dumps(payload).encode(), b""
-
     async def spawn(*args, **kwargs):
         del args, kwargs
-        return Process()
+        return _CompletedProcess(json.dumps(payload).encode())
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
@@ -457,15 +445,9 @@ def _openai_key_ref():
 
 
 def _codex_cli(monkeypatch, payload: dict) -> None:
-    class Process:
-        returncode = 0
-
-        async def communicate(self):
-            return json.dumps(payload).encode(), b""
-
     async def spawn(*args, **kwargs):
         del args, kwargs
-        return Process()
+        return _CompletedProcess(json.dumps(payload).encode())
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
 
@@ -569,3 +551,88 @@ async def test_codex_api_catalog_falls_back_to_the_cli_without_an_api_key(
         "gpt-6-astra",
         "gpt-5.5",
     ]
+
+
+async def test_codex_api_catalog_admits_codex_prefixed_api_models(monkeypatch) -> None:
+    """Codex (PR 391): `codex-*` ids are codex models even though the direct
+    OpenAI chat catalog excludes them; they list with the reasoning vocabulary."""
+    import httpx
+
+    api = json.dumps(
+        {"object": "list", "data": [{"id": "codex-mini-latest", "object": "model"}]}
+    ).encode()
+    _codex_cli(monkeypatch, {"models": []})
+    catalog = CodexModelsCatalog(
+        MODEL_PROVIDERS["codex"],
+        _SecretStore(),
+        transport=httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda r: httpx.Response(200, content=api))
+        ),
+    )
+
+    result = await catalog.list_models(
+        _openai_key_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert [m.provider_model_id for m in result.models] == ["codex-mini-latest"]
+    assert result.models[0].efforts == (
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra",
+    )
+
+
+async def test_cancelling_codex_catalog_kills_and_reaps_process(monkeypatch) -> None:
+    """Codex (PR 391): a cancelled warm-up must not leave the codex CLI running."""
+    spawned = asyncio.Event()
+
+    class Process:
+        def __init__(self) -> None:
+            self.returncode: int | None = None
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+            self.killed = False
+            self.reaped = False
+            self._exited = asyncio.Event()
+
+        def kill(self) -> None:
+            self.killed = True
+            self.returncode = -9
+            self._exited.set()
+
+        async def wait(self) -> int:
+            await self._exited.wait()
+            self.reaped = True
+            return -9
+
+        async def communicate(
+            self,
+        ):  # pragma: no cover - the reader must not block here
+            await self._exited.wait()
+            return b"", b""
+
+    process = Process()
+
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        spawned.set()
+        return process
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    task = asyncio.create_task(
+        CodexCliCatalog(MODEL_PROVIDERS["codex"]).list_models(
+            None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+        )
+    )
+    await spawned.wait()
+    await asyncio.sleep(0)
+
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert process.killed
+    assert process.reaped

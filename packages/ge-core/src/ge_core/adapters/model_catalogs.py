@@ -205,6 +205,18 @@ class _CachedCliCatalog:
     async def _enumerate(self) -> ModelCatalog:
         raise NotImplementedError
 
+    async def _read_bounded(self, stream: asyncio.StreamReader) -> bytes:
+        chunks: list[bytes] = []
+        size = 0
+        while chunk := await stream.read(
+            min(64 * 1024, self.MAX_OUTPUT_BYTES - size + 1)
+        ):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > self.MAX_OUTPUT_BYTES:
+                raise RuntimeError("claude /model output exceeded the size limit")
+        return b"".join(chunks)
+
 
 class CodexCliCatalog(_CachedCliCatalog):
     """The codex account catalog via ``codex debug models``."""
@@ -281,17 +293,29 @@ class CodexCliCatalog(_CachedCliCatalog):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
+        if proc.stdout is None or proc.stderr is None:
+            raise RuntimeError("codex debug models pipes were not created")
+        tasks = (
+            asyncio.create_task(self._read_bounded(proc.stdout)),
+            asyncio.create_task(self._read_bounded(proc.stderr)),
+            asyncio.create_task(proc.wait()),
+        )
         try:
-            stdout, _ = await asyncio.wait_for(
-                proc.communicate(), timeout=self.TIMEOUT_SECONDS
+            stdout, _, _ = await asyncio.wait_for(
+                asyncio.gather(*tasks), timeout=self.TIMEOUT_SECONDS
             )
-        except TimeoutError:
-            # wait_for cancels the wait, not the child -- without a kill the
-            # codex process outlives every timed-out request (Devin, PR 99).
-            proc.kill()
-            await proc.communicate()
+        except (Exception, asyncio.CancelledError):
+            # A timeout or a cancelled warm-up must not leave the child running
+            # (Devin, PR 99; Codex, PR 391): kill, drain, reap, then re-raise.
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await proc.wait()
             raise
-        if proc.returncode != 0 or len(stdout) > self.MAX_OUTPUT_BYTES:
+        if proc.returncode != 0:
             # stderr may carry account identifiers; report the class, not text.
             raise RuntimeError("codex debug models did not return a usable catalog")
         parsed = json.loads(stdout)
@@ -398,18 +422,6 @@ class ClaudeCliCatalog(_CachedCliCatalog):
         if not isinstance(parsed, list):
             raise ValueError("claude /model returned a non-list payload")
         return parsed
-
-    async def _read_bounded(self, stream: asyncio.StreamReader) -> bytes:
-        chunks: list[bytes] = []
-        size = 0
-        while chunk := await stream.read(
-            min(64 * 1024, self.MAX_OUTPUT_BYTES - size + 1)
-        ):
-            chunks.append(chunk)
-            size += len(chunk)
-            if size > self.MAX_OUTPUT_BYTES:
-                raise RuntimeError("claude /model output exceeded the size limit")
-        return b"".join(chunks)
 
 
 class GatewayCatalogSource:
@@ -552,9 +564,11 @@ class CodexModelsCatalog(OpenAIModelsCatalog):
     knows the slug; no API key on the account falls back to the CLI list."""
 
     _PREFER_SUPPLIED_CREDENTIAL = True
+    #: The direct chat filter plus codex's own family (`codex-mini-latest`).
+    _CHAT_PREFIXES = (*OpenAIModelsCatalog._CHAT_PREFIXES, "codex-")
     #: `/v1/models` carries no capability field: only these families take a
     #: reasoning effort, so only they get the vocabulary when the CLI has no tiers.
-    _REASONING_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4")
+    _REASONING_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4", "codex-")
 
     def __init__(
         self,

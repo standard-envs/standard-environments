@@ -332,7 +332,7 @@ class OpenAIModelsCatalog(_CachedHttpCatalog):
     prefix, and the non-chat products that share those prefixes by marker."""
 
     ENDPOINT = "https://api.openai.com/v1/models"
-    _CHAT_PREFIXES = ("gpt-", "o1", "o3", "o4", "chatgpt-")
+    _CHAT_PREFIXES: tuple[str, ...] = ("gpt-", "o1", "o3", "o4", "chatgpt-")
     _NON_CHAT_MARKERS = (
         "embedding",
         "whisper",

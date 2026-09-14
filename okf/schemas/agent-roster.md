@@ -9,7 +9,7 @@ tags:
   - harbor-harness
   - provider-routes
   - api-contract
-timestamp: "2026-09-14T22:46:54Z"
+timestamp: "2026-09-14T23:03:13Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
@@ -20,8 +20,8 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
 verified:
   by: "controller"
-  at: "2026-09-14T22:46:54Z"
-  method: "codex catalog from the OpenAI API: CodexModelsCatalog composite + codex row enumerating kind; core and roster suites green; then as before: launch-options layer 3 (restacked on PR 387 r1): web reads launch_options into launchOptions; then as before: PR 387 r1: launch option discovery skips degraded definitions and swallows loader failures; then as before: launch-options layer 2: launch_options per roster item from Harbor declarations; roster suite green; then as before: PR 384 r2: accepts_model_effort from the provider row's effort kwarg; roster suites green; then as before: PR 379 r7: workbench and launch request honour credential choices; web 928 green; then as before: PR 379 r6: credential_choices described as the offered subset; then as before: PR 379 r5: offered-only picker and OpenRouter choice rule; roster suites 70 green; then as before: PR 379 r4: credential_choice_overflow cap documented; roster suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
+  at: "2026-09-14T23:03:13Z"
+  method: "PR 391 r1: codex-* API models admitted; codex CLI reader reaps on cancellation; then as before: codex catalog from the OpenAI API: CodexModelsCatalog composite + codex row enumerating kind; core and roster suites green; then as before: launch-options layer 3 (restacked on PR 387 r1): web reads launch_options into launchOptions; then as before: PR 387 r1: launch option discovery skips degraded definitions and swallows loader failures; then as before: launch-options layer 2: launch_options per roster item from Harbor declarations; roster suite green; then as before: PR 384 r2: accepts_model_effort from the provider row's effort kwarg; roster suites green; then as before: PR 379 r7: workbench and launch request honour credential choices; web 928 green; then as before: PR 379 r6: credential_choices described as the offered subset; then as before: PR 379 r5: offered-only picker and OpenRouter choice rule; roster suites 70 green; then as before: PR 379 r4: credential_choice_overflow cap documented; roster suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
   status: pass
 stale_after: "2027-08-31"
 related:
@@ -157,8 +157,8 @@ default, the roster no longer hides the native path. Each item carries:
 
 - codex model catalog (2026-09-14, codex-catalog-from-openai-api): every codex
   credential choice, the OAuth subscription included, lists the models the
-  account's OpenAI API key returns from `GET /v1/models` (chat families, row
-  `admits_model`), through `CodexModelsCatalog`. Slugs the local CLI also
+  account's OpenAI API key returns from `GET /v1/models` (chat families plus
+  `codex-*`, row `admits_model`), through `CodexModelsCatalog`. Slugs the local CLI also
   reports (`codex debug models`) lead in CLI order with the CLI's measured
   `efforts` and `default_effort`; the remaining API models follow newest first,
   reasoning families (`gpt-5`, `gpt-6`, `o1`, `o3`, `o4`) with the codex
