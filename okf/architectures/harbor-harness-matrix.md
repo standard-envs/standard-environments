@@ -16,9 +16,9 @@ status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
-  by: "codex/pr380-review"
+  by: "controller"
   at: "2026-09-14T17:58:00Z"
-  method: "API dependency wiring now gives imported-trial trace recovery a dedicated storage adapter; focused startup tests prove it is distinct from the workflow storage adapter. Harness routing behavior is unchanged."
+  method: "API dependency wiring gives imported-trial trace recovery a dedicated storage adapter; 48 focused startup/storage tests passed. The roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes remain selectable, and the prior web verification remains green."
   status: pass
 stale_after: "2027-03-07"
 related:

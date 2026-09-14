@@ -312,6 +312,14 @@ const harnessRoutingWireSchema = z.object({
   evidence_freshness: z.enum(["fresh", "stale", "unavailable"]),
   evidence_error: z.string().min(1).nullable(),
 });
+const agentCredentialChoiceWireSchema = z.object({
+  credential_id: z.string().uuid(),
+  kind: credentialKindWireSchema,
+  source: credentialSourceWireSchema,
+  label: z.string().min(1),
+  preferred: z.boolean(),
+  model_catalog: agentModelCatalogWireSchema,
+});
 const agentRosterWireSchema = z
   .object({
     name: z.string().min(1),
@@ -320,6 +328,9 @@ const agentRosterWireSchema = z
     credential_kinds: z.array(credentialKindWireSchema),
     satisfying_credential_id: z.string().uuid().nullable(),
     satisfying_credential_source: credentialSourceWireSchema.nullable(),
+    credential_choices: z.array(agentCredentialChoiceWireSchema).default([]),
+    credential_choice_required: z.boolean().default(false),
+    credential_choice_overflow: z.number().int().nonnegative().default(0),
     reason: z.string().min(1).nullable(),
     model_catalog: agentModelCatalogWireSchema,
     routing: harnessRoutingWireSchema,
@@ -960,6 +971,27 @@ export async function fetchAgentRoster(
         : {}),
       ...(agent.satisfying_credential_source
         ? { satisfyingCredentialSource: agent.satisfying_credential_source }
+        : {}),
+      ...(agent.credential_choices.length > 0
+        ? {
+            credentialChoices: agent.credential_choices.map((choice) => ({
+              credentialId: choice.credential_id,
+              kind: choice.kind,
+              source: choice.source,
+              label: choice.label,
+              preferred: choice.preferred,
+              modelCatalog: modelCatalogFromWire(
+                choice.model_catalog,
+                wire.shared_models,
+              ),
+            })),
+          }
+        : {}),
+      ...(agent.credential_choice_required
+        ? { credentialChoiceRequired: true }
+        : {}),
+      ...(agent.credential_choice_overflow > 0
+        ? { credentialChoiceOverflow: agent.credential_choice_overflow }
         : {}),
       ...(agent.reason ? { reason: agent.reason } : {}),
       routing: {

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +19,7 @@ from ge_api.adapters.harbor_roster import (
 from ge_api.db.tables import UserCredential
 from ge_api.schemas import (
     AgentCatalogModelRead,
+    AgentCredentialChoiceRead,
     AgentModelCatalogRead,
     AgentModelRouteRead,
     AgentRosterRead,
@@ -60,6 +64,10 @@ from ge_core.ports.model_gateway import (
 )
 
 __all__ = ["list_agent_roster"]
+
+#: Credentials offered per agent with a materialised catalog; the rest are counted.
+#: Bounds provider I/O and response size per roster call (Codex, PR 379).
+MAX_CREDENTIAL_CHOICES = 8
 
 # The roster embeds a bounded page per row (ticket 169 review); search and
 # admission read the adapter's full retained catalog, never this page.
@@ -229,6 +237,91 @@ def _routing_facts(
     )
 
 
+def _openrouter_compatible(
+    definition: Any, catalog: ModelCatalog | None
+) -> list[CatalogModel]:
+    """Models of a served OpenRouter catalog that route through this harness."""
+    if catalog is None:
+        return []
+    return [
+        model
+        for model in catalog.models
+        if routes_openrouter_model(definition, model.harbor_model_name)
+    ]
+
+
+def _offered_credentials(
+    runnable: Sequence[UserCredential], preferred: UserCredential | None
+) -> list[UserCredential]:
+    """Preferred first, then most recently used, then newest; capped at
+    MAX_CREDENTIAL_CHOICES so one caller cannot inflate a roster call."""
+    floor = datetime.min.replace(tzinfo=UTC)
+    ordered = sorted(
+        runnable,
+        key=lambda c: (
+            c is not preferred,
+            -(c.last_used_at or floor).timestamp(),
+            -c.created_at.timestamp(),
+        ),
+    )
+    return ordered[:MAX_CREDENTIAL_CHOICES]
+
+
+async def _native_catalog_for(
+    selected: UserCredential,
+    *,
+    session: AsyncSession,
+    definition: Any,
+    catalogs: ModelCatalogService,
+    served: Mapping[str, ModelCatalog],
+    provider_by_credential_path: Mapping[tuple[Any, Any], Any],
+    catalog_by_credential_path: Mapping[tuple[Any, Any], CredentialModelCatalog],
+) -> AgentModelCatalogRead:
+    """The catalog one credential path derives: the provider's live row outranks
+    the credential-path settings list, and unavailability is shown, never hidden."""
+    row = catalogs.provider_for_harness(definition.name)
+    served_row = served.get(row.id) if row is not None else None
+    if served_row is None:
+        cred_row = provider_by_credential_path.get((selected.provider, selected.kind))
+        if cred_row is not None:
+            row, served_row = cred_row, served.get(cred_row.id)
+    if (
+        row is not None
+        and selected.kind in row.catalog_credential_kinds
+        and (served_row is None or served_row.credential_id != selected.credential_id)
+    ):
+        # Account-scoped catalog (PR 379 review): enumerate with this credential,
+        # not with the one `credential_scope` picked for the whole path.
+        served_row = await catalogs.catalog(
+            row.id,
+            credential=credential_ref(selected),
+            freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
+        )
+        # Same recheck as surface_catalogs: provider I/O held no DB lock, so a
+        # revocation during the fetch must not surface through this catalog.
+        await session.refresh(selected)
+        if (
+            credential_health(selected) not in RUNNABLE_HEALTH
+            and not row.catalog_public
+        ):
+            served_row = replace(
+                served_row,
+                freshness=CatalogFreshness.UNAVAILABLE,
+                models=(),
+                fresh_until=None,
+                stale_until=None,
+                reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+            )
+    if served_row is not None:
+        return _live_catalog(served_row, list(served_row.models))
+    static = catalog_by_credential_path.get((selected.provider, selected.kind))
+    if static is not None:
+        return AgentModelCatalogRead(
+            state=ModelCatalogState.CREDENTIAL_DERIVED, choices=list(static.choices)
+        )
+    return AgentModelCatalogRead(state=definition.model_catalog_state, choices=[])
+
+
 async def list_agent_roster(
     session: AsyncSession,
     *,
@@ -340,6 +433,53 @@ async def list_agent_roster(
             if credential_health(credential) in RUNNABLE_HEALTH
         ]
         runnable_selected = preferred_credential(runnable)
+        offered = _offered_credentials(runnable, runnable_selected)
+        credential_choice_overflow = len(runnable) - len(offered)
+        probe = "openrouter/__ge_catalog_probe__"
+        openrouter_path = routes_openrouter_model(definition, probe)
+        # The public OpenRouter list every key enumerates (193); a choice's
+        # catalog is that list filtered through the pinned Harbor route.
+        public_openrouter = openrouter_catalog or platform_openrouter_catalog
+
+        # Sequential on purpose: each call may refresh() a row on the shared
+        # AsyncSession, which forbids concurrent operations (Devin, PR 379 r3).
+        choice_catalogs: list[AgentModelCatalogRead] = []
+        for credential in offered:
+            if (
+                openrouter_path
+                and credential.provider is CredentialProvider.OPENROUTER
+                and public_openrouter is not None
+            ):
+                choice_catalogs.append(
+                    _live_catalog(
+                        public_openrouter,
+                        _openrouter_compatible(definition, public_openrouter),
+                    )
+                )
+                continue
+            choice_catalogs.append(
+                await _native_catalog_for(
+                    credential,
+                    session=session,
+                    definition=definition,
+                    catalogs=catalogs,
+                    served=served,
+                    provider_by_credential_path=provider_by_credential_path,
+                    catalog_by_credential_path=catalog_by_credential_path,
+                )
+            )
+        credential_choices = [
+            AgentCredentialChoiceRead(
+                credential_id=credential.credential_id,
+                kind=credential.kind,
+                source=credential_source_for(credential.kind),
+                label=credential.label,
+                preferred=credential is runnable_selected,
+                model_catalog=choice_catalog,
+            )
+            for credential, choice_catalog in zip(offered, choice_catalogs, strict=True)
+        ]
+        credential_choice_required = False
 
         state = AgentAvailability.UNAVAILABLE
         reason: str | None
@@ -352,8 +492,6 @@ async def list_agent_roster(
             choices=model_choices,
         )
 
-        probe = "openrouter/__ge_catalog_probe__"
-        openrouter_path = routes_openrouter_model(definition, probe)
         accepts_openrouter = harness_accepts_provider(
             definition.name, CredentialProvider.OPENROUTER.value
         )
@@ -372,11 +510,7 @@ async def list_agent_roster(
         )
         compatible_models: list[CatalogModel] = []
         if openrouter_path and openrouter_catalog is not None:
-            compatible_models = [
-                model
-                for model in openrouter_catalog.models
-                if routes_openrouter_model(definition, model.harbor_model_name)
-            ]
+            compatible_models = _openrouter_compatible(definition, openrouter_catalog)
 
         gateway_model = (
             None
@@ -493,10 +627,19 @@ async def list_agent_roster(
                         else openrouter_catalog.freshness.value
                     )
                     reason = f"OpenRouter catalog unavailable ({reason_value})."
+            elif openrouter_runnable and _openrouter_compatible(
+                definition, platform_openrouter_catalog
+            ):
+                # Several usable keys, no default: the caller picks one; the
+                # choices carry the public catalog (Devin, PR 379 r5).
+                state = AgentAvailability.AVAILABLE
+                reason = None
+                credential_choice_required = True
             elif openrouter_runnable:
                 reason = (
-                    "More than one usable openrouter credential can fetch this "
-                    "catalog; revoke extras before discovery."
+                    "More than one usable openrouter credential and no default; "
+                    "mark one default in Settings or pick one at launch once the "
+                    "OpenRouter catalog is served."
                 )
             elif len(openrouter_candidates) == 1:
                 selected = openrouter_candidates[0]
@@ -529,31 +672,22 @@ async def list_agent_roster(
             reason = None
             satisfying_id = selected.credential_id
             satisfying_source = credential_source_for(selected.kind)
-            row = catalogs.provider_for_harness(definition.name)
-            served_row = served.get(row.id) if row is not None else None
-            if served_row is None:
-                cred_row = provider_by_credential_path.get(
-                    (selected.provider, selected.kind)
-                )
-                served_row = served.get(cred_row.id) if cred_row is not None else None
-            catalog = catalog_by_credential_path.get((selected.provider, selected.kind))
-            if served_row is not None:
-                # The provider's own catalog outranks the credential-path
-                # settings list; unavailability is shown, never a stale list.
-                model_catalog = _live_catalog(served_row, list(served_row.models))
-                model_choices = list(model_catalog.choices)
-            elif catalog is not None:
-                model_catalog_state = ModelCatalogState.CREDENTIAL_DERIVED
-                model_choices = list(catalog.choices)
-                model_catalog = AgentModelCatalogRead(
-                    state=model_catalog_state,
-                    choices=model_choices,
-                )
-        elif runnable:
-            reason = (
-                f"More than one usable {provider.value} credential can run this "
-                "agent; choose one explicitly when submitting."
+            model_catalog = await _native_catalog_for(
+                selected,
+                session=session,
+                definition=definition,
+                catalogs=catalogs,
+                served=served,
+                provider_by_credential_path=provider_by_credential_path,
+                catalog_by_credential_path=catalog_by_credential_path,
             )
+            model_choices = list(model_catalog.choices)
+        elif runnable:
+            # Several usable credentials and no default: the agent is runnable,
+            # the caller picks the credential; nothing is selected for them.
+            state = AgentAvailability.AVAILABLE
+            reason = None
+            credential_choice_required = True
         elif len(candidates) == 1:
             credential = candidates[0]
             reason = unusable_reason(credential, credential_health(credential))
@@ -608,6 +742,9 @@ async def list_agent_roster(
                 ),
                 satisfying_credential_id=satisfying_id,
                 satisfying_credential_source=satisfying_source,
+                credential_choices=credential_choices,
+                credential_choice_required=credential_choice_required,
+                credential_choice_overflow=credential_choice_overflow,
                 reason=reason,
                 model_catalog=model_catalog,
                 routing=_routing_facts(

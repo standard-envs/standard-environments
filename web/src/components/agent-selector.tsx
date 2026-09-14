@@ -7,6 +7,7 @@ import type {
   AgentRosterEntry,
   Credential,
   RunTargetSelection,
+  AgentModelRoute,
 } from "@/contracts";
 import {
   agentOffersGatewayModel,
@@ -19,6 +20,8 @@ import {
   harnessOptionLabel,
   nativeRouteLabel,
   selfHostedCatalogFresh,
+  agentOffersByokModel,
+  agentForCredential,
 } from "@/lib/harness-routing";
 import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
@@ -360,10 +363,16 @@ function routeCredentials(
   credentials: readonly Credential[] | undefined,
 ): readonly Credential[] {
   if (!credentials || !agent.credentialProvider) return [];
+  // A usable credential the roster left off its capped choices has no
+  // credential-scoped catalog yet, so it is not selectable (Devin, PR 379 r5).
+  const offered = agent.credentialChoices?.length
+    ? new Set(agent.credentialChoices.map((choice) => choice.credentialId))
+    : undefined;
   return credentials.filter(
     (credential) =>
       credential.provider === agent.credentialProvider &&
-      agent.credentialKinds.includes(credential.kind),
+      agent.credentialKinds.includes(credential.kind) &&
+      (!credential.usable || !offered || offered.has(credential.id)),
   );
 }
 
@@ -425,6 +434,7 @@ function targetForCredential(
     target.providerModelId,
     target.gateway,
   );
+  agent = agentForCredential(agent, credential.id);
   const catalogMatchesCredential =
     credential.id === agent.satisfyingCredentialId ||
     agent.credentialProvider === "openrouter";
@@ -446,6 +456,46 @@ function targetForCredential(
       ? { modelFreshness: target.modelFreshness }
       : {}),
   };
+}
+
+/** A BYO gateway route (CheaperInference and kin) picked as a route: the run
+ *  goes through Platform LiteLLM funded by that credential. */
+function targetForByokRoute(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+  route: AgentModelRoute,
+): RunTargetSelection {
+  const offered = (id: string | undefined) =>
+    Boolean(id) && agentOffersByokModel(agent, id, route.credentialId);
+  const providerModelId = offered(target.providerModelId)
+    ? target.providerModelId
+    : route.catalog.models
+      ? route.catalog.models.find((model) => model.available)?.providerModelId
+      : route.catalog.choices[0];
+  return {
+    harness: agent.name,
+    ...(providerModelId ? { providerModelId } : {}),
+    gateway: "litellm",
+    ...(route.credentialId ? { credentialId: route.credentialId } : {}),
+    credentialSource: "byo_api_key",
+  };
+}
+
+function byokRouteLabel(route: AgentModelRoute): string {
+  const provider = route.provider ? providerLabel(route.provider) : "BYO key";
+  return `${provider}${route.credentialLabel ? ` · ${route.credentialLabel}` : ""} — via Platform LiteLLM`;
+}
+
+/** A BYO gateway route with nothing selectable stays listed, disabled with the
+ *  reason (SPEC §8.4a), instead of yielding a model-less target (CodeRabbit, PR 379). */
+function byokRouteRefusal(route: AgentModelRoute): string | undefined {
+  if (route.catalog.freshness === "unavailable") {
+    return route.catalog.reason ?? "catalog unavailable";
+  }
+  const selectable = route.catalog.models
+    ? route.catalog.models.some((model) => model.available)
+    : route.catalog.choices.length > 0;
+  return selectable ? undefined : "no model available";
 }
 
 function credentialRouteLabel(credential: Credential): string {
@@ -583,13 +633,26 @@ export function AgentSelector({
       ) : null}
       <ol aria-label="Selected run targets" className="grid min-w-0 gap-2">
         {targets.map((target, index) => {
-          const agent = agents.find(
+          const rosterAgent = agents.find(
             (candidate) => candidate.name === target.harness,
           );
-          if (!agent) return null;
+          if (!rosterAgent) return null;
+          const agent = agentForCredential(
+            rosterAgent,
+            target.gateway ? undefined : target.credentialId,
+          );
           const gatewayModel = gatewayModelId(agent);
-          const offersNativeRoute = Boolean(agent.satisfyingCredentialId);
+          const offersNativeRoute =
+            Boolean(agent.satisfyingCredentialId) ||
+            (agent.credentialChoices?.length ?? 0) > 0;
           const routeChoices = routeCredentials(agent, credentials);
+          const byokRoutes = (agent.modelRoutes ?? []).filter(
+            (route) => route.fundingRoute === "byo_api_key" && route.credentialId,
+          );
+          const choiceMissing =
+            Boolean(agent.credentialChoiceRequired) &&
+            !target.gateway &&
+            !target.credentialId;
           const routeRefusals = new Map(
             routeChoices.map((credential) => [
               credential.id,
@@ -862,10 +925,12 @@ export function AgentSelector({
                 <span className="font-mono text-[10.5px] text-faint">
                   Credential / route
                 </span>
-                {offersNativeRoute &&
+                {(offersNativeRoute || byokRoutes.length > 0) &&
                 (gatewayModel ||
                   selfHostedTarget ||
                   routeChoices.length > 1 ||
+                  byokRoutes.length > 0 ||
+                  choiceMissing ||
                   currentCredentialGone) ? (
                   <>
                     <label
@@ -879,12 +944,30 @@ export function AgentSelector({
                       aria-label={`${target.harness} route`}
                       className="h-7 rounded-sm border border-border bg-bg px-2 font-mono text-[11px] text-muted"
                       value={
-                        (selfHostedTarget ? "litellm" : target.gateway) ??
-                        (routeChoices.some((c) => c.id === target.credentialId)
-                          ? target.credentialId
-                          : "credential")
+                        target.gateway === "litellm" &&
+                        target.credentialId &&
+                        byokRoutes.some((r) => r.credentialId === target.credentialId)
+                          ? `byok:${target.credentialId}`
+                          : ((selfHostedTarget ? "litellm" : target.gateway) ??
+                            (routeChoices.some((c) => c.id === target.credentialId)
+                              ? target.credentialId
+                              : "credential"))
                       }
                       onChange={(event) => {
+                        if (event.target.value.startsWith("byok:")) {
+                          const byok = byokRoutes.find(
+                            (r) => `byok:${r.credentialId}` === event.target.value,
+                          );
+                          if (!byok) return;
+                          onTargetsChange(
+                            targets.map((item, itemIndex) =>
+                              itemIndex === index
+                                ? targetForByokRoute(agent, item, byok)
+                                : item,
+                            ),
+                          );
+                          return;
+                        }
                         const chosen = routeChoices.find(
                           (c) => c.id === event.target.value,
                         );
@@ -941,7 +1024,7 @@ export function AgentSelector({
                     >
                       {routeChoices.length > 0 ? (
                         <>
-                          {currentCredentialGone ? (
+                          {currentCredentialGone || choiceMissing ? (
                             <option value="credential" disabled>
                               choose a credential…
                             </option>
@@ -960,9 +1043,22 @@ export function AgentSelector({
                             );
                           })}
                         </>
-                      ) : (
+                      ) : offersNativeRoute ? (
                         <option value="credential">{nativeRouteLabel(agent)}</option>
-                      )}
+                      ) : null}
+                      {byokRoutes.map((route) => {
+                        const refusal = byokRouteRefusal(route);
+                        return (
+                          <option
+                            key={`byok:${route.credentialId}`}
+                            value={`byok:${route.credentialId}`}
+                            disabled={Boolean(refusal)}
+                          >
+                            {byokRouteLabel(route)}
+                            {refusal ? ` (${refusal})` : ""}
+                          </option>
+                        );
+                      })}
                       {gatewayModel || selfHostedTarget ? (
                         <option
                           value="litellm"
@@ -978,6 +1074,12 @@ export function AgentSelector({
                       ) : null}
                     </select>
                   </>
+                ) : null}
+                {agent.credentialChoiceOverflow ? (
+                  <span className="font-mono text-[9px] text-faint">
+                    {agent.credentialChoiceOverflow} more usable credential(s)
+                    not listed; mark one default in Settings.
+                  </span>
                 ) : null}
                 {target.credentialId ? (
                   <span
