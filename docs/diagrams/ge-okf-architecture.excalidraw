@@ -5854,7 +5854,7 @@
       "id": "b_ing_lbl",
       "type": "text",
       "x": 1400,
-      "y": 1671,
+      "y": 1703,
       "fontSize": 11,
       "strokeColor": "#047857",
       "text": "attested reward.json + reward-details.json → worker ingest",
@@ -6759,7 +6759,7 @@
       "x": 820,
       "y": 1268,
       "width": 1460,
-      "height": 400,
+      "height": 412,
       "strokeColor": "#6d28d9",
       "roundness": {
         "type": 3
@@ -6858,10 +6858,10 @@
       "containerId": "b_agent",
       "fontSize": 13,
       "strokeColor": "#374151",
-      "text": "PHASE 1 · AGENT VM         (warm start < 2 s, layers pre-baked)\nrunner container batch-runner@sha256\n 1. pull task bundle from CAS by sha256\n 2. start agent container <dataset>-env:<ver>\n 3. inject AGENT credential only (gateway virtual key / OAuth)\n 4. stream trajectory + actions via SSE\n 5. collect ONLY paths in task.toml artifacts = [...]\n ✗ no judge credentials · no rubric · no gold solution",
-      "width": 496,
+      "text": "PHASE 1 · AGENT VM   (pre-baked layers; <2 s start = unmeasured target)\nrunner container batch-runner@sha256\n 1. pull task bundle from CAS by sha256\n 2. start agent container <dataset>-env:<ver>\n 3. inject AGENT credential only (gateway virtual key / OAuth)\n 4. trajectory: live SSE on docker lane · Batch lanes replay post-completion\n 5. collect ONLY paths in task.toml artifacts = [...]\n ✗ no judge credentials · no rubric · no gold solution",
+      "width": 597,
       "height": 130,
-      "originalText": "PHASE 1 · AGENT VM         (warm start < 2 s, layers pre-baked)\nrunner container batch-runner@sha256\n 1. pull task bundle from CAS by sha256\n 2. start agent container <dataset>-env:<ver>\n 3. inject AGENT credential only (gateway virtual key / OAuth)\n 4. stream trajectory + actions via SSE\n 5. collect ONLY paths in task.toml artifacts = [...]\n ✗ no judge credentials · no rubric · no gold solution",
+      "originalText": "PHASE 1 · AGENT VM   (pre-baked layers; <2 s start = unmeasured target)\nrunner container batch-runner@sha256\n 1. pull task bundle from CAS by sha256\n 2. start agent container <dataset>-env:<ver>\n 3. inject AGENT credential only (gateway virtual key / OAuth)\n 4. trajectory: live SSE on docker lane · Batch lanes replay post-completion\n 5. collect ONLY paths in task.toml artifacts = [...]\n ✗ no judge credentials · no rubric · no gold solution",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -7050,10 +7050,10 @@
       "containerId": "b_grader",
       "fontSize": 13,
       "strokeColor": "#374151",
-      "text": "PHASE 2 · GRADER VM        (clean instance, grader image family)\nrunner container batch-runner@sha256\n 1. mount phase-1 artifacts into verifier sandbox\n 2. build tests/Dockerfile on <dataset>-grader:<ver>\n 3. inject JUDGE credentials (REWARDKIT_JUDGE, OPENAI_API_KEY)\n 4. run tests/test.sh → RewardKit (tests / heuristics / LLM rubric)\n 5. emit reward.json + reward-details.json (CTRF)\n ✓ signed  _ge_evidence_authority = \"batch_attested\"",
-      "width": 527,
+      "text": "PHASE 2 · GRADER VM        (clean instance, grader image family)\nrunner container batch-runner@sha256\n 1. mount phase-1 artifacts into verifier sandbox\n 2. build tests/Dockerfile on <dataset>-grader:<ver>\n 3. inject JUDGE credentials (REWARDKIT_JUDGE, OPENAI_API_KEY)\n 4. run tests/test.sh → RewardKit (tests / heuristics / LLM rubric)\n 5. emit reward.json + reward-details.json (CTRF)\n ✓ _ge_evidence_authority = \"batch_attested\" stamped at ingest, not signed",
+      "width": 582,
       "height": 130,
-      "originalText": "PHASE 2 · GRADER VM        (clean instance, grader image family)\nrunner container batch-runner@sha256\n 1. mount phase-1 artifacts into verifier sandbox\n 2. build tests/Dockerfile on <dataset>-grader:<ver>\n 3. inject JUDGE credentials (REWARDKIT_JUDGE, OPENAI_API_KEY)\n 4. run tests/test.sh → RewardKit (tests / heuristics / LLM rubric)\n 5. emit reward.json + reward-details.json (CTRF)\n ✓ signed  _ge_evidence_authority = \"batch_attested\"",
+      "originalText": "PHASE 2 · GRADER VM        (clean instance, grader image family)\nrunner container batch-runner@sha256\n 1. mount phase-1 artifacts into verifier sandbox\n 2. build tests/Dockerfile on <dataset>-grader:<ver>\n 3. inject JUDGE credentials (REWARDKIT_JUDGE, OPENAI_API_KEY)\n 4. run tests/test.sh → RewardKit (tests / heuristics / LLM rubric)\n 5. emit reward.json + reward-details.json (CTRF)\n ✓ _ge_evidence_authority = \"batch_attested\" stamped at ingest, not signed",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -7151,8 +7151,8 @@
       "type": "rectangle",
       "x": 840,
       "y": 1546,
-      "width": 1420,
-      "height": 104,
+      "width": 700,
+      "height": 120,
       "strokeColor": "#1e293b",
       "roundness": {
         "type": 3
@@ -7185,10 +7185,10 @@
       "containerId": "b_ev",
       "fontSize": 13,
       "strokeColor": "#22c55e",
-      "text": "artifacts = [\"/workspace/report.md\", \"/workspace/output.json\"]        # bare key: MUST sit above the first [table] or TOML binds it to the last one\n[environment]  docker_image = \"…/apex-env:v1.0\"   cpus = 2   memory_gb = 4   timeout_sec = 600\n[verifier]     environment_mode = \"separate\"   timeout_sec = 300      # \"separate\" = two-VM; required on GCP Batch\n[verifier.env] REWARDKIT_JUDGE = \"${REWARDKIT_JUDGE:-codex}\"          # ${VAR:-} so a missing secret cannot crash launch",
-      "width": 1151,
-      "height": 65,
-      "originalText": "artifacts = [\"/workspace/report.md\", \"/workspace/output.json\"]        # bare key: MUST sit above the first [table] or TOML binds it to the last one\n[environment]  docker_image = \"…/apex-env:v1.0\"   cpus = 2   memory_gb = 4   timeout_sec = 600\n[verifier]     environment_mode = \"separate\"   timeout_sec = 300      # \"separate\" = two-VM; required on GCP Batch\n[verifier.env] REWARDKIT_JUDGE = \"${REWARDKIT_JUDGE:-codex}\"          # ${VAR:-} so a missing secret cannot crash launch",
+      "text": "artifacts = [\"/workspace/report.md\", \"/workspace/output.json\"]  # above 1st [table]\n[environment]\ndocker_image = \"…/apex-env:v1.0\"\ncpus = 2\nmemory_gb = 4\ntimeout_sec = 600",
+      "width": 652,
+      "height": 98,
+      "originalText": "artifacts = [\"/workspace/report.md\", \"/workspace/output.json\"]  # above 1st [table]\n[environment]\ndocker_image = \"…/apex-env:v1.0\"\ncpus = 2\nmemory_gb = 4\ntimeout_sec = 600",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -7244,19 +7244,19 @@
         ],
         [
           70,
-          188
+          200
         ],
         [
           -1100,
-          188
+          200
         ],
         [
           -1100,
-          220
+          232
         ]
       ],
       "width": 1170,
-      "height": 220,
+      "height": 232,
       "roundness": null,
       "startArrowhead": null,
       "endArrowhead": "arrow",
@@ -7282,7 +7282,7 @@
       "id": "b_ing",
       "type": "rectangle",
       "x": 820,
-      "y": 1720,
+      "y": 1732,
       "width": 560,
       "height": 56,
       "strokeColor": "#b45309",
@@ -7345,7 +7345,7 @@
       "fontFamily": 3,
       "autoResize": true,
       "x": 867.5,
-      "y": 1731.5,
+      "y": 1743.5,
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
@@ -7369,7 +7369,7 @@
       "id": "bo1",
       "type": "rectangle",
       "x": 1440,
-      "y": 1700,
+      "y": 1712,
       "width": 170,
       "height": 40,
       "strokeColor": "#047857",
@@ -7416,7 +7416,7 @@
       "fontFamily": 3,
       "autoResize": true,
       "x": 1499.5,
-      "y": 1711.5,
+      "y": 1723.5,
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
@@ -7440,7 +7440,7 @@
       "id": "bo2",
       "type": "rectangle",
       "x": 1640,
-      "y": 1700,
+      "y": 1712,
       "width": 420,
       "height": 40,
       "strokeColor": "#b45309",
@@ -7487,7 +7487,7 @@
       "fontFamily": 3,
       "autoResize": true,
       "x": 1688,
-      "y": 1711.5,
+      "y": 1723.5,
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
@@ -7511,7 +7511,7 @@
       "id": "bo3",
       "type": "rectangle",
       "x": 1440,
-      "y": 1752,
+      "y": 1764,
       "width": 400,
       "height": 40,
       "strokeColor": "#b91c1c",
@@ -7558,7 +7558,7 @@
       "fontFamily": 3,
       "autoResize": true,
       "x": 1485.5,
-      "y": 1763.5,
+      "y": 1775.5,
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
@@ -7582,7 +7582,7 @@
       "id": "bo4",
       "type": "rectangle",
       "x": 1870,
-      "y": 1752,
+      "y": 1764,
       "width": 300,
       "height": 40,
       "strokeColor": "#dc2626",
@@ -7629,7 +7629,7 @@
       "fontFamily": 3,
       "autoResize": true,
       "x": 1897,
-      "y": 1763.5,
+      "y": 1775.5,
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
@@ -7664,7 +7664,7 @@
         "gap": 2
       },
       "x": 1382,
-      "y": 1740,
+      "y": 1752,
       "points": [
         [
           0,
@@ -7713,7 +7713,7 @@
         "gap": 2
       },
       "x": 1382,
-      "y": 1744,
+      "y": 1756,
       "points": [
         [
           0,
@@ -7766,7 +7766,7 @@
         "gap": 2
       },
       "x": 1382,
-      "y": 1752,
+      "y": 1764,
       "points": [
         [
           0,
@@ -7815,7 +7815,7 @@
         "gap": 2
       },
       "x": 1382,
-      "y": 1758,
+      "y": 1770,
       "points": [
         [
           0,
@@ -7861,13 +7861,13 @@
       "id": "b_out_note",
       "type": "text",
       "x": 1440,
-      "y": 1816,
+      "y": 1828,
       "fontSize": 11,
       "strokeColor": "#64748b",
-      "text": "'unknown proves nothing': zero usage counters mean no model calls only when every counter is present and zero\na run group reports two axes, never summed: task axis (jobs by status) and trial axis (rewards) · the job follows its trials\nHarbor 'succeeded' with every trial failed ⇒ job failed · Runs UI reads this one classification everywhere\nlive trajectory SSE is GET /trials/{trial_id}/stream (a trial id, not the run or job id)",
+      "text": "'unknown proves nothing': zero usage counters mean no model calls only when every counter is present and zero\na run group reports two axes, never summed: task axis (jobs by status) and trial axis (rewards) · the job follows its trials\nHarbor 'succeeded' with every trial failed ⇒ job failed · Runs UI reads this one classification everywhere\ntrajectory SSE: GET /trials/{trial_id}/stream (trial id, not run/job id) · live on the docker lane, replay for Batch lanes",
       "width": 823,
       "height": 55,
-      "originalText": "'unknown proves nothing': zero usage counters mean no model calls only when every counter is present and zero\na run group reports two axes, never summed: task axis (jobs by status) and trial axis (rewards) · the job follows its trials\nHarbor 'succeeded' with every trial failed ⇒ job failed · Runs UI reads this one classification everywhere\nlive trajectory SSE is GET /trials/{trial_id}/stream (a trial id, not the run or job id)",
+      "originalText": "'unknown proves nothing': zero usage counters mean no model calls only when every counter is present and zero\na run group reports two axes, never summed: task axis (jobs by status) and trial axis (rewards) · the job follows its trials\nHarbor 'succeeded' with every trial failed ⇒ job failed · Runs UI reads this one classification everywhere\ntrajectory SSE: GET /trials/{trial_id}/stream (trial id, not run/job id) · live on the docker lane, replay for Batch lanes",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -7895,7 +7895,7 @@
       "id": "b_retry",
       "type": "text",
       "x": 820,
-      "y": 1786,
+      "y": 1798,
       "fontSize": 11,
       "strokeColor": "#64748b",
       "text": "retry: ge_core.retry_policy.RETRY_POLICY_REGISTRY is the one table naming\nretryable (failure_reason, stage); a runner may narrow it, never widen it ·\nreplacement keeps predecessor lineage + credential identity (ADR-0009) ·\na valid low score is never an infrastructure retry reason",
@@ -7911,6 +7911,73 @@
       "boundElements": null,
       "seed": 1778828,
       "versionNonce": 22402548
+    },
+    {
+      "backgroundColor": "#1e293b",
+      "fillStyle": "solid",
+      "strokeWidth": 2,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "angle": 0,
+      "version": 1,
+      "isDeleted": false,
+      "groupIds": [],
+      "link": null,
+      "locked": false,
+      "frameId": null,
+      "id": "b_ev2",
+      "type": "rectangle",
+      "x": 1560,
+      "y": 1546,
+      "width": 700,
+      "height": 120,
+      "strokeColor": "#1e293b",
+      "roundness": {
+        "type": 3
+      },
+      "boundElements": [
+        {
+          "id": "b_ev2t",
+          "type": "text"
+        }
+      ],
+      "seed": 1786747,
+      "versionNonce": 22507277
+    },
+    {
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 1,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "angle": 0,
+      "version": 1,
+      "isDeleted": false,
+      "groupIds": [],
+      "link": null,
+      "locked": false,
+      "frameId": null,
+      "id": "b_ev2t",
+      "type": "text",
+      "containerId": "b_ev2",
+      "fontSize": 13,
+      "strokeColor": "#22c55e",
+      "text": "[verifier]\nenvironment_mode = \"separate\"   # two-VM; required on GCP Batch\ntimeout_sec = 300\n[verifier.env]\nREWARDKIT_JUDGE = \"${REWARDKIT_JUDGE:-codex}\"   # ${VAR:-} keeps launch alive",
+      "width": 605,
+      "height": 82,
+      "originalText": "[verifier]\nenvironment_mode = \"separate\"   # two-VM; required on GCP Batch\ntimeout_sec = 300\n[verifier.env]\nREWARDKIT_JUDGE = \"${REWARDKIT_JUDGE:-codex}\"   # ${VAR:-} keeps launch alive",
+      "lineHeight": 1.25,
+      "fontFamily": 3,
+      "autoResize": true,
+      "x": 1574,
+      "y": 1556,
+      "textAlign": "left",
+      "verticalAlign": "top",
+      "boundElements": null,
+      "seed": 1794666,
+      "versionNonce": 22612006
     },
     {
       "backgroundColor": "transparent",
@@ -7932,10 +7999,10 @@
       "y": 330,
       "fontSize": 22,
       "strokeColor": "#1e40af",
-      "text": "3 · MODEL ACCESS — one budgeted virtual key per job (ADR-0003 / 0007)",
-      "width": 915,
+      "text": "3 · MODEL ACCESS — one virtual key per gateway-routed job (ADR-0003/0007)",
+      "width": 968,
       "height": 28,
-      "originalText": "3 · MODEL ACCESS — one budgeted virtual key per job (ADR-0003 / 0007)",
+      "originalText": "3 · MODEL ACCESS — one virtual key per gateway-routed job (ADR-0003/0007)",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -7943,8 +8010,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 1786747,
-      "versionNonce": 22507277
+      "seed": 1802585,
+      "versionNonce": 22716735
     },
     {
       "backgroundColor": "transparent",
@@ -7977,8 +8044,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 1794666,
-      "versionNonce": 22612006
+      "seed": 1810504,
+      "versionNonce": 22821464
     },
     {
       "backgroundColor": "#93c5fd",
@@ -8014,8 +8081,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 1802585,
-      "versionNonce": 22716735
+      "seed": 1818423,
+      "versionNonce": 22926193
     },
     {
       "backgroundColor": "transparent",
@@ -8048,8 +8115,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 1810504,
-      "versionNonce": 22821464
+      "seed": 1826342,
+      "versionNonce": 23030922
     },
     {
       "backgroundColor": "#60a5fa",
@@ -8089,8 +8156,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 1818423,
-      "versionNonce": 22926193
+      "seed": 1834261,
+      "versionNonce": 23135651
     },
     {
       "backgroundColor": "transparent",
@@ -8123,8 +8190,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 1826342,
-      "versionNonce": 23030922
+      "seed": 1842180,
+      "versionNonce": 23240380
     },
     {
       "backgroundColor": "#93c5fd",
@@ -8164,8 +8231,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 1834261,
-      "versionNonce": 23135651
+      "seed": 1850099,
+      "versionNonce": 23345109
     },
     {
       "backgroundColor": "transparent",
@@ -8198,8 +8265,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 1842180,
-      "versionNonce": 23240380
+      "seed": 1858018,
+      "versionNonce": 23449838
     },
     {
       "backgroundColor": "transparent",
@@ -8247,8 +8314,8 @@
       "endArrowhead": "arrow",
       "elbowed": false,
       "boundElements": null,
-      "seed": 1850099,
-      "versionNonce": 23345109
+      "seed": 1865937,
+      "versionNonce": 23554567
     },
     {
       "backgroundColor": "transparent",
@@ -8296,8 +8363,8 @@
       "endArrowhead": "arrow",
       "elbowed": false,
       "boundElements": null,
-      "seed": 1858018,
-      "versionNonce": 23449838
+      "seed": 1873856,
+      "versionNonce": 23659296
     },
     {
       "backgroundColor": "transparent",
@@ -8345,8 +8412,8 @@
       "endArrowhead": "arrow",
       "elbowed": false,
       "boundElements": null,
-      "seed": 1865937,
-      "versionNonce": 23554567
+      "seed": 1881775,
+      "versionNonce": 23764025
     },
     {
       "backgroundColor": "transparent",
@@ -8379,8 +8446,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 1873856,
-      "versionNonce": 23659296
+      "seed": 1889694,
+      "versionNonce": 23868754
     },
     {
       "backgroundColor": "#93c5fd",
@@ -8416,8 +8483,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 1881775,
-      "versionNonce": 23764025
+      "seed": 1897613,
+      "versionNonce": 23973483
     },
     {
       "backgroundColor": "transparent",
@@ -8450,8 +8517,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 1889694,
-      "versionNonce": 23868754
+      "seed": 1905532,
+      "versionNonce": 24078212
     },
     {
       "backgroundColor": "#93c5fd",
@@ -8487,8 +8554,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 1897613,
-      "versionNonce": 23973483
+      "seed": 1913451,
+      "versionNonce": 24182941
     },
     {
       "backgroundColor": "transparent",
@@ -8521,8 +8588,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 1905532,
-      "versionNonce": 24078212
+      "seed": 1921370,
+      "versionNonce": 24287670
     },
     {
       "backgroundColor": "#93c5fd",
@@ -8558,8 +8625,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 1913451,
-      "versionNonce": 24182941
+      "seed": 1929289,
+      "versionNonce": 24392399
     },
     {
       "backgroundColor": "transparent",
@@ -8592,8 +8659,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 1921370,
-      "versionNonce": 24287670
+      "seed": 1937208,
+      "versionNonce": 24497128
     },
     {
       "backgroundColor": "transparent",
@@ -8626,8 +8693,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 1929289,
-      "versionNonce": 24392399
+      "seed": 1945127,
+      "versionNonce": 24601857
     },
     {
       "backgroundColor": "transparent",
@@ -8679,8 +8746,8 @@
       "endArrowhead": "arrow",
       "elbowed": false,
       "boundElements": null,
-      "seed": 1937208,
-      "versionNonce": 24497128
+      "seed": 1953046,
+      "versionNonce": 24706586
     },
     {
       "backgroundColor": "transparent",
@@ -8732,8 +8799,8 @@
       "endArrowhead": "arrow",
       "elbowed": false,
       "boundElements": null,
-      "seed": 1945127,
-      "versionNonce": 24601857
+      "seed": 1960965,
+      "versionNonce": 24811315
     },
     {
       "backgroundColor": "transparent",
@@ -8785,8 +8852,8 @@
       "endArrowhead": "arrow",
       "elbowed": false,
       "boundElements": null,
-      "seed": 1953046,
-      "versionNonce": 24706586
+      "seed": 1968884,
+      "versionNonce": 24916044
     },
     {
       "backgroundColor": "#ddd6fe",
@@ -8842,8 +8909,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 1960965,
-      "versionNonce": 24811315
+      "seed": 1976803,
+      "versionNonce": 25020773
     },
     {
       "backgroundColor": "transparent",
@@ -8876,8 +8943,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 1968884,
-      "versionNonce": 24916044
+      "seed": 1984722,
+      "versionNonce": 25125502
     },
     {
       "backgroundColor": "#93c5fd",
@@ -8913,8 +8980,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 1976803,
-      "versionNonce": 25020773
+      "seed": 1992641,
+      "versionNonce": 25230231
     },
     {
       "backgroundColor": "transparent",
@@ -8947,8 +9014,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 1984722,
-      "versionNonce": 25125502
+      "seed": 2000560,
+      "versionNonce": 25334960
     },
     {
       "backgroundColor": "#93c5fd",
@@ -8988,8 +9055,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 1992641,
-      "versionNonce": 25230231
+      "seed": 2008479,
+      "versionNonce": 25439689
     },
     {
       "backgroundColor": "transparent",
@@ -9022,8 +9089,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 2000560,
-      "versionNonce": 25334960
+      "seed": 2016398,
+      "versionNonce": 25544418
     },
     {
       "backgroundColor": "transparent",
@@ -9071,8 +9138,8 @@
       "endArrowhead": "arrow",
       "elbowed": false,
       "boundElements": null,
-      "seed": 2008479,
-      "versionNonce": 25439689
+      "seed": 2024317,
+      "versionNonce": 25649147
     },
     {
       "backgroundColor": "transparent",
@@ -9120,8 +9187,8 @@
       "endArrowhead": "arrow",
       "elbowed": false,
       "boundElements": null,
-      "seed": 2016398,
-      "versionNonce": 25544418
+      "seed": 2032236,
+      "versionNonce": 25753876
     },
     {
       "backgroundColor": "transparent",
@@ -9169,8 +9236,8 @@
       "endArrowhead": "arrow",
       "elbowed": false,
       "boundElements": null,
-      "seed": 2024317,
-      "versionNonce": 25649147
+      "seed": 2040155,
+      "versionNonce": 25858605
     },
     {
       "backgroundColor": "transparent",
@@ -9192,10 +9259,10 @@
       "y": 924,
       "fontSize": 13,
       "strokeColor": "#3b82f6",
-      "text": "sandbox env contract — identical for docker, gcpbatch (Secret Manager payload), awsbatch:",
+      "text": "gateway-routed sandbox env — same on docker, gcpbatch (Secret Manager payload), awsbatch:",
       "width": 699,
       "height": 17,
-      "originalText": "sandbox env contract — identical for docker, gcpbatch (Secret Manager payload), awsbatch:",
+      "originalText": "gateway-routed sandbox env — same on docker, gcpbatch (Secret Manager payload), awsbatch:",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -9203,8 +9270,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 2032236,
-      "versionNonce": 25753876
+      "seed": 2048074,
+      "versionNonce": 25963334
     },
     {
       "backgroundColor": "#1e293b",
@@ -9240,8 +9307,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 2040155,
-      "versionNonce": 25858605
+      "seed": 2055993,
+      "versionNonce": 26068063
     },
     {
       "backgroundColor": "transparent",
@@ -9262,10 +9329,10 @@
       "containerId": "c_ev",
       "fontSize": 13,
       "strokeColor": "#22c55e",
-      "text": "OPENAI_BASE_URL=https://<runtime-facade>   ANTHROPIC_BASE_URL=https://<runtime-facade>\nAuthorization: Bearer sk-<job virtual key>   # budgeted per job · revoked at terminal ingest · exact-scrubbed\nREWARDKIT_JUDGE=openai/sh-<ep8>-<slug>       # the judge spends through the SAME virtual key\n# refused at submit AND at claim if a cloud lane's gateway host is localhost / host.docker.internal / loopback",
-      "width": 862,
+      "text": "OPENAI_BASE_URL=https://<runtime-facade>   ANTHROPIC_BASE_URL=https://<runtime-facade>\nAuthorization: Bearer sk-<job virtual key>   # gateway-routed jobs only · budgeted · revoked at ingest\nREWARDKIT_JUDGE=openai/sh-<ep8>-<slug>       # judge spends through the SAME key · native routes: vault credential\n# refused at submit AND at claim if a cloud lane's gateway host is localhost / host.docker.internal / loopback",
+      "width": 894,
       "height": 65,
-      "originalText": "OPENAI_BASE_URL=https://<runtime-facade>   ANTHROPIC_BASE_URL=https://<runtime-facade>\nAuthorization: Bearer sk-<job virtual key>   # budgeted per job · revoked at terminal ingest · exact-scrubbed\nREWARDKIT_JUDGE=openai/sh-<ep8>-<slug>       # the judge spends through the SAME virtual key\n# refused at submit AND at claim if a cloud lane's gateway host is localhost / host.docker.internal / loopback",
+      "originalText": "OPENAI_BASE_URL=https://<runtime-facade>   ANTHROPIC_BASE_URL=https://<runtime-facade>\nAuthorization: Bearer sk-<job virtual key>   # gateway-routed jobs only · budgeted · revoked at ingest\nREWARDKIT_JUDGE=openai/sh-<ep8>-<slug>       # judge spends through the SAME key · native routes: vault credential\n# refused at submit AND at claim if a cloud lane's gateway host is localhost / host.docker.internal / loopback",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -9274,8 +9341,8 @@
       "textAlign": "left",
       "verticalAlign": "top",
       "boundElements": null,
-      "seed": 2048074,
-      "versionNonce": 25963334
+      "seed": 2063912,
+      "versionNonce": 26172792
     },
     {
       "backgroundColor": "transparent",
@@ -9308,8 +9375,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 2055993,
-      "versionNonce": 26068063
+      "seed": 2071831,
+      "versionNonce": 26277521
     },
     {
       "backgroundColor": "transparent",
@@ -9342,8 +9409,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 2063912,
-      "versionNonce": 26172792
+      "seed": 2079750,
+      "versionNonce": 26382250
     },
     {
       "backgroundColor": "transparent",
@@ -9376,8 +9443,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 2071831,
-      "versionNonce": 26277521
+      "seed": 2087669,
+      "versionNonce": 26486979
     },
     {
       "backgroundColor": "#dbeafe",
@@ -9409,8 +9476,8 @@
           "type": "text"
         }
       ],
-      "seed": 2079750,
-      "versionNonce": 26382250
+      "seed": 2095588,
+      "versionNonce": 26591708
     },
     {
       "backgroundColor": "transparent",
@@ -9443,8 +9510,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 2087669,
-      "versionNonce": 26486979
+      "seed": 2103507,
+      "versionNonce": 26696437
     },
     {
       "backgroundColor": "#93c5fd",
@@ -9476,8 +9543,8 @@
           "type": "text"
         }
       ],
-      "seed": 2095588,
-      "versionNonce": 26591708
+      "seed": 2111426,
+      "versionNonce": 26801166
     },
     {
       "backgroundColor": "transparent",
@@ -9510,8 +9577,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 2103507,
-      "versionNonce": 26696437
+      "seed": 2119345,
+      "versionNonce": 26905895
     },
     {
       "backgroundColor": "#60a5fa",
@@ -9543,8 +9610,8 @@
           "type": "text"
         }
       ],
-      "seed": 2111426,
-      "versionNonce": 26801166
+      "seed": 2127264,
+      "versionNonce": 27010624
     },
     {
       "backgroundColor": "transparent",
@@ -9577,8 +9644,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 2119345,
-      "versionNonce": 26905895
+      "seed": 2135183,
+      "versionNonce": 27115353
     },
     {
       "backgroundColor": "#3b82f6",
@@ -9610,8 +9677,8 @@
           "type": "text"
         }
       ],
-      "seed": 2127264,
-      "versionNonce": 27010624
+      "seed": 2143102,
+      "versionNonce": 27220082
     },
     {
       "backgroundColor": "transparent",
@@ -9644,8 +9711,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 2135183,
-      "versionNonce": 27115353
+      "seed": 2151021,
+      "versionNonce": 27324811
     },
     {
       "backgroundColor": "transparent",
@@ -9667,10 +9734,10 @@
       "y": 1496,
       "fontSize": 11,
       "strokeColor": "#64748b",
-      "text": "typed refs (ge_core/layer_manifest.py): GitSourceRef{repo_url, commit, subpath, tree_digest} · ObjectRef{digest, size_bytes, kind, content_type}\nOciImageRef{registry_host, repository, declared_tag, resolved_digest} · kind ∈ blob | manifest | archive | evidence\nmeasured 2026-09-04: GE database 181 MiB vs .ge-data 147 GiB — payload bytes never move into Postgres",
-      "width": 955,
-      "height": 42,
-      "originalText": "typed refs (ge_core/layer_manifest.py): GitSourceRef{repo_url, commit, subpath, tree_digest} · ObjectRef{digest, size_bytes, kind, content_type}\nOciImageRef{registry_host, repository, declared_tag, resolved_digest} · kind ∈ blob | manifest | archive | evidence\nmeasured 2026-09-04: GE database 181 MiB vs .ge-data 147 GiB — payload bytes never move into Postgres",
+      "text": "reference shapes below are conceptual (content-addressed-storage.md), not importable classes; the live models are the importer's\nSourceRevision and ObjectRecord (harbor_dataset_import.py) · GitSourceRef{repo_url, commit, subpath, tree_digest}\nObjectRef{digest, size_bytes, kind, content_type} · OciImageRef{registry_host, repository, declared_tag, resolved_digest}\nmeasured 2026-09-04: GE database 181 MiB vs .ge-data 147 GiB — payload bytes never move into Postgres",
+      "width": 849,
+      "height": 55,
+      "originalText": "reference shapes below are conceptual (content-addressed-storage.md), not importable classes; the live models are the importer's\nSourceRevision and ObjectRecord (harbor_dataset_import.py) · GitSourceRef{repo_url, commit, subpath, tree_digest}\nObjectRef{digest, size_bytes, kind, content_type} · OciImageRef{registry_host, repository, declared_tag, resolved_digest}\nmeasured 2026-09-04: GE database 181 MiB vs .ge-data 147 GiB — payload bytes never move into Postgres",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -9678,8 +9745,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 2143102,
-      "versionNonce": 27220082
+      "seed": 2158940,
+      "versionNonce": 27429540
     },
     {
       "backgroundColor": "transparent",
@@ -9712,8 +9779,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 2151021,
-      "versionNonce": 27324811
+      "seed": 2166859,
+      "versionNonce": 27534269
     },
     {
       "backgroundColor": "transparent",
@@ -9746,8 +9813,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 2158940,
-      "versionNonce": 27429540
+      "seed": 2174778,
+      "versionNonce": 27638998
     },
     {
       "backgroundColor": "#dbeafe",
@@ -9783,8 +9850,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 2166859,
-      "versionNonce": 27534269
+      "seed": 2182697,
+      "versionNonce": 27743727
     },
     {
       "backgroundColor": "transparent",
@@ -9817,8 +9884,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 2174778,
-      "versionNonce": 27638998
+      "seed": 2190616,
+      "versionNonce": 27848456
     },
     {
       "backgroundColor": "#93c5fd",
@@ -9858,8 +9925,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 2182697,
-      "versionNonce": 27743727
+      "seed": 2198535,
+      "versionNonce": 27953185
     },
     {
       "backgroundColor": "transparent",
@@ -9892,8 +9959,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 2190616,
-      "versionNonce": 27848456
+      "seed": 2206454,
+      "versionNonce": 28057914
     },
     {
       "backgroundColor": "#60a5fa",
@@ -9933,8 +10000,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 2198535,
-      "versionNonce": 27953185
+      "seed": 2214373,
+      "versionNonce": 28162643
     },
     {
       "backgroundColor": "transparent",
@@ -9967,8 +10034,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 2206454,
-      "versionNonce": 28057914
+      "seed": 2222292,
+      "versionNonce": 28267372
     },
     {
       "backgroundColor": "#a7f3d0",
@@ -10004,8 +10071,8 @@
           "type": "arrow"
         }
       ],
-      "seed": 2214373,
-      "versionNonce": 28162643
+      "seed": 2230211,
+      "versionNonce": 28372101
     },
     {
       "backgroundColor": "transparent",
@@ -10038,8 +10105,8 @@
       "textAlign": "center",
       "verticalAlign": "middle",
       "boundElements": null,
-      "seed": 2222292,
-      "versionNonce": 28267372
+      "seed": 2238130,
+      "versionNonce": 28476830
     },
     {
       "backgroundColor": "transparent",
@@ -10087,8 +10154,8 @@
       "endArrowhead": "arrow",
       "elbowed": false,
       "boundElements": null,
-      "seed": 2230211,
-      "versionNonce": 28372101
+      "seed": 2246049,
+      "versionNonce": 28581559
     },
     {
       "backgroundColor": "transparent",
@@ -10136,8 +10203,8 @@
       "endArrowhead": "arrow",
       "elbowed": false,
       "boundElements": null,
-      "seed": 2238130,
-      "versionNonce": 28476830
+      "seed": 2253968,
+      "versionNonce": 28686288
     },
     {
       "backgroundColor": "transparent",
@@ -10185,8 +10252,8 @@
       "endArrowhead": "arrow",
       "elbowed": false,
       "boundElements": null,
-      "seed": 2246049,
-      "versionNonce": 28581559
+      "seed": 2261887,
+      "versionNonce": 28791017
     },
     {
       "backgroundColor": "transparent",
@@ -10219,8 +10286,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 2253968,
-      "versionNonce": 28686288
+      "seed": 2269806,
+      "versionNonce": 28895746
     },
     {
       "backgroundColor": "transparent",
@@ -10239,7 +10306,7 @@
       "id": "f_title",
       "type": "text",
       "x": 820,
-      "y": 1900,
+      "y": 1912,
       "fontSize": 22,
       "strokeColor": "#1e40af",
       "text": "DECISIONS · adrs/ (9, all stable) — architecture pages carry implements: edges back to the ADR they realize",
@@ -10253,8 +10320,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 2261887,
-      "versionNonce": 28791017
+      "seed": 2277725,
+      "versionNonce": 29000475
     },
     {
       "backgroundColor": "transparent",
@@ -10274,7 +10341,7 @@
       "type": "line",
       "strokeColor": "#1e3a5f",
       "x": 900,
-      "y": 2000,
+      "y": 2012,
       "points": [
         [
           0,
@@ -10294,8 +10361,8 @@
       "endBinding": null,
       "elbowed": false,
       "boundElements": null,
-      "seed": 2269806,
-      "versionNonce": 28895746
+      "seed": 2285644,
+      "versionNonce": 29105204
     },
     {
       "backgroundColor": "#3b82f6",
@@ -10314,57 +10381,7 @@
       "id": "fd1",
       "type": "ellipse",
       "x": 892,
-      "y": 1992,
-      "width": 16,
-      "height": 16,
-      "strokeColor": "#1e3a5f",
-      "boundElements": null,
-      "seed": 2277725,
-      "versionNonce": 29000475
-    },
-    {
-      "backgroundColor": "#3b82f6",
-      "fillStyle": "solid",
-      "strokeWidth": 2,
-      "strokeStyle": "solid",
-      "roughness": 0,
-      "opacity": 100,
-      "angle": 0,
-      "version": 1,
-      "isDeleted": false,
-      "groupIds": [],
-      "link": null,
-      "locked": false,
-      "frameId": null,
-      "id": "fd2",
-      "type": "ellipse",
-      "x": 1184,
-      "y": 1992,
-      "width": 16,
-      "height": 16,
-      "strokeColor": "#1e3a5f",
-      "boundElements": null,
-      "seed": 2285644,
-      "versionNonce": 29105204
-    },
-    {
-      "backgroundColor": "#3b82f6",
-      "fillStyle": "solid",
-      "strokeWidth": 2,
-      "strokeStyle": "solid",
-      "roughness": 0,
-      "opacity": 100,
-      "angle": 0,
-      "version": 1,
-      "isDeleted": false,
-      "groupIds": [],
-      "link": null,
-      "locked": false,
-      "frameId": null,
-      "id": "fd3",
-      "type": "ellipse",
-      "x": 1477,
-      "y": 1992,
+      "y": 2004,
       "width": 16,
       "height": 16,
       "strokeColor": "#1e3a5f",
@@ -10386,10 +10403,10 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fd4",
+      "id": "fd2",
       "type": "ellipse",
-      "x": 1769,
-      "y": 1992,
+      "x": 1184,
+      "y": 2004,
       "width": 16,
       "height": 16,
       "strokeColor": "#1e3a5f",
@@ -10411,10 +10428,10 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fd5",
+      "id": "fd3",
       "type": "ellipse",
-      "x": 2062,
-      "y": 1992,
+      "x": 1477,
+      "y": 2004,
       "width": 16,
       "height": 16,
       "strokeColor": "#1e3a5f",
@@ -10436,10 +10453,10 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fd6",
+      "id": "fd4",
       "type": "ellipse",
-      "x": 2354,
-      "y": 1992,
+      "x": 1769,
+      "y": 2004,
       "width": 16,
       "height": 16,
       "strokeColor": "#1e3a5f",
@@ -10461,10 +10478,10 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fd7",
+      "id": "fd5",
       "type": "ellipse",
-      "x": 2647,
-      "y": 1992,
+      "x": 2062,
+      "y": 2004,
       "width": 16,
       "height": 16,
       "strokeColor": "#1e3a5f",
@@ -10486,10 +10503,10 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fd8",
+      "id": "fd6",
       "type": "ellipse",
-      "x": 2939,
-      "y": 1992,
+      "x": 2354,
+      "y": 2004,
       "width": 16,
       "height": 16,
       "strokeColor": "#1e3a5f",
@@ -10511,10 +10528,10 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fd9",
+      "id": "fd7",
       "type": "ellipse",
-      "x": 3232,
-      "y": 1992,
+      "x": 2647,
+      "y": 2004,
       "width": 16,
       "height": 16,
       "strokeColor": "#1e3a5f",
@@ -10523,9 +10540,9 @@
       "versionNonce": 29838307
     },
     {
-      "backgroundColor": "transparent",
+      "backgroundColor": "#3b82f6",
       "fillStyle": "solid",
-      "strokeWidth": 1,
+      "strokeWidth": 2,
       "strokeStyle": "solid",
       "roughness": 0,
       "opacity": 100,
@@ -10536,30 +10553,21 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fl1",
-      "type": "text",
-      "x": 790,
-      "y": 1930,
-      "fontSize": 13,
-      "strokeColor": "#374151",
-      "textAlign": "center",
-      "text": "ADR-0001\nconversion ≠ import\n(manifest v1 seam)",
-      "width": 153,
-      "height": 49,
-      "originalText": "ADR-0001\nconversion ≠ import\n(manifest v1 seam)",
-      "lineHeight": 1.25,
-      "fontFamily": 3,
-      "autoResize": true,
-      "verticalAlign": "top",
-      "containerId": null,
+      "id": "fd8",
+      "type": "ellipse",
+      "x": 2939,
+      "y": 2004,
+      "width": 16,
+      "height": 16,
+      "strokeColor": "#1e3a5f",
       "boundElements": null,
       "seed": 2348996,
       "versionNonce": 29943036
     },
     {
-      "backgroundColor": "transparent",
+      "backgroundColor": "#3b82f6",
       "fillStyle": "solid",
-      "strokeWidth": 1,
+      "strokeWidth": 2,
       "strokeStyle": "solid",
       "roughness": 0,
       "opacity": 100,
@@ -10570,22 +10578,13 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fl2",
-      "type": "text",
-      "x": 1082,
-      "y": 2020,
-      "fontSize": 13,
-      "strokeColor": "#374151",
-      "textAlign": "center",
-      "text": "ADR-0002\ncontent-addressed\nimmutable bundles",
-      "width": 137,
-      "height": 49,
-      "originalText": "ADR-0002\ncontent-addressed\nimmutable bundles",
-      "lineHeight": 1.25,
-      "fontFamily": 3,
-      "autoResize": true,
-      "verticalAlign": "top",
-      "containerId": null,
+      "id": "fd9",
+      "type": "ellipse",
+      "x": 3232,
+      "y": 2004,
+      "width": 16,
+      "height": 16,
+      "strokeColor": "#1e3a5f",
       "boundElements": null,
       "seed": 2356915,
       "versionNonce": 30047765
@@ -10604,17 +10603,17 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fl3",
+      "id": "fl1",
       "type": "text",
-      "x": 1375,
-      "y": 1930,
+      "x": 790,
+      "y": 1942,
       "fontSize": 13,
       "strokeColor": "#374151",
       "textAlign": "center",
-      "text": "ADR-0003\nprovider-neutral gateway\n+ credential isolation",
-      "width": 192,
+      "text": "ADR-0001\nconversion ≠ import\n(manifest v1 seam)",
+      "width": 153,
       "height": 49,
-      "originalText": "ADR-0003\nprovider-neutral gateway\n+ credential isolation",
+      "originalText": "ADR-0001\nconversion ≠ import\n(manifest v1 seam)",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -10638,17 +10637,17 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fl4",
+      "id": "fl2",
       "type": "text",
-      "x": 1667,
-      "y": 2020,
+      "x": 1082,
+      "y": 2032,
       "fontSize": 13,
       "strokeColor": "#374151",
       "textAlign": "center",
-      "text": "ADR-0004\ntwo-VM isolated\nexecution on GCP Batch",
-      "width": 176,
+      "text": "ADR-0002\ncontent-addressed\nimmutable bundles",
+      "width": 137,
       "height": 49,
-      "originalText": "ADR-0004\ntwo-VM isolated\nexecution on GCP Batch",
+      "originalText": "ADR-0002\ncontent-addressed\nimmutable bundles",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -10672,17 +10671,17 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fl5",
+      "id": "fl3",
       "type": "text",
-      "x": 1960,
-      "y": 1930,
+      "x": 1375,
+      "y": 1942,
       "fontSize": 13,
       "strokeColor": "#374151",
       "textAlign": "center",
-      "text": "ADR-0005\nTemporal for\nlong-running operations",
-      "width": 184,
+      "text": "ADR-0003\nprovider-neutral gateway\n+ credential isolation",
+      "width": 192,
       "height": 49,
-      "originalText": "ADR-0005\nTemporal for\nlong-running operations",
+      "originalText": "ADR-0003\nprovider-neutral gateway\n+ credential isolation",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -10706,17 +10705,17 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fl6",
+      "id": "fl4",
       "type": "text",
-      "x": 2252,
-      "y": 2020,
+      "x": 1667,
+      "y": 2032,
       "fontSize": 13,
       "strokeColor": "#374151",
       "textAlign": "center",
-      "text": "ADR-0006\nself-hosted endpoints\nvia platform relay",
-      "width": 168,
+      "text": "ADR-0004\ntwo-VM isolated\nexecution on GCP Batch",
+      "width": 176,
       "height": 49,
-      "originalText": "ADR-0006\nself-hosted endpoints\nvia platform relay",
+      "originalText": "ADR-0004\ntwo-VM isolated\nexecution on GCP Batch",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -10740,17 +10739,17 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fl7",
+      "id": "fl5",
       "type": "text",
-      "x": 2545,
-      "y": 1930,
+      "x": 1960,
+      "y": 1942,
       "fontSize": 13,
       "strokeColor": "#374151",
       "textAlign": "center",
-      "text": "ADR-0007\nLiteLLM on Cloud Run\n+ Cloud SQL key store",
-      "width": 168,
+      "text": "ADR-0005\nTemporal for\nlong-running operations",
+      "width": 184,
       "height": 49,
-      "originalText": "ADR-0007\nLiteLLM on Cloud Run\n+ Cloud SQL key store",
+      "originalText": "ADR-0005\nTemporal for\nlong-running operations",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -10774,17 +10773,17 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fl8",
+      "id": "fl6",
       "type": "text",
-      "x": 2837,
-      "y": 2020,
+      "x": 2252,
+      "y": 2032,
       "fontSize": 13,
       "strokeColor": "#374151",
       "textAlign": "center",
-      "text": "ADR-0008\nplatform refreshes\nsubscription tokens",
-      "width": 153,
+      "text": "ADR-0006\nself-hosted endpoints\nvia platform relay",
+      "width": 168,
       "height": 49,
-      "originalText": "ADR-0008\nplatform refreshes\nsubscription tokens",
+      "originalText": "ADR-0006\nself-hosted endpoints\nvia platform relay",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -10808,17 +10807,17 @@
       "link": null,
       "locked": false,
       "frameId": null,
-      "id": "fl9",
+      "id": "fl7",
       "type": "text",
-      "x": 3130,
-      "y": 1930,
+      "x": 2545,
+      "y": 1942,
       "fontSize": 13,
       "strokeColor": "#374151",
       "textAlign": "center",
-      "text": "ADR-0009\nretries preserve the\ncredential identity",
-      "width": 160,
+      "text": "ADR-0007\nLiteLLM on Cloud Run\n+ Cloud SQL key store",
+      "width": 168,
       "height": 49,
-      "originalText": "ADR-0009\nretries preserve the\ncredential identity",
+      "originalText": "ADR-0007\nLiteLLM on Cloud Run\n+ Cloud SQL key store",
       "lineHeight": 1.25,
       "fontFamily": 3,
       "autoResize": true,
@@ -10842,10 +10841,78 @@
       "link": null,
       "locked": false,
       "frameId": null,
+      "id": "fl8",
+      "type": "text",
+      "x": 2837,
+      "y": 2032,
+      "fontSize": 13,
+      "strokeColor": "#374151",
+      "textAlign": "center",
+      "text": "ADR-0008\nplatform refreshes\nsubscription tokens",
+      "width": 153,
+      "height": 49,
+      "originalText": "ADR-0008\nplatform refreshes\nsubscription tokens",
+      "lineHeight": 1.25,
+      "fontFamily": 3,
+      "autoResize": true,
+      "verticalAlign": "top",
+      "containerId": null,
+      "boundElements": null,
+      "seed": 2420267,
+      "versionNonce": 30885597
+    },
+    {
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 1,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "angle": 0,
+      "version": 1,
+      "isDeleted": false,
+      "groupIds": [],
+      "link": null,
+      "locked": false,
+      "frameId": null,
+      "id": "fl9",
+      "type": "text",
+      "x": 3130,
+      "y": 1942,
+      "fontSize": 13,
+      "strokeColor": "#374151",
+      "textAlign": "center",
+      "text": "ADR-0009\nretries preserve the\ncredential identity",
+      "width": 160,
+      "height": 49,
+      "originalText": "ADR-0009\nretries preserve the\ncredential identity",
+      "lineHeight": 1.25,
+      "fontFamily": 3,
+      "autoResize": true,
+      "verticalAlign": "top",
+      "containerId": null,
+      "boundElements": null,
+      "seed": 2428186,
+      "versionNonce": 30990326
+    },
+    {
+      "backgroundColor": "transparent",
+      "fillStyle": "solid",
+      "strokeWidth": 1,
+      "strokeStyle": "solid",
+      "roughness": 0,
+      "opacity": 100,
+      "angle": 0,
+      "version": 1,
+      "isDeleted": false,
+      "groupIds": [],
+      "link": null,
+      "locked": false,
+      "frameId": null,
       "id": "f_note",
       "type": "text",
       "x": 820,
-      "y": 2090,
+      "y": 2102,
       "fontSize": 11,
       "strokeColor": "#64748b",
       "text": "an accepted ADR does not prove its implementation is complete — the architecture page must say when it is partial (e.g. KMS SecretStore raises NotImplementedError; RunWorkflow exists but is not registered)",
@@ -10859,8 +10926,8 @@
       "verticalAlign": "top",
       "containerId": null,
       "boundElements": null,
-      "seed": 2420267,
-      "versionNonce": 30885597
+      "seed": 2436105,
+      "versionNonce": 31095055
     }
   ],
   "appState": {
