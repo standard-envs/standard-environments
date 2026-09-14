@@ -839,11 +839,12 @@ def _inventory_dataset(
         if source_job_id is None:
             raise ValueError("source job has no UUID identity")
         selection = _trial_selection(run)
-        source_trial_names = frozenset(
-            path.name
+        source_trial_paths = {
+            path.name: path
             for path in source_directory.iterdir()
             if path.is_dir() and (path / "lock.json").is_file()
-        )
+        }
+        source_trial_names = frozenset(source_trial_paths)
         if selection is not None:
             if selection.selected.difference(source_trial_names):
                 raise ValueError("selected trial is absent from the source job")
@@ -853,6 +854,10 @@ def _inventory_dataset(
                 raise ValueError(
                     "selected_trials and excluded_trials must cover the source job"
                 )
+            if any(
+                source_trial_paths[name].is_symlink() for name in selection.selected
+            ):
+                raise ValueError("selected source trial directory is symlinked")
             _assert_unique_trial_identities(
                 source_directory, source_trial_names, selection.selected
             )

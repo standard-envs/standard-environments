@@ -1706,6 +1706,30 @@ def test_selected_source_result_cannot_be_a_symlink(tmp_path: Path) -> None:
     assert issue.detail == "selected trial result is symlinked"
 
 
+def test_selected_source_trial_directory_cannot_be_a_symlink(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    source = jobs_root / "example/source/run-1"
+    selected = source / "task-a__trial"
+    backing = source / ".backing/task-a__trial"
+    backing.parent.mkdir()
+    selected.rename(backing)
+    selected.symlink_to(backing.relative_to(source), target_is_directory=True)
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "selected source trial directory is symlinked"
+
+
 def test_unselected_analyzer_attempt_does_not_block_complete_evidence(
     tmp_path: Path,
 ) -> None:
