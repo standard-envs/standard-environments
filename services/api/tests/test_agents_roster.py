@@ -3577,3 +3577,44 @@ async def test_a_revocation_during_the_catalog_fetch_yields_an_unusable_catalog(
     assert result.freshness is CatalogFreshness.UNAVAILABLE
     assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
     assert result.choices == [] and not result.models
+
+
+async def test_choice_catalogs_never_touch_the_session_concurrently(
+    client: httpx.AsyncClient, users: dict[str, str], monkeypatch
+) -> None:
+    """Devin (PR 379 round 3): two account-scoped fetches per roster call must
+    refresh() one at a time; an AsyncSession refuses overlapping operations."""
+    from ge_api.services import agents as agents_service
+
+    real = agents_service._native_catalog_for
+    active = 0
+    overlaps = 0
+
+    async def guarded(*args, **kwargs):
+        nonlocal active, overlaps
+        active += 1
+        if active > 1:
+            overlaps += 1
+        try:
+            await asyncio.sleep(0)  # yield so a gather would interleave here
+            return await real(*args, **kwargs)
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(agents_service, "_native_catalog_for", guarded)
+    for label, suffix in (("first", "A1b2C3d"), ("second", "Z9y8X7w")):
+        await _register(
+            client,
+            users,
+            provider="openai",
+            kind="api_key",
+            label=label,
+            secret="sk-proj-" + suffix * 7,
+        )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    codex = next(e for e in response.json()["items"] if e["name"] == "codex")
+    assert len(codex["credential_choices"]) == 2
+    assert overlaps == 0

@@ -265,7 +265,10 @@ async def _native_catalog_for(
         # Same recheck as surface_catalogs: provider I/O held no DB lock, so a
         # revocation during the fetch must not surface through this catalog.
         await session.refresh(selected)
-        if credential_health(selected) not in RUNNABLE_HEALTH:
+        if (
+            credential_health(selected) not in RUNNABLE_HEALTH
+            and not row.catalog_public
+        ):
             served_row = replace(
                 served_row,
                 freshness=CatalogFreshness.UNAVAILABLE,
@@ -396,20 +399,20 @@ async def list_agent_roster(
         ]
         runnable_selected = preferred_credential(runnable)
 
-        choice_catalogs = await asyncio.gather(
-            *(
-                _native_catalog_for(
-                    credential,
-                    session=session,
-                    definition=definition,
-                    catalogs=catalogs,
-                    served=served,
-                    provider_by_credential_path=provider_by_credential_path,
-                    catalog_by_credential_path=catalog_by_credential_path,
-                )
-                for credential in runnable
+        # Sequential on purpose: each call may refresh() a row on the shared
+        # AsyncSession, which forbids concurrent operations (Devin, PR 379 r3).
+        choice_catalogs = [
+            await _native_catalog_for(
+                credential,
+                session=session,
+                definition=definition,
+                catalogs=catalogs,
+                served=served,
+                provider_by_credential_path=provider_by_credential_path,
+                catalog_by_credential_path=catalog_by_credential_path,
             )
-        )
+            for credential in runnable
+        ]
         credential_choices = [
             AgentCredentialChoiceRead(
                 credential_id=credential.credential_id,
