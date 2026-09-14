@@ -245,24 +245,25 @@ def _uuid(value: object) -> UUID | None:
 
 def _candidate_map(batch: Any, *, root: Path) -> dict[str, _TrialCandidate]:
     candidates: dict[str, _TrialCandidate] = {}
-    duplicates: set[str] = set()
     for candidate in batch.candidates:
         if not isinstance(candidate.result, dict):
             continue
         trial_name = candidate.result.get("trial_name")
         if not isinstance(trial_name, str) or not trial_name:
             continue
-        if (
-            candidate.result_path is None
-            or candidate.result_path.parent.parent != root
-            or candidate.result_path.parent.name != trial_name
-        ):
+        try:
+            bound_result, _ = _read_json_object(root / trial_name / "result.json")
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                "trial result is not bound to its source directory"
+            ) from exc
+        if bound_result.get("trial_name") != trial_name or bound_result.get(
+            "id"
+        ) != candidate.result.get("id"):
             raise ValueError("trial name does not match its source directory")
         if trial_name in candidates:
-            duplicates.add(trial_name)
+            raise ValueError("source job contains duplicate trial names")
         candidates[trial_name] = candidate
-    for trial_name in duplicates:
-        candidates.pop(trial_name, None)
     return candidates
 
 

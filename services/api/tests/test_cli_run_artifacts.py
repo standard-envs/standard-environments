@@ -1390,7 +1390,7 @@ def test_trial_payload_name_must_match_its_source_directory(tmp_path: Path) -> N
     assert inventory.datasets == ()
     [issue] = inventory.issues
     assert issue.code == "run_evidence_invalid"
-    assert issue.detail == "trial name does not match its source directory"
+    assert issue.detail == "trial result is not bound to its source directory"
 
 
 @pytest.mark.parametrize(
