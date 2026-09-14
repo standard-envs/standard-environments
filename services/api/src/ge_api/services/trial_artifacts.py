@@ -43,6 +43,7 @@ import re
 import shutil
 import stat
 import tarfile
+import tempfile
 import threading
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
@@ -102,6 +103,7 @@ DEFAULT_ARTIFACT_CACHE_MAX_BYTES = 8 * 1024**3
 DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES = 100_000
 DEFAULT_ARTIFACT_CACHE_MAX_FILES = 250_000
 _ARTIFACT_RECOVERY_LOCK = asyncio.Lock()
+_ARTIFACT_CACHE_RESERVATIONS: dict[Path, tuple[int, int]] = {}
 
 #: Largest raw transcript this API will fully read and re-fold (181). Above
 #: this, a retained trial keeps its existing tail-and-download-link view.
@@ -346,22 +348,20 @@ async def materialise_retained_bundle(
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> Path | None:
-    """Admit and materialise one snapshot under the shared cache lock."""
-    async with (
-        _ARTIFACT_RECOVERY_LOCK,
-        _exclusive_artifact_cache(artifact_cache_root),
-    ):
-        return await _materialise_retained_bundle_locked(
-            storage,
-            digest,
-            artifact_cache_root,
-            requirements=requirements,
-            max_cache_bytes=max_cache_bytes,
-            max_cache_files=max_cache_files,
-        )
+    """Admit and materialise one snapshot without locking unrelated downloads."""
+    recovered, _lease = await _materialise_retained_bundle(
+        storage,
+        digest,
+        artifact_cache_root,
+        requirements=requirements,
+        max_cache_bytes=max_cache_bytes,
+        max_cache_files=max_cache_files,
+        acquire_lease=False,
+    )
+    return recovered
 
 
-async def _materialise_retained_bundle_locked(
+async def _materialise_retained_bundle(
     storage: ObjectStorage,
     digest: str,
     artifact_cache_root: Path,
@@ -369,38 +369,89 @@ async def _materialise_retained_bundle_locked(
     requirements: Callable[[], Awaitable[tuple[int, int] | None]],
     max_cache_bytes: int,
     max_cache_files: int,
-) -> Path | None:
+    acquire_lease: bool,
+) -> tuple[Path | None, SnapshotLease | None]:
+    artifact_cache_root = Path(artifact_cache_root)
     target = bundle_path(artifact_cache_root, digest)
-    try:
-        if target.is_dir() and any(target.iterdir()):
-            return target
-    except OSError:
-        pass
-    required = await requirements()
-    if required is None:
-        return None
-    required_bytes, required_files = required
-    has_capacity = await asyncio.to_thread(
-        _artifact_cache_has_capacity,
-        artifact_cache_root,
-        required_bytes=required_bytes,
-        max_bytes=max_cache_bytes,
-        required_files=required_files,
-        max_files=max_cache_files,
-    )
-    if not has_capacity:
-        has_capacity = await asyncio.to_thread(
-            _evict_unleased_snapshots,
-            artifact_cache_root,
-            protected=target,
-            required_bytes=required_bytes,
-            max_bytes=max_cache_bytes,
-            required_files=required_files,
-            max_files=max_cache_files,
-        )
-    if not has_capacity:
-        return None
-    return await materialise_bundle(storage, digest, artifact_cache_root)
+    async with _exclusive_snapshot_materialisation(
+        artifact_cache_root, digest
+    ) as reservation_handle:
+        async with (
+            _ARTIFACT_RECOVERY_LOCK,
+            _exclusive_artifact_cache(artifact_cache_root),
+        ):
+            if _populated_directory(target):
+                lease = (
+                    _acquire_snapshot_lease(artifact_cache_root, digest)
+                    if acquire_lease
+                    else None
+                )
+                return target, lease
+
+        required = await requirements()
+        if required is None:
+            return None, None
+        required_bytes, required_files = required
+        download_root: Path | None = None
+        try:
+            async with (
+                _ARTIFACT_RECOVERY_LOCK,
+                _exclusive_artifact_cache(artifact_cache_root),
+            ):
+                if _populated_directory(target):
+                    lease = (
+                        _acquire_snapshot_lease(artifact_cache_root, digest)
+                        if acquire_lease
+                        else None
+                    )
+                    return target, lease
+                has_capacity = await asyncio.to_thread(
+                    _artifact_cache_has_capacity,
+                    artifact_cache_root,
+                    required_bytes=required_bytes,
+                    max_bytes=max_cache_bytes,
+                    required_files=required_files,
+                    max_files=max_cache_files,
+                )
+                if not has_capacity:
+                    has_capacity = await asyncio.to_thread(
+                        _evict_unleased_snapshots,
+                        artifact_cache_root,
+                        protected=target,
+                        required_bytes=required_bytes,
+                        max_bytes=max_cache_bytes,
+                        required_files=required_files,
+                        max_files=max_cache_files,
+                    )
+                if not has_capacity:
+                    return None, None
+                _set_artifact_cache_reservation(
+                    reservation_handle,
+                    required_bytes=required_bytes,
+                    required_files=required_files,
+                )
+
+            downloads = artifact_cache_root / ".downloads"
+            downloads.mkdir(mode=0o700, parents=True, exist_ok=True)
+            download_root = Path(tempfile.mkdtemp(prefix="snapshot-", dir=downloads))
+            downloaded = await materialise_bundle(storage, digest, download_root)
+
+            async with (
+                _ARTIFACT_RECOVERY_LOCK,
+                _exclusive_artifact_cache(artifact_cache_root),
+            ):
+                if not _populated_directory(target):
+                    downloaded.replace(target)
+                lease = (
+                    _acquire_snapshot_lease(artifact_cache_root, digest)
+                    if acquire_lease
+                    else None
+                )
+                _set_artifact_cache_reservation(reservation_handle)
+                return target, lease
+        finally:
+            if download_root is not None:
+                shutil.rmtree(download_root, ignore_errors=True)
 
 
 async def resolve_retained_output_lease(
@@ -447,25 +498,113 @@ async def resolve_retained_output_lease(
     if before_recovery is not None:
         await before_recovery()
     try:
-        async with (
-            _ARTIFACT_RECOVERY_LOCK,
-            _exclusive_artifact_cache(artifact_cache_root),
-        ):
-            recovered = await _materialise_retained_bundle_locked(
-                storage,
-                digest,
-                artifact_cache_root,
-                requirements=requirements,
-                max_cache_bytes=max_cache_bytes,
-                max_cache_files=max_cache_files,
-            )
-            if recovered is None:
-                return path, None, None, None
-            lease = _acquire_snapshot_lease(artifact_cache_root, digest)
-            return recovered, artifact_cache_root, digest, lease
+        recovered, lease = await _materialise_retained_bundle(
+            storage,
+            digest,
+            artifact_cache_root,
+            requirements=requirements,
+            max_cache_bytes=max_cache_bytes,
+            max_cache_files=max_cache_files,
+            acquire_lease=True,
+        )
+        if recovered is None:
+            return path, None, None, None
+        return recovered, artifact_cache_root, digest, lease
     except Exception:  # noqa: BLE001 -- recovery cannot worsen a local cache miss
         logger.warning("leased retained snapshot recovery failed", exc_info=True)
         return path, None, None, None
+
+
+def _populated_directory(path: Path) -> bool:
+    try:
+        return path.is_dir() and any(path.iterdir())
+    except OSError:
+        return False
+
+
+def _set_artifact_cache_reservation(
+    handle: Any,
+    *,
+    required_bytes: int | None = None,
+    required_files: int | None = None,
+) -> None:
+    path = Path(handle.name)
+    handle.seek(0)
+    handle.truncate()
+    if required_bytes is not None and required_files is not None:
+        _ARTIFACT_CACHE_RESERVATIONS[path] = (required_bytes, required_files)
+        handle.write(
+            json.dumps(
+                {"bytes": required_bytes, "files": required_files},
+                separators=(",", ":"),
+            ).encode()
+        )
+    else:
+        _ARTIFACT_CACHE_RESERVATIONS.pop(path, None)
+    handle.flush()
+
+
+def _active_artifact_cache_reservations(root: Path) -> tuple[int, int]:
+    local = {
+        path: required
+        for path, required in _ARTIFACT_CACHE_RESERVATIONS.items()
+        if path.parent == Path(root) / ".materialisation-locks"
+    }
+    total_bytes = sum(required[0] for required in local.values())
+    total_files = sum(required[1] for required in local.values())
+    reservations = Path(root) / ".materialisation-locks"
+    try:
+        paths = tuple(reservations.glob("*.json"))
+    except OSError:
+        return 0, 0
+    for path in paths:
+        if path in local:
+            continue
+        try:
+            handle = path.open("r+b")
+        except OSError:
+            continue
+        try:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                handle.seek(0)
+                raw = handle.read()
+                if not raw:
+                    continue
+                value = json.loads(raw)
+                required_bytes = value.get("bytes")
+                required_files = value.get("files")
+                if not isinstance(required_bytes, int) or not isinstance(
+                    required_files, int
+                ):
+                    raise ValueError("invalid artifact cache reservation") from None
+                total_bytes += required_bytes
+                total_files += required_files
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except (OSError, ValueError, json.JSONDecodeError):
+            return 2**63 - 1, 2**63 - 1
+        finally:
+            handle.close()
+    return total_bytes, total_files
+
+
+@asynccontextmanager
+async def _exclusive_snapshot_materialisation(
+    root: Path, digest: str
+) -> AsyncIterator[Any]:
+    """Singleflight one digest without serializing unrelated downloads."""
+    locks = Path(root) / ".materialisation-locks"
+    locks.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle = (locks / digest.replace(":", "-")).open("a+b")
+    try:
+        await asyncio.to_thread(fcntl.flock, handle.fileno(), fcntl.LOCK_EX)
+        yield handle
+    finally:
+        _set_artifact_cache_reservation(handle)
+        await asyncio.to_thread(fcntl.flock, handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
 
 
 @asynccontextmanager
@@ -496,7 +635,11 @@ def _artifact_cache_has_capacity(
     total = 0
     total_files = 0
     for candidate in root.iterdir():
-        if candidate.name == ".leases":
+        if candidate.name in {
+            ".downloads",
+            ".leases",
+            ".materialisation-locks",
+        }:
             continue
         if candidate.is_symlink() or not candidate.is_dir():
             continue
@@ -515,6 +658,9 @@ def _artifact_cache_has_capacity(
             return False
         total += size
         total_files += len(entries)
+    reserved_bytes, reserved_files = _active_artifact_cache_reservations(root)
+    total += reserved_bytes
+    total_files += reserved_files
     return (
         total + required_bytes <= max_bytes
         and total_files + required_files <= max_files

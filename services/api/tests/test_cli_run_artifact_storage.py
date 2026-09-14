@@ -116,6 +116,127 @@ async def test_concurrent_retained_snapshot_recovery_converges(tmp_path: Path) -
 
 
 @pytest.mark.asyncio
+async def test_cold_snapshot_download_does_not_block_unrelated_warm_lease(
+    tmp_path: Path,
+) -> None:
+    _source_job, source_trial, trial_name = _write_source(tmp_path)
+    backing_storage = LocalFileStorage(tmp_path / "object-store")
+    stored = []
+    for label in ("cold", "warm"):
+        snapshot = tmp_path / f"snapshot-{label}"
+        shutil.copytree(source_trial, snapshot / trial_name)
+        (snapshot / trial_name / f"{label}.txt").write_text(label)
+        stored.append(await backing_storage.put_dir_layered(snapshot))
+    cache = tmp_path / "api-cache"
+    warm_path = Path("/other-host") / stored[1].digest.replace(":", "-")
+    await resolve_retained_output_dir(
+        warm_path, storage=backing_storage, artifact_cache_root=cache
+    )
+
+    download_started = asyncio.Event()
+    release_download = asyncio.Event()
+
+    class _BlockingStorage:
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            return await backing_storage.get_prefix(digest, max_bytes)
+
+        async def materialise_dir(self, digest: str, target: Path) -> None:
+            if digest == stored[0].digest:
+                download_started.set()
+                await release_download.wait()
+            await backing_storage.materialise_dir(digest, target)
+
+        async def extract_dir(self, digest: str, target: Path) -> None:
+            await backing_storage.extract_dir(digest, target)
+
+    storage = _BlockingStorage()
+    cold_path = Path("/other-host") / stored[0].digest.replace(":", "-")
+    cold = asyncio.create_task(
+        resolve_retained_output_lease(
+            cold_path, storage=storage, artifact_cache_root=cache
+        )
+    )
+    await download_started.wait()
+
+    warm, _, _, warm_lease = await asyncio.wait_for(
+        resolve_retained_output_lease(
+            warm_path, storage=storage, artifact_cache_root=cache
+        ),
+        timeout=0.5,
+    )
+
+    assert warm == bundle_path(cache, stored[1].digest)
+    assert warm_lease is not None
+    warm_lease.close()
+    release_download.set()
+    _, _, _, cold_lease = await cold
+    assert cold_lease is not None
+    cold_lease.close()
+
+
+@pytest.mark.asyncio
+async def test_parallel_cold_downloads_reserve_cache_capacity(tmp_path: Path) -> None:
+    _source_job, source_trial, trial_name = _write_source(tmp_path)
+    backing_storage = LocalFileStorage(tmp_path / "object-store")
+    stored = []
+    logical_sizes = []
+    for label in ("first", "second"):
+        snapshot = tmp_path / f"snapshot-{label}"
+        shutil.copytree(source_trial, snapshot / trial_name)
+        (snapshot / trial_name / f"{label}.txt").write_text(label)
+        stored.append(await backing_storage.put_dir_layered(snapshot))
+        logical_sizes.append(
+            sum(path.stat().st_size for path in snapshot.rglob("*") if path.is_file())
+        )
+
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+
+    class _BlockingStorage:
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            return await backing_storage.get_prefix(digest, max_bytes)
+
+        async def materialise_dir(self, digest: str, target: Path) -> None:
+            if digest == stored[0].digest:
+                first_started.set()
+                await release_first.wait()
+            await backing_storage.materialise_dir(digest, target)
+
+        async def extract_dir(self, digest: str, target: Path) -> None:
+            await backing_storage.extract_dir(digest, target)
+
+    storage = _BlockingStorage()
+    cache = tmp_path / "api-cache"
+    paths = [Path("/other-host") / item.digest.replace(":", "-") for item in stored]
+    limit = max(logical_sizes)
+    first = asyncio.create_task(
+        resolve_retained_output_dir(
+            paths[0],
+            storage=storage,
+            artifact_cache_root=cache,
+            max_snapshot_bytes=limit,
+            max_cache_bytes=limit,
+        )
+    )
+    await first_started.wait()
+
+    second = await asyncio.wait_for(
+        resolve_retained_output_dir(
+            paths[1],
+            storage=storage,
+            artifact_cache_root=cache,
+            max_snapshot_bytes=limit,
+            max_cache_bytes=limit,
+        ),
+        timeout=0.5,
+    )
+
+    assert second == paths[1]
+    release_first.set()
+    assert (await first).is_dir()
+
+
+@pytest.mark.asyncio
 async def test_retained_snapshot_commit_failure_propagates(tmp_path: Path) -> None:
     _source_job, source_trial, trial_name = _write_source(tmp_path)
     snapshot = tmp_path / "snapshot"
