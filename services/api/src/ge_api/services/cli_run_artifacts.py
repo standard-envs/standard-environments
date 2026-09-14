@@ -346,20 +346,31 @@ def _selected_analysis_directories(
     if selected_trial_names is None:
         return None
     included: set[str] = set()
+    trial_ids: set[UUID] = set()
     for child in directory.iterdir():
-        if child.is_symlink() or not child.is_dir():
+        if (
+            child.is_symlink()
+            or not child.is_dir()
+            or not (child / "lock.json").exists()
+        ):
             continue
         result_path = child / "result.json"
         if result_path.is_symlink():
-            continue
+            raise ValueError("analysis trial result is symlinked")
         try:
             payload, _raw = _read_json_object(result_path)
-        except (OSError, ValueError):
-            continue
+        except (OSError, ValueError) as exc:
+            raise ValueError("analysis trial result is unreadable") from exc
+        trial_id = _uuid(payload.get("id"))
+        if trial_id is None:
+            raise ValueError("analysis trial has no UUID identity")
+        if trial_id in trial_ids:
+            raise ValueError("analysis job contains duplicate trial identities")
+        trial_ids.add(trial_id)
         task_name = payload.get("task_name")
-        if isinstance(task_name, str) and task_name.removeprefix(
-            "analyze-"
-        ) in selected_trial_names:
+        if not isinstance(task_name, str) or not task_name.startswith("analyze-"):
+            raise ValueError("analysis trial has no target identity")
+        if task_name.removeprefix("analyze-") in selected_trial_names:
             included.add(child.name)
     return frozenset(included)
 
@@ -442,9 +453,7 @@ def _analysis_index(
             (cast(dict[str, Any], value), aggregate_raw)
         )
 
-    batch = _read_trial_results(
-        directory, included_directories=included_directories
-    )
+    batch = _read_trial_results(directory, included_directories=included_directories)
     candidate_by_target_core: dict[
         tuple[str, str], list[tuple[str, _TrialCandidate]]
     ] = {}

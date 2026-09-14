@@ -1518,6 +1518,52 @@ def test_symlink_in_excluded_analyzer_trial_does_not_block_selected_trials(
     assert inventory.issues == ()
 
 
+def test_unreadable_analyzer_attempt_cannot_disappear_from_selected_evidence(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+    (jobs_root / "example/analyze/run-1/analysis-0/result.json").write_text("{")
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "analysis trial result is unreadable"
+
+
+def test_selected_analyzer_cannot_reuse_an_excluded_trial_identity(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    analysis = jobs_root / "example/analyze/run-1"
+    excluded = json.loads((analysis / "analysis-2/result.json").read_text())
+    selected_path = analysis / "analysis-0/result.json"
+    selected = json.loads(selected_path.read_text())
+    selected["id"] = excluded["id"]
+    selected_path.write_text(json.dumps(selected))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "analysis job contains duplicate trial identities"
+
+
 def test_trial_payload_name_must_match_its_source_directory(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     verification_path = catalog_root / "example/verification.json"
