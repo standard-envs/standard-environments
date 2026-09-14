@@ -589,6 +589,45 @@ describe("harness routing", () => {
     ).toBeVisible();
   });
 
+  it("lists native choice models and binds the sole credential that offers one (Devin, PR 379 r7)", async () => {
+    const codex = ambiguousCodex();
+    const onPickModel = vi.fn();
+    renderEmptyRun({
+      agents: [codex],
+      target: { harness: "codex" },
+      onPickAgent: vi.fn(),
+      onPickModel,
+    });
+
+    const model = screen.getByRole("combobox", { name: "model" });
+    expect(within(model).getByRole("option", { name: "gpt-6-astra" })).toBeEnabled();
+    await userEvent.selectOptions(model, "gpt-6-astra");
+    expect(onPickModel).toHaveBeenCalledWith("gpt-6-astra", undefined, SUB_ID);
+  });
+
+  it("offers a credential pick for a required choice and places it on the target (Devin, PR 379 r7)", async () => {
+    const codex = ambiguousCodex();
+    const onPickAgent = vi.fn();
+    renderEmptyRun({
+      agents: [codex],
+      target: { harness: "codex" },
+      onPickAgent,
+    });
+
+    const credential = screen.getByRole("combobox", { name: "credential" });
+    expect(credential).toHaveValue("");
+    expect(
+      within(credential).getByRole("option", { name: "choose a credential…" }),
+    ).toBeDisabled();
+    await userEvent.selectOptions(credential, KEY_ID);
+    expect(onPickAgent).toHaveBeenCalledWith("codex", undefined, undefined, KEY_ID);
+    expect(
+      within(credential).getByRole("option", {
+        name: "Main Sub — OpenAI OAuth subscription",
+      }),
+    ).toBeVisible();
+  });
+
   it("omits unavailable BYOK funding routes", () => {
     const providerModelId = "cheaperinference/acme/model";
     const routed: AgentRosterEntry = {
@@ -882,6 +921,71 @@ function openRouterAgent(name: string, providerModelId: string): AgentRosterEntr
   };
 }
 
+const SUB_ID = "44444444-4444-4444-8444-444444444444";
+const KEY_ID = "55555555-5555-4555-8555-555555555555";
+
+/** Codex with two usable OpenAI credentials and no default: the agent-level
+ *  catalog is empty and each choice carries its own models (PR 379). */
+function ambiguousCodex(): AgentRosterEntry {
+  const model = (providerModelId: string) => ({
+    providerModelId,
+    harborModelName: `openai/${providerModelId}`,
+    displayName: providerModelId,
+    contextLength: null,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: [],
+    price: null,
+    efforts: [],
+    isFree: false,
+    available: true,
+  });
+  return {
+    name: "codex",
+    state: "available",
+    credentialProvider: "openai",
+    credentialKinds: ["oauth_subscription", "api_key"],
+    credentialChoiceRequired: true,
+    routing: {
+      classification: "subscription-cli",
+      routingMechanism: "external_cli",
+      acceptedProviders: ["openai"],
+      credentialChannel: "model_connection",
+      gatewaySmokeProven: false,
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: { state: "runtime_default", choices: [] },
+    credentialChoices: [
+      {
+        credentialId: SUB_ID,
+        kind: "oauth_subscription",
+        source: "byo_oauth",
+        label: "Main Sub",
+        preferred: false,
+        modelCatalog: {
+          state: "credential_derived",
+          choices: ["openai/gpt-6-astra"],
+          freshness: "fresh",
+          models: [model("gpt-6-astra")],
+        },
+      },
+      {
+        credentialId: KEY_ID,
+        kind: "api_key",
+        source: "byo_api_key",
+        label: "openai_api_key",
+        preferred: false,
+        modelCatalog: {
+          state: "credential_derived",
+          choices: ["openai/gpt-6-key"],
+          freshness: "fresh",
+          models: [model("gpt-6-key")],
+        },
+      },
+    ],
+  };
+}
+
 function renderEmptyRun({
   agents,
   onPickAgent,
@@ -889,11 +993,7 @@ function renderEmptyRun({
   onPickModel = vi.fn(),
 }: {
   agents: readonly AgentRosterEntry[];
-  onPickAgent: (
-    name: string,
-    providerModelId?: string,
-    gateway?: "litellm",
-  ) => void;
+  onPickAgent: Parameters<typeof EmptyRun>[0]["onPickAgent"];
   target?: Parameters<typeof EmptyRun>[0]["target"];
   onPickModel?: Parameters<typeof EmptyRun>[0]["onPickModel"];
 }) {

@@ -2108,6 +2108,18 @@ class HarnessRoutingRead(BaseModel):
     evidence_error: str | None
 
 
+class AgentCredentialChoiceRead(BaseModel):
+    """One runnable vault credential that can run this agent natively, with the
+    model catalog that credential path derives (SPEC §8.4a: choice, never a guess)."""
+
+    credential_id: UUID
+    kind: CredentialKind
+    source: CredentialSource
+    label: str
+    preferred: bool
+    model_catalog: AgentModelCatalogRead
+
+
 class AgentRosterRead(BaseModel):
     """One native agent resolved against the caller's credential metadata."""
 
@@ -2119,6 +2131,12 @@ class AgentRosterRead(BaseModel):
     satisfying_credential_source: CredentialSource | None
     reason: str | None
     model_catalog: AgentModelCatalogRead
+    #: Every runnable credential for this agent; `satisfying_credential_id` is the
+    #: preferred one or None, and `credential_choice_required` = the caller picks.
+    credential_choices: list[AgentCredentialChoiceRead] = Field(default_factory=list)
+    credential_choice_required: bool = False
+    #: Runnable credentials beyond the roster's per-agent cap (bounded expansion).
+    credential_choice_overflow: int = 0
     routing: HarnessRoutingRead
     #: Live OpenRouter models available through a proven platform transport.
     gateway_models: AgentModelCatalogRead | None = None

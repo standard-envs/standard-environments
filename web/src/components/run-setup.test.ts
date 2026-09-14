@@ -7,8 +7,7 @@ import * as client from "@/data/client";
 import {
   resolveRunTargets,
   runTargetRefusal,
-  useDelistedTargetConfirmation,
-} from "./run-setup";
+  useDelistedTargetConfirmation, selectAvailableTargets } from "./run-setup";
 
 function agent(overrides: Partial<AgentRosterEntry> = {}): AgentRosterEntry {
   return {
@@ -539,5 +538,90 @@ describe("useDelistedTargetConfirmation", () => {
     );
     expect(result.current.size).toBe(0);
     expect(runTargetRefusal(roster, chosen, result.current)).toBeNull();
+  });
+});
+
+describe("runTargetRefusal when the roster requires a credential choice (2026-09-14)", () => {
+  // Production shape: the agent-level catalog is empty until a credential is
+  // picked; the models live on the choices (Devin, PR 379).
+  const ambiguous = agent({
+    satisfyingCredentialId: undefined,
+    satisfyingCredentialSource: undefined,
+    modelCatalog: { state: "runtime_default", choices: [] },
+    credentialChoiceRequired: true,
+    credentialChoices: [
+      {
+        credentialId: "cred-1",
+        kind: "api_key",
+        source: "byo_api_key",
+        label: "first",
+        preferred: false,
+        modelCatalog: { state: "credential_derived", choices: ["acme/one"] },
+      },
+      {
+        credentialId: "cred-2",
+        kind: "api_key",
+        source: "byo_api_key",
+        label: "second",
+        preferred: false,
+        modelCatalog: { state: "credential_derived", choices: ["acme/one"] },
+      },
+    ],
+  });
+
+  it("refuses a native target until a credential is picked", () => {
+    expect(runTargetRefusal([ambiguous], [{ harness: "aider" }])).toBe(
+      "Choose a credential for aider.",
+    );
+  });
+
+  it("accepts the target once one of the offered credentials is on it", () => {
+    expect(
+      runTargetRefusal([ambiguous], [
+        { harness: "aider", providerModelId: "acme/one", credentialId: "cred-2" },
+      ]),
+    ).toBeNull();
+  });
+
+  it("refuses a vault credential the roster did not offer (CodeRabbit, PR 379)", () => {
+    const vault: Credential[] = [
+      {
+        id: "cred-9",
+        provider: "openrouter",
+        kind: "api_key",
+        label: "ninth",
+        fingerprint: "fp-9",
+        hint: "sk-…",
+        credentialSource: "byo_api_key",
+        health: "valid",
+        usable: true,
+        isDefault: false,
+        createdAt: "2026-09-14T00:00:00Z",
+      },
+    ];
+    const withDefault = agent({
+      credentialChoices: ambiguous.credentialChoices,
+      credentialChoiceOverflow: 1,
+    });
+    expect(
+      runTargetRefusal(
+        [withDefault],
+        [{ harness: "aider", providerModelId: "acme/one", credentialId: "cred-9" }],
+        undefined,
+        vault,
+      ),
+    ).toBe("The selected credential is not offered for aider; mark it default in Settings.");
+  });
+
+  it("validates the picked model against that credential's catalog, not the empty agent one", () => {
+    const chosen = [
+      { harness: "aider", providerModelId: "acme/one", credentialId: "cred-2" },
+    ];
+    expect(selectAvailableTargets([ambiguous], chosen)).toEqual(chosen);
+    expect(
+      runTargetRefusal([ambiguous], [
+        { harness: "aider", providerModelId: "acme/nope", credentialId: "cred-2" },
+      ]),
+    ).not.toBeNull();
   });
 });

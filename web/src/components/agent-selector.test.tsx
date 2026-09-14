@@ -1948,5 +1948,233 @@ describe("credential picker repair (Codex, PR 346)", () => {
       screen.queryByRole("combobox", { name: "claude-code route" }),
     ).toBeNull();
   });
+});
 
+describe("AgentSelector with several usable credentials and no default (2026-09-14)", () => {
+  const SUB_ID = "44444444-4444-4444-8444-444444444444";
+  const KEY_ID = "55555555-5555-4555-8555-555555555555";
+  const CHEAPER_ID = "66666666-6666-4666-8666-666666666666";
+  const codex: AgentRosterEntry = {
+    name: "codex",
+    state: "available",
+    credentialProvider: "openai",
+    credentialKinds: ["oauth_subscription", "api_key"],
+    credentialChoiceRequired: true,
+    credentialChoices: [
+      {
+        credentialId: SUB_ID,
+        kind: "oauth_subscription",
+        source: "byo_oauth",
+        label: "Main Sub",
+        preferred: false,
+        modelCatalog: { state: "credential_derived", choices: ["gpt-6-astra"] },
+      },
+      {
+        credentialId: KEY_ID,
+        kind: "api_key",
+        source: "byo_api_key",
+        label: "openai_api_key",
+        preferred: false,
+        modelCatalog: { state: "credential_derived", choices: ["gpt-6-key"] },
+      },
+    ],
+    routing: {
+      classification: "subscription-cli",
+      routingMechanism: "external_cli",
+      acceptedProviders: ["openai"],
+      modelNameSeparator: "/",
+      credentialChannel: "model_connection",
+      gatewaySmokeProven: true,
+      gatewaySmokeModel: "openrouter/inclusionai/ling-3.0-flash-fin:free",
+      evidenceFreshness: "fresh",
+    },
+    // The server's agent-level catalog stays empty: nothing was picked for the caller.
+    modelCatalog: { state: "runtime_default", choices: [] },
+    gatewayModels: {
+      state: "gateway_proven",
+      choices: [],
+      freshness: "fresh",
+      models: [model("inclusionai/ling-3.0-flash-fin:free", { free: true })],
+    },
+    modelRoutes: [
+      {
+        fundingRoute: "byo_api_key",
+        provider: "cheaperinference",
+        credentialId: CHEAPER_ID,
+        credentialLabel: "main key",
+        gateway: "litellm",
+        catalog: {
+          state: "gateway_proven",
+          choices: ["cheaperinference/claude-fable-5"],
+          freshness: "fresh",
+        },
+      },
+    ],
+  };
+  const vault: Credential[] = [
+    {
+      id: SUB_ID,
+      provider: "openai",
+      kind: "oauth_subscription",
+      label: "Main Sub",
+      fingerprint: "fp-sub",
+      hint: "auth.json",
+      credentialSource: "byo_oauth",
+      health: "valid",
+      usable: true,
+      isDefault: false,
+      createdAt: "2026-08-26T00:00:00Z",
+    },
+    {
+      id: KEY_ID,
+      provider: "openai",
+      kind: "api_key",
+      label: "openai_api_key",
+      fingerprint: "fp-key",
+      hint: "sk-…",
+      credentialSource: "byo_api_key",
+      health: "unknown",
+      usable: true,
+      isDefault: false,
+      createdAt: "2026-08-26T00:00:00Z",
+    },
+  ];
+  function Stateful({
+    onChange,
+    initial = [{ harness: "codex" }],
+  }: {
+    onChange?: (targets: readonly RunTargetSelection[]) => void;
+    initial?: readonly RunTargetSelection[];
+  }) {
+    const [targets, setTargets] = useState<readonly RunTargetSelection[]>(initial);
+    return (
+      <AgentSelector
+        agents={[codex]}
+        targets={targets}
+        onTargetsChange={(next) => {
+          onChange?.(next);
+          setTargets(next);
+        }}
+        credentials={vault}
+      />
+    );
+  }
+  const route = () => screen.getByRole("combobox", { name: "codex route" });
+
+  it("lists only the credentials the roster offered and names the overflow (PR 379 r5)", () => {
+    const EXTRA_ID = "77777777-7777-4777-8777-777777777777";
+    const extra: Credential = {
+      ...vault[1],
+      id: EXTRA_ID,
+      label: "ninth_key",
+      fingerprint: "fp-extra",
+    };
+    render(
+      <AgentSelector
+        agents={[{ ...codex, credentialChoiceOverflow: 1 }]}
+        targets={[{ harness: "codex" }]}
+        onTargetsChange={() => {}}
+        credentials={[...vault, extra]}
+      />,
+    );
+    expect(
+      within(route()).queryByRole("option", { name: /ninth_key/ }),
+    ).toBeNull();
+    expect(
+      within(route()).getByRole("option", {
+        name: "openai_api_key — OpenAI API key",
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/1 more usable credential\(s\) not listed/),
+    ).toBeVisible();
+  });
+
+  it("offers both credentials and asks for a pick instead of hiding the native route", () => {
+    render(<Stateful />);
+    expect(route()).toHaveValue("credential");
+    expect(
+      within(route()).getByRole("option", { name: "choose a credential…" }),
+    ).toBeDisabled();
+    expect(
+      within(route()).getByRole("option", {
+        name: "Main Sub — OpenAI OAuth subscription",
+      }),
+    ).toBeVisible();
+    expect(
+      within(route()).getByRole("option", {
+        name: "openai_api_key — OpenAI API key",
+      }),
+    ).toBeVisible();
+    expect(
+      within(route()).getByRole("option", { name: "Platform LiteLLM" }),
+    ).toBeVisible();
+  });
+
+  it("picking the subscription puts it on the target with that credential's models", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Stateful onChange={onChange} />);
+    await user.selectOptions(route(), SUB_ID);
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        harness: "codex",
+        providerModelId: "gpt-6-astra",
+        credentialId: SUB_ID,
+        credentialSource: "byo_oauth",
+      },
+    ]);
+    expect(route()).toHaveValue(SUB_ID);
+    expect(screen.getByText(/Main Sub · byo_oauth credential/)).toBeVisible();
+  });
+
+  it("disables a BYO route whose catalog has nothing selectable (CodeRabbit, PR 379)", () => {
+    const dead: AgentRosterEntry = {
+      ...codex,
+      modelRoutes: [
+        {
+          ...codex.modelRoutes![0],
+          catalog: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "unavailable",
+            reason: "credential_unusable",
+          },
+        },
+      ],
+    };
+    render(
+      <AgentSelector
+        agents={[dead]}
+        targets={[{ harness: "codex" }]}
+        onTargetsChange={() => {}}
+        credentials={vault}
+      />,
+    );
+    expect(
+      within(route()).getByRole("option", {
+        name: /main key — via Platform LiteLLM \(credential_unusable\)/,
+      }),
+    ).toBeDisabled();
+  });
+
+  it("lists a CheaperInference BYO route as an explicit pick that funds the gateway", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<Stateful onChange={onChange} />);
+    const option = within(route()).getByRole("option", {
+      name: /main key — via Platform LiteLLM/,
+    });
+    await user.selectOptions(route(), option);
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        harness: "codex",
+        providerModelId: "cheaperinference/claude-fable-5",
+        gateway: "litellm",
+        credentialId: CHEAPER_ID,
+        credentialSource: "byo_api_key",
+      },
+    ]);
+    expect(route()).toHaveValue(`byok:${CHEAPER_ID}`);
+  });
 });
