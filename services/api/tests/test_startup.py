@@ -2,16 +2,19 @@
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from test_harbor_dataset_import_cli import canonical_write_args, stub_canonical_write
 
 import ge_api.main as main_module
 import ge_core.adapters.factory as storage_factory
 from ge_api import cli
+from ge_api.deps import get_api_config
 from ge_api.main import create_app, lifespan
 from ge_api.settings import ApiSettings
 from ge_api.testing import configure_test_database_url
@@ -36,6 +39,10 @@ class RecordingGcsStorage:
     def __init__(self, bucket: str, **kwargs: object) -> None:
         self.bucket = bucket
         self.kwargs = kwargs
+        self.close_calls = 0
+
+    async def close(self) -> None:
+        self.close_calls += 1
 
 
 class RestlessRequest:
@@ -146,12 +153,88 @@ async def test_lifespan_disposes_engine_when_listener_close_fails(monkeypatch) -
     assert events == ["started", "close failed", "engine disposed"]
 
 
+async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(
+    monkeypatch,
+) -> None:
+    events: list[str] = []
+
+    class Listener:
+        def __init__(self, *_args) -> None:
+            return None
+
+        async def start(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            events.append("listener closed")
+
+    class FailingStorage:
+        async def close(self) -> None:
+            events.append("storage close failed")
+            raise RuntimeError("storage close failed")
+
+    async def dispose_engine() -> None:
+        events.append("engine disposed")
+
+    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
+    monkeypatch.setattr(
+        main_module, "build_object_storage", lambda _settings: FailingStorage()
+    )
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+    app = create_app(ApiSettings())
+
+    with pytest.raises(RuntimeError, match="storage close failed"):
+        async with lifespan(app):
+            pass
+
+    assert events == ["listener closed", "storage close failed", "engine disposed"]
+
+
+async def test_lifespan_closes_primary_storage_when_artifact_storage_build_fails(
+    monkeypatch,
+) -> None:
+    events: list[str] = []
+
+    class PrimaryStorage:
+        async def close(self) -> None:
+            events.append("primary storage closed")
+
+    def fail_artifact_storage(_settings):
+        raise RuntimeError("artifact storage build failed")
+
+    async def dispose_engine() -> None:
+        events.append("engine disposed")
+
+    monkeypatch.setattr(
+        main_module,
+        "build_services",
+        lambda *_args, **_kwargs: SimpleNamespace(storage=PrimaryStorage()),
+    )
+    monkeypatch.setattr(main_module, "build_object_storage", fail_artifact_storage)
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+    app = create_app(ApiSettings())
+
+    with pytest.raises(RuntimeError, match="artifact storage build failed"):
+        async with lifespan(app):
+            pass
+
+    assert events == ["primary storage closed", "engine disposed"]
+
+
 def test_api_mcp_catalog_root_is_explicit_configuration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GE_API_MCP_CATALOG_ROOT", str(tmp_path))
 
     assert ApiSettings().mcp_catalog_root == tmp_path
+
+
+def test_api_config_dependency_uses_app_scoped_settings() -> None:
+    configured = ApiSettings(trial_artifact_snapshot_max_bytes=1234)
+    app = create_app(configured)
+    request = Request({"type": "http", "app": app})
+
+    assert get_api_config(request) is configured
 
 
 def test_restless_key_loads_from_dotenv_without_leaking(
@@ -280,11 +363,16 @@ async def test_api_process_starts_with_configured_gcs_storage(
     try:
         app = create_app(ApiSettings())
         async with lifespan(app):
-            assert isinstance(app.state.services.storage, RecordingGcsStorage)
+            primary = app.state.services.storage
+            artifacts = app.state.artifact_storage
+            assert isinstance(primary, RecordingGcsStorage)
+            assert isinstance(artifacts, RecordingGcsStorage)
+            assert artifacts is not primary
     finally:
         get_settings.cache_clear()
 
-    assert constructed == [(GCS_BUCKET, GCS_KWARGS)]
+    assert constructed == [(GCS_BUCKET, GCS_KWARGS)] * 2
+    assert primary.close_calls == artifacts.close_calls == 1
 
 
 async def test_api_and_canonical_cli_share_object_storage_factory(
@@ -312,7 +400,7 @@ async def test_api_and_canonical_cli_share_object_storage_factory(
     cli_storage = reached["storage"]
     assert isinstance(api_storage, RecordingGcsStorage)
     assert isinstance(cli_storage, RecordingGcsStorage)
-    assert constructed == [(GCS_BUCKET, GCS_KWARGS), (GCS_BUCKET, GCS_KWARGS)]
+    assert constructed == [(GCS_BUCKET, GCS_KWARGS)] * 3
 
 
 def test_test_database_configuration_invalidates_preimported_settings(

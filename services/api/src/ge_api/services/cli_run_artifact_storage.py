@@ -12,8 +12,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from ge_core.bundle import materialise_bundle
+from ge_api.services.trial_artifacts import (
+    DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    DEFAULT_ARTIFACT_CACHE_MAX_FILES,
+    DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    materialise_retained_bundle,
+)
 from ge_core.harbor.batch_evidence import strict_tree_digest
+from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
+from ge_core.live_trajectory import (
+    LiveStreamMeta,
+    make_stream_ref,
+    read_authoritative,
+    read_meta,
+)
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -22,6 +35,8 @@ class StoredCliTrialArtifacts:
     snapshot_digest: str
     trial_digest: str
     output_dir: Path
+    snapshot_files: dict[str, str] | None = None
+    historical_aggregate_details: frozenset[str] = frozenset()
 
 
 _RETAINED_SYMLINKS_NAME = ".ge-retained-symlinks.json"
@@ -38,6 +53,55 @@ _READ_EVIDENCE_PATHS = (
     Path("exception.txt"),
 )
 _STEP_READ_EVIDENCE_NAMES = frozenset({"reward-details.json", "reward-errors.json"})
+_MAX_LAYER_MANIFEST_BYTES = 32 * 1024 * 1024
+
+
+def _is_historical_aggregate_details(path: Path) -> bool:
+    try:
+        document = json.loads(path.read_bytes())
+    except (json.JSONDecodeError, OSError, RecursionError):
+        return False
+    if not isinstance(document, dict) or not document:
+        return False
+    for detail in document.values():
+        if (
+            not isinstance(detail, dict)
+            or detail.get("kind") != "historical-aggregate"
+            or detail.get("source") != "verifier_result.rewards"
+            or not isinstance(detail.get("criteria"), list)
+            or len(detail["criteria"]) != 1
+        ):
+            return False
+        [criterion] = detail["criteria"]
+        criterion_id = (
+            str(criterion.get("id", "")) if isinstance(criterion, dict) else ""
+        )
+        if not criterion_id.startswith("historical_aggregate:"):
+            return False
+    return True
+
+
+@dataclass(slots=True)
+class _SnapshotBudget:
+    max_bytes: int
+    max_entries: int
+    logical_bytes: int = 0
+    entries: int = 0
+
+    def reserve(self, *, size: int = 0) -> None:
+        if (
+            self.logical_bytes + size > self.max_bytes
+            or self.entries + 1 > self.max_entries
+        ):
+            raise ValueError("historical artifact snapshot exceeds configured limits")
+        self.logical_bytes += size
+        self.entries += 1
+
+    def replace_size(self, *, previous: int, replacement: int) -> None:
+        logical_bytes = self.logical_bytes - previous + replacement
+        if logical_bytes > self.max_bytes:
+            raise ValueError("historical artifact snapshot exceeds configured limits")
+        self.logical_bytes = logical_bytes
 
 
 def _is_read_evidence_path(relative: Path) -> bool:
@@ -87,7 +151,7 @@ def _retained_symlink(source: Path, root: Path) -> dict[str, str]:
     return {"path": source.relative_to(root).as_posix(), "target": target}
 
 
-def _copy_regular_tree(source: Path, target: Path) -> None:
+def _copy_regular_tree(source: Path, target: Path, budget: _SnapshotBudget) -> None:
     """Copy one settled Harbor trial without following special paths.
 
     Symlinks become an inert manifest of path and raw link text. The snapshot
@@ -99,6 +163,7 @@ def _copy_regular_tree(source: Path, target: Path) -> None:
     reserved = source / _RETAINED_SYMLINKS_NAME
     if reserved.is_symlink() or reserved.exists():
         raise ValueError(f"historical trial uses reserved path: {reserved}")
+    budget.reserve()
     target.mkdir(mode=0o755, parents=True)
     retained_symlinks: list[dict[str, str]] = []
     for root, directory_names, file_names in os.walk(source, followlinks=False):
@@ -115,6 +180,7 @@ def _copy_regular_tree(source: Path, target: Path) -> None:
                 continue
             if not stat.S_ISDIR(child_stat.st_mode):
                 raise ValueError(f"historical artifacts require regular paths: {child}")
+            budget.reserve()
             (destination_root / name).mkdir(mode=0o755)
         for name in sorted(file_names):
             child = root_path / name
@@ -126,10 +192,13 @@ def _copy_regular_tree(source: Path, target: Path) -> None:
             if not stat.S_ISREG(child_stat.st_mode):
                 raise ValueError(f"historical artifacts require regular paths: {child}")
             destination = destination_root / name
+            budget.reserve(size=child_stat.st_size)
             shutil.copyfile(child, destination, follow_symlinks=False)
+            if destination.stat(follow_symlinks=False).st_size != child_stat.st_size:
+                raise ValueError(f"historical artifact changed while copying: {child}")
             destination.chmod(0o644)
     if retained_symlinks:
-        (target / _RETAINED_SYMLINKS_NAME).write_text(
+        document = (
             json.dumps(
                 {
                     "entries": sorted(
@@ -142,10 +211,57 @@ def _copy_regular_tree(source: Path, target: Path) -> None:
             )
             + "\n"
         )
+        budget.reserve(size=len(document.encode()))
+        (target / _RETAINED_SYMLINKS_NAME).write_text(document)
         (target / _RETAINED_SYMLINKS_NAME).chmod(0o644)
 
 
-def _copy_job_log(source_job_dir: Path, target: Path) -> None:
+def _rebind_live_stream_identity(
+    trial_dir: Path,
+    *,
+    projected_job_id: UUID,
+    trial_name: str,
+    budget: _SnapshotBudget,
+) -> None:
+    """Bind copied live controls to the projected job that will serve them."""
+    live_dir = trial_dir / ".ge-live"
+    meta_path = live_dir / "meta.json"
+    if not meta_path.is_file():
+        return
+    live_dir.chmod(0o700)
+    meta_path.chmod(0o600)
+    trajectory_path = live_dir / "trajectory.json"
+    if trajectory_path.is_file():
+        trajectory_path.chmod(0o600)
+    meta = read_meta(trial_dir)
+    if meta is None:
+        return
+    projected_ref = make_stream_ref(projected_job_id, trial_name)
+    original_ref = meta.stream_ref
+    trajectory = read_authoritative(trial_dir, stream_ref=original_ref)
+    if trajectory is not None:
+        payload = json.dumps(
+            {"stream_ref": projected_ref, "trajectory": trajectory},
+            ensure_ascii=False,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode()
+        budget.replace_size(
+            previous=trajectory_path.stat().st_size, replacement=len(payload)
+        )
+        trajectory_path.write_bytes(payload)
+    rebound = LiveStreamMeta.model_validate(
+        {
+            **meta.model_dump(exclude={"authoritative_trajectory"}),
+            "stream_ref": projected_ref,
+        }
+    )
+    payload = rebound.model_dump_json(exclude={"authoritative_trajectory"}).encode()
+    budget.replace_size(previous=meta_path.stat().st_size, replacement=len(payload))
+    meta_path.write_bytes(payload)
+
+
+def _copy_job_log(source_job_dir: Path, target: Path, budget: _SnapshotBudget) -> None:
     for name in ("harbor.log", "job.log"):
         source = Path(source_job_dir) / name
         if not source.exists():
@@ -153,7 +269,10 @@ def _copy_job_log(source_job_dir: Path, target: Path) -> None:
         source_stat = source.lstat()
         if not stat.S_ISREG(source_stat.st_mode) or source.is_symlink():
             raise ValueError(f"historical artifacts require regular paths: {source}")
+        budget.reserve(size=source_stat.st_size)
         shutil.copyfile(source, target, follow_symlinks=False)
+        if target.stat(follow_symlinks=False).st_size != source_stat.st_size:
+            raise ValueError(f"historical artifact changed while copying: {source}")
         target.chmod(0o644)
         return
 
@@ -170,7 +289,9 @@ def _json_object(path: Path) -> dict[str, object] | None:
     return value
 
 
-def _reconstruct_missing_reward_details(trial_dir: Path) -> None:
+def _reconstruct_missing_reward_details(
+    trial_dir: Path, budget: _SnapshotBudget
+) -> None:
     """Write an aggregate-only sidecar when clause-level details are absent."""
     verifier_dir = trial_dir / "verifier"
     details_path = verifier_dir / "reward-details.json"
@@ -235,10 +356,12 @@ def _reconstruct_missing_reward_details(trial_dir: Path) -> None:
         }
         for dimension, value in sorted(rewards.items())
     }
-    verifier_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
-    details_path.write_text(
-        json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    )
+    if not verifier_dir.exists():
+        budget.reserve()
+        verifier_dir.mkdir(mode=0o755, parents=True)
+    payload = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    budget.reserve(size=len(payload.encode()))
+    details_path.write_text(payload)
     details_path.chmod(0o644)
 
 
@@ -250,28 +373,76 @@ async def store_cli_trial_artifacts(
     trial_name: str,
     source_job_dir: Path,
     source_trial_dir: Path,
+    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> StoredCliTrialArtifacts:
     """Upload and cache the complete artifact tree for one projected job."""
     artifact_cache_root = Path(artifact_cache_root)
     artifact_cache_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    staging_root = artifact_cache_root.parent / f".{artifact_cache_root.name}-staging"
+    staging_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     staging = Path(
-        tempfile.mkdtemp(
-            prefix=f".cli-run-{projected_job_id}-", dir=artifact_cache_root
-        )
+        tempfile.mkdtemp(prefix=f"cli-run-{projected_job_id}-", dir=staging_root)
     )
+    budget = _SnapshotBudget(max_snapshot_bytes, max_snapshot_files)
     try:
-        _copy_regular_tree(source_trial_dir, staging / trial_name)
-        _reconstruct_missing_reward_details(staging / trial_name)
-        _copy_job_log(source_job_dir, staging / "harbor.log")
+        _copy_regular_tree(source_trial_dir, staging / trial_name, budget)
+        _rebind_live_stream_identity(
+            staging / trial_name,
+            projected_job_id=projected_job_id,
+            trial_name=trial_name,
+            budget=budget,
+        )
+        _reconstruct_missing_reward_details(staging / trial_name, budget)
+        _copy_job_log(source_job_dir, staging / "harbor.log", budget)
         trial_digest = strict_tree_digest(staging / trial_name)
         stored = await storage.put_dir_layered(staging)
+        raw_manifest = await storage.get_prefix(
+            stored.digest, _MAX_LAYER_MANIFEST_BYTES + 1
+        )
+        if (
+            len(raw_manifest) > _MAX_LAYER_MANIFEST_BYTES
+            or digest_bytes(raw_manifest) != stored.digest
+        ):
+            raise ValueError("stored historical artifact manifest is invalid")
+        entries = decode_layer_manifest(raw_manifest)
+        snapshot_files = {
+            entry.path: entry.digest.removeprefix("sha256:")
+            for entry in entries
+            if not entry.directory and entry.digest is not None
+        }
+        historical_aggregate_details = frozenset(
+            name
+            for name in snapshot_files
+            if name.endswith("/verifier/reward-details.json")
+            and _is_historical_aggregate_details(staging / name)
+        )
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    output_dir = await materialise_bundle(storage, stored.digest, artifact_cache_root)
+
+    async def snapshot_requirements() -> tuple[int, int]:
+        return budget.logical_bytes, budget.entries
+
+    output_dir = await materialise_retained_bundle(
+        storage,
+        stored.digest,
+        artifact_cache_root,
+        requirements=snapshot_requirements,
+        max_cache_bytes=max_cache_bytes,
+        max_cache_files=max_cache_files,
+        max_snapshot_bytes=max_snapshot_bytes,
+        max_snapshot_files=max_snapshot_files,
+    )
+    if output_dir is None:
+        raise ValueError("historical artifact cache exceeds configured limits")
     return StoredCliTrialArtifacts(
         snapshot_digest=stored.digest,
         trial_digest=trial_digest,
         output_dir=output_dir,
+        snapshot_files=snapshot_files,
+        historical_aggregate_details=historical_aggregate_details,
     )
 
 

@@ -36,7 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.session import get_sessionmaker
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
-from ge_core.adapters.factory import Services, build_services
+from ge_core.adapters.factory import Services, build_object_storage, build_services
 from ge_core.adapters.model_catalogs import (
     ModelCatalogService,
     build_model_catalog_service,
@@ -85,6 +85,10 @@ def get_core_settings() -> Settings:
     return get_settings()
 
 
+def get_api_config(request: Request) -> ApiSettings:
+    return getattr(request.app.state, "api_settings", None) or get_api_settings()
+
+
 def get_services(request: Request) -> Services:
     """Every `ge_core` port, built once at startup.
 
@@ -98,6 +102,15 @@ def get_services(request: Request) -> Services:
 
 def get_object_storage(request: Request) -> ObjectStorage:
     return get_services(request).storage
+
+
+def get_artifact_storage(request: Request) -> ObjectStorage:
+    """Storage adapter whose materialisation slots belong only to trace reads."""
+    storage = getattr(request.app.state, "artifact_storage", None)
+    if storage is None:
+        storage = build_object_storage(get_services(request).settings)
+        request.app.state.artifact_storage = storage
+    return cast(ObjectStorage, storage)
 
 
 def get_model_catalogs(request: Request) -> ModelCatalogService:
@@ -246,7 +259,8 @@ def get_image_liveness(request: Request) -> ImageLiveness | None:
 
 
 ImageLivenessDep = Annotated[ImageLiveness | None, Depends(get_image_liveness)]
-ApiConfig = Annotated[ApiSettings, Depends(get_api_settings)]
+ApiConfig = Annotated[ApiSettings, Depends(get_api_config)]
+ArtifactStorage = Annotated[ObjectStorage, Depends(get_artifact_storage)]
 ModelCatalogs = Annotated[ModelCatalogService, Depends(get_model_catalogs)]
 HarnessRegistry = Annotated[HarnessRegistryView, Depends(get_harness_registry)]
 

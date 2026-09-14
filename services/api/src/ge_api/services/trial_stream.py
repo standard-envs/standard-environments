@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,6 +22,14 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services.authoring import AuthoringNotFound, get_draft
+from ge_api.services.trial_artifacts import (
+    DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    DEFAULT_ARTIFACT_CACHE_MAX_FILES,
+    DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    SnapshotLease,
+    resolve_retained_output_lease,
+)
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import (
     LiveStreamMeta,
@@ -28,6 +40,7 @@ from ge_core.live_trajectory import (
     safe_trial_directory,
 )
 from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,9 +52,66 @@ class ResolvedTrialStream:
     task_id: UUID | None
     #: The platform's attempt classification, when the ingested trial has one (166).
     attempt_failure: dict[str, Any] | None = None
+    snapshot_lease: SnapshotLease | None = None
+
+    @contextmanager
+    def cache_lease(self) -> Iterator[None]:
+        if self.snapshot_lease is None:
+            yield
+            return
+        with self.snapshot_lease.hold():
+            yield
+
+    def close(self) -> None:
+        if self.snapshot_lease is not None:
+            self.snapshot_lease.close()
 
     def authoritative_trajectory(self) -> dict[str, Any] | None:
         return read_authoritative(self.trial_dir, stream_ref=self.meta.stream_ref)
+
+
+_LIVE_CONTROL_FILES = frozenset(
+    {
+        "meta.json",
+        "meta.lock",
+        "native-cursor.json",
+        "publication.lock",
+        "steps.jsonl",
+        "trajectory.json",
+    }
+)
+
+
+def _secure_restored_live_controls(trial_dir: Path) -> None:
+    """Restore private modes lost by the canonical layered-bundle format."""
+    live_dir = trial_dir / ".ge-live"
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory_fd = os.open(live_dir, flags)
+    try:
+        directory = os.fstat(directory_fd)
+        if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.geteuid():
+            raise ValueError("unsafe restored live trajectory directory")
+        os.fchmod(directory_fd, 0o700)
+        for name in _LIVE_CONTROL_FILES:
+            try:
+                descriptor = os.open(
+                    name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory_fd
+                )
+            except FileNotFoundError:
+                continue
+            try:
+                control = os.fstat(descriptor)
+                if (
+                    not stat.S_ISREG(control.st_mode)
+                    or control.st_uid != os.geteuid()
+                    or control.st_nlink != 1
+                ):
+                    raise ValueError("unsafe restored live trajectory control file")
+                os.fchmod(descriptor, 0o600)
+            finally:
+                os.close(descriptor)
+    finally:
+        os.close(directory_fd)
 
 
 async def _may_read_job_stream(
@@ -101,7 +171,16 @@ async def may_continue_trial_stream(
 
 
 async def resolve_trial_stream(
-    session: AsyncSession, principal: Principal, reference: str
+    session: AsyncSession,
+    principal: Principal,
+    reference: str,
+    *,
+    storage: ObjectStorage | None = None,
+    artifact_cache_root: Path | None = None,
+    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> ResolvedTrialStream | None:
     """Resolve a live reference or ingested UUID without revealing ownership."""
     requested_trial_id: UUID | None = None
@@ -128,9 +207,28 @@ async def resolve_trial_stream(
     if not authorized:
         return None
 
+    (
+        output_dir,
+        _cache_root,
+        _snapshot_digest,
+        snapshot_lease,
+    ) = await resolve_retained_output_lease(
+        job.output_dir,
+        storage=storage,
+        artifact_cache_root=artifact_cache_root,
+        before_recovery=session.close,
+        max_snapshot_bytes=max_snapshot_bytes,
+        max_cache_bytes=max_cache_bytes,
+        max_snapshot_files=max_snapshot_files,
+        max_cache_files=max_cache_files,
+    )
     try:
-        trial_dir = safe_trial_directory(Path(job.output_dir), trial_name)
+        trial_dir = safe_trial_directory(output_dir, trial_name)
+        if snapshot_lease is not None:
+            _secure_restored_live_controls(trial_dir)
     except (OSError, ValueError):
+        if snapshot_lease is not None:
+            snapshot_lease.close()
         return None
     meta = read_meta(trial_dir)
     if (
@@ -138,6 +236,8 @@ async def resolve_trial_stream(
         or meta.stream_ref != make_stream_ref(job_id, trial_name)
         or (requested_trial_id is not None and meta.trial_id != requested_trial_id)
     ):
+        if snapshot_lease is not None:
+            snapshot_lease.close()
         return None
     if trial is None and meta.trial_id is not None:
         trial = await session.get(Trial, meta.trial_id)
@@ -148,6 +248,7 @@ async def resolve_trial_stream(
         draft_id=draft_id,
         task_id=task_id,
         attempt_failure=_attempt_failure(trial),
+        snapshot_lease=snapshot_lease,
     )
 
 

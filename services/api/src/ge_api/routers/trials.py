@@ -22,6 +22,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 from watchfiles import awatch
 
 from ge_api.db.session import get_sessionmaker
@@ -34,7 +35,13 @@ from ge_api.db.tables import (
     TrialReward,
     UserCredential,
 )
-from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession
+from ge_api.deps import (
+    ApiConfig,
+    ArtifactStorage,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+)
 from ge_api.schemas import (
     GradingRetryRead,
     GradingRetryRequest,
@@ -76,6 +83,7 @@ from ge_api.services.trial_analysis import (
 )
 from ge_api.services.trial_artifacts import (
     ProjectedTranscriptRead,
+    ResolvedTrialArtifacts,
     TrialArtifactContent,
     TrialArtifactRead,
     TrialOutputMemberContent,
@@ -102,6 +110,7 @@ from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
 from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
+from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import grading_failure_is_retryable
@@ -177,10 +186,23 @@ async def stream_trial(
     request: Request,
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
     trial_id: str,
 ) -> StreamingResponse:
     """Stream normalized preview steps, then the worker-sealed ATIF document."""
-    resolved = await resolve_trial_stream(session, principal, trial_id)
+    resolved = await resolve_trial_stream(
+        session,
+        principal,
+        trial_id,
+        storage=artifact_storage,
+        artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
+        max_snapshot_bytes=settings.trial_artifact_snapshot_max_bytes,
+        max_cache_bytes=settings.trial_artifact_cache_max_bytes,
+        max_snapshot_files=settings.trial_artifact_snapshot_max_files,
+        max_cache_files=settings.trial_artifact_cache_max_files,
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -196,7 +218,7 @@ async def stream_trial(
     except ValueError:
         cursor = 0
 
-    async def events():
+    async def unleased_events():
         nonlocal cursor
         degraded_announced = False
         watcher = awatch(
@@ -353,8 +375,14 @@ async def stream_trial(
                 await next_change
             await watcher.aclose()
 
+    async def events():
+        with resolved.cache_lease():
+            async for event in unleased_events():
+                yield event
+
     return EventStreamResponse(
         events(),
+        background=BackgroundTask(resolved.close),
         headers={
             "Cache-Control": "private, no-store",
             "Vary": "X-Dev-User",
@@ -823,7 +851,12 @@ async def get_trial_rewards(
     summary="Traces and retained outputs this trial produced",
 )
 async def list_trial_artifacts(
-    principal: CurrentUser, session: DbSession, trial_id: UUID
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
+    trial_id: UUID,
 ) -> list[TrialArtifactRead]:
     """Every catalogued run artifact on disk, whatever the grading outcome.
 
@@ -836,7 +869,9 @@ async def list_trial_artifacts(
     Visibility: exactly the trial's (`trial_traces_visible_to` — own or
     public task; rulings 7, 13-14).
     """
-    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    resolved = await _resolve_trial_artifacts(
+        session, principal, services, artifact_storage, settings, trial_id
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -845,7 +880,7 @@ async def list_trial_artifacts(
     # and finish in milliseconds, and closing a session the dependency still
     # owns discards uncommitted work in the same request (it silently 404s the
     # second call in a test that makes two).
-    return await asyncio.to_thread(list_artifacts, resolved)
+    return await _read_resolved_artifact(resolved, list_artifacts)
 
 
 @router.get(
@@ -854,19 +889,32 @@ async def list_trial_artifacts(
     summary="Re-fold a single-agent-step transcript at any size (181)",
 )
 async def get_trial_projected_transcript(
-    principal: CurrentUser, session: DbSession, trial_id: UUID
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
+    trial_id: UUID,
 ) -> ProjectedTranscriptRead:
     """A retained trial's raw transcript re-folded when the sealed trajectory is
     one agent step, any size (181). Declared before the greedy `{name:path}` route."""
-    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    resolved = await _resolve_trial_artifacts(
+        session, principal, services, artifact_storage, settings, trial_id
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    async with _PROJECTION_SLOTS:
-        projected = await asyncio.to_thread(
-            project_oversized_transcript, resolved.trial_dir, resolved.agent_name
-        )
+    try:
+        async with _PROJECTION_SLOTS:
+            projected = await _read_resolved_artifact(
+                resolved,
+                lambda artifacts: project_oversized_transcript(
+                    artifacts.trial_dir, artifacts.agent_name
+                ),
+            )
+    finally:
+        resolved.close()
     if projected is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -883,17 +931,22 @@ async def get_trial_projected_transcript(
 async def download_trial_output(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
     member: Annotated[str, Query(min_length=1)],
 ) -> StreamingResponse:
-    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    resolved = await _resolve_trial_artifacts(
+        session, principal, services, artifact_storage, settings, trial_id
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    download = await asyncio.to_thread(
-        open_output_member_download, resolved, archive, member
+    download = await _read_resolved_artifact(
+        resolved, open_output_member_download, archive, member
     )
     if download is None:
         raise HTTPException(
@@ -916,16 +969,23 @@ async def download_trial_output(
 async def get_trial_output(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
     member: Annotated[str, Query(min_length=1)],
 ) -> TrialOutputMemberContent:
-    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    resolved = await _resolve_trial_artifacts(
+        session, principal, services, artifact_storage, settings, trial_id
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    output = await asyncio.to_thread(read_output_member, resolved, archive, member)
+    output = await _read_resolved_artifact(
+        resolved, read_output_member, archive, member
+    )
     if output is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -940,19 +1000,27 @@ async def get_trial_output(
     response_class=StreamingResponse,
 )
 async def download_trial_artifact(
-    principal: CurrentUser, session: DbSession, trial_id: UUID, name: str
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
+    trial_id: UUID,
+    name: str,
 ) -> StreamingResponse:
     """The whole scrubbed trace, streamed as an attachment (140.C).
 
     Declared before the JSON route below because `{name:path}` is greedy and
     would otherwise swallow `/download` into the artifact name.
     """
-    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    resolved = await _resolve_trial_artifacts(
+        session, principal, services, artifact_storage, settings, trial_id
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    download = await asyncio.to_thread(open_artifact_download, resolved, name)
+    download = await _read_resolved_artifact(resolved, open_artifact_download, name)
     if download is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -974,7 +1042,13 @@ async def download_trial_artifact(
     summary="One trace, bounded and scrubbed",
 )
 async def get_trial_artifact(
-    principal: CurrentUser, session: DbSession, trial_id: UUID, name: str
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
+    trial_id: UUID,
+    name: str,
 ) -> TrialArtifactContent:
     """One named trace as scrubbed text.
 
@@ -984,18 +1058,66 @@ async def get_trial_artifact(
     is what a reader opened it for, and refusing would hide exactly the longest
     runs.
     """
-    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    resolved = await _resolve_trial_artifacts(
+        session, principal, services, artifact_storage, settings, trial_id
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    artifact = await asyncio.to_thread(read_artifact, resolved, name)
+    artifact = await _read_resolved_artifact(resolved, read_artifact, name)
     if artifact is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"no artifact {name!r} for trial {trial_id}",
         )
     return artifact
+
+
+async def _read_resolved_artifact(
+    resolved: ResolvedTrialArtifacts, reader: Any, *args: Any
+) -> Any:
+    def read() -> Any:
+        with resolved.cache_lease():
+            return reader(resolved, *args)
+
+    worker = asyncio.create_task(asyncio.to_thread(read))
+    try:
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError as cancelled:
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                continue
+            except BaseException:
+                break
+        with suppress(BaseException):
+            worker.result()
+        raise cancelled
+    finally:
+        resolved.close()
+
+
+async def _resolve_trial_artifacts(
+    session: DbSession,
+    principal: Principal,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
+    trial_id: UUID,
+) -> ResolvedTrialArtifacts | None:
+    return await resolve_trial_artifacts(
+        session,
+        principal,
+        trial_id,
+        storage=artifact_storage,
+        artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
+        max_snapshot_bytes=settings.trial_artifact_snapshot_max_bytes,
+        max_cache_bytes=settings.trial_artifact_cache_max_bytes,
+        max_snapshot_files=settings.trial_artifact_snapshot_max_files,
+        max_cache_files=settings.trial_artifact_cache_max_files,
+    )
 
 
 async def _get_visible_trial(session: DbSession, principal, trial_id: UUID) -> Trial:

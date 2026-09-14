@@ -20,6 +20,10 @@ sources:
   - resource: "services/api/src/ge_api/services/dataset_admission.py"
   - resource: "services/api/src/ge_api/services/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/services/cli_run_import.py"
+  - resource: "services/api/src/ge_api/services/cli_run_artifact_storage.py"
+  - resource: "services/api/src/ge_api/services/trial_artifacts.py"
+  - resource: "services/api/src/ge_api/services/trial_stream.py"
+  - resource: "services/api/src/ge_api/routers/trials.py"
   - resource: "services/api/src/ge_api/routers/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/db/tables/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/cli.py"
@@ -37,11 +41,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-11T20:37:00Z"
+  at: "2026-09-14T22:58:22Z"
 verified:
-  by: "codex/pr348-currency"
-  at: "2026-09-11T20:37:00Z"
-  method: "PR348 late security review: worker gateway activation carries optional cache prices and refuses stale snapshots. Dataset loading and publication behavior are unchanged; the focused worker check passed."
+  by: "codex/pr380-review"
+  at: "2026-09-14T22:58:22Z"
+  method: "Imported trial snapshots preserve leases through cancelled reads, synchronize cross-thread reservations, and bound repair, warm-cache, and retained-tar evidence; 68 focused checks pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -58,7 +62,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-11T22:55:00Z"
+timestamp: "2026-09-14T22:58:22Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -336,6 +340,37 @@ non-empty plan resolves its publication once before resolving any trials, and
 observed counts join each task-run projection to its exact import-provenance
 publication rather than counting every publication that shares the task.
 
+The stored `output_dir` keeps the importer host's content-addressed cache path.
+After authorization, another API host decodes its digest, closes the database
+session, and recovers the exact layered snapshot through a dedicated storage
+adapter. Manifest preflight enforces per-snapshot byte and entry limits. The
+local artifact cache reserves total bytes and entries under a short
+cross-process admission lock, then downloads outside it. A fixed 256-slot lock
+registry coalesces same-digest restores without accumulating one inode per
+historical digest. Each active reservation names its temporary download, so
+later admission removes directories left by terminated restore processes while
+preserving downloads whose process still holds its reservation lock. The local
+reservation registry uses one thread lock because capacity scans run in worker
+threads while event-loop code updates reservations. Complete snapshots are
+immutable and never evicted from beneath an active reader; a cancelled request
+shields and drains its filesystem worker before closing the resolved lease.
+During CLI projection,
+copied live metadata and its sealed authoritative trajectory are rebound to the
+projected job UUID before upload, allowing UUID-based stream playback after a
+cross-host restore. Before evaluating the one permitted legacy repair that adds
+reconstructed aggregate reward details, the importer recovers and leases the
+old digest-backed snapshot, hashes its file inventory, and then compares the new
+snapshot's immutable uploaded manifest against that baseline. The upload also
+records which reward-details documents passed the declared aggregate-only shape,
+so concurrent cache eviction cannot change the repair decision. A restore that
+cannot fit retains the existing unavailable-artifact response. Warm cache reads
+do not depend on object storage availability, but they are measured under the
+cache lock and refused under newly lowered byte or entry limits; an unleased
+over-limit entry is removed without consulting object storage. Retained tar
+listings bound compressed bytes, every member before type filtering, cumulative
+decompressed header bytes, regular-file expansion, and individual member size,
+so directory, symlink, and extended-header floods cannot bypass the scan budget.
+
 ## Configuration Reference
 
 | Setting | Where | Default / value |
@@ -343,6 +378,8 @@ publication rather than counting every publication that shares the task.
 | `ApiSettings.dataset_catalog_root` | `services/api/src/ge_api/settings.py` | `~/HDD14TB/datasets/harbor-datasets` |
 | `ApiSettings.dataset_envelope_root` | same | `~/HDD14TB/envelopes` |
 | `ApiSettings.database_url` | same | `postgresql+asyncpg://ge:ge@localhost:5432/ge` |
+| `ApiSettings.trial_artifact_snapshot_max_bytes` / `_max_files` | same | 2 GiB / 100,000 filesystem entries |
+| `ApiSettings.trial_artifact_cache_max_bytes` / `_max_files` | same | 8 GiB / 250,000 filesystem entries |
 | Temporal frontend | `services/orchestrator` | `localhost:7233` |
 | API | `services/api` | `localhost:8000` |
 | `GcpBatchSettings.{project,region,bucket,dataset_boot_images}` | `packages/ge-core/src/ge_core/config.py` | unset refuses `gcpbatch` at submit time |

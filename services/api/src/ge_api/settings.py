@@ -100,6 +100,11 @@ class ApiSettings(BaseSettings):
     dataset_import_snapshot_parent: Path = (
         Path.home() / "HDD14TB/envelopes/.import-snapshots"
     )
+    #: Bound each cold imported-trial restore and the host-local shared cache.
+    trial_artifact_snapshot_max_bytes: int = Field(default=2 * 1024**3, gt=0)
+    trial_artifact_cache_max_bytes: int = Field(default=8 * 1024**3, gt=0)
+    trial_artifact_snapshot_max_files: int = Field(default=100_000, gt=0)
+    trial_artifact_cache_max_files: int = Field(default=250_000, gt=0)
     #: Reviewed MCP components available to image composition on this host.
     mcp_catalog_root: Path = Field(default_factory=default_mcp_catalog_root)
     #: Optional for local Restless experiments; the hosted default stays unset.
