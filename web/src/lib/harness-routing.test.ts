@@ -131,6 +131,44 @@ describe("gateway targets", () => {
     });
   });
 
+  it("lists native credential-choice models with the credentials that offer them (PR 379 r7)", () => {
+    const first = "44444444-4444-4444-8444-444444444444";
+    const second = "55555555-5555-4555-8555-555555555555";
+    const choice = (credentialId: string, models: string[]) => ({
+      credentialId,
+      kind: "api_key" as const,
+      source: "byo_api_key" as const,
+      label: credentialId.slice(0, 4),
+      preferred: false,
+      modelCatalog: {
+        state: "credential_derived" as const,
+        choices: models,
+      },
+    });
+    const ambiguous = agent({
+      credentialProvider: "openai",
+      credentialKinds: ["api_key"],
+      credentialChoiceRequired: true,
+      modelCatalog: { state: "runtime_default", choices: [] },
+      credentialChoices: [
+        choice(first, ["gpt-6", "gpt-6-mini"]),
+        choice(second, ["gpt-6"]),
+      ],
+    });
+
+    const options = modelDiscoveryOptions([ambiguous]);
+    expect(options).toContainEqual({
+      id: "gpt-6",
+      available: true,
+      nativeCredentialIds: [first, second],
+    });
+    expect(options).toContainEqual({
+      id: "gpt-6-mini",
+      available: true,
+      nativeCredentialIds: [first],
+    });
+  });
+
   it("does not advertise an unavailable BYOK catalog as selectable", () => {
     const providerModelId = "cheaperinference/acme/model";
     const routed = agent({
