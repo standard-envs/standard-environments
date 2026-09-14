@@ -1569,6 +1569,64 @@ def test_unreadable_analyzer_attempt_cannot_disappear_from_selected_evidence(
     assert issue.detail == "analysis trial result is unreadable"
 
 
+def test_selected_analyzer_without_trial_name_cannot_disappear(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    analysis = jobs_root / "example/analyze/run-1"
+    malformed = analysis / "malformed-selected-attempt"
+    shutil.copytree(analysis / "analysis-0", malformed)
+    result_path = malformed / "result.json"
+    result = json.loads(result_path.read_text())
+    result["id"] = str(uuid4())
+    result.pop("trial_name")
+    result_path.write_text(json.dumps(result))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "selected analysis trial has no trial name"
+
+
+def test_excluded_analyzer_without_uuid_does_not_block_selected_trials(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["trials"] = run["trials"][:2]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+    analysis_path = jobs_root / "example/analyze/run-1/analysis.json"
+    analysis = json.loads(analysis_path.read_text())
+    analysis["results"] = analysis["results"][:2]
+    analysis_path.write_text(json.dumps(analysis))
+    excluded_path = jobs_root / "example/analyze/run-1/analysis-2/result.json"
+    excluded = json.loads(excluded_path.read_text())
+    excluded["id"] = "not-a-uuid"
+    excluded_path.write_text(json.dumps(excluded))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert {trial.trial_name for trial in dataset.trials} == {
+        "task-a__trial",
+        "task-b__trial",
+    }
+    assert inventory.issues == ()
+
+
 def test_selected_analyzer_cannot_reuse_an_excluded_trial_identity(
     tmp_path: Path,
 ) -> None:

@@ -394,20 +394,38 @@ def _selected_analysis_directories(
             payload, _raw = _read_json_object(result_path)
         except (OSError, ValueError) as exc:
             raise ValueError("analysis trial result is unreadable") from exc
-        trial_id = _uuid(payload.get("id"))
-        if trial_id is None:
-            raise ValueError("analysis trial has no UUID identity")
-        if trial_id in trial_ids:
-            raise ValueError("analysis job contains duplicate trial identities")
-        trial_ids.add(trial_id)
         task_name = payload.get("task_name")
         if not isinstance(task_name, str) or not task_name.startswith("analyze-"):
             raise ValueError("analysis trial has no target identity")
         target = task_name.removeprefix("analyze-")
         if target not in known_trial_names:
             raise ValueError("analysis trial targets an unknown source trial")
-        if target in selection.selected:
-            included.add(child.name)
+        trial_id = _uuid(payload.get("id"))
+        if target in selection.excluded:
+            if trial_id is not None:
+                if trial_id in trial_ids:
+                    raise ValueError("analysis job contains duplicate trial identities")
+                trial_ids.add(trial_id)
+            continue
+        if trial_id is None:
+            raise ValueError("analysis trial has no UUID identity")
+        if trial_id in trial_ids:
+            raise ValueError("analysis job contains duplicate trial identities")
+        trial_ids.add(trial_id)
+        trial_name = payload.get("trial_name")
+        if not isinstance(trial_name, str) or not trial_name:
+            raise ValueError("selected analysis trial has no trial name")
+        try:
+            expected = directory / trial_name / "result.json"
+            if result_path != expected or not expected.resolve(
+                strict=True
+            ).is_relative_to(directory.resolve(strict=True)):
+                raise ValueError
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ValueError(
+                "selected analysis trial is not bound to its directory"
+            ) from exc
+        included.add(child.name)
     return frozenset(included)
 
 
