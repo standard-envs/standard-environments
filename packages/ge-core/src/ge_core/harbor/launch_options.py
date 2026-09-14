@@ -1,9 +1,5 @@
-"""Launch options projected from the pinned Harbor agents' own declarations.
-
-Each installed Harbor agent declares its tunables as ``CLI_FLAGS`` / ``ENV_VARS``
-descriptors; this module reads them, applies one user-facing policy, and admits
-``agents[].kwargs`` values against them (launch-options ticket, 2026-09-14).
-"""
+"""Launch options read from the pinned Harbor agents' ``CLI_FLAGS`` / ``ENV_VARS``,
+filtered by one user-facing policy, and admitted as ``agents[].kwargs`` (2026-09-14)."""
 
 from __future__ import annotations
 
@@ -203,11 +199,8 @@ def admit_launch_options(
     catalog_choices: Mapping[str, Sequence[str]] | None = None,
     policy: LaunchOptionPolicy = LAUNCH_OPTION_POLICY,
 ) -> dict[str, Scalar]:
-    """Coerce and admit ``agents[].kwargs`` for one harness, or refuse.
-
-    ``catalog_choices`` narrows a catalog-bound option to the picked model's own
-    list (an empty list means the model offers none); absent means unknown.
-    """
+    """Admit ``agents[].kwargs`` for one harness or refuse. ``catalog_choices`` narrows
+    a bound option to the picked model's tiers: empty = none, absent = unknown."""
     offered = {o.name: o for o in user_facing_launch_options(harness, policy)}
     admitted: dict[str, Scalar] = {}
     for name, value in values.items():
