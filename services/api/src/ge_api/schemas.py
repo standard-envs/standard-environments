@@ -93,6 +93,9 @@ from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReas
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import SystemErrorKind
 
+#: A launch option value as Harbor's flag kinds take it (str, int, bool, enum).
+LaunchOptionValue = str | int | bool
+
 
 class Page[T](BaseModel):
     """One page of results.
@@ -605,8 +608,12 @@ class JobSubmitRequest(BaseModel):
     expected_revision_id: UUID | None = None
     agents: list[str] = Field(default_factory=list)
     models: list[str] | None = None
-    #: Reasoning effort for the one native agent; the provider row names the
-    #: Harbor kwarg and vocabulary, the live catalog model its own tiers.
+    #: Launch options for the one native agent, keyed by Harbor kwarg; the roster's
+    #: `launch_options` says what each agent accepts (launch-options layer 2).
+    agent_options: dict[str, LaunchOptionValue] = Field(
+        default_factory=dict, max_length=16
+    )
+    #: Alias for `agent_options[<effort kwarg>]`, kept one release for callers.
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     #: Explicit platform route. Omitted preserves direct/BYO selection.
@@ -655,14 +662,14 @@ class JobSubmitRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a job needs agents or an exact target matrix")
-        if self.model_effort is not None and (
+        if (self.model_effort is not None or self.agent_options) and (
             self.targets
             or len(self.agents) != 1
             or len(self.models or []) > 1
             or self.gateway is not None
         ):
             raise ValueError(
-                "model_effort applies to one native agent and at most one model"
+                "launch options apply to one native agent and at most one model"
             )
         return self
 
@@ -721,7 +728,10 @@ class RunGroupLaunchRequest(BaseModel):
 
     agents: list[str] = Field(default_factory=list)
     models: list[str] | None = None
-    #: Same rule as `JobSubmitRequest.model_effort`, applied to every child job.
+    #: Same rules as `JobSubmitRequest`, applied to every child job.
+    agent_options: dict[str, LaunchOptionValue] = Field(
+        default_factory=dict, max_length=16
+    )
     model_effort: str | None = Field(default=None, min_length=1, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     gateway: Literal["litellm"] | None = None
@@ -752,14 +762,14 @@ class RunGroupLaunchRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a run group needs agents or an exact target matrix")
-        if self.model_effort is not None and (
+        if (self.model_effort is not None or self.agent_options) and (
             self.targets
             or len(self.agents) != 1
             or len(self.models or []) > 1
             or self.gateway is not None
         ):
             raise ValueError(
-                "model_effort applies to one native agent and at most one model"
+                "launch options apply to one native agent and at most one model"
             )
         return self
 
@@ -2143,6 +2153,18 @@ class AgentCredentialChoiceRead(BaseModel):
     model_catalog: AgentModelCatalogRead
 
 
+class LaunchOptionRead(BaseModel):
+    """One user-facing agent tunable, as the pinned Harbor agent declares it."""
+
+    name: str
+    kind: Literal["str", "int", "bool", "enum"]
+    choices: list[str] = Field(default_factory=list)
+    default: LaunchOptionValue | None = None
+    source: Literal["cli_flag", "env_var"]
+    #: Set when the choices come from the picked catalog model (`efforts`).
+    catalog_field: str | None = None
+
+
 class AgentRosterRead(BaseModel):
     """One native agent resolved against the caller's credential metadata."""
 
@@ -2160,7 +2182,9 @@ class AgentRosterRead(BaseModel):
     credential_choice_required: bool = False
     #: Runnable credentials beyond the roster's per-agent cap (bounded expansion).
     credential_choice_overflow: int = 0
-    #: The provider row names a Harbor kwarg for reasoning effort (2026-09-14).
+    #: The pinned agent's user-facing tunables (launch-options layer 2).
+    launch_options: list[LaunchOptionRead] = Field(default_factory=list)
+    #: Alias flag for `model_effort`: a `launch_options` row is bound to `efforts`.
     accepts_model_effort: bool = False
     routing: HarnessRoutingRead
     #: Live OpenRouter models available through a proven platform transport.

@@ -308,6 +308,7 @@ async def create_run_group(
                         env=launch.env.as_mapping(),
                         models=launch.models,
                         model_effort=launch.model_effort,
+                        agent_options=launch.agent_options,
                         model_catalogs=settings.credential_model_catalogs,
                         n_attempts=launch.n_attempts,
                         submitted_by=principal.user_id,

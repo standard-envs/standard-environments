@@ -24,6 +24,7 @@ from ge_api.schemas import (
     AgentModelRouteRead,
     AgentRosterRead,
     HarnessRoutingRead,
+    LaunchOptionRead,
 )
 from ge_api.services.credentials import (
     credential_health,
@@ -39,6 +40,10 @@ from ge_api.services.model_catalogs import (
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryView
+from ge_core.harbor.launch_options import (
+    LaunchOptionRefused,
+    user_facing_launch_options,
+)
 from ge_core.harbor.provider_support import (
     HARBOR_PINNED_VERSION,
     OPENROUTER_API_KEY_ENV,
@@ -247,6 +252,25 @@ def _openrouter_compatible(
         model
         for model in catalog.models
         if routes_openrouter_model(definition, model.harbor_model_name)
+    ]
+
+
+def _launch_options(harness: str) -> list[LaunchOptionRead]:
+    """The pinned agent's user-facing tunables; an unpinned harness has none."""
+    try:
+        options = user_facing_launch_options(harness)
+    except LaunchOptionRefused:
+        return []
+    return [
+        LaunchOptionRead(
+            name=option.name,
+            kind=option.kind,
+            choices=list(option.choices),
+            default=option.default,
+            source=option.source,
+            catalog_field=option.catalog_field,
+        )
+        for option in options
     ]
 
 
@@ -751,6 +775,7 @@ async def list_agent_roster(
                 credential_choices=credential_choices,
                 credential_choice_required=credential_choice_required,
                 credential_choice_overflow=credential_choice_overflow,
+                launch_options=_launch_options(definition.name),
                 accepts_model_effort=_accepts_model_effort(catalogs, definition.name),
                 reason=reason,
                 model_catalog=model_catalog,

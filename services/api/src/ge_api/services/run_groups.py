@@ -191,8 +191,10 @@ def request_intent_digest(body: RunGroupSubmitRequest) -> str:
     if body.run.parallelism is None:
         intent["run"].pop("parallelism", None)
     if body.run.model_effort is None:
-        # Pre-PR groups were hashed without the key; keep their replays matching.
+        # Pre-PR groups were hashed without the keys; keep their replays matching.
         intent["run"].pop("model_effort", None)
+    if not body.run.agent_options:
+        intent["run"].pop("agent_options", None)
     selection = intent["selection"]
     if selection["mode"] == "subset":
         selection["task_ids"] = sorted(selection["task_ids"])
@@ -301,8 +303,10 @@ def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
     if body.run.parallelism is None:
         intent["run"].pop("parallelism", None)
     if body.run.model_effort is None:
-        # Pre-PR groups were hashed without the key; keep their replays matching.
+        # Pre-PR groups were hashed without the keys; keep their replays matching.
         intent["run"].pop("model_effort", None)
+    if not body.run.agent_options:
+        intent["run"].pop("agent_options", None)
     intent["run"].pop("automatic_retry")
     selection = intent["selection"]
     if selection["mode"] == "subset":

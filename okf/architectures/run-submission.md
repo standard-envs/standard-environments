@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-14T20:00:56Z"
+timestamp: "2026-09-14T20:44:03Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-14T20:00:56Z"
-  method: "PR 384 CI: run_groups.py digest and snapshot changes reviewed against this architecture; timestamp refreshed for FRS-003; then as before: agent reasoning effort: provider-row kwarg into agents[].kwargs; api/core/web suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
+  at: "2026-09-14T20:44:03Z"
+  method: "launch-options layer 2: agent_options generic admission, model_effort alias, digest omission; API suites green; then as before: PR 384 CI: run_groups.py digest and snapshot changes reviewed against this architecture; timestamp refreshed for FRS-003; then as before: agent reasoning effort: provider-row kwarg into agents[].kwargs; api/core/web suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -139,6 +139,22 @@ only and admits only flat scalar kwargs. The launcher offers the tiers of the
 picked model with the model default first, refuses an effort on a
 platform-gateway target, and drops the effort when the model changes. The task
 workbench does not offer it yet.
+
+## Launch options (2026-09-14, layer 2)
+
+`agent_options: {kwarg: value}` on `JobSubmitRequest` and
+`RunGroupLaunchRequest` is the generic form of the effort field above. The
+service admits it with `admit_launch_options` from
+`ge_core.harbor.launch_options`: the option must be declared by the pinned
+agent, allowed by the policy table, fit its kind (enum choice, int, bool; JSON
+strings coerce), and, when bound to the catalog (`efforts`), be offered by
+every picked catalog model (a present model with no tiers offers none). The
+one-agent, at-most-one-model, no-gateway rule applies (422 from the schema,
+409 from the service). `model_effort` stays for one release as an alias for
+`agent_options[<the row's effort kwarg>]`; the two disagreeing is refused.
+Admitted values are written to `harbor_job_config.agents[].kwargs`, so they
+enter the run-group cohort fingerprint, and both request digests drop
+`agent_options` when empty so pre-existing group replays still match.
 
 ## Retry-policy registry (ticket 182)
 
