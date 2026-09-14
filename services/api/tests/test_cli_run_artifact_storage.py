@@ -136,6 +136,26 @@ async def test_retained_snapshot_larger_than_read_budget_is_not_materialised(
 
 
 @pytest.mark.asyncio
+async def test_retained_snapshot_entry_budget_counts_empty_directories(
+    tmp_path: Path,
+) -> None:
+    snapshot = tmp_path / "snapshot"
+    (snapshot / "one" / "two" / "three").mkdir(parents=True)
+    storage = LocalFileStorage(tmp_path / "object-store")
+    stored = await storage.put_dir_layered(snapshot)
+    importer_path = Path("/other-host/cache") / stored.digest.replace(":", "-")
+
+    resolved = await resolve_retained_output_dir(
+        importer_path,
+        storage=storage,
+        artifact_cache_root=tmp_path / "api-cache",
+        max_snapshot_files=2,
+    )
+
+    assert resolved == importer_path
+
+
+@pytest.mark.asyncio
 async def test_retained_snapshot_cache_refuses_restore_when_full(
     tmp_path: Path,
 ) -> None:

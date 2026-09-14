@@ -6,12 +6,14 @@ from typing import Any, cast
 
 import pytest
 from pydantic import ValidationError
+from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from test_harbor_dataset_import_cli import canonical_write_args, stub_canonical_write
 
 import ge_api.main as main_module
 import ge_core.adapters.factory as storage_factory
 from ge_api import cli
+from ge_api.deps import get_api_config
 from ge_api.main import create_app, lifespan
 from ge_api.settings import ApiSettings
 from ge_api.testing import configure_test_database_url
@@ -189,6 +191,14 @@ def test_api_mcp_catalog_root_is_explicit_configuration(
     monkeypatch.setenv("GE_API_MCP_CATALOG_ROOT", str(tmp_path))
 
     assert ApiSettings().mcp_catalog_root == tmp_path
+
+
+def test_api_config_dependency_uses_app_scoped_settings() -> None:
+    configured = ApiSettings(trial_artifact_snapshot_max_bytes=1234)
+    app = create_app(configured)
+    request = Request({"type": "http", "app": app})
+
+    assert get_api_config(request) is configured
 
 
 def test_restless_key_loads_from_dotenv_without_leaking(

@@ -275,12 +275,12 @@ async def resolve_retained_output_dir(
     except LayerManifestError:
         return path
     logical_bytes = sum(entry.size or 0 for entry in entries)
-    file_count = sum(not entry.directory for entry in entries)
+    entry_count = len(entries)
     if (
         logical_bytes > max_snapshot_bytes
         or logical_bytes > max_cache_bytes
-        or file_count > max_snapshot_files
-        or file_count > max_cache_files
+        or entry_count > max_snapshot_files
+        or entry_count > max_cache_files
     ):
         return path
     async with _ARTIFACT_RECOVERY_LOCK, _exclusive_artifact_cache(artifact_cache_root):
@@ -294,7 +294,7 @@ async def resolve_retained_output_dir(
             artifact_cache_root,
             required_bytes=logical_bytes,
             max_bytes=max_cache_bytes,
-            required_files=file_count,
+            required_files=entry_count,
             max_files=max_cache_files,
         )
         if not has_capacity:
@@ -333,16 +333,20 @@ def _artifact_cache_has_capacity(
         if not candidate.is_dir() or digest_from_bundle_path(candidate) is None:
             continue
         try:
-            files = [
+            entries = [
                 item
                 for item in candidate.rglob("*")
-                if not item.is_symlink() and item.is_file()
+                if not item.is_symlink() and (item.is_file() or item.is_dir())
             ]
-            size = sum(item.stat(follow_symlinks=False).st_size for item in files)
+            size = sum(
+                item.stat(follow_symlinks=False).st_size
+                for item in entries
+                if item.is_file()
+            )
         except OSError:
             continue
         total += size
-        total_files += len(files)
+        total_files += len(entries)
     return (
         total + required_bytes <= max_bytes
         and total_files + required_files <= max_files

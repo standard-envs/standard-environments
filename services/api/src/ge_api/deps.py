@@ -85,6 +85,10 @@ def get_core_settings() -> Settings:
     return get_settings()
 
 
+def get_api_config(request: Request) -> ApiSettings:
+    return getattr(request.app.state, "api_settings", None) or get_api_settings()
+
+
 def get_services(request: Request) -> Services:
     """Every `ge_core` port, built once at startup.
 
@@ -255,7 +259,7 @@ def get_image_liveness(request: Request) -> ImageLiveness | None:
 
 
 ImageLivenessDep = Annotated[ImageLiveness | None, Depends(get_image_liveness)]
-ApiConfig = Annotated[ApiSettings, Depends(get_api_settings)]
+ApiConfig = Annotated[ApiSettings, Depends(get_api_config)]
 ArtifactStorage = Annotated[ObjectStorage, Depends(get_artifact_storage)]
 ModelCatalogs = Annotated[ModelCatalogService, Depends(get_model_catalogs)]
 HarnessRegistry = Annotated[HarnessRegistryView, Depends(get_harness_registry)]

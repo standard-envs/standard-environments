@@ -332,8 +332,8 @@ publication rather than counting every publication that shares the task.
 The stored `output_dir` keeps the importer host's content-addressed cache path.
 After authorization, another API host decodes its digest, closes the database
 session, and recovers the exact layered snapshot through a dedicated storage
-adapter. Manifest preflight enforces per-snapshot byte and file limits. The
-local artifact cache enforces total byte and file limits under a cross-process
+adapter. Manifest preflight enforces per-snapshot byte and entry limits. The
+local artifact cache enforces total byte and entry limits under a cross-process
 admission lock. Complete snapshots are immutable and never evicted from beneath
 an active reader; a restore that cannot fit retains the existing unavailable-artifact
 response. Warm cache reads do not depend on object storage availability.
@@ -345,8 +345,8 @@ response. Warm cache reads do not depend on object storage availability.
 | `ApiSettings.dataset_catalog_root` | `services/api/src/ge_api/settings.py` | `~/HDD14TB/datasets/harbor-datasets` |
 | `ApiSettings.dataset_envelope_root` | same | `~/HDD14TB/envelopes` |
 | `ApiSettings.database_url` | same | `postgresql+asyncpg://ge:ge@localhost:5432/ge` |
-| `ApiSettings.trial_artifact_snapshot_max_bytes` / `_max_files` | same | 2 GiB / 100,000 files |
-| `ApiSettings.trial_artifact_cache_max_bytes` / `_max_files` | same | 8 GiB / 250,000 files |
+| `ApiSettings.trial_artifact_snapshot_max_bytes` / `_max_files` | same | 2 GiB / 100,000 filesystem entries |
+| `ApiSettings.trial_artifact_cache_max_bytes` / `_max_files` | same | 8 GiB / 250,000 filesystem entries |
 | Temporal frontend | `services/orchestrator` | `localhost:7233` |
 | API | `services/api` | `localhost:8000` |
 | `GcpBatchSettings.{project,region,bucket,dataset_boot_images}` | `packages/ge-core/src/ge_core/config.py` | unset refuses `gcpbatch` at submit time |
