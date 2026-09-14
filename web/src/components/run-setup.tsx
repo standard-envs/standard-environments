@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import type {
   AgentRosterEntry,
   Credential,
+  LaunchOptions,
   RunTargetSelection,
 } from "@/contracts";
 import {
@@ -43,7 +44,9 @@ import {
   agentForCredential,
   type ModelDiscoveryOption,
 } from "@/lib/harness-routing";
+import { LaunchOptionControls } from "@/components/launch-option-controls";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
+import { carryLaunchOptions, launchOptionRefusal } from "@/lib/launch-options";
 
 const GATE_PROBE_AGENTS = new Set(["nop", "oracle"]);
 const NO_TARGET_REFUSAL = "Select at least one harness to start a run.";
@@ -350,12 +353,15 @@ export function runTargetRefusal(
     if (credentialRefusal) {
       return credentialRefusal;
     }
-    if (target.modelEffort && !agent.acceptsModelEffort) {
-      return `${agent.name} does not accept a reasoning effort.`;
-    }
-    if (target.modelEffort && gatewayRouted) {
-      return "Reasoning effort applies to the native route only.";
-    }
+    const optionRefusal = launchOptionRefusal(
+      agent,
+      target,
+      agent.modelCatalog.models?.find(
+        (candidate) => candidate.providerModelId === target.providerModelId,
+      ),
+      gatewayRouted,
+    );
+    if (optionRefusal) return optionRefusal;
     if (agentOffersSelfHostedModel(agent, target.providerModelId)) continue;
     if (gatewayRouted) continue;
     if (agent.modelCatalog.models) {
@@ -382,9 +388,6 @@ export function runTargetRefusal(
         // Only an explicit unavailable match refuses a fresh-catalog pick
         // (ticket 169 §2) -- absence alone is handled below.
         if (!model.available) return model.availabilityReason ?? "unavailable";
-        if (target.modelEffort && !model.efforts.includes(target.modelEffort)) {
-          return `Effort ${target.modelEffort} is not offered for ${model.providerModelId}.`;
-        }
       } else if (
         confirmedDelisted.has(
           delistedTargetKey(target.harness, target.providerModelId),
@@ -622,7 +625,7 @@ export function useRunSetupController(
               : nativePick
                 ? agent.satisfyingCredentialSource
                 : (target.credentialSource ?? agent.satisfyingCredentialSource);
-          return {
+          return carryLaunchOptions(agent, target, {
             harness: target.harness,
             providerModelId,
             ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
@@ -634,10 +637,24 @@ export function useRunSetupController(
               ? { credentialId: nativeCredentialId }
               : {}),
             ...(!gatewayRouted && credentialSource ? { credentialSource } : {}),
-          };
+          });
         }),
       ),
     [roster, selectedTargets],
+  );
+  const pickOptions = useCallback(
+    (options: LaunchOptions | undefined) =>
+      setChosenTargets((current) =>
+        (current ?? selectedTargets).map((target, index) => {
+          if (index !== 0) return target;
+          const { options: previous, ...rest } = target;
+          void previous;
+          return options && Object.keys(options).length > 0
+            ? { ...rest, options }
+            : rest;
+        }),
+      ),
+    [selectedTargets],
   );
   const start = useCallback(() => {
     const request = startConfiguredRun({
@@ -677,6 +694,7 @@ export function useRunSetupController(
     setSandboxProvider,
     pickAgent,
     pickModel,
+    pickOptions,
     start,
   };
 }
@@ -1070,6 +1088,7 @@ export function EmptyRun({
   target,
   onPickAgent,
   onPickModel,
+  onPickOptions,
   sandboxProvider,
   onPickSandbox,
   lanes,
@@ -1110,6 +1129,8 @@ export function EmptyRun({
     gateway?: "litellm",
     credentialId?: string,
   ) => void;
+  /** Launch options for the first target; absent hides the controls. */
+  onPickOptions?: (options: LaunchOptions | undefined) => void;
   sandboxProvider: SandboxProvider;
   onPickSandbox: (provider: SandboxProvider) => void;
   /** The server's lane registry; the select offers exactly these. */
@@ -1145,6 +1166,15 @@ export function EmptyRun({
   const selectedAgent = agents.find((agent) => agent.name === target?.harness);
   const selectedGatewayModel = gatewayModelId(selectedAgent);
   const selectedModel = target?.providerModelId ?? pendingModel;
+  const optionAgent = selectedAgent
+    ? agentForCredential(
+        selectedAgent,
+        target?.gateway ? undefined : target?.credentialId,
+      )
+    : undefined;
+  const optionModel = optionAgent?.modelCatalog.models?.find(
+    (candidate) => candidate.providerModelId === target?.providerModelId,
+  );
   const selectedByokRoutes = (selectedAgent?.modelRoutes ?? []).filter(
     (route) =>
       Boolean(
@@ -1417,6 +1447,15 @@ export function EmptyRun({
                 ))}
               </select>
             </label>
+          ) : null}
+          {optionAgent && target?.providerModelId && onPickOptions ? (
+            <LaunchOptionControls
+              agent={optionAgent}
+              target={target}
+              model={optionModel}
+              variant="stacked"
+              onChange={(next) => onPickOptions(next.options)}
+            />
           ) : null}
           <JudgeControls
             judgeCredentialId={judgeCredentialId}

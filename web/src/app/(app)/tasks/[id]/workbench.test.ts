@@ -961,7 +961,7 @@ describe("required credential choice launch (Devin, PR 379 r7)", () => {
     expect(request).not.toHaveProperty("gateway");
   });
 
-  it("carries the target's reasoning effort into the launch request (2026-09-14)", () => {
+  it("carries the target's launch options into the launch request (layer 3)", () => {
     const credentialId = "55555555-5555-4555-8555-555555555555";
     const start = vi.fn().mockResolvedValue({});
     const codex: AgentRosterEntry = {
@@ -980,6 +980,15 @@ describe("required credential choice launch (Devin, PR 379 r7)", () => {
         evidenceFreshness: "fresh",
       },
       modelCatalog: { state: "credential_derived", choices: ["openai/gpt-6"] },
+      launchOptions: [
+        {
+          name: "reasoning_effort",
+          kind: "enum",
+          choices: ["low", "high", "xhigh"],
+          source: "cli_flag",
+          catalogField: "efforts",
+        },
+      ],
     };
 
     startConfiguredRun({
@@ -990,7 +999,7 @@ describe("required credential choice launch (Devin, PR 379 r7)", () => {
           providerModelId: "openai/gpt-6",
           credentialId,
           credentialSource: "byo_api_key",
-          modelEffort: "xhigh",
+          options: { reasoning_effort: "xhigh" },
         },
       ],
       judgeSources: [],
@@ -1003,7 +1012,10 @@ describe("required credential choice launch (Devin, PR 379 r7)", () => {
     });
 
     expect(start).toHaveBeenCalledWith(
-      expect.objectContaining({ selection: "codex", modelEffort: "xhigh" }),
+      expect.objectContaining({
+        selection: "codex",
+        agentOptions: { reasoning_effort: "xhigh" },
+      }),
     );
   });
 });

@@ -1,6 +1,7 @@
 import type {
   AgentRosterEntry,
   Credential,
+  LaunchOptions,
   RunTargetSelection,
 } from "@/contracts";
 import type {
@@ -129,8 +130,8 @@ export function judgeRouteRefusal(
 export interface RunLaunchRequest {
   selection: string | readonly RunTargetSelection[];
   model?: string;
-  /** Reasoning effort for the single native agent (2026-09-14). */
-  modelEffort?: string;
+  /** Launch options for the single native agent (launch-options layer 3). */
+  agentOptions?: LaunchOptions;
   credentialId?: string;
   judgeCredentialId?: string;
   env?: Record<string, string>;
@@ -268,7 +269,7 @@ export function configuredRunRequest({
       : {
           selection: first.harness,
           model: cliModel ?? first.providerModelId,
-          ...(first.modelEffort ? { modelEffort: first.modelEffort } : {}),
+          ...(first.options ? { agentOptions: first.options } : {}),
           credentialId: first.credentialId,
           judgeCredentialId: judgeCredentialId || undefined,
           env: judgeEnv,

@@ -76,6 +76,7 @@ export function Workbench({
     setJudgeCredentialId,
     pickAgent,
     pickModel,
+    pickOptions,
     start,
   } = setup;
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
@@ -341,6 +342,7 @@ export function Workbench({
               target={chosenTargets?.[0] ?? null}
               onPickAgent={pickAgent}
               onPickModel={pickModel}
+              onPickOptions={pickOptions}
               sandboxProvider={sandboxProvider}
               onPickSandbox={setSandboxProvider}
               lanes={lanes}

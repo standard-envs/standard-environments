@@ -11,14 +11,14 @@ tags:
   - model-routing
   - openrouter
   - cheaperinference
-timestamp: "2026-09-14T20:22:13Z"
+timestamp: "2026-09-15T12:51:07Z"
 status: stable
 sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "controller"
-  at: "2026-09-14T20:22:13Z"
-  method: "API dependency wiring gives imported-trial artifact and live-trajectory recovery a dedicated storage adapter with leased cache admission; current-main agent reasoning-effort selection and launch plumbing are preserved. Focused storage, stream, and startup checks pass; prior roster, BYO gateway, model-price, and catalog verification remains unchanged."
+  at: "2026-09-15T12:51:07Z"
+  method: "launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: API dependency wiring gives imported-trial artifact and live-trajectory recovery a dedicated storage adapter with leased cache admission; current-main agent reasoning-effort selection and launch plumbing are preserved. Focused storage, stream, and startup checks pass; prior roster, BYO gateway, model-price, and catalog verification remains unchanged."
   status: pass
 stale_after: "2027-03-07"
 related:

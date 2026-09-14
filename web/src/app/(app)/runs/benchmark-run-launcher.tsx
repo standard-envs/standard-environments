@@ -239,8 +239,8 @@ function BenchmarkRunLauncherIntent({
         ? {
             agents: [configured.selection],
             ...(configured.model ? { models: [configured.model] } : {}),
-            ...(configured.modelEffort
-              ? { modelEffort: configured.modelEffort }
+            ...(configured.agentOptions
+              ? { agentOptions: configured.agentOptions }
               : {}),
           }
         : {

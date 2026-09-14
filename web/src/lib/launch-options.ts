@@ -1,0 +1,109 @@
+import type {
+  AgentCatalogModel,
+  AgentRosterEntry,
+  LaunchOption,
+  LaunchOptionValue,
+  RunTargetSelection,
+} from "@/contracts";
+
+/** A catalog-bound option's vocabulary is the picked model's; the rest is Harbor's. */
+export function launchOptionChoices(
+  option: LaunchOption,
+  model?: AgentCatalogModel,
+): readonly string[] {
+  if (option.catalogField === "efforts") return model?.efforts ?? [];
+  return option.choices;
+}
+
+export function launchOptionDefault(
+  option: LaunchOption,
+  model?: AgentCatalogModel,
+): LaunchOptionValue | undefined {
+  if (option.catalogField === "efforts") return model?.defaultEffort;
+  return option.default;
+}
+
+/** Controls for one target: none on a gateway route (PR 384 rule); a bound
+ *  option only once the picked model lists a vocabulary. */
+export function offeredLaunchOptions(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+  model?: AgentCatalogModel,
+): readonly LaunchOption[] {
+  if (target.gateway) return [];
+  return (agent.launchOptions ?? []).filter(
+    (option) =>
+      !option.catalogField || launchOptionChoices(option, model).length > 0,
+  );
+}
+
+/** Set or clear one option; an empty value clears it so the agent default rules. */
+export function withLaunchOption(
+  target: RunTargetSelection,
+  name: string,
+  value: LaunchOptionValue | undefined,
+): RunTargetSelection {
+  const { options, ...rest } = target;
+  const next: Record<string, LaunchOptionValue> = { ...(options ?? {}) };
+  if (value === undefined || value === "") delete next[name];
+  else next[name] = value;
+  return Object.keys(next).length > 0 ? { ...rest, options: next } : rest;
+}
+
+/** A rebuilt target keeps the previous options; catalog-bound ones reset with
+ *  the model, and a gateway route carries none. */
+export function carryLaunchOptions(
+  agent: AgentRosterEntry,
+  previous: RunTargetSelection,
+  next: RunTargetSelection,
+): RunTargetSelection {
+  if (!previous.options || next.gateway) return next;
+  const sameModel = previous.providerModelId === next.providerModelId;
+  const bound = new Set(
+    (agent.launchOptions ?? [])
+      .filter((option) => option.catalogField)
+      .map((option) => option.name),
+  );
+  const kept = Object.fromEntries(
+    Object.entries(previous.options).filter(
+      ([name]) => sameModel || !bound.has(name),
+    ),
+  );
+  return Object.keys(kept).length > 0 ? { ...next, options: kept } : next;
+}
+
+/** The launch-time refusal for a target's options, mirroring the server's rules. */
+export function launchOptionRefusal(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+  model?: AgentCatalogModel,
+  gatewayRouted: boolean = Boolean(target.gateway),
+): string | null {
+  const entries = Object.entries(target.options ?? {});
+  if (entries.length === 0) return null;
+  if (gatewayRouted) return "Launch options apply to the native route only.";
+  const declared = new Map(
+    (agent.launchOptions ?? []).map((option) => [option.name, option] as const),
+  );
+  for (const [name, value] of entries) {
+    const option = declared.get(name);
+    if (!option) return `${agent.name} does not accept launch option ${name}.`;
+    if (option.kind === "int" && !Number.isInteger(value)) {
+      return `Launch option ${name} needs a whole number.`;
+    }
+    if (option.kind === "bool" && typeof value !== "boolean") {
+      return `Launch option ${name} is on or off.`;
+    }
+    if (option.kind === "enum") {
+      const choices = launchOptionChoices(option, model);
+      if (option.catalogField) {
+        if (model && !choices.includes(String(value))) {
+          return `${name} ${String(value)} is not offered for ${model.providerModelId}.`;
+        }
+      } else if (!choices.includes(String(value))) {
+        return `Launch option ${name} does not accept ${String(value)}.`;
+      }
+    }
+  }
+  return null;
+}

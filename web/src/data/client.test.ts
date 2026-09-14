@@ -1711,7 +1711,7 @@ describe("platform jobs", () => {
     });
   });
 
-  it("sends the reasoning effort as model_effort on a single-agent run (2026-09-14)", async () => {
+  it("sends launch options as agent_options on a single-agent run (layer 3)", async () => {
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(
@@ -1738,7 +1738,7 @@ describe("platform jobs", () => {
       taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
       agent: "codex",
       model: "openai/gpt-5.4",
-      modelEffort: "xhigh",
+      agentOptions: { reasoning_effort: "xhigh", max_turns: 12 },
       credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
     });
 
@@ -1747,7 +1747,7 @@ describe("platform jobs", () => {
       task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
       agents: ["codex"],
       models: ["openai/gpt-5.4"],
-      model_effort: "xhigh",
+      agent_options: { reasoning_effort: "xhigh", max_turns: 12 },
       credential_id: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
     });
   });
