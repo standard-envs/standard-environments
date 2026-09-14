@@ -41,11 +41,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-14T22:48:09Z"
+  at: "2026-09-14T22:58:22Z"
 verified:
   by: "codex/pr380-review"
-  at: "2026-09-14T22:48:09Z"
-  method: "Imported trial snapshots preserve repair evidence across eviction, revalidate warm cache limits, and bound every retained tar member and decompressed header; 65 focused checks pass."
+  at: "2026-09-14T22:58:22Z"
+  method: "Imported trial snapshots preserve leases through cancelled reads, synchronize cross-thread reservations, and bound repair, warm-cache, and retained-tar evidence; 68 focused checks pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -62,7 +62,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-14T22:48:09Z"
+timestamp: "2026-09-14T22:58:22Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -349,9 +349,12 @@ cross-process admission lock, then downloads outside it. A fixed 256-slot lock
 registry coalesces same-digest restores without accumulating one inode per
 historical digest. Each active reservation names its temporary download, so
 later admission removes directories left by terminated restore processes while
-preserving downloads whose process still holds its reservation lock. Complete
-snapshots are immutable and never evicted from beneath an active reader,
-including cancellation between recovery and reading. During CLI projection,
+preserving downloads whose process still holds its reservation lock. The local
+reservation registry uses one thread lock because capacity scans run in worker
+threads while event-loop code updates reservations. Complete snapshots are
+immutable and never evicted from beneath an active reader; a cancelled request
+shields and drains its filesystem worker before closing the resolved lease.
+During CLI projection,
 copied live metadata and its sealed authoritative trajectory are rebound to the
 projected job UUID before upload, allowing UUID-based stream playback after a
 cross-host restore. Before evaluating the one permitted legacy repair that adds

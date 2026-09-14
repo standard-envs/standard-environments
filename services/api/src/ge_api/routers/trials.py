@@ -907,14 +907,12 @@ async def get_trial_projected_transcript(
         )
     try:
         async with _PROJECTION_SLOTS:
-
-            def project() -> ProjectedTranscriptRead | None:
-                with resolved.cache_lease():
-                    return project_oversized_transcript(
-                        resolved.trial_dir, resolved.agent_name
-                    )
-
-            projected = await asyncio.to_thread(project)
+            projected = await _read_resolved_artifact(
+                resolved,
+                lambda artifacts: project_oversized_transcript(
+                    artifacts.trial_dir, artifacts.agent_name
+                ),
+            )
     finally:
         resolved.close()
     if projected is None:
@@ -1079,8 +1077,24 @@ async def get_trial_artifact(
 async def _read_resolved_artifact(
     resolved: ResolvedTrialArtifacts, reader: Any, *args: Any
 ) -> Any:
+    def read() -> Any:
+        with resolved.cache_lease():
+            return reader(resolved, *args)
+
+    worker = asyncio.create_task(asyncio.to_thread(read))
     try:
-        return await asyncio.to_thread(reader, resolved, *args)
+        return await asyncio.shield(worker)
+    except asyncio.CancelledError as cancelled:
+        while not worker.done():
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                continue
+            except BaseException:
+                break
+        with suppress(BaseException):
+            worker.result()
+        raise cancelled
     finally:
         resolved.close()
 

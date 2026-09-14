@@ -105,6 +105,7 @@ DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES = 100_000
 DEFAULT_ARTIFACT_CACHE_MAX_FILES = 250_000
 _ARTIFACT_RECOVERY_LOCK = asyncio.Lock()
 _ARTIFACT_CACHE_RESERVATIONS: dict[Path, tuple[int, int, str | None]] = {}
+_ARTIFACT_CACHE_RESERVATIONS_LOCK = threading.Lock()
 _MATERIALISATION_LOCK_SHARDS = 256
 
 #: Largest raw transcript this API will fully read and re-fold (181). Above
@@ -647,11 +648,12 @@ def _set_artifact_cache_reservation(
     handle.seek(0)
     handle.truncate()
     if required_bytes is not None and required_files is not None:
-        _ARTIFACT_CACHE_RESERVATIONS[path] = (
-            required_bytes,
-            required_files,
-            download_name,
-        )
+        with _ARTIFACT_CACHE_RESERVATIONS_LOCK:
+            _ARTIFACT_CACHE_RESERVATIONS[path] = (
+                required_bytes,
+                required_files,
+                download_name,
+            )
         handle.write(
             json.dumps(
                 {
@@ -663,16 +665,19 @@ def _set_artifact_cache_reservation(
             ).encode()
         )
     else:
-        _ARTIFACT_CACHE_RESERVATIONS.pop(path, None)
+        with _ARTIFACT_CACHE_RESERVATIONS_LOCK:
+            _ARTIFACT_CACHE_RESERVATIONS.pop(path, None)
     handle.flush()
 
 
 def _active_artifact_cache_reservations(
     root: Path,
 ) -> tuple[int, int, frozenset[str] | None]:
+    with _ARTIFACT_CACHE_RESERVATIONS_LOCK:
+        reservation_items = tuple(_ARTIFACT_CACHE_RESERVATIONS.items())
     local = {
         path: required
-        for path, required in _ARTIFACT_CACHE_RESERVATIONS.items()
+        for path, required in reservation_items
         if path.parent == Path(root) / ".materialisation-locks"
     }
     total_bytes = sum(required[0] for required in local.values())

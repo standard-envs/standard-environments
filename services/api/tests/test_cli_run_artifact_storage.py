@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import threading
 from pathlib import Path
 from uuid import uuid4
 
@@ -114,6 +115,52 @@ def test_archive_listing_bounds_decompressed_headers(
     monkeypatch.setattr(trial_artifacts, "MAX_OUTPUT_ARCHIVE_HEADER_BYTES", 512)
 
     assert _archive_members(entry) is None
+
+
+def test_reservation_registry_snapshot_blocks_concurrent_mutation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot_started = threading.Event()
+    release_snapshot = threading.Event()
+    writer_finished = threading.Event()
+
+    class _BlockingReservations(dict):
+        def items(self):
+            snapshot_started.set()
+            assert release_snapshot.wait(1)
+            return super().items()
+
+    monkeypatch.setattr(
+        trial_artifacts, "_ARTIFACT_CACHE_RESERVATIONS", _BlockingReservations()
+    )
+    cache = tmp_path / "cache"
+    (cache / ".materialisation-locks").mkdir(parents=True)
+    reservation = (tmp_path / "reservation").open("a+b")
+
+    reader = threading.Thread(
+        target=trial_artifacts._active_artifact_cache_reservations,
+        args=(cache,),
+    )
+
+    def write_reservation() -> None:
+        trial_artifacts._set_artifact_cache_reservation(
+            reservation, required_bytes=1, required_files=1
+        )
+        writer_finished.set()
+
+    writer = threading.Thread(target=write_reservation)
+    reader.start()
+    assert snapshot_started.wait(1)
+    writer.start()
+    assert not writer_finished.wait(0.05)
+    release_snapshot.set()
+    reader.join(1)
+    writer.join(1)
+
+    assert not reader.is_alive()
+    assert not writer.is_alive()
+    assert writer_finished.is_set()
+    reservation.close()
 
 
 @pytest.mark.asyncio

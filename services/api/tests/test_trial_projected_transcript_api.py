@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -66,6 +67,40 @@ async def test_cancelled_projection_wait_releases_resolved_snapshot_lease(
     await resolved_ready.wait()
     await asyncio.sleep(0)
     request.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await request
+    assert handle.closed
+
+
+@pytest.mark.asyncio
+async def test_cancelled_artifact_read_drains_worker_before_releasing_lease(
+    tmp_path: Path,
+) -> None:
+    import ge_api.routers.trials as router
+
+    handle = (tmp_path / "lease").open("a+b")
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(),
+        trial_dir=tmp_path,
+        job_dir=tmp_path,
+        agent_name="goose",
+        snapshot_lease=SnapshotLease(handle),
+    )
+    started = threading.Event()
+    release = threading.Event()
+
+    def reader(_resolved: ResolvedTrialArtifacts) -> None:
+        started.set()
+        release.wait()
+        assert not handle.closed
+
+    request = asyncio.create_task(router._read_resolved_artifact(resolved, reader))
+    assert await asyncio.to_thread(started.wait, 1)
+    request.cancel()
+    await asyncio.sleep(0)
+    assert not handle.closed
+    release.set()
 
     with pytest.raises(asyncio.CancelledError):
         await request
