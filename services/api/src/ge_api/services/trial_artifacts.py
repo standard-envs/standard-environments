@@ -116,6 +116,7 @@ MAX_OUTPUT_ARCHIVE_BYTES = 256 * 1024 * 1024
 MAX_OUTPUT_MEMBER_BYTES = 32 * 1024 * 1024
 MAX_OUTPUT_EXPANDED_BYTES = 1024 * 1024 * 1024
 MAX_OUTPUT_MEMBERS = 10_000
+MAX_OUTPUT_ARCHIVE_HEADER_BYTES = 16 * 1024 * 1024
 
 #: Download streaming: read size and scrubber-window bounds (140.C);
 #: `_MAX_BUFFER_CHARS` is the no-safe-cut-point escape hatch.
@@ -1146,22 +1147,28 @@ def _archive_members(entry: _Entry) -> tuple[TrialArtifactMemberRead, ...] | Non
         members: list[TrialArtifactMemberRead] = []
         names: set[str] = set()
         expanded = 0
-        regular_count = 0
+        member_count = 0
+        header_bytes = 0
         with (
             os.fdopen(os.dup(descriptor), "rb") as source,
             tarfile.open(fileobj=source, mode="r:*") as archive,
         ):
             for member in archive:
-                if not member.isfile():
-                    continue
-                regular_count += 1
-                expanded += member.size
+                member_count += 1
+                member_header_bytes = member.offset_data - member.offset
                 if (
                     member.size < 0
-                    or expanded > MAX_OUTPUT_EXPANDED_BYTES
-                    or regular_count > MAX_OUTPUT_MEMBERS
-                    or member.name in names
+                    or member_header_bytes < 0
+                    or member_count > MAX_OUTPUT_MEMBERS
                 ):
+                    return None
+                header_bytes += member_header_bytes
+                if header_bytes > MAX_OUTPUT_ARCHIVE_HEADER_BYTES:
+                    return None
+                if not member.isfile():
+                    continue
+                expanded += member.size
+                if expanded > MAX_OUTPUT_EXPANDED_BYTES or member.name in names:
                     return None
                 names.add(member.name)
                 if (

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 from uuid import uuid4
 
@@ -27,6 +29,8 @@ from ge_api.services.cli_run_import import (
 )
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
+    _archive_members,
+    _Entry,
     list_artifacts,
     resolve_retained_output_dir,
     resolve_retained_output_lease,
@@ -64,6 +68,52 @@ def _write_source(root: Path) -> tuple[Path, Path, str]:
     # not inherit that mode because the trace reader deliberately rejects it.
     (trial / "agent/trajectory.json").chmod(0o664)
     return job, trial, trial_name
+
+
+def _archive_entry(root: Path, members: list[tarfile.TarInfo]) -> _Entry:
+    root.mkdir(mode=0o700)
+    archive_path = root / "output.tar.gz"
+    with tarfile.open(archive_path, "w:gz", format=tarfile.PAX_FORMAT) as archive:
+        for member in members:
+            payload = b"x" if member.isfile() else None
+            archive.addfile(
+                member, io.BytesIO(payload) if payload is not None else None
+            )
+    archive_path.chmod(0o600)
+    return _Entry(
+        name=archive_path.name,
+        kind="output-archive",
+        root=root,
+        segments=(),
+        filename=archive_path.name,
+    )
+
+
+def test_archive_listing_counts_non_file_members(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directories = []
+    for index in range(3):
+        member = tarfile.TarInfo(f"directory-{index}/")
+        member.type = tarfile.DIRTYPE
+        directories.append(member)
+    file_member = tarfile.TarInfo("answer.txt")
+    file_member.size = 1
+    entry = _archive_entry(tmp_path / "archive", [*directories, file_member])
+    monkeypatch.setattr(trial_artifacts, "MAX_OUTPUT_MEMBERS", 2)
+
+    assert _archive_members(entry) is None
+
+
+def test_archive_listing_bounds_decompressed_headers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    long_name = tarfile.TarInfo("directory/" + "x" * 5000)
+    long_name.type = tarfile.DIRTYPE
+    entry = _archive_entry(tmp_path / "archive", [long_name])
+    monkeypatch.setattr(trial_artifacts, "MAX_OUTPUT_ARCHIVE_HEADER_BYTES", 512)
+
+    assert _archive_members(entry) is None
 
 
 @pytest.mark.asyncio
