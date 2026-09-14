@@ -281,10 +281,12 @@ async def test_api_process_starts_with_configured_gcs_storage(
         app = create_app(ApiSettings())
         async with lifespan(app):
             assert isinstance(app.state.services.storage, RecordingGcsStorage)
+            assert isinstance(app.state.artifact_storage, RecordingGcsStorage)
+            assert app.state.artifact_storage is not app.state.services.storage
     finally:
         get_settings.cache_clear()
 
-    assert constructed == [(GCS_BUCKET, GCS_KWARGS)]
+    assert constructed == [(GCS_BUCKET, GCS_KWARGS)] * 2
 
 
 async def test_api_and_canonical_cli_share_object_storage_factory(
@@ -312,7 +314,7 @@ async def test_api_and_canonical_cli_share_object_storage_factory(
     cli_storage = reached["storage"]
     assert isinstance(api_storage, RecordingGcsStorage)
     assert isinstance(cli_storage, RecordingGcsStorage)
-    assert constructed == [(GCS_BUCKET, GCS_KWARGS), (GCS_BUCKET, GCS_KWARGS)]
+    assert constructed == [(GCS_BUCKET, GCS_KWARGS)] * 3
 
 
 def test_test_database_configuration_invalidates_preimported_settings(

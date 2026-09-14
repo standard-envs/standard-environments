@@ -110,6 +110,70 @@ async def test_missing_retained_snapshot_keeps_unavailable_path(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "limit", [{"max_snapshot_bytes": 1}, {"max_snapshot_files": 1}]
+)
+async def test_retained_snapshot_larger_than_read_budget_is_not_materialised(
+    tmp_path: Path, limit: dict[str, int]
+) -> None:
+    _source_job, source_trial, trial_name = _write_source(tmp_path)
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(source_trial, snapshot / trial_name)
+    storage = LocalFileStorage(tmp_path / "object-store")
+    stored = await storage.put_dir_layered(snapshot)
+    importer_path = Path("/other-host/cache") / stored.digest.replace(":", "-")
+
+    resolved = await resolve_retained_output_dir(
+        importer_path,
+        storage=storage,
+        artifact_cache_root=tmp_path / "api-cache",
+        max_cache_bytes=1024**3,
+        **limit,
+    )
+
+    assert resolved == importer_path
+    assert not (tmp_path / "api-cache").exists()
+
+
+@pytest.mark.asyncio
+async def test_retained_snapshot_cache_evicts_oldest_complete_entry(
+    tmp_path: Path,
+) -> None:
+    _source_job, source_trial, trial_name = _write_source(tmp_path)
+    storage = LocalFileStorage(tmp_path / "object-store")
+    stored = []
+    logical_sizes = []
+    for label in ("first", "second"):
+        snapshot = tmp_path / f"snapshot-{label}"
+        shutil.copytree(source_trial, snapshot / trial_name)
+        (snapshot / trial_name / f"{label}.txt").write_text(label)
+        stored.append(await storage.put_dir_layered(snapshot))
+        logical_sizes.append(
+            sum(path.stat().st_size for path in snapshot.rglob("*") if path.is_file())
+        )
+    cache = tmp_path / "api-cache"
+    limit = max(logical_sizes)
+
+    first = await resolve_retained_output_dir(
+        Path("/other-host") / stored[0].digest.replace(":", "-"),
+        storage=storage,
+        artifact_cache_root=cache,
+        max_snapshot_bytes=limit,
+        max_cache_bytes=limit,
+    )
+    second = await resolve_retained_output_dir(
+        Path("/other-host") / stored[1].digest.replace(":", "-"),
+        storage=storage,
+        artifact_cache_root=cache,
+        max_snapshot_bytes=limit,
+        max_cache_bytes=limit,
+    )
+
+    assert not first.exists()
+    assert second.is_dir()
+
+
+@pytest.mark.asyncio
 async def test_store_cli_trial_artifacts_uploads_and_materialises_complete_snapshot(
     tmp_path: Path,
 ) -> None:

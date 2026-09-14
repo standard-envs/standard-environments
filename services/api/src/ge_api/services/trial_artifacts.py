@@ -32,11 +32,13 @@ one shared public-task clause; see :func:`trial_traces_visible_to`.
 
 from __future__ import annotations
 
+import asyncio
 import codecs
 import json
 import mimetypes
 import os
 import re
+import shutil
 import stat
 import tarfile
 import threading
@@ -55,11 +57,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services.visibility import public_task_trial_clause
-from ge_core.bundle import digest_from_bundle_path, materialise_bundle
+from ge_core.bundle import bundle_path, digest_from_bundle_path, materialise_bundle
 from ge_core.codex_projection import TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
+from ge_core.layer_manifest import LayerManifestError, decode_layer_manifest
 from ge_core.live_trajectory import safe_trial_directory
 from ge_core.native_projection_registry import (
     SAME_FILE_PROJECTED_AGENTS,
@@ -82,6 +85,12 @@ MAX_ARTIFACT_BYTES = 4 * 1024 * 1024
 #: A file larger than this is not a trace we are willing to stat, open, and
 #: seek through on an API worker thread.
 MAX_SOURCE_BYTES = 512 * 1024 * 1024
+
+DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES = 2 * 1024**3
+DEFAULT_ARTIFACT_CACHE_MAX_BYTES = 8 * 1024**3
+DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES = 100_000
+DEFAULT_ARTIFACT_CACHE_MAX_FILES = 250_000
+_ARTIFACT_RECOVERY_LOCK = asyncio.Lock()
 
 #: Largest raw transcript this API will fully read and re-fold (181). Above
 #: this, a retained trial keeps its existing tail-and-download-link view.
@@ -221,6 +230,10 @@ async def resolve_retained_output_dir(
     storage: ObjectStorage | None = None,
     artifact_cache_root: Path | None = None,
     before_recovery: Callable[[], Awaitable[None]] | None = None,
+    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> Path:
     """Use local output or rebuild a retained CLI snapshot in this host's cache."""
     path = Path(output_dir)
@@ -235,9 +248,81 @@ async def resolve_retained_output_dir(
     if before_recovery is not None:
         await before_recovery()
     try:
-        return await materialise_bundle(storage, digest, artifact_cache_root)
+        raw_manifest = await storage.get_bytes(digest)
+        entries = decode_layer_manifest(raw_manifest)
     except FileNotFoundError:
         return path
+    except LayerManifestError:
+        return path
+    logical_bytes = sum(entry.size or 0 for entry in entries)
+    file_count = sum(not entry.directory for entry in entries)
+    if (
+        logical_bytes > max_snapshot_bytes
+        or logical_bytes > max_cache_bytes
+        or file_count > max_snapshot_files
+        or file_count > max_cache_files
+    ):
+        return path
+    async with _ARTIFACT_RECOVERY_LOCK:
+        target = bundle_path(artifact_cache_root, digest)
+        try:
+            if target.is_dir() and any(target.iterdir()):
+                await asyncio.to_thread(os.utime, target)
+                return target
+        except OSError:
+            pass
+        await asyncio.to_thread(
+            _prune_artifact_cache,
+            artifact_cache_root,
+            required_bytes=logical_bytes,
+            max_bytes=max_cache_bytes,
+            required_files=file_count,
+            max_files=max_cache_files,
+        )
+        recovered = await materialise_bundle(storage, digest, artifact_cache_root)
+        await asyncio.to_thread(os.utime, recovered)
+        return recovered
+
+
+def _prune_artifact_cache(
+    root: Path,
+    *,
+    required_bytes: int,
+    max_bytes: int,
+    required_files: int,
+    max_files: int,
+) -> None:
+    """Evict least-recently-used complete snapshots until one restore fits."""
+    root = Path(root)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    entries: list[tuple[int, int, int, Path]] = []
+    total = 0
+    total_files = 0
+    for candidate in root.iterdir():
+        if not candidate.is_dir() or digest_from_bundle_path(candidate) is None:
+            continue
+        try:
+            files = [
+                item
+                for item in candidate.rglob("*")
+                if not item.is_symlink() and item.is_file()
+            ]
+            size = sum(item.stat(follow_symlinks=False).st_size for item in files)
+            touched = candidate.stat().st_mtime_ns
+        except OSError:
+            continue
+        total += size
+        total_files += len(files)
+        entries.append((touched, size, len(files), candidate))
+    for _touched, size, file_count, candidate in sorted(entries):
+        if (
+            total + required_bytes <= max_bytes
+            and total_files + required_files <= max_files
+        ):
+            break
+        shutil.rmtree(candidate, ignore_errors=True)
+        total -= size
+        total_files -= file_count
 
 
 def trial_traces_visible_to(principal: Principal) -> sa.ColumnElement[bool]:

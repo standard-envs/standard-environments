@@ -34,7 +34,13 @@ from ge_api.db.tables import (
     TrialReward,
     UserCredential,
 )
-from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession
+from ge_api.deps import (
+    ApiConfig,
+    ArtifactStorage,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+)
 from ge_api.schemas import (
     GradingRetryRead,
     GradingRetryRequest,
@@ -825,7 +831,12 @@ async def get_trial_rewards(
     summary="Traces and retained outputs this trial produced",
 )
 async def list_trial_artifacts(
-    principal: CurrentUser, session: DbSession, services: CoreServices, trial_id: UUID
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
+    trial_id: UUID,
 ) -> list[TrialArtifactRead]:
     """Every catalogued run artifact on disk, whatever the grading outcome.
 
@@ -838,7 +849,9 @@ async def list_trial_artifacts(
     Visibility: exactly the trial's (`trial_traces_visible_to` — own or
     public task; rulings 7, 13-14).
     """
-    resolved = await _resolve_trial_artifacts(session, principal, services, trial_id)
+    resolved = await _resolve_trial_artifacts(
+        session, principal, services, artifact_storage, settings, trial_id
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -856,11 +869,18 @@ async def list_trial_artifacts(
     summary="Re-fold a single-agent-step transcript at any size (181)",
 )
 async def get_trial_projected_transcript(
-    principal: CurrentUser, session: DbSession, services: CoreServices, trial_id: UUID
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
+    trial_id: UUID,
 ) -> ProjectedTranscriptRead:
     """A retained trial's raw transcript re-folded when the sealed trajectory is
     one agent step, any size (181). Declared before the greedy `{name:path}` route."""
-    resolved = await _resolve_trial_artifacts(session, principal, services, trial_id)
+    resolved = await _resolve_trial_artifacts(
+        session, principal, services, artifact_storage, settings, trial_id
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -886,11 +906,15 @@ async def download_trial_output(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
     member: Annotated[str, Query(min_length=1)],
 ) -> StreamingResponse:
-    resolved = await _resolve_trial_artifacts(session, principal, services, trial_id)
+    resolved = await _resolve_trial_artifacts(
+        session, principal, services, artifact_storage, settings, trial_id
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -920,11 +944,15 @@ async def get_trial_output(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
     member: Annotated[str, Query(min_length=1)],
 ) -> TrialOutputMemberContent:
-    resolved = await _resolve_trial_artifacts(session, principal, services, trial_id)
+    resolved = await _resolve_trial_artifacts(
+        session, principal, services, artifact_storage, settings, trial_id
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -947,6 +975,8 @@ async def download_trial_artifact(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
     trial_id: UUID,
     name: str,
 ) -> StreamingResponse:
@@ -955,7 +985,9 @@ async def download_trial_artifact(
     Declared before the JSON route below because `{name:path}` is greedy and
     would otherwise swallow `/download` into the artifact name.
     """
-    resolved = await _resolve_trial_artifacts(session, principal, services, trial_id)
+    resolved = await _resolve_trial_artifacts(
+        session, principal, services, artifact_storage, settings, trial_id
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -985,6 +1017,8 @@ async def get_trial_artifact(
     principal: CurrentUser,
     session: DbSession,
     services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
     trial_id: UUID,
     name: str,
 ) -> TrialArtifactContent:
@@ -996,7 +1030,9 @@ async def get_trial_artifact(
     is what a reader opened it for, and refusing would hide exactly the longest
     runs.
     """
-    resolved = await _resolve_trial_artifacts(session, principal, services, trial_id)
+    resolved = await _resolve_trial_artifacts(
+        session, principal, services, artifact_storage, settings, trial_id
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -1014,14 +1050,20 @@ async def _resolve_trial_artifacts(
     session: DbSession,
     principal: Principal,
     services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
     trial_id: UUID,
 ) -> ResolvedTrialArtifacts | None:
     return await resolve_trial_artifacts(
         session,
         principal,
         trial_id,
-        storage=services.storage,
+        storage=artifact_storage,
         artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
+        max_snapshot_bytes=settings.trial_artifact_snapshot_max_bytes,
+        max_cache_bytes=settings.trial_artifact_cache_max_bytes,
+        max_snapshot_files=settings.trial_artifact_snapshot_max_files,
+        max_cache_files=settings.trial_artifact_cache_max_files,
     )
 
 

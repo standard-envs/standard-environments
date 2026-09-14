@@ -75,7 +75,7 @@ from ge_api.services.model_catalogs import (
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
-from ge_core.adapters.factory import build_services
+from ge_core.adapters.factory import build_object_storage, build_services
 from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.config import get_settings
 
@@ -164,6 +164,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             key_prefix=core_settings.identity.api_key_prefix,
         ),
     )
+    # Cold trace restores must not occupy authoring and execution slots.
+    app.state.artifact_storage = build_object_storage(core_settings)
     app.state.model_catalogs = build_model_catalog_service(
         app.state.services.model_gateway,
         secret_store=app.state.services.secrets,
@@ -193,6 +195,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
             await listener.close()
         finally:
+            artifact_storage = app.state.artifact_storage
+            if hasattr(artifact_storage, "close"):
+                await artifact_storage.close()
             await dispose_engine()
 
 
