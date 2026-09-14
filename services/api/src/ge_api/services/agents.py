@@ -250,6 +250,12 @@ def _openrouter_compatible(
     ]
 
 
+def _accepts_model_effort(catalogs: ModelCatalogService, harness: str) -> bool:
+    """The provider row, not the harness name, says whether an effort kwarg exists."""
+    row = catalogs.provider_for_harness(harness)
+    return row is not None and row.effort_agent_kwarg is not None
+
+
 def _offered_credentials(
     runnable: Sequence[UserCredential], preferred: UserCredential | None
 ) -> list[UserCredential]:
@@ -745,6 +751,7 @@ async def list_agent_roster(
                 credential_choices=credential_choices,
                 credential_choice_required=credential_choice_required,
                 credential_choice_overflow=credential_choice_overflow,
+                accepts_model_effort=_accepts_model_effort(catalogs, definition.name),
                 reason=reason,
                 model_catalog=model_catalog,
                 routing=_routing_facts(

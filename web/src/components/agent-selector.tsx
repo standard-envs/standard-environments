@@ -804,6 +804,7 @@ export function AgentSelector({
                       </details>
                     ) : null}
                     {selectedModel &&
+                    agent.acceptsModelEffort &&
                     selectedModel.efforts.length > 0 &&
                     !target.gateway ? (
                       <label className="flex items-center gap-2 font-mono text-[10px] text-faint">
@@ -914,6 +915,7 @@ export function AgentSelector({
                       </details>
                     ) : null}
                     {selectedModel &&
+                    agent.acceptsModelEffort &&
                     selectedModel.efforts.length > 0 &&
                     !target.gateway ? (
                       <label className="flex items-center gap-2 font-mono text-[10px] text-faint">

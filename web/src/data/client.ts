@@ -334,6 +334,7 @@ const agentRosterWireSchema = z
     credential_choices: z.array(agentCredentialChoiceWireSchema).default([]),
     credential_choice_required: z.boolean().default(false),
     credential_choice_overflow: z.number().int().nonnegative().default(0),
+    accepts_model_effort: z.boolean().default(false),
     reason: z.string().min(1).nullable(),
     model_catalog: agentModelCatalogWireSchema,
     routing: harnessRoutingWireSchema,
@@ -997,6 +998,7 @@ export async function fetchAgentRoster(
       ...(agent.credential_choice_overflow > 0
         ? { credentialChoiceOverflow: agent.credential_choice_overflow }
         : {}),
+      ...(agent.accepts_model_effort ? { acceptsModelEffort: true } : {}),
       ...(agent.reason ? { reason: agent.reason } : {}),
       routing: {
         classification: agent.routing.classification,

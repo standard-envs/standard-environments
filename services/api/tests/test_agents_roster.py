@@ -3784,3 +3784,17 @@ async def test_several_openrouter_keys_without_a_default_offer_a_choice(
     for choice in row.credential_choices:
         assert choice.preferred is False
         assert choice.model_catalog.choices == ["openrouter/openai/gpt-4.1"]
+
+
+async def test_roster_says_which_agents_accept_a_model_effort(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """Agent model effort (2026-09-14): the flag follows the provider row's
+    effort kwarg, so the launcher offers the control only where launch honours it."""
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    by_name = {item["name"]: item for item in response.json()["items"]}
+    assert by_name["codex"]["accepts_model_effort"] is True
+    assert by_name["aider"]["accepts_model_effort"] is False
+    assert by_name["claude-code"]["accepts_model_effort"] is False

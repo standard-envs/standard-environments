@@ -2190,6 +2190,7 @@ describe("AgentSelector reasoning effort (2026-09-14)", () => {
   const base = openRouterAgent("codex");
   const codex: AgentRosterEntry = {
     ...base,
+    acceptsModelEffort: true,
     modelCatalog: {
       ...base.modelCatalog,
       choices: ["gpt-6-astra", "gpt-5.5"],
@@ -2251,6 +2252,19 @@ describe("AgentSelector reasoning effort (2026-09-14)", () => {
     expect(onTargetsChange).toHaveBeenLastCalledWith([
       { harness: "codex", providerModelId: "gpt-6-astra", credentialId: CREDENTIAL_ID },
     ]);
+  });
+
+  it("stays hidden when the roster says the agent takes no effort (Codex, PR 384)", () => {
+    render(
+      <AgentSelector
+        agents={[{ ...codex, acceptsModelEffort: false }]}
+        targets={[
+          { harness: "codex", providerModelId: "gpt-6-astra", credentialId: CREDENTIAL_ID },
+        ]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    expect(effort()).toBeNull();
   });
 
   it("stays hidden for a model without effort tiers", () => {

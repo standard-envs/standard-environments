@@ -426,6 +426,9 @@ export interface AgentRosterEntry {
   readonly credentialChoiceRequired?: boolean;
   /** Runnable credentials the server left off `credentialChoices` (per-agent cap). */
   readonly credentialChoiceOverflow?: number;
+  /** The provider row names a Harbor reasoning-effort kwarg; the effort
+   *  control is offered only where launch honours it (2026-09-14). */
+  readonly acceptsModelEffort?: boolean;
   /** Server-authored and rendered verbatim; unavailable agents are visible
    *  because hiding one makes the remedy impossible to discover. */
   readonly reason?: string;

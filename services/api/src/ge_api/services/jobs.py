@@ -2058,8 +2058,15 @@ async def submit_task_job(
         )
     agent_kwargs: dict[str, str] = {}
     if model_effort is not None:
-        if normalized_targets or len(effective_agents) != 1:
-            raise JobSubmissionRefused("model effort applies to exactly one agent")
+        if (
+            normalized_targets
+            or len(effective_agents) != 1
+            or len(models or []) > 1
+            or gateway_model is not None
+        ):
+            raise JobSubmissionRefused(
+                "model effort applies to one native agent and at most one model"
+            )
         effort_row = (
             catalogs.provider_for_harness(effective_agents[0])
             if catalogs is not None

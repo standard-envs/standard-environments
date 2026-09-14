@@ -655,8 +655,15 @@ class JobSubmitRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a job needs agents or an exact target matrix")
-        if self.model_effort is not None and (self.targets or len(self.agents) != 1):
-            raise ValueError("model_effort applies to exactly one agent")
+        if self.model_effort is not None and (
+            self.targets
+            or len(self.agents) != 1
+            or len(self.models or []) > 1
+            or self.gateway is not None
+        ):
+            raise ValueError(
+                "model_effort applies to one native agent and at most one model"
+            )
         return self
 
 
@@ -745,8 +752,15 @@ class RunGroupLaunchRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a run group needs agents or an exact target matrix")
-        if self.model_effort is not None and (self.targets or len(self.agents) != 1):
-            raise ValueError("model_effort applies to exactly one agent")
+        if self.model_effort is not None and (
+            self.targets
+            or len(self.agents) != 1
+            or len(self.models or []) > 1
+            or self.gateway is not None
+        ):
+            raise ValueError(
+                "model_effort applies to one native agent and at most one model"
+            )
         return self
 
 
@@ -2146,6 +2160,8 @@ class AgentRosterRead(BaseModel):
     credential_choice_required: bool = False
     #: Runnable credentials beyond the roster's per-agent cap (bounded expansion).
     credential_choice_overflow: int = 0
+    #: The provider row names a Harbor kwarg for reasoning effort (2026-09-14).
+    accepts_model_effort: bool = False
     routing: HarnessRoutingRead
     #: Live OpenRouter models available through a proven platform transport.
     gateway_models: AgentModelCatalogRead | None = None

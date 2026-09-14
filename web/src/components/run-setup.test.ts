@@ -628,6 +628,7 @@ describe("runTargetRefusal when the roster requires a credential choice (2026-09
 
 describe("runTargetRefusal with a reasoning effort (2026-09-14)", () => {
   const tiered = agent({
+    acceptsModelEffort: true,
     modelCatalog: {
       state: "credential_derived",
       choices: ["acme/one"],
@@ -651,6 +652,14 @@ describe("runTargetRefusal with a reasoning effort (2026-09-14)", () => {
     },
   });
 
+  it("refuses an effort for an agent whose provider row names no effort kwarg (Codex, PR 384)", () => {
+    expect(
+      runTargetRefusal([{ ...tiered, acceptsModelEffort: false }], [
+        { harness: "aider", providerModelId: "acme/one", credentialId: "cred-1", modelEffort: "low" },
+      ]),
+    ).toBe("aider does not accept a reasoning effort.");
+  });
+
   it("accepts an effort the picked model offers", () => {
     expect(
       runTargetRefusal([tiered], [
@@ -669,6 +678,7 @@ describe("runTargetRefusal with a reasoning effort (2026-09-14)", () => {
 
   it("refuses an effort on a platform-gateway target", () => {
     const gatewayAgent = agent({
+      acceptsModelEffort: true,
       satisfyingCredentialId: undefined,
       satisfyingCredentialSource: undefined,
       modelCatalog: { state: "gateway_proven", choices: [] },

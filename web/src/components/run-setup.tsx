@@ -350,6 +350,9 @@ export function runTargetRefusal(
     if (credentialRefusal) {
       return credentialRefusal;
     }
+    if (target.modelEffort && !agent.acceptsModelEffort) {
+      return `${agent.name} does not accept a reasoning effort.`;
+    }
     if (target.modelEffort && gatewayRouted) {
       return "Reasoning effort applies to the native route only.";
     }

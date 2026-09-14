@@ -3264,6 +3264,17 @@ async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(
         headers=as_user("dev-contributor"),
     )
     assert malformed.status_code == 422, malformed.text
+    # Codex / CodeRabbit (PR 384): native-only, one model.
+    for extra in (
+        {"gateway": "litellm"},
+        {"models": ["openai/gpt-5.4-mini", "openai/gpt-5.4"]},
+    ):
+        rejected = await client.post(
+            "/jobs",
+            json={**body, **extra, "model_effort": "high"},
+            headers=as_user("dev-contributor"),
+        )
+        assert rejected.status_code == 422, rejected.text
 
     response = await client.post(
         "/jobs",
