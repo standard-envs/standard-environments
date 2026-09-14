@@ -3806,20 +3806,30 @@ class JobService:
                 for job in running
                 if job.environment == RunnerEnvironment.AWSBATCH.value
             ]
+            # Plain values, not ORM rows: a rollback inside one poll expires every
+            # row loaded above and the next read would lazy-load (MissingGreenlet).
+            local_running = [
+                (job.job_id, job.cancel_requested_at is not None)
+                for job in running
+                if job.environment != RunnerEnvironment.AWSBATCH.value
+            ]
             await session.commit()
             if aws_running:
                 touched += await self._poll_aws_jobs(aws_running)
-            for job in running:
-                if job.environment == RunnerEnvironment.AWSBATCH.value:
-                    continue
-                if job.cancel_requested_at is not None:
+            for job_id, cancel_requested in local_running:
+                if cancel_requested:
                     if (
                         len(attempted_cancellations)
                         >= self._settings.max_cancellations_per_tick
                     ):
                         continue
-                    attempted_cancellations.add(job.job_id)
-                await self.poll(session, job)
+                    attempted_cancellations.add(job_id)
+                row = await session.get(JobSubmission, job_id)
+                if row is None:
+                    continue
+                if sa.inspect(row).expired:  # an earlier poll rolled back
+                    await session.refresh(row)
+                await self.poll(session, row)
                 # Polling may ingest, remove credentials, and acknowledge a
                 # terminal job.  Give each job its own durable boundary so a
                 # later heartbeat/database failure cannot roll those effects

@@ -10,13 +10,14 @@ import asyncio
 import contextlib
 import copy
 import errno
+import fcntl
 import json
 import logging
 import os
 import random
 import shutil
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -262,6 +263,25 @@ QUOTA_HINT = (
     "a fresh GCP project ships with 8-24 vCPUs of Compute quota and a free "
     "trial cannot raise it; a Batch job that stays QUEUED is waiting on quota"
 )
+
+
+_MATERIALISE_LOCK_FILE = ".materialise.lock"
+
+
+@contextlib.asynccontextmanager
+async def _materialise_lock(job_dir: Path) -> AsyncIterator[None]:
+    """Exclusive per-job file lock; blocks in a thread so the loop keeps polling."""
+    job_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(job_dir / _MATERIALISE_LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        await asyncio.to_thread(fcntl.flock, fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 class GcpBatchRunner:
@@ -2310,19 +2330,31 @@ class GcpBatchRunner:
         )
 
     async def _materialise(self, typed: GcpBatchHandle) -> GcpBatchHandle:
-        phases = ((BatchPhase.AGENT, typed.agent), (BatchPhase.GRADER, typed.grader))
-        for phase, record in phases:
-            if record is None or record.output_digest is None:
-                continue
-            target = self.job_dir(typed.job_id) / phase.value
-            marker = target / LOCAL_JOBS_SUBDIR / str(typed.job_id) / "result.json"
-            if marker.is_file():
-                continue
-            if target.is_dir():
-                if any(p.is_file() for p in target.rglob("*")):
-                    raise RuntimeError(f"unexpected files under {target}")
-                shutil.rmtree(target)  # the placeholder the watcher needed
-            await self._materialise_digest(record.output_digest, target)
+        # Two pollers of one job must not extract into the same tree at once:
+        # the loser reported "output not materialised" on a succeeded job.
+        async with _materialise_lock(self.job_dir(typed.job_id)):
+            phases = (
+                (BatchPhase.AGENT, typed.agent),
+                (BatchPhase.GRADER, typed.grader),
+            )
+            for phase, record in phases:
+                if record is None or record.output_digest is None:
+                    continue
+                target = self.job_dir(typed.job_id) / phase.value
+                # A regrade's agent archive keeps its source job's CAS layout (182).
+                archive_job = (
+                    typed.regrade_source_job_id or typed.job_id
+                    if phase is BatchPhase.AGENT
+                    else typed.job_id
+                )
+                marker = target / LOCAL_JOBS_SUBDIR / str(archive_job) / "result.json"
+                if marker.is_file():
+                    continue
+                if target.is_dir():
+                    if any(p.is_file() for p in target.rglob("*")):
+                        raise RuntimeError(f"unexpected files under {target}")
+                    shutil.rmtree(target)  # the placeholder the watcher needed
+                await self._materialise_digest(record.output_digest, target)
         return typed.model_copy(update={"materialised": True})
 
     async def _delete_secret(self, typed: GcpBatchHandle) -> GcpBatchHandle:
