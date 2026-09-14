@@ -10,6 +10,7 @@ import pytest
 from ge_core.adapters.model_catalogs import (
     ClaudeCliCatalog,
     CodexCliCatalog,
+    CodexModelsCatalog,
     rank_and_filter_models,
 )
 from ge_core.models.model_providers import MODEL_PROVIDERS
@@ -417,3 +418,154 @@ async def test_cli_refresh_during_an_in_flight_enumeration_forces_a_refetch() ->
     await first
     await catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
     assert calls == 2
+
+
+class _SecretStore:
+    def __init__(self, secret: str = "sk-oai-live") -> None:
+        self._secret = secret
+
+    async def get(self, ref: str) -> str:
+        return self._secret
+
+    async def put(self, secret: str) -> str:  # pragma: no cover - unused
+        raise NotImplementedError
+
+    async def delete(self, ref: str) -> None:  # pragma: no cover - unused
+        raise NotImplementedError
+
+
+def _openai_key_ref():
+    from uuid import uuid4
+
+    from ge_core.models.credential import (
+        CredentialHealth,
+        CredentialKind,
+        CredentialProvider,
+    )
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.model_gateway import ModelCredentialRef
+
+    return ModelCredentialRef(
+        credential_id=uuid4(),
+        owner_id="dev-admin",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        secret_ref="vault/ref",
+        health=CredentialHealth.VALID,
+        source=CredentialSource.BYO_API_KEY,
+    )
+
+
+def _codex_cli(monkeypatch, payload: dict) -> None:
+    class Process:
+        returncode = 0
+
+        async def communicate(self):
+            return json.dumps(payload).encode(), b""
+
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        return Process()
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+
+
+_CLI_PAYLOAD = {
+    "models": [
+        {
+            "slug": "gpt-6-astra",
+            "display_name": "GPT-6 Astra",
+            "visibility": "list",
+            "default_reasoning_level": "low",
+            "supported_reasoning_levels": [{"effort": "low"}, {"effort": "ultra"}],
+        },
+        {
+            "slug": "gpt-5.5",
+            "visibility": "list",
+            "default_reasoning_level": "high",
+            "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}],
+        },
+    ]
+}
+
+
+async def test_codex_api_catalog_lists_the_api_models_with_cli_tiers(
+    monkeypatch,
+) -> None:
+    """Codex catalog from the OpenAI API (2026-09-14): the key lists the models;
+    CLI-measured slugs lead with their tiers, reasoning families without a
+    measurement get the vocabulary, other families no tiers; API-only newest first."""
+    import httpx
+
+    api = json.dumps(
+        {
+            "object": "list",
+            "data": [
+                {"id": "gpt-4.1", "object": "model"},
+                {"id": "gpt-5.2", "object": "model"},
+                {"id": "text-embedding-3-small", "object": "model"},
+                {"id": "gpt-5.5", "object": "model"},
+            ],
+        }
+    ).encode()
+    seen: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(request.headers)
+        return httpx.Response(200, content=api)
+
+    _codex_cli(monkeypatch, _CLI_PAYLOAD)
+    catalog = CodexModelsCatalog(
+        MODEL_PROVIDERS["codex"],
+        _SecretStore(),
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+
+    result = await catalog.list_models(
+        _openai_key_ref(), FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert seen["authorization"] == "Bearer sk-oai-live"
+    assert result.freshness is CatalogFreshness.FRESH
+    assert result.endpoint == "https://api.openai.com/v1/models"
+    by = {model.provider_model_id: model for model in result.models}
+    assert list(by) == ["gpt-6-astra", "gpt-5.5", "gpt-5.2", "gpt-4.1"]
+    assert (by["gpt-6-astra"].efforts, by["gpt-6-astra"].default_effort) == (
+        ("low", "ultra"),
+        "low",
+    )
+    assert (by["gpt-5.5"].efforts, by["gpt-5.5"].default_effort) == (
+        ("low", "high"),
+        "high",
+    )
+    assert by["gpt-5.5"].harbor_model_name == "openai/gpt-5.5"
+    assert by["gpt-5.2"].efforts == ("low", "medium", "high", "xhigh", "max", "ultra")
+    assert by["gpt-5.2"].default_effort is None
+    assert by["gpt-4.1"].efforts == ()
+    assert result.provider_total == 4
+
+
+async def test_codex_api_catalog_falls_back_to_the_cli_without_an_api_key(
+    monkeypatch,
+) -> None:
+    """No key on the account: the CLI list is the catalog, endpoint and all."""
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("no key, no API call")
+
+    _codex_cli(monkeypatch, _CLI_PAYLOAD)
+    catalog = CodexModelsCatalog(
+        MODEL_PROVIDERS["codex"],
+        _SecretStore(),
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+
+    result = await catalog.list_models(None, FreshnessRequirement.DISPLAY_ALLOW_STALE)
+
+    assert result.freshness is CatalogFreshness.FRESH
+    assert result.endpoint == "codex debug models"
+    assert [model.provider_model_id for model in result.models] == [
+        "gpt-6-astra",
+        "gpt-5.5",
+    ]

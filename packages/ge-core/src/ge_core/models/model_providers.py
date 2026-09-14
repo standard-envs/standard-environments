@@ -39,7 +39,9 @@ __all__ = [
 ]
 
 
-CODEX_MODEL_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max", "ultra"})
+#: Canonical order for controls; the frozenset below is the admission vocabulary.
+CODEX_EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max", "ultra")
+CODEX_MODEL_EFFORTS = frozenset(CODEX_EFFORT_ORDER)
 
 
 class AccessMode(StrEnum):
@@ -229,6 +231,9 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 effort_values=CODEX_MODEL_EFFORTS,
                 effort_agent_kwarg="reasoning_effort",
                 catalog_option_bindings=(("reasoning_effort", "efforts"),),
+                #: The account's API key lists the models for every codex
+                #: credential, the OAuth subscription included (2026-09-14).
+                catalog_credential_kinds=(CredentialKind.API_KEY,),
             ),
             ModelProvider(
                 id="claude-code",

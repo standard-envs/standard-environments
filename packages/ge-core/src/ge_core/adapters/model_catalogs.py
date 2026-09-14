@@ -13,16 +13,20 @@ import json
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 from typing import Any
+
+import httpx
 
 from ge_core.adapters.provider_http_catalogs import (
     DEFAULT_REFRESH_SECONDS,
     HTTP_CATALOG_ADAPTERS,
+    OpenAIModelsCatalog,
 )
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_providers import (
+    CODEX_EFFORT_ORDER,
     MODEL_PROVIDERS,
     AccessMode,
     CatalogSource,
@@ -45,6 +49,7 @@ __all__ = [
     "CLI_CATALOG_ADAPTERS",
     "ClaudeCliCatalog",
     "CodexCliCatalog",
+    "CodexModelsCatalog",
     "FrozenProviderCatalog",
     "GatewayCatalogSource",
     "ModelCatalogService",
@@ -542,10 +547,87 @@ class ModelCatalogService:
         }
 
 
+class CodexModelsCatalog(OpenAIModelsCatalog):
+    """Codex models from the OpenAI API with the CLI's measured tiers where it
+    knows the slug; no API key on the account falls back to the CLI list."""
+
+    _PREFER_SUPPLIED_CREDENTIAL = True
+    #: `/v1/models` carries no capability field: only these families take a
+    #: reasoning effort, so only they get the vocabulary when the CLI has no tiers.
+    _REASONING_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4")
+
+    def __init__(
+        self,
+        provider: ModelProvider,
+        secret_store: SecretStore,
+        *,
+        refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
+        transport: httpx.AsyncClient | None = None,
+        platform_key: str | None = None,
+        cli_catalog: ModelCatalogSource | None = None,
+    ) -> None:
+        super().__init__(
+            provider,
+            secret_store,
+            refresh_seconds=refresh_seconds,
+            transport=transport,
+            platform_key=platform_key,
+        )
+        self._cli = cli_catalog or CodexCliCatalog(provider)
+
+    def clear_cache(self) -> None:
+        super().clear_cache()
+        clear = getattr(self._cli, "clear_cache", None)
+        if callable(clear):
+            clear()
+
+    async def list_models(
+        self,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
+    ) -> ModelCatalog:
+        key_supplied = (
+            credential is not None
+            and credential.kind in self._provider.catalog_credential_kinds
+        )
+        if not key_supplied and self._platform_key is None:
+            return await self._cli.list_models(credential, freshness)
+        api = await super().list_models(credential, freshness)
+        cli = await self._cli.list_models(credential, freshness)
+        if api.freshness is CatalogFreshness.UNAVAILABLE:
+            return cli if cli.freshness is CatalogFreshness.FRESH else api
+        return self._merge(api, cli)
+
+    def _merge(self, api: ModelCatalog, cli: ModelCatalog) -> ModelCatalog:
+        measured = (
+            {model.provider_model_id: model for model in cli.models}
+            if cli.freshness is CatalogFreshness.FRESH
+            else {}
+        )
+        vocabulary = tuple(
+            level
+            for level in CODEX_EFFORT_ORDER
+            if level in self._provider.effort_values
+        )
+        # Measured slugs lead in CLI order; the API lists oldest first, so the
+        # rest follow newest first.
+        listed: list[CatalogModel] = list(measured.values())
+        for model in reversed(api.models):
+            if model.provider_model_id in measured:
+                continue
+            reasoning = model.provider_model_id.startswith(self._REASONING_PREFIXES)
+            listed.append(replace(model, efforts=vocabulary if reasoning else ()))
+        return replace(api, models=tuple(listed), provider_total=len(listed))
+
+
 #: Live host-CLI enumerators, by provider id. `claude-code` is not here --
 #: its catalog is a direct API-key fetch below (ticket 191).
 CLI_CATALOG_ADAPTERS: Mapping[str, Callable[[ModelProvider], ModelCatalogSource]] = (
     MappingProxyType({"codex": CodexCliCatalog})
+)
+#: HTTP-backed rows; codex composes the OpenAI list with its CLI tiers (2026-09-14).
+DEFAULT_HTTP_CATALOG_ADAPTERS: Mapping[str, Callable[..., ModelCatalogSource]] = (
+    MappingProxyType({**HTTP_CATALOG_ADAPTERS, "codex": CodexModelsCatalog})
 )
 
 
@@ -558,7 +640,7 @@ def build_model_catalog_service(
     *,
     secret_store: SecretStore | None = None,
     http_adapters: Mapping[str, Callable[..., ModelCatalogSource]] = (
-        HTTP_CATALOG_ADAPTERS
+        DEFAULT_HTTP_CATALOG_ADAPTERS
     ),
     catalog_refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
     catalog_keys: Mapping[CredentialProvider, str] | None = None,
