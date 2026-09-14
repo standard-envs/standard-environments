@@ -199,13 +199,18 @@ def _source_task_hints(run: Mapping[str, Any]) -> dict[str, str]:
     return hints
 
 
-def _selected_trial_names(run: Mapping[str, Any]) -> frozenset[str] | None:
-    raw_selected = run.get("selected_trials")
-    raw_excluded = run.get("excluded_trials")
-    if raw_selected is None:
-        if raw_excluded is not None:
+@dataclass(frozen=True, slots=True)
+class _TrialSelection:
+    selected: frozenset[str]
+    excluded: frozenset[str]
+
+
+def _trial_selection(run: Mapping[str, Any]) -> _TrialSelection | None:
+    if "selected_trials" not in run:
+        if "excluded_trials" in run:
             raise ValueError("excluded_trials requires selected_trials")
         return None
+    raw_selected = run["selected_trials"]
     if (
         not isinstance(raw_selected, list)
         or not raw_selected
@@ -215,16 +220,20 @@ def _selected_trial_names(run: Mapping[str, Any]) -> frozenset[str] | None:
         raise ValueError("selected_trials must be a non-empty list of unique names")
     selected = frozenset(cast(list[str], raw_selected))
 
-    if raw_excluded is not None:
+    if "excluded_trials" in run:
+        raw_excluded = run["excluded_trials"]
         if (
             not isinstance(raw_excluded, list)
             or any(not isinstance(value, str) or not value for value in raw_excluded)
             or len(raw_excluded) != len(set(raw_excluded))
         ):
             raise ValueError("excluded_trials must be a list of unique names")
-        if selected.intersection(cast(list[str], raw_excluded)):
+        excluded = frozenset(cast(list[str], raw_excluded))
+        if selected.intersection(excluded):
             raise ValueError("selected_trials and excluded_trials must be disjoint")
-    return selected
+    else:
+        excluded = frozenset()
+    return _TrialSelection(selected, excluded)
 
 
 def _uuid(value: object) -> UUID | None:
@@ -234,7 +243,7 @@ def _uuid(value: object) -> UUID | None:
         return None
 
 
-def _candidate_map(batch: Any) -> dict[str, _TrialCandidate]:
+def _candidate_map(batch: Any, *, root: Path) -> dict[str, _TrialCandidate]:
     candidates: dict[str, _TrialCandidate] = {}
     duplicates: set[str] = set()
     for candidate in batch.candidates:
@@ -243,6 +252,12 @@ def _candidate_map(batch: Any) -> dict[str, _TrialCandidate]:
         trial_name = candidate.result.get("trial_name")
         if not isinstance(trial_name, str) or not trial_name:
             continue
+        if (
+            candidate.result_path is None
+            or candidate.result_path.parent.parent != root
+            or candidate.result_path.parent.name != trial_name
+        ):
+            raise ValueError("trial name does not match its source directory")
         if trial_name in candidates:
             duplicates.add(trial_name)
         candidates[trial_name] = candidate
@@ -346,7 +361,12 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
     return frozenset(cores)
 
 
-def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
+def _analysis_index(
+    jobs_root: Path,
+    value: object,
+    *,
+    selected_trial_names: frozenset[str] | None,
+) -> _AnalysisIndex:
     directory, job_ref = _job_directory(jobs_root, value)
     _assert_symlink_free_analysis_job(directory)
     job_payload, job_raw = _read_json_object(directory / "result.json")
@@ -364,6 +384,8 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
         target = value.get("trial_name")
         if not isinstance(target, str) or not target:
             continue
+        if selected_trial_names is not None and target not in selected_trial_names:
+            continue
         reports.setdefault(target, []).append(
             (cast(dict[str, Any], value), aggregate_raw)
         )
@@ -373,7 +395,7 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
         tuple[str, str], list[tuple[str, _TrialCandidate]]
     ] = {}
     legacy_targets: set[str] = set()
-    for trial_name, candidate in _candidate_map(batch).items():
+    for trial_name, candidate in _candidate_map(batch, root=directory).items():
         if not isinstance(candidate.result, Mapping):
             continue
         task_name = candidate.result.get("task_name")
@@ -381,6 +403,8 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
             continue
         target = task_name.removeprefix("analyze-")
         if not target:
+            continue
+        if selected_trial_names is not None and target not in selected_trial_names:
             continue
         artifact_paths = (
             directory / trial_name / "artifacts/analysis.json",
@@ -415,7 +439,10 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
 
 
 def _analysis_indexes(
-    jobs_root: Path, run: Mapping[str, Any]
+    jobs_root: Path,
+    run: Mapping[str, Any],
+    *,
+    selected_trial_names: frozenset[str] | None,
 ) -> tuple[_AnalysisIndex, ...]:
     singular = run.get("analyze_job")
     plural = run.get("analyze_jobs")
@@ -431,7 +458,14 @@ def _analysis_indexes(
         raise ValueError("analyzer job references must be strings")
     if len(values) != len(set(cast(list[str], values))):
         raise ValueError("analyzer job references must be unique")
-    return tuple(_analysis_index(jobs_root, value) for value in values)
+    return tuple(
+        _analysis_index(
+            jobs_root,
+            value,
+            selected_trial_names=selected_trial_names,
+        )
+        for value in values
+    )
 
 
 def _agent_and_model(payload: Mapping[str, Any]) -> tuple[str, str]:
@@ -644,8 +678,34 @@ def _inventory_dataset(
         source_job_id = _uuid(job_payload.get("id"))
         if source_job_id is None:
             raise ValueError("source job has no UUID identity")
-        analysis_indexes = _analysis_indexes(jobs_root, run)
-        selected_trial_names = _selected_trial_names(run)
+        selection = _trial_selection(run)
+        batch = _read_trial_results(source_directory)
+        source_trial_names = frozenset(
+            path.parent.name for path in source_directory.glob("*/result.json")
+        )
+        candidates = _candidate_map(batch, root=source_directory)
+        if selection is not None:
+            if selection.selected.difference(source_trial_names):
+                raise ValueError("selected trial is absent from the source job")
+            if selection.excluded.difference(source_trial_names):
+                raise ValueError("excluded trial is absent from the source job")
+            if selection.selected.union(selection.excluded) != source_trial_names:
+                raise ValueError(
+                    "selected_trials and excluded_trials must cover the source job"
+                )
+            missing = selection.selected.difference(candidates)
+            if missing:
+                raise ValueError("selected trial is absent or unreadable")
+            candidates = {
+                trial_name: candidate
+                for trial_name, candidate in candidates.items()
+                if trial_name in selection.selected
+            }
+        analysis_indexes = _analysis_indexes(
+            jobs_root,
+            run,
+            selected_trial_names=selection.selected if selection is not None else None,
+        )
     except (OSError, ValueError) as exc:
         return None, [
             InventoryIssue(
@@ -656,8 +716,7 @@ def _inventory_dataset(
             )
         ]
 
-    batch = _read_trial_results(source_directory)
-    if batch.unreadable and selected_trial_names is None:
+    if batch.unreadable and selection is None:
         issues.append(
             InventoryIssue(
                 dataset_id,
@@ -667,24 +726,6 @@ def _inventory_dataset(
             )
         )
     hints = _source_task_hints(run)
-    candidates = _candidate_map(batch)
-    if selected_trial_names is not None:
-        missing = selected_trial_names.difference(candidates)
-        if missing:
-            return None, [
-                *issues,
-                InventoryIssue(
-                    dataset_id,
-                    "run_evidence_invalid",
-                    "selected trial is absent from the source job",
-                    job_ref,
-                ),
-            ]
-        candidates = {
-            trial_name: candidate
-            for trial_name, candidate in candidates.items()
-            if trial_name in selected_trial_names
-        }
     trials: list[CliTrialArtifact] = []
     for trial_name, candidate in sorted(candidates.items()):
         if not isinstance(candidate.result, dict):

@@ -1265,6 +1265,57 @@ def test_excluded_trials_requires_selected_trials(tmp_path: Path) -> None:
     assert issue.detail == "excluded_trials requires selected_trials"
 
 
+def test_explicit_null_selected_trials_invalidates_run(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    verification["runs"][0]["selected_trials"] = None
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "selected_trials must be a non-empty list of unique names"
+
+
+def test_stale_excluded_trial_name_invalidates_run(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["misspelled__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "excluded trial is absent from the source job"
+
+
+def test_trial_selection_must_cover_every_source_directory(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial"]
+    run["excluded_trials"] = ["task-b__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert (
+        issue.detail == "selected_trials and excluded_trials must cover the source job"
+    )
+
+
 def test_unreadable_excluded_trial_does_not_block_selected_trials(
     tmp_path: Path,
 ) -> None:
@@ -1293,6 +1344,53 @@ def test_unreadable_excluded_trial_does_not_block_selected_trials(
         "task-b__trial",
     }
     assert inventory.issues == ()
+
+
+def test_malformed_excluded_analysis_does_not_block_selected_trials(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+    excluded = jobs_root / "example/analyze/run-1/analysis-2/artifacts/analysis.json"
+    excluded.write_text("{not json")
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert {trial.trial_name for trial in dataset.trials} == {
+        "task-a__trial",
+        "task-b__trial",
+    }
+    assert inventory.issues == ()
+
+
+def test_trial_payload_name_must_match_its_source_directory(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    source = jobs_root / "example/source/run-1"
+    forged_path = source / "task-c__trial/result.json"
+    forged = json.loads(forged_path.read_text())
+    forged["trial_name"] = "task-a__trial"
+    forged_path.write_text(json.dumps(forged))
+    (source / "task-a__trial/result.json").write_text("{not json")
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "trial name does not match its source directory"
 
 
 @pytest.mark.parametrize(
