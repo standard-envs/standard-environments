@@ -239,6 +239,10 @@ class ResolvedTrialArtifacts:
     snapshot_digest: str | None = None
     snapshot_lease: SnapshotLease | None = None
 
+    def close(self) -> None:
+        if self.snapshot_lease is not None:
+            self.snapshot_lease.close()
+
     @contextmanager
     def cache_lease(self) -> Iterator[None]:
         if self.snapshot_lease is not None:
@@ -267,7 +271,7 @@ class SnapshotLease:
                 self.close()
 
     def close(self) -> None:
-        if self.handle.closed:
+        if self.handle.closed or self.depth > 0:
             return
         fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
         self.handle.close()
@@ -554,7 +558,7 @@ def _active_artifact_cache_reservations(root: Path) -> tuple[int, int]:
     total_files = sum(required[1] for required in local.values())
     reservations = Path(root) / ".materialisation-locks"
     try:
-        paths = tuple(reservations.glob("*.json"))
+        paths = tuple(reservations.iterdir())
     except OSError:
         return 0, 0
     for path in paths:

@@ -7,12 +7,15 @@ import json
 import os
 import shutil
 import stat
+import subprocess
+import sys
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
 import ge_api.services.cli_run_artifact_storage as artifact_storage
+import ge_api.services.trial_artifacts as trial_artifacts
 from ge_api.services.cli_run_artifact_storage import (
     StoredCliTrialArtifacts,
     store_cli_trial_artifacts,
@@ -234,6 +237,64 @@ async def test_parallel_cold_downloads_reserve_cache_capacity(tmp_path: Path) ->
     assert second == paths[1]
     release_first.set()
     assert (await first).is_dir()
+
+
+def test_cross_process_reservation_counts_against_cache_capacity(
+    tmp_path: Path,
+) -> None:
+    cache = tmp_path / "api-cache"
+    locks = cache / ".materialisation-locks"
+    locks.mkdir(parents=True)
+    lock_path = locks / f"sha256-{'a' * 64}"
+    script = """
+import fcntl, json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+with path.open('a+b') as handle:
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    handle.write(json.dumps({'bytes': 8, 'files': 2}).encode())
+    handle.flush()
+    print('ready', flush=True)
+    sys.stdin.read(1)
+"""
+    process = subprocess.Popen(
+        [sys.executable, "-c", script, str(lock_path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert process.stdout is not None
+        assert process.stdout.readline().strip() == "ready"
+        assert not trial_artifacts._artifact_cache_has_capacity(
+            cache,
+            required_bytes=3,
+            max_bytes=10,
+            required_files=1,
+            max_files=2,
+        )
+    finally:
+        if process.stdin is not None:
+            process.stdin.write("x")
+            process.stdin.close()
+        process.wait(timeout=5)
+
+
+def test_resolved_close_waits_for_an_active_reader(tmp_path: Path) -> None:
+    handle = (tmp_path / "lease").open("a+b")
+    lease = trial_artifacts.SnapshotLease(handle)
+    resolved = ResolvedTrialArtifacts(
+        trial_id=uuid4(),
+        trial_dir=tmp_path,
+        job_dir=tmp_path,
+        agent_name="codex",
+        snapshot_lease=lease,
+    )
+
+    with lease.hold():
+        resolved.close()
+        assert not handle.closed
+
+    assert handle.closed
 
 
 @pytest.mark.asyncio

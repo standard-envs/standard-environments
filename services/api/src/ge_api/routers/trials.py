@@ -880,7 +880,7 @@ async def list_trial_artifacts(
     # and finish in milliseconds, and closing a session the dependency still
     # owns discards uncommitted work in the same request (it silently 404s the
     # second call in a test that makes two).
-    return await asyncio.to_thread(list_artifacts, resolved)
+    return await _read_resolved_artifact(resolved, list_artifacts)
 
 
 @router.get(
@@ -905,15 +905,17 @@ async def get_trial_projected_transcript(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    async with _PROJECTION_SLOTS:
+    try:
+        async with _PROJECTION_SLOTS:
+            def project() -> ProjectedTranscriptRead | None:
+                with resolved.cache_lease():
+                    return project_oversized_transcript(
+                        resolved.trial_dir, resolved.agent_name
+                    )
 
-        def project() -> ProjectedTranscriptRead | None:
-            with resolved.cache_lease():
-                return project_oversized_transcript(
-                    resolved.trial_dir, resolved.agent_name
-                )
-
-        projected = await asyncio.to_thread(project)
+            projected = await asyncio.to_thread(project)
+    finally:
+        resolved.close()
     if projected is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -944,8 +946,8 @@ async def download_trial_output(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    download = await asyncio.to_thread(
-        open_output_member_download, resolved, archive, member
+    download = await _read_resolved_artifact(
+        resolved, open_output_member_download, archive, member
     )
     if download is None:
         raise HTTPException(
@@ -982,7 +984,9 @@ async def get_trial_output(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    output = await asyncio.to_thread(read_output_member, resolved, archive, member)
+    output = await _read_resolved_artifact(
+        resolved, read_output_member, archive, member
+    )
     if output is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1017,7 +1021,9 @@ async def download_trial_artifact(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    download = await asyncio.to_thread(open_artifact_download, resolved, name)
+    download = await _read_resolved_artifact(
+        resolved, open_artifact_download, name
+    )
     if download is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -1062,13 +1068,22 @@ async def get_trial_artifact(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
-    artifact = await asyncio.to_thread(read_artifact, resolved, name)
+    artifact = await _read_resolved_artifact(resolved, read_artifact, name)
     if artifact is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"no artifact {name!r} for trial {trial_id}",
         )
     return artifact
+
+
+async def _read_resolved_artifact(
+    resolved: ResolvedTrialArtifacts, reader: Any, *args: Any
+) -> Any:
+    try:
+        return await asyncio.to_thread(reader, resolved, *args)
+    finally:
+        resolved.close()
 
 
 async def _resolve_trial_artifacts(
