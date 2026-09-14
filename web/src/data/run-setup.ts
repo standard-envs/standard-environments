@@ -82,7 +82,11 @@ export function targetsUseGateway(
   return (
     targets.length > 0 &&
     targets.every((target) => {
-      const candidate = roster.find((entry) => entry.name === target.harness);
+      const entry = roster.find((candidate) => candidate.name === target.harness);
+      // The picked native credential decides the view (Devin, PR 379 r8).
+      const candidate = entry
+        ? agentForCredential(entry, target.gateway ? undefined : target.credentialId)
+        : undefined;
       return (
         agentUsesGatewayRoute(
           candidate,

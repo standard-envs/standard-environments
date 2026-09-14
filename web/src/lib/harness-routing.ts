@@ -321,6 +321,11 @@ export function agentUsesGatewayRoute(
   if (gateway === "litellm" && agentOffersByokModel(agent, providerModelId, credentialId)) {
     return true;
   }
+  // A native credential pick scopes the view: with it, a model the gateway
+  // also offers stays native unless `gateway` says otherwise (Devin, PR 379 r8).
+  if (agent && credentialId && gateway !== "litellm") {
+    agent = agentForCredential(agent, credentialId);
+  }
   // A self-hosted alias has no credential route to fall back to: picking one
   // is picking the platform gateway, whatever `gateway` says.
   if (agentOffersSelfHostedModel(agent, providerModelId)) return true;
