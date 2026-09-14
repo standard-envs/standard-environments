@@ -324,14 +324,44 @@ def _analysis_report_core(value: object) -> str | None:
     return _report_core(value)
 
 
-def _assert_symlink_free_analysis_job(directory: Path) -> None:
+def _assert_symlink_free_analysis_job(
+    directory: Path, *, included_directories: frozenset[str] | None = None
+) -> None:
     """Keep generic result loading inside the retained analyzer job tree."""
     for root, directory_names, file_names in os.walk(directory, followlinks=False):
         root_path = Path(root)
+        if root_path == directory and included_directories is not None:
+            directory_names[:] = [
+                name for name in directory_names if name in included_directories
+            ]
         for name in (*directory_names, *file_names):
             child = root_path / name
             if stat.S_ISLNK(child.lstat().st_mode):
                 raise ValueError("analysis job contains a symlinked evidence path")
+
+
+def _selected_analysis_directories(
+    directory: Path, selected_trial_names: frozenset[str] | None
+) -> frozenset[str] | None:
+    if selected_trial_names is None:
+        return None
+    included: set[str] = set()
+    for child in directory.iterdir():
+        if child.is_symlink() or not child.is_dir():
+            continue
+        result_path = child / "result.json"
+        if result_path.is_symlink():
+            continue
+        try:
+            payload, _raw = _read_json_object(result_path)
+        except (OSError, ValueError):
+            continue
+        task_name = payload.get("task_name")
+        if isinstance(task_name, str) and task_name.removeprefix(
+            "analyze-"
+        ) in selected_trial_names:
+            included.add(child.name)
+    return frozenset(included)
 
 
 def _embedded_analysis_cores(path: Path) -> frozenset[str]:
@@ -385,7 +415,12 @@ def _analysis_index(
     selected_trial_names: frozenset[str] | None,
 ) -> _AnalysisIndex:
     directory, job_ref = _job_directory(jobs_root, value)
-    _assert_symlink_free_analysis_job(directory)
+    included_directories = _selected_analysis_directories(
+        directory, selected_trial_names
+    )
+    _assert_symlink_free_analysis_job(
+        directory, included_directories=included_directories
+    )
     job_payload, job_raw = _read_json_object(directory / "result.json")
     job_id = _uuid(job_payload.get("id"))
     if job_id is None:
@@ -407,7 +442,9 @@ def _analysis_index(
             (cast(dict[str, Any], value), aggregate_raw)
         )
 
-    batch = _read_trial_results(directory)
+    batch = _read_trial_results(
+        directory, included_directories=included_directories
+    )
     candidate_by_target_core: dict[
         tuple[str, str], list[tuple[str, _TrialCandidate]]
     ] = {}
