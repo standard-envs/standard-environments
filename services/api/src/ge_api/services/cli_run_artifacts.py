@@ -21,7 +21,6 @@ from ge_api.services.dataset_catalog import (
     maintenance_blockers,
 )
 from ge_api.services.results import _read_trial_results, _TrialCandidate
-from ge_core.harbor.evidence import strip_reserved_fields
 
 _MAX_JSON_BYTES = 32 * 1024 * 1024
 
@@ -295,7 +294,6 @@ def _assert_unique_trial_identities(
             continue
         try:
             payload, _raw = _read_json_object(result_path)
-            payload = cast(dict[str, Any], strip_reserved_fields(payload))
         except (OSError, ValueError, RecursionError):
             continue
         trial_id = _uuid(payload.get("id"))
@@ -489,6 +487,8 @@ def _analysis_index(
         )
 
     batch = _read_trial_results(directory, included_directories=included_directories)
+    if batch.unreadable:
+        raise ValueError("analysis trial result is unreadable")
     candidate_by_target_core: dict[
         tuple[str, str], list[tuple[str, _TrialCandidate]]
     ] = {}

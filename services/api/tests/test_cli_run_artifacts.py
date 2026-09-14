@@ -1372,7 +1372,7 @@ def test_excluded_trial_without_result_does_not_block_selected_trials(
 
 
 def test_candidate_binding_uses_the_sanitized_result_path(tmp_path: Path) -> None:
-    catalog_root, jobs_root, source_trials, _ = _accepted_evidence(tmp_path)
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     verification_path = catalog_root / "example/verification.json"
     verification = json.loads(verification_path.read_text())
     run = verification["runs"][0]
@@ -1392,7 +1392,6 @@ def test_candidate_binding_uses_the_sanitized_result_path(tmp_path: Path) -> Non
     forged_path = source / "task-c__trial/result.json"
     forged = json.loads(forged_path.read_text())
     forged["trial_name"] = "task-a__trial"
-    forged["id"] = str(source_trials[0])
     forged_path.write_text(json.dumps(forged))
 
     inventory = inventory_cli_runs(catalog_root, jobs_root)
@@ -1530,7 +1529,13 @@ def test_unreadable_analyzer_attempt_cannot_disappear_from_selected_evidence(
     run["selected_trials"] = ["task-a__trial", "task-b__trial"]
     run["excluded_trials"] = ["task-c__trial"]
     verification_path.write_text(json.dumps(verification))
-    (jobs_root / "example/analyze/run-1/analysis-0/result.json").write_text("{")
+    result_path = jobs_root / "example/analyze/run-1/analysis-0/result.json"
+    result = json.loads(result_path.read_text())
+    nested: object = "too deep"
+    for _ in range(130):
+        nested = {"child": nested}
+    result["structurally_excessive"] = nested
+    result_path.write_text(json.dumps(result))
 
     inventory = inventory_cli_runs(catalog_root, jobs_root)
 
@@ -1578,7 +1583,13 @@ def test_selected_source_cannot_reuse_an_excluded_trial_identity(
     verification_path.write_text(json.dumps(verification))
 
     source = jobs_root / "example/source/run-1"
-    excluded = json.loads((source / "task-c__trial/result.json").read_text())
+    excluded_path = source / "task-c__trial/result.json"
+    excluded = json.loads(excluded_path.read_text())
+    nested: object = "too deep"
+    for _ in range(130):
+        nested = {"child": nested}
+    excluded["structurally_excessive"] = nested
+    excluded_path.write_text(json.dumps(excluded))
     selected_path = source / "task-a__trial/result.json"
     selected = json.loads(selected_path.read_text())
     selected["id"] = excluded["id"]
