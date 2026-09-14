@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -800,7 +801,7 @@ async def test_owner_can_launch_and_read_completed_trial_analysis(
 
 
 async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
-    client, session, corpus, tmp_path
+    client, session, corpus, tmp_path, api_app
 ) -> None:
     trial = corpus["benchmark_trial"]
     source_output = tmp_path / "source" / "jobs" / "source-job"
@@ -810,10 +811,12 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     trajectory = trial_dir / "agent" / "trajectory.json"
     trajectory.write_text(json.dumps({"schema_version": "ATIF-v1.7", "secret": secret}))
     trajectory.chmod(0o600)
+    stored = await api_app.state.services.storage.put_dir_layered(source_output)
+    shutil.rmtree(source_output)
     source = JobSubmission(
         submitted_by=RUNNER,
         status=RunStatus.SUCCEEDED,
-        output_dir=str(source_output),
+        output_dir=f"/other-host/cli-cache/{stored.digest.replace(':', '-')}",
         harbor_job_config={},
     )
     session.add(source)
@@ -838,7 +841,12 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     job = await session.get(JobSubmission, analysis.job_id)
     assert job is not None
 
-    wrapper = await prepare_trial_analysis(session, job)
+    wrapper = await prepare_trial_analysis(
+        session,
+        job,
+        storage=api_app.state.services.storage,
+        artifact_cache_root=tmp_path / "analysis-source-cache",
+    )
 
     copied = wrapper / "environment" / "trial" / "agent" / "trajectory.json"
     assert copied.is_file()

@@ -34,17 +34,17 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import fcntl
 import json
 import mimetypes
 import os
 import re
-import shutil
 import stat
 import tarfile
 import threading
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -62,7 +62,11 @@ from ge_core.codex_projection import TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
-from ge_core.layer_manifest import LayerManifestError, decode_layer_manifest
+from ge_core.layer_manifest import (
+    LayerManifestError,
+    decode_layer_manifest,
+    digest_bytes,
+)
 from ge_core.live_trajectory import safe_trial_directory
 from ge_core.native_projection_registry import (
     SAME_FILE_PROJECTED_AGENTS,
@@ -74,6 +78,9 @@ from ge_core.scrubber import scrub
 
 #: The same shape ``ge_worker.native_tail`` accepts for an agent transcript.
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+
+# A layered manifest is metadata; reject pathological objects before decoding.
+_MAX_ARTIFACT_MANIFEST_BYTES = 32 * 1024 * 1024
 
 #: What one fetch may return. A long run's transcript is larger than this
 #: (210 KiB after four minutes of antigravity, so hours are plausible), which
@@ -245,10 +252,23 @@ async def resolve_retained_output_dir(
         pass
     if storage is None or artifact_cache_root is None or digest is None:
         return path
+    target = bundle_path(artifact_cache_root, digest)
+    try:
+        if target.is_dir() and any(target.iterdir()):
+            return target
+    except OSError:
+        pass
     if before_recovery is not None:
         await before_recovery()
     try:
-        raw_manifest = await storage.get_bytes(digest)
+        raw_manifest = await storage.get_prefix(
+            digest, _MAX_ARTIFACT_MANIFEST_BYTES + 1
+        )
+        if (
+            len(raw_manifest) > _MAX_ARTIFACT_MANIFEST_BYTES
+            or digest_bytes(raw_manifest) != digest
+        ):
+            return path
         entries = decode_layer_manifest(raw_manifest)
     except FileNotFoundError:
         return path
@@ -263,39 +283,50 @@ async def resolve_retained_output_dir(
         or file_count > max_cache_files
     ):
         return path
-    async with _ARTIFACT_RECOVERY_LOCK:
-        target = bundle_path(artifact_cache_root, digest)
+    async with _ARTIFACT_RECOVERY_LOCK, _exclusive_artifact_cache(artifact_cache_root):
         try:
             if target.is_dir() and any(target.iterdir()):
-                await asyncio.to_thread(os.utime, target)
                 return target
         except OSError:
             pass
-        await asyncio.to_thread(
-            _prune_artifact_cache,
+        has_capacity = await asyncio.to_thread(
+            _artifact_cache_has_capacity,
             artifact_cache_root,
             required_bytes=logical_bytes,
             max_bytes=max_cache_bytes,
             required_files=file_count,
             max_files=max_cache_files,
         )
-        recovered = await materialise_bundle(storage, digest, artifact_cache_root)
-        await asyncio.to_thread(os.utime, recovered)
-        return recovered
+        if not has_capacity:
+            return path
+        return await materialise_bundle(storage, digest, artifact_cache_root)
 
 
-def _prune_artifact_cache(
+@asynccontextmanager
+async def _exclusive_artifact_cache(root: Path) -> AsyncIterator[None]:
+    """Serialize cache admission across API and worker processes."""
+    root = Path(root)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle = (root / ".recovery.lock").open("a+b")
+    try:
+        await asyncio.to_thread(fcntl.flock, handle.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        await asyncio.to_thread(fcntl.flock, handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def _artifact_cache_has_capacity(
     root: Path,
     *,
     required_bytes: int,
     max_bytes: int,
     required_files: int,
     max_files: int,
-) -> None:
-    """Evict least-recently-used complete snapshots until one restore fits."""
+) -> bool:
+    """Return whether a restore fits without deleting a snapshot being read."""
     root = Path(root)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    entries: list[tuple[int, int, int, Path]] = []
     total = 0
     total_files = 0
     for candidate in root.iterdir():
@@ -308,21 +339,14 @@ def _prune_artifact_cache(
                 if not item.is_symlink() and item.is_file()
             ]
             size = sum(item.stat(follow_symlinks=False).st_size for item in files)
-            touched = candidate.stat().st_mtime_ns
         except OSError:
             continue
         total += size
         total_files += len(files)
-        entries.append((touched, size, len(files), candidate))
-    for _touched, size, file_count, candidate in sorted(entries):
-        if (
-            total + required_bytes <= max_bytes
-            and total_files + required_files <= max_files
-        ):
-            break
-        shutil.rmtree(candidate, ignore_errors=True)
-        total -= size
-        total_files -= file_count
+    return (
+        total + required_bytes <= max_bytes
+        and total_files + required_files <= max_files
+    )
 
 
 def trial_traces_visible_to(principal: Principal) -> sa.ColumnElement[bool]:

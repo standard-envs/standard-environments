@@ -195,10 +195,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
             await listener.close()
         finally:
-            artifact_storage = app.state.artifact_storage
-            if hasattr(artifact_storage, "close"):
-                await artifact_storage.close()
-            await dispose_engine()
+            try:
+                artifact_storage = app.state.artifact_storage
+                if hasattr(artifact_storage, "close"):
+                    await artifact_storage.close()
+            finally:
+                await dispose_engine()
 
 
 async def _validation_error_without_echo(

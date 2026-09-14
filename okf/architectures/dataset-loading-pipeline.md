@@ -333,9 +333,10 @@ The stored `output_dir` keeps the importer host's content-addressed cache path.
 After authorization, another API host decodes its digest, closes the database
 session, and recovers the exact layered snapshot through a dedicated storage
 adapter. Manifest preflight enforces per-snapshot byte and file limits. The
-local artifact cache enforces total byte and file limits and evicts its least
-recently used complete snapshots. Missing, non-layered, or over-budget snapshots
-retain the existing unavailable-artifact response.
+local artifact cache enforces total byte and file limits under a cross-process
+admission lock. Complete snapshots are immutable and never evicted from beneath
+an active reader; a restore that cannot fit retains the existing unavailable-artifact
+response. Warm cache reads do not depend on object storage availability.
 
 ## Configuration Reference
 

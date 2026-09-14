@@ -100,8 +100,7 @@ class ApiSettings(BaseSettings):
     dataset_import_snapshot_parent: Path = (
         Path.home() / "HDD14TB/envelopes/.import-snapshots"
     )
-    #: Cold imported-trial reads restore one per-trial snapshot. Bound both the
-    #: individual restore and its host-local LRU cache.
+    #: Bound each cold imported-trial restore and the host-local shared cache.
     trial_artifact_snapshot_max_bytes: int = Field(default=2 * 1024**3, gt=0)
     trial_artifact_cache_max_bytes: int = Field(default=8 * 1024**3, gt=0)
     trial_artifact_snapshot_max_files: int = Field(default=100_000, gt=0)

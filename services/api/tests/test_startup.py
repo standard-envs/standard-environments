@@ -146,6 +146,43 @@ async def test_lifespan_disposes_engine_when_listener_close_fails(monkeypatch) -
     assert events == ["started", "close failed", "engine disposed"]
 
 
+async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(
+    monkeypatch,
+) -> None:
+    events: list[str] = []
+
+    class Listener:
+        def __init__(self, *_args) -> None:
+            return None
+
+        async def start(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            events.append("listener closed")
+
+    class FailingStorage:
+        async def close(self) -> None:
+            events.append("storage close failed")
+            raise RuntimeError("storage close failed")
+
+    async def dispose_engine() -> None:
+        events.append("engine disposed")
+
+    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
+    monkeypatch.setattr(
+        main_module, "build_object_storage", lambda _settings: FailingStorage()
+    )
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+    app = create_app(ApiSettings())
+
+    with pytest.raises(RuntimeError, match="storage close failed"):
+        async with lifespan(app):
+            pass
+
+    assert events == ["listener closed", "storage close failed", "engine disposed"]
+
+
 def test_api_mcp_catalog_root_is_explicit_configuration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

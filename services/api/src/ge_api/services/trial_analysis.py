@@ -36,11 +36,18 @@ from ge_api.services.credentials import (
     unusable_reason,
 )
 from ge_api.services.trial_artifacts import (
+    DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    DEFAULT_ARTIFACT_CACHE_MAX_FILES,
+    DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
     ResolvedTrialArtifacts,
     read_artifact,
+    resolve_retained_output_dir,
 )
+from ge_core.live_trajectory import safe_trial_directory
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialHealth, CredentialRole
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
 
 TRIAL_ANALYZE_KIND = "trial_analyze"
@@ -407,17 +414,30 @@ async def trial_analysis_readiness(
     )
 
 
-def _resolved_source(trial: Trial, source_job: JobSubmission) -> ResolvedTrialArtifacts:
-    from ge_core.live_trajectory import safe_trial_directory
-
-    if source_job.output_dir is None:
-        raise TrialAnalysisRefused("source trial artifacts are not retained")
-    trial_dir = safe_trial_directory(Path(source_job.output_dir), trial.trial_name)
+def _resolved_source(
+    *,
+    trial_id: UUID,
+    trial_name: str,
+    agent_name: str,
+    output_dir: Path,
+) -> ResolvedTrialArtifacts:
+    try:
+        trial_dir = safe_trial_directory(output_dir, trial_name)
+        if not trial_dir.is_dir():
+            raise TrialAnalysisRefused("source trial artifacts are unavailable")
+        resolved_output = output_dir.resolve()
+        job_dir = (
+            resolved_output
+            if (resolved_output / "harbor.log").is_file()
+            else resolved_output.parent.parent
+        )
+    except (OSError, ValueError) as exc:
+        raise TrialAnalysisRefused("source trial artifacts are unavailable") from exc
     return ResolvedTrialArtifacts(
-        trial_id=trial.trial_id,
+        trial_id=trial_id,
         trial_dir=trial_dir,
-        job_dir=Path(source_job.output_dir).resolve().parent.parent,
-        agent_name=trial.agent_name,
+        job_dir=job_dir,
+        agent_name=agent_name,
     )
 
 
@@ -438,25 +458,55 @@ def read_trial_analysis_report(
     return value, None
 
 
-async def prepare_trial_analysis(session: AsyncSession, job: JobSubmission) -> Path:
+async def prepare_trial_analysis(
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    storage: ObjectStorage | None = None,
+    artifact_cache_root: Path | None = None,
+    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
+) -> Path:
     """Build Harbor's wrapper from a bounded, scrubbed trial snapshot."""
-    analysis = await session.get(TrialAnalysis, job.job_id)
+    analysis_job_id = job.job_id
+    analysis = await session.get(TrialAnalysis, analysis_job_id)
     if analysis is None:
         raise TrialAnalysisRefused("analysis job lost its source association")
     trial = await session.get(Trial, analysis.source_trial_id)
     if trial is None or trial.job_id is None:
         raise TrialAnalysisRefused("analysis source trial is unavailable")
     source_job = await _load_job(session, trial.job_id)
-    if source_job is None:
+    if source_job is None or source_job.output_dir is None:
         raise TrialAnalysisRefused("analysis source job is unavailable")
-    resolved = _resolved_source(trial, source_job)
-
     wrapper = Path(job.harbor_job_config["tasks"][0]["path"])
-    snapshot = wrapper.parent / f"analysis-source-{job.job_id}"
+    trial_id = trial.trial_id
+    trial_name = trial.trial_name
+    agent_name = trial.agent_name
+    harbor_payload = trial.harbor_payload
+    output_dir = await resolve_retained_output_dir(
+        source_job.output_dir,
+        storage=storage,
+        artifact_cache_root=artifact_cache_root,
+        before_recovery=session.close,
+        max_snapshot_bytes=max_snapshot_bytes,
+        max_cache_bytes=max_cache_bytes,
+        max_snapshot_files=max_snapshot_files,
+        max_cache_files=max_cache_files,
+    )
+    resolved = _resolved_source(
+        trial_id=trial_id,
+        trial_name=trial_name,
+        agent_name=agent_name,
+        output_dir=output_dir,
+    )
+
+    snapshot = wrapper.parent / f"analysis-source-{analysis_job_id}"
     snapshot.mkdir(parents=True, exist_ok=True)
     (snapshot / "trial.log").write_text("retained scrubbed trial snapshot\n")
     (snapshot / "result.json").write_text(
-        scrub(json.dumps(trial.harbor_payload, ensure_ascii=False, indent=2))
+        scrub(json.dumps(harbor_payload, ensure_ascii=False, indent=2))
     )
     for name in ("agent/trajectory.json", "verifier/reward-details.json"):
         artifact = read_artifact(resolved, name)
@@ -486,6 +536,9 @@ async def prepare_trial_analysis(session: AsyncSession, job: JobSubmission) -> P
         dest=wrapper,
     )
     digest = harbor_content_digest(wrapper)
+    analysis = await session.get(TrialAnalysis, analysis_job_id)
+    if analysis is None:
+        raise TrialAnalysisRefused("analysis job lost its source association")
     if analysis.wrapper_digest is None:
         analysis.wrapper_digest = digest
     elif analysis.wrapper_digest != digest:
@@ -519,9 +572,14 @@ async def record_trial_analysis(
         return
     result_trial = trials[0]
     result_job = await _load_job(session, job_id)
-    if result_job is None:
+    if result_job is None or result_job.output_dir is None:
         raise TrialAnalysisRefused("analysis job disappeared")
-    trial_dir = _resolved_source(result_trial, result_job).trial_dir
+    trial_dir = _resolved_source(
+        trial_id=result_trial.trial_id,
+        trial_name=result_trial.trial_name,
+        agent_name=result_trial.agent_name,
+        output_dir=Path(result_job.output_dir),
+    ).trial_dir
     candidates = (
         trial_dir / "artifacts" / "analysis.json",
         trial_dir / "analysis.json",

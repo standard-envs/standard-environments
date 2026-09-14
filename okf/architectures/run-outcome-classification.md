@@ -206,7 +206,8 @@ under the serving API's own `bundle_root/trial-artifacts` cache. The existing
 bundle materializer verifies content and atomically converges concurrent reads.
 Non-content-addressed runner paths keep their local behavior. Imported runs are
 shown as recorded trajectory playback; this recovery does not synthesize live
-events or alter outcome classification.
+events or alter outcome classification. Worker-side completed-trial analysis
+uses the same digest recovery before assembling its scrubbed analyzer input.
 
 ## Backfill
 

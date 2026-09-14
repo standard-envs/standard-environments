@@ -136,7 +136,7 @@ async def test_retained_snapshot_larger_than_read_budget_is_not_materialised(
 
 
 @pytest.mark.asyncio
-async def test_retained_snapshot_cache_evicts_oldest_complete_entry(
+async def test_retained_snapshot_cache_refuses_restore_when_full(
     tmp_path: Path,
 ) -> None:
     _source_job, source_trial, trial_name = _write_source(tmp_path)
@@ -169,8 +169,55 @@ async def test_retained_snapshot_cache_evicts_oldest_complete_entry(
         max_cache_bytes=limit,
     )
 
-    assert not first.exists()
-    assert second.is_dir()
+    assert first.is_dir()
+    assert second == Path("/other-host") / stored[1].digest.replace(":", "-")
+    assert not second.exists()
+
+
+@pytest.mark.asyncio
+async def test_warm_retained_snapshot_cache_does_not_read_storage(
+    tmp_path: Path,
+) -> None:
+    _source_job, source_trial, trial_name = _write_source(tmp_path)
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(source_trial, snapshot / trial_name)
+    storage = LocalFileStorage(tmp_path / "object-store")
+    stored = await storage.put_dir_layered(snapshot)
+    importer_path = Path("/other-host/cache") / stored.digest.replace(":", "-")
+    cache = tmp_path / "api-cache"
+    first = await resolve_retained_output_dir(
+        importer_path, storage=storage, artifact_cache_root=cache
+    )
+
+    class _UnavailableStorage:
+        async def get_prefix(self, _digest: str, _max_bytes: int) -> bytes:
+            raise AssertionError("warm cache must not read storage")
+
+    second = await resolve_retained_output_dir(
+        importer_path, storage=_UnavailableStorage(), artifact_cache_root=cache
+    )
+
+    assert second == first
+
+
+@pytest.mark.asyncio
+async def test_retained_snapshot_manifest_read_is_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_api.services import trial_artifacts
+
+    storage = LocalFileStorage(tmp_path / "object-store")
+    stored = await storage.put_bytes(b"123456789")
+    importer_path = Path("/other-host/cache") / stored.digest.replace(":", "-")
+    monkeypatch.setattr(trial_artifacts, "_MAX_ARTIFACT_MANIFEST_BYTES", 8)
+
+    resolved = await resolve_retained_output_dir(
+        importer_path,
+        storage=storage,
+        artifact_cache_root=tmp_path / "api-cache",
+    )
+
+    assert resolved == importer_path
 
 
 @pytest.mark.asyncio

@@ -514,9 +514,7 @@ def api_app(
         litellm_proxy=None,
         model_gateway=InertOpenRouterGateway(),
     )
-    # Production gives artifact reads their own adapter and materialisation
-    # semaphore while both adapters address the same GCS bucket. Mirror that
-    # topology locally: distinct adapter instances over one content store.
+    # Mirror production: distinct adapters and semaphores over one content store.
     app.state.artifact_storage = LocalFileStorage(tmp_path / "blobs")
 
     class _SuiteSession:
