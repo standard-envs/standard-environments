@@ -140,6 +140,72 @@ def test_openrouter_route_uses_private_role_channel_and_exact_harbor_config(
         )
 
 
+def test_a_reasoning_effort_kwarg_rides_beside_the_admitted_route(
+    tmp_path: Path,
+) -> None:
+    """Agent model effort (2026-09-14): Harbor `agents[].kwargs` on an admitted
+    route is not a route change, and only flat scalars may reach Harbor."""
+    observed = datetime.now(UTC)
+    route = ModelRoute(
+        route_id=uuid4(),
+        gateway_kind=GatewayKind.DIRECT_OPENROUTER,
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=uuid4(),
+        credential_source=CredentialSource.BYO_API_KEY,
+        endpoint="https://snapshot.openrouter.example/api/v1",
+        catalog_observed_at=observed,
+        fresh_until=observed + timedelta(minutes=5),
+        targets=(
+            ModelRouteTarget(
+                ordinal=0,
+                harness="codex",
+                provider_model_id="openai/gpt-4.1",
+                harbor_model_name="openrouter/openai/gpt-4.1",
+                price=ModelPrice(
+                    input_usd_per_token=Decimal("0.000001"),
+                    output_usd_per_token=Decimal("0.000002"),
+                    observed_at=observed,
+                ),
+            ),
+        ),
+        total_estimated_usd=Decimal("0.3"),
+        runtime=ProviderRuntimeRoute(
+            api_key_env="OPENROUTER_API_KEY",
+            base_url_env="OPENROUTER_BASE_URL",
+            base_url="https://snapshot.openrouter.example/api/v1",
+        ),
+    )
+    entry = {
+        "name": "codex",
+        "model_name": "openrouter/openai/gpt-4.1",
+        "kwargs": {"reasoning_effort": "xhigh"},
+    }
+    spec = _spec(
+        harbor_job_config={"agents": [entry]},
+        credential=env_for(
+            CredentialProvider.OPENROUTER,
+            CredentialKind.API_KEY,
+            "sk-or-v1-runner-route-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        ),
+        model_route=route,
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    config = runner._render_config(spec)
+
+    assert config["agents"] == [entry]
+    with pytest.raises(UnsafeModelRoute, match="flat scalars"):
+        runner._render_config(
+            spec.model_copy(
+                update={
+                    "harbor_job_config": {
+                        "agents": [{**entry, "kwargs": {"nested": {"a": 1}}}]
+                    }
+                }
+            )
+        )
+
+
 async def _await_terminal(runner: LocalHarborRunner, handle, *, timeout: float = 10.0):
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:

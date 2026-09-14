@@ -1109,6 +1109,41 @@ async def test_legacy_retry_spend_remains_readable_across_group_routes(
     )
 
 
+async def test_an_effortless_replay_matches_a_group_hashed_before_model_effort_existed(
+    client, session, users
+) -> None:
+    """Devin (PR 384): a pre-PR group's digest has no `model_effort` key at all;
+    an identical effort-less replay must still return that group, not 409."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    request = _request(dataset_id, tasks, key="pre-effort-digest")
+    body = RunGroupSubmitRequest.model_validate(request)
+    pre_pr_intent = body.model_dump(mode="json")
+    del pre_pr_intent["run"]["model_effort"]
+    if body.run.parallelism is None:
+        pre_pr_intent["run"].pop("parallelism", None)
+    pre_pr_intent["selection"]["task_ids"] = sorted(
+        pre_pr_intent["selection"]["task_ids"]
+    )
+    pre_pr_digest = canonical_run_group_digest(pre_pr_intent)
+    assert run_groups_service.request_intent_digest(body) == pre_pr_digest
+    legacy_intent = dict(pre_pr_intent, run=dict(pre_pr_intent["run"]))
+    legacy_intent["run"].pop("automatic_retry")
+    assert run_groups_service._legacy_default_retry_digest(body) == (
+        canonical_run_group_digest(legacy_intent)
+    )
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group = await session.get(RunGroup, UUID(created.json()["group_id"]))
+    assert group is not None
+    group.request_digest = pre_pr_digest
+    await session.flush()
+
+    replay = await client.post("/run-groups", json=request, headers=as_user(USER))
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["group_id"] == created.json()["group_id"]
+
+
 async def test_default_retry_authority_accepts_a_legacy_request_digest(
     client, session, users
 ) -> None:
@@ -1118,6 +1153,8 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     legacy_intent = body.model_dump(mode="json")
     legacy_intent["run"].pop("automatic_retry")
     legacy_intent["run"].pop("parallelism")
+    # A genuine pre-154 row predates `model_effort` (PR 384) and has no key at all.
+    legacy_intent["run"].pop("model_effort")
     legacy_intent["selection"]["task_ids"] = sorted(
         legacy_intent["selection"]["task_ids"]
     )
@@ -5722,6 +5759,55 @@ async def test_all_selection_is_atomic_when_one_task_is_not_visible(
     assert refused.status_code == 409
     assert accepted.status_code == 202, accepted.text
     assert accepted.json()["selected_task_count"] == 3
+
+
+async def test_reasoning_effort_separates_run_group_fingerprints(
+    client, session, users, fake_catalogs
+) -> None:
+    """Devin (PR 384): a different reasoning effort is a different execution
+    policy, so two otherwise identical groups must not share a comparison cohort."""
+    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    dataset_id, tasks = await _benchmark(session, count=1)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "effort cohorts",
+            "secret": "sk-proj-" + "R3vTq8w" * 7,
+        },
+        headers=as_user(USER),
+    )
+    assert credential.status_code == 201, credential.text
+
+    def request(key: str, effort: str) -> dict:
+        return {
+            "dataset_id": str(dataset_id),
+            "selection": {"mode": "subset", "task_ids": [str(tasks[0].task_id)]},
+            "idempotency_key": key,
+            "run": {
+                "agents": ["codex"],
+                "models": ["openai/gpt-5.4-mini"],
+                "model_effort": effort,
+                "sandbox": {"provider": "docker"},
+            },
+        }
+
+    low = await client.post(
+        "/run-groups", json=request("low", "low"), headers=as_user(USER)
+    )
+    high = await client.post(
+        "/run-groups", json=request("xhigh", "xhigh"), headers=as_user(USER)
+    )
+
+    assert low.status_code == 202, low.text
+    assert high.status_code == 202, high.text
+    assert low.json()["comparison_fingerprint"] != high.json()["comparison_fingerprint"]
+    child = await session.get(JobSubmission, UUID(high.json()["children"][0]["job_id"]))
+    assert child is not None
+    assert child.harbor_job_config["agents"][0]["kwargs"] == {
+        "reasoning_effort": "xhigh"
+    }
 
 
 async def test_group_freezes_resolved_credential_target_and_sandbox(

@@ -78,6 +78,9 @@ export type StartRunInput = RunSubject & {
   /** Legacy single-agent path. */
   readonly agent?: string;
   readonly model?: string;
+  /** Reasoning effort for the single native agent; the server checks it
+   *  against the provider row and the live catalog model (2026-09-14). */
+  readonly modelEffort?: string;
   /** Ordered live-catalog path; credential identity is coherent at request level. */
   readonly targets?: readonly Pick<
     RunTargetSelection,
@@ -331,6 +334,7 @@ const agentRosterWireSchema = z
     credential_choices: z.array(agentCredentialChoiceWireSchema).default([]),
     credential_choice_required: z.boolean().default(false),
     credential_choice_overflow: z.number().int().nonnegative().default(0),
+    accepts_model_effort: z.boolean().default(false),
     reason: z.string().min(1).nullable(),
     model_catalog: agentModelCatalogWireSchema,
     routing: harnessRoutingWireSchema,
@@ -586,6 +590,7 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
         : {
             agents: [input.agent],
             ...(input.model ? { models: [input.model] } : {}),
+            ...(input.modelEffort ? { model_effort: input.modelEffort } : {}),
           }),
       ...(input.credentialId ? { credential_id: input.credentialId } : {}),
       ...(input.gateway ? { gateway: input.gateway } : {}),
@@ -993,6 +998,7 @@ export async function fetchAgentRoster(
       ...(agent.credential_choice_overflow > 0
         ? { credentialChoiceOverflow: agent.credential_choice_overflow }
         : {}),
+      ...(agent.accepts_model_effort ? { acceptsModelEffort: true } : {}),
       ...(agent.reason ? { reason: agent.reason } : {}),
       routing: {
         classification: agent.routing.classification,

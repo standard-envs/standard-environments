@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-14T21:31:12.212191+00:00",
+    "extracted_at": "2026-09-14T21:51:46.411597+00:00",
     "root_path": ".",
     "node_count": 349,
     "edge_count": 868,
@@ -304,7 +304,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "26c1946c4430297eae34e373497f8d310195acbeb545d6a725ae9e45a1994f59",
+        "sha256": "a6394094842294ef50f488f6466a9fafecfbd95d93825052f6f54906ff56aaf7",
         "word_count": 942,
         "verified_count": 1
       }
@@ -558,8 +558,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f1a37acdfe521dede6fb90b03c674ddea52d9f638317d952fda400976f4b7729",
-        "word_count": 4853,
+        "sha256": "90e7f0fb0196c5f50d8fb4487fb2030bda37ad56940c7ee44800d22e8793c334",
+        "word_count": 4921,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -620,7 +620,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "bc22ae23fe9dfa99fc061f374da3a2ee81457218ab65ec5b77c457083e5ca68c",
+        "sha256": "333bac63bfd53625402f768c977b37c325ba20385d9284a161aaf22ecc099e34",
         "word_count": 2125,
         "verified_count": 1
       }
@@ -702,7 +702,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "6003e6f950b08b818c7531df1fb85105a98f716c9e84f9f3ae0cf63b36c2c7fc",
+        "sha256": "b4ea5dc0532fae92a1da01b522d3b65a8a00b2cf555691edb1fe438136af40ca",
         "word_count": 2485,
         "verified_count": 1
       }
@@ -729,7 +729,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "87f8fe83614d0562220a7b571772786a1f8aedc5432ac3384e271ccb6970ea56",
+        "sha256": "48a0c0538c0c737b4df77e5ff3c3e46ec0e143e4e061c620afab9f864427478e",
         "word_count": 3105,
         "verified_count": 1
       }
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-13T14:23:27Z",
+      "timestamp": "2026-09-14T20:00:56Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2e7be8755e2e760ffc381b0b90c94d448f4884d845e768c2070a44a6d4d6a1d3",
-        "word_count": 2825,
+        "sha256": "7d3503fca35bc7e5b089f53faa564fb7723ad66d9d804f91ae58714b9db60be2",
+        "word_count": 2981,
         "verified_count": 1
       }
     },
@@ -873,8 +873,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c33bb9fc45339e0c2da075c4c412a06455f136ffdd524bf90b725a25f3ac8211",
-        "word_count": 1781,
+        "sha256": "aba7ec4d4a80dc2b676197f8b2cc2d8bf8ab04fd1e9e76c37c151db3a7e7c408",
+        "word_count": 1863,
         "verified_count": 1
       }
     },
@@ -983,7 +983,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "14b44e2630a526f131aa0773b426e2dd370f9cf81018bd5de185cd8a9fa2f896",
+        "sha256": "526c94ead0baf3e84db89e53e030eb6319ed41752003f6cf733b863113171d95",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1678,8 +1678,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "246ea83522c6e0429b58c1db2f7a3aacbb3827937c4ba7a1ce27a5f4421a1f63",
-        "word_count": 2436,
+        "sha256": "8743f23217d7659f8b3482bce2a99caf4993652f915fda6965ab25ea2ad70ddb",
+        "word_count": 2542,
         "verified_count": 1
       }
     },
@@ -1757,8 +1757,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e25cdec2221312ff5ec3633e240b5022ea03f62c36b2d5ba761e208ec78312e0",
-        "word_count": 1436,
+        "sha256": "753c2a7444652edb6048a07b395e7647d74130186dffb0c705c1272944c3786f",
+        "word_count": 1478,
         "verified_count": 1
       }
     },
@@ -11390,7 +11390,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "conversion-import-boundary.md",
-        "line_number": 282,
+        "line_number": 289,
         "raw_target": "conversion-import-boundary.md"
       }
     },
@@ -11404,7 +11404,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "temporal-orchestration.md",
-        "line_number": 282,
+        "line_number": 289,
         "raw_target": "temporal-orchestration.md"
       }
     },
@@ -11418,7 +11418,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-vm-gcp-batch.md",
-        "line_number": 301,
+        "line_number": 308,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -11432,7 +11432,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "content-addressed-storage.md",
-        "line_number": 301,
+        "line_number": 308,
         "raw_target": "content-addressed-storage.md"
       }
     },
@@ -11446,7 +11446,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 414,
+        "line_number": 421,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },
@@ -12425,7 +12425,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 159,
+        "line_number": 176,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12439,7 +12439,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 160,
+        "line_number": 177,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -12454,7 +12454,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 161,
+        "line_number": 178,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -12468,7 +12468,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 161,
+        "line_number": 178,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12482,7 +12482,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 171,
+        "line_number": 188,
         "raw_target": "aws-batch.md"
       }
     },
@@ -12496,7 +12496,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 233,
+        "line_number": 250,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -13530,7 +13530,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "PR #298",
-        "line_number": 197,
+        "line_number": 206,
         "raw_target": "https://github.com/davidbzyk/general-environments/pull/298"
       }
     },
@@ -13544,7 +13544,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 204,
+        "line_number": 213,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },
@@ -13558,7 +13558,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "worker recovery",
-        "line_number": 236,
+        "line_number": 245,
         "raw_target": "../runbooks/worker-loop.md#automatic-runner-image-recovery-2026-09-10",
         "anchor": "automatic-runner-image-recovery-2026-09-10"
       }
@@ -17160,7 +17160,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 188,
+        "line_number": 197,
         "raw_target": "../architectures/run-outcome-classification.md"
       }
     },
@@ -17174,7 +17174,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 251,
+        "line_number": 260,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

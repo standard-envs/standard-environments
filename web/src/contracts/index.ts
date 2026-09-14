@@ -360,6 +360,9 @@ export interface RunTargetSelection {
   readonly gateway?: "litellm";
   readonly credentialId?: string;
   readonly credentialSource?: CredentialSource;
+  /** Reasoning effort for the native route; absent means the model's default.
+   *  Offered only when the picked catalog model lists `efforts` (2026-09-14). */
+  readonly modelEffort?: string;
   /** The pick's own source freshness (PR 236, Greptile P1): lets launch
    *  validation trust a live-fresh pick over a stale embedded snapshot. */
   readonly modelFreshness?: CatalogFreshness;
@@ -423,6 +426,9 @@ export interface AgentRosterEntry {
   readonly credentialChoiceRequired?: boolean;
   /** Runnable credentials the server left off `credentialChoices` (per-agent cap). */
   readonly credentialChoiceOverflow?: number;
+  /** The provider row names a Harbor reasoning-effort kwarg; the effort
+   *  control is offered only where launch honours it (2026-09-14). */
+  readonly acceptsModelEffort?: boolean;
   /** Server-authored and rendered verbatim; unavailable agents are visible
    *  because hiding one makes the remedy impossible to discover. */
   readonly reason?: string;

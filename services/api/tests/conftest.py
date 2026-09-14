@@ -27,8 +27,9 @@ from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
 )
 
 
-def fake_live_catalog_service(**slugs_by_provider: list[str]):
-    """Hermetic live catalogs by provider id (191): CI has no CLIs or keys."""
+def fake_live_catalog_service(**slugs_by_provider: list):
+    """Hermetic live catalogs by provider id (191): CI has no CLIs or keys.
+    An entry is a slug, or `(slug, efforts)` for a model with reasoning tiers."""
     from ge_core.adapters.model_catalogs import build_model_catalog_service
     from ge_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
@@ -52,8 +53,12 @@ def fake_live_catalog_service(**slugs_by_provider: list[str]):
                             provider_model_id=slug,
                             harbor_model_name=row.harbor_model_name(slug),
                             display_name=slug,
+                            efforts=tuple(efforts),
                         )
-                        for slug in slugs
+                        for slug, efforts in (
+                            entry if isinstance(entry, tuple) else (entry, ())
+                            for entry in slugs
+                        )
                     ),
                     observed_at=None,
                     fresh_until=None,

@@ -194,7 +194,14 @@ source-to-task conversion row, so source members cannot be permuted among
 otherwise approved task trees. The enclosing admission receipt, complete
 conversion index, and control rows must match that approval exactly;
 producer-authored identity strings or evidence cannot create or widen an
-exception by adding or rewriting an uncalibrated task.
+exception.
+The policy lists only the approved sub-perfect controls. The same sampled
+oracle document may include additional admitted tasks when their retained
+trial rows have zero exceptions and reward exactly `1.0`; those rows remain
+under the ordinary oracle contract. Real-agent coverage must be contained in
+the union of the approved calibrated controls and those ordinary perfect
+controls. A missing row, reward drift, an unapproved sub-perfect row, or real
+coverage outside that union fails the complete-oracle check.
 Expected rewards must be finite and strictly between zero and one; a perfect
 oracle uses the ordinary contract and a zero-reward oracle remains incomplete.
 Full admission also rejects an empty or duplicate control scope, a policy that

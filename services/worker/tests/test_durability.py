@@ -74,7 +74,7 @@ from ge_worker import store
 from ge_worker.image_build import IMAGE_BUILD_KIND
 from ge_worker.ingest import ingest_job_result as real_ingest_job_result
 from ge_worker.schema_gate import WorkerRestartRequired
-from ge_worker.service import JobService
+from ge_worker.service import JobService, PollOutcome
 from ge_worker.settings import WorkerSettings
 from ge_worker.trial_watcher import TrialWatcher
 
@@ -4837,3 +4837,39 @@ async def test_gcp_image_success_does_not_release_an_aws_job(session, users):
     await session.flush()
     claimed = await store.claim(session, environments=("awsbatch",))
     assert claimed is not None and claimed.job_id == job.job_id
+
+
+async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """2026-09-14: a poll's rollback expired the rows the tick still held; the
+    next read raised `MissingGreenlet` and the remaining jobs were skipped."""
+    service = make_service(session, runner, worker_settings)
+    runner.status_value = RunStatus.RUNNING
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    first = await service.claim_and_launch(session)
+    second = await service.claim_and_launch(session)
+    assert first is not None and second is not None
+    first_id, second_id = first.job_id, second.job_id
+    await session.flush()
+
+    polled: list[UUID] = []
+    real_poll = service.poll
+
+    async def poll_with_a_rollback(poll_session, job):
+        job_id = job.job_id  # read before the rollback, as production does
+        polled.append(job_id)
+        if job_id == first_id:
+            # `_retry_after_terminal_error`: partial ingest flushed, then undone.
+            job.last_error = "terminal result processing failed"
+            await poll_session.flush()
+            await poll_session.rollback()
+            return PollOutcome(job_id=job_id, status=RunStatus.RUNNING)
+        return await real_poll(poll_session, job)
+
+    monkeypatch.setattr(service, "poll", poll_with_a_rollback)
+
+    await service.tick()
+
+    assert polled == [first_id, second_id]

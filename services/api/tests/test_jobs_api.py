@@ -3153,6 +3153,147 @@ async def test_submission_persists_allowed_model_with_exact_credential(
     assert str(binding.credential_id) == credential_id
 
 
+def test_model_effort_kwargs_follow_the_provider_row_and_catalog_model() -> None:
+    """Agent model effort (2026-09-14): the provider row names the Harbor kwarg
+    and vocabulary; every present catalog model must list the tier, none means none."""
+    from ge_api.services.jobs import model_effort_kwargs
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogModel
+
+    codex = MODEL_PROVIDERS["codex"]
+    spark = CatalogModel(
+        provider_model_id="gpt-5.3-codex-spark",
+        harbor_model_name="openai/gpt-5.3-codex-spark",
+        display_name="Spark",
+        efforts=("low", "medium", "high", "xhigh"),
+        default_effort="high",
+    )
+    astra = CatalogModel(
+        provider_model_id="gpt-6-astra",
+        harbor_model_name="openai/gpt-6-astra",
+        display_name="Astra",
+        efforts=("low", "medium", "high", "xhigh", "max", "ultra"),
+    )
+    tierless = CatalogModel(
+        provider_model_id="gpt-basic",
+        harbor_model_name="openai/gpt-basic",
+        display_name="Basic",
+    )
+    assert (
+        model_effort_kwargs(
+            codex, agent="codex", model_effort=None, catalog_models=[spark]
+        )
+        == {}
+    )
+    assert model_effort_kwargs(
+        codex, agent="codex", model_effort="xhigh", catalog_models=[spark, astra]
+    ) == {"reasoning_effort": "xhigh"}
+    # No catalog match (runtime-default model): the vocabulary is the only rule.
+    assert model_effort_kwargs(codex, agent="codex", model_effort="ultra") == {
+        "reasoning_effort": "ultra"
+    }
+    # Devin (PR 384): a later fanned-out model must offer the tier too.
+    with pytest.raises(
+        JobSubmissionRefused, match="not offered for gpt-5.3-codex-spark"
+    ):
+        model_effort_kwargs(
+            codex, agent="codex", model_effort="ultra", catalog_models=[astra, spark]
+        )
+    # Devin (PR 384): a present model with no tiers offers none.
+    with pytest.raises(JobSubmissionRefused, match="not offered for gpt-basic"):
+        model_effort_kwargs(
+            codex, agent="codex", model_effort="high", catalog_models=[tierless]
+        )
+    with pytest.raises(JobSubmissionRefused, match="not a supported codex level"):
+        model_effort_kwargs(codex, agent="codex", model_effort="turbo")
+    with pytest.raises(JobSubmissionRefused, match="claude-code does not accept"):
+        model_effort_kwargs(
+            MODEL_PROVIDERS["claude-code"], agent="claude-code", model_effort="high"
+        )
+    with pytest.raises(JobSubmissionRefused, match="nop does not accept"):
+        model_effort_kwargs(None, agent="nop", model_effort="high")
+
+
+async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(
+    client, api_app, session, task, tmp_path, fake_catalogs
+) -> None:
+    """Agent model effort (2026-09-14): a codex run's effort lands on Harbor's
+    `agents[].kwargs`; an unknown level and a target matrix are refused."""
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    fake_catalogs(codex=[("gpt-5.4-mini", ["low", "medium", "high", "xhigh"])])
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "codex api",
+            "secret": "sk-proj-" + "E7fRt2K" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    credential_id = created.json()["credential_id"]
+    body = {
+        "task_id": str(task.task_id),
+        "agents": ["codex"],
+        "credential_id": credential_id,
+        "models": ["openai/gpt-5.4-mini"],
+    }
+
+    refused = await client.post(
+        "/jobs",
+        json={**body, "model_effort": "turbo"},
+        headers=as_user("dev-contributor"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "not a supported codex level" in refused.text
+    unlisted = await client.post(
+        "/jobs",
+        json={**body, "model_effort": "ultra"},
+        headers=as_user("dev-contributor"),
+    )
+    assert unlisted.status_code == 409, unlisted.text
+    assert "not offered for gpt-5.4-mini" in unlisted.text
+    malformed = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-4.1"}],
+            "model_effort": "high",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert malformed.status_code == 422, malformed.text
+    # Codex / CodeRabbit (PR 384): native-only, one model.
+    for extra in (
+        {"gateway": "litellm"},
+        {"models": ["openai/gpt-5.4-mini", "openai/gpt-5.4"]},
+    ):
+        rejected = await client.post(
+            "/jobs",
+            json={**body, **extra, "model_effort": "high"},
+            headers=as_user("dev-contributor"),
+        )
+        assert rejected.status_code == 422, rejected.text
+
+    response = await client.post(
+        "/jobs",
+        json={**body, "model_effort": "xhigh"},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, response.json()["job_id"])
+    assert job is not None
+    assert job.harbor_job_config["agents"] == [
+        {
+            "name": "codex",
+            "model_name": "openai/gpt-5.4-mini",
+            "kwargs": {"reasoning_effort": "xhigh"},
+        }
+    ]
+
+
 async def test_openrouter_submission_records_ordered_normalized_route(
     client, api_app, session, task, tmp_path
 ) -> None:

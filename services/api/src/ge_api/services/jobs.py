@@ -127,6 +127,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
+    CatalogModel,
     FreshnessRequirement,
     ModelCatalog,
     ModelCredentialRef,
@@ -1346,14 +1347,11 @@ async def _validate_models_for_selected_credential(
     catalogs: Sequence[CredentialModelCatalog],
     service: ModelCatalogService | None = None,
     agents: Sequence[str] = (),
-) -> None:
-    """Fail closed when an explicit model cannot follow its bound credential.
-
-    A harness with a provider row is checked against that provider's live
-    catalog; everything else against the configured credential-path list.
-    """
+) -> dict[str, ModelCatalog]:
+    """Fail closed when an explicit model cannot follow its bound credential
+    (live provider catalog, else the credential-path list); returns served catalogs."""
     if not models:
-        return
+        return {}
     credential = selected.get(CredentialRole.AGENT)
     if credential is None:
         raise JobSubmissionRefused("models require one exact runnable agent credential")
@@ -1421,6 +1419,31 @@ async def _validate_models_for_selected_credential(
                 + ", ".join(disallowed)
                 + detail
             )
+    return served_cache
+
+
+def model_effort_kwargs(
+    row: ModelProvider | None,
+    *,
+    agent: str,
+    model_effort: str | None,
+    catalog_models: Sequence[CatalogModel] = (),
+) -> dict[str, str]:
+    """Harbor ``agents[].kwargs`` carrying the run's reasoning effort, or refuse:
+    the provider row names the kwarg and vocabulary, each catalog model its tiers."""
+    if model_effort is None:
+        return {}
+    if row is None or row.effort_agent_kwarg is None:
+        raise JobSubmissionRefused(f"{agent} does not accept a model effort")
+    if model_effort not in row.effort_values:
+        raise JobSubmissionRefused(f"model effort is not a supported {row.id} level")
+    for catalog_model in catalog_models:
+        # A present catalog model is the per-slug authority; no tiers means none.
+        if model_effort not in catalog_model.efforts:
+            raise JobSubmissionRefused(
+                f"model effort is not offered for {catalog_model.provider_model_id}"
+            )
+    return {row.effort_agent_kwarg: model_effort}
 
 
 def _catalog_rows_for(
@@ -1698,6 +1721,7 @@ def task_job_config(
     targets: Sequence[ModelTarget] | None = None,
     n_attempts: int = 1,
     gateway_channel: GatewayChannel | None = None,
+    agent_kwargs: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The Harbor `JobConfig` for one task, as a plain dict.
 
@@ -1748,6 +1772,11 @@ def task_job_config(
             else [{"name": agent} for agent in agents]
         )
     )
+    if agent_kwargs:
+        # `agents[].kwargs` is Harbor's own shape; the runner keeps it beside
+        # the admitted route (agent model effort, 2026-09-14).
+        for entry in entries:
+            entry["kwargs"] = dict(agent_kwargs)
     config: dict[str, Any] = {
         "n_attempts": n_attempts,
         "agents": entries,
@@ -1790,6 +1819,7 @@ async def submit_task_job(
     run_group_id: UUID | None = None,
     runner_contract_digest: str | None = None,
     cheaperinference_byok_enabled: bool = False,
+    model_effort: str | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version."""
     normalized_targets = tuple(targets or ())
@@ -2016,14 +2046,47 @@ async def submit_task_job(
         if credential_preflight is not None:
             # Probe what selection picked, not only what the caller named (166).
             await credential_preflight(list(bindings.values()))
+    served_by_provider: dict[str, ModelCatalog] = {}
     if gateway_model is None:
-        await _validate_models_for_selected_credential(
+        served_by_provider = await _validate_models_for_selected_credential(
             session,
             models=models,
             selected=selected,
             catalogs=model_catalogs,
             service=catalogs,
             agents=effective_agents,
+        )
+    agent_kwargs: dict[str, str] = {}
+    if model_effort is not None:
+        if (
+            normalized_targets
+            or len(effective_agents) != 1
+            or len(models or []) > 1
+            or gateway_model is not None
+        ):
+            raise JobSubmissionRefused(
+                "model effort applies to one native agent and at most one model"
+            )
+        effort_row = (
+            catalogs.provider_for_harness(effective_agents[0])
+            if catalogs is not None
+            else None
+        )
+        served_row = (
+            served_by_provider.get(effort_row.id) if effort_row is not None else None
+        )
+        served_models = served_row.models if served_row is not None else ()
+        # Every fanned-out model runs with the same kwargs, so each must offer it.
+        catalog_models = [
+            model
+            for model in served_models
+            if model.harbor_model_name in (models or ())
+        ]
+        agent_kwargs = model_effort_kwargs(
+            effort_row,
+            agent=effective_agents[0],
+            model_effort=model_effort,
+            catalog_models=catalog_models,
         )
 
     prepared_route: ModelRoute | None = None
@@ -2169,6 +2232,7 @@ async def submit_task_job(
         targets=None if gateway_model is not None else normalized_targets,
         n_attempts=n_attempts,
         gateway_channel=gateway_intent.plan.channel if gateway_intent else None,
+        agent_kwargs=agent_kwargs,
     )
     if active is not None:
         incompatible = _incompatible_active_fields(

@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-13T14:23:27Z"
+timestamp: "2026-09-14T20:00:56Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-14T14:24:08Z"
-  method: "roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
+  at: "2026-09-14T20:00:56Z"
+  method: "PR 384 CI: run_groups.py digest and snapshot changes reviewed against this architecture; timestamp refreshed for FRS-003; then as before: agent reasoning effort: provider-row kwarg into agents[].kwargs; api/core/web suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -122,6 +122,23 @@ judge picker already fetches; the agent's route select lists every usable one
 matching the roster's provider and kinds, and the pick's `credential_id` and
 source ride the launch request unchanged. Without a list the select shows the
 server-preferred credential alone, as before.
+
+## Agent reasoning effort (2026-09-14)
+
+A run may carry one reasoning effort for its single native agent. The provider
+registry row is the whole rule: `effort_agent_kwarg` names the Harbor
+`agents[].kwargs` key (codex → `reasoning_effort`), `effort_values` is the
+closed vocabulary, and the live catalog model's `efforts` narrows it per slug.
+`JobSubmitRequest.model_effort` and `RunGroupLaunchRequest.model_effort` are
+refused with a target matrix or more than one agent, for a harness whose row
+names no kwarg, for a level outside the vocabulary, and for a tier the picked
+model does not list. The accepted effort is written into
+`harbor_job_config.agents[].kwargs`, Harbor's own shape, so every lane runs it
+unchanged; the runner compares an admitted model route on `name`/`model_name`
+only and admits only flat scalar kwargs. The launcher offers the tiers of the
+picked model with the model default first, refuses an effort on a
+platform-gateway target, and drops the effort when the model changes. The task
+workbench does not offer it yet.
 
 ## Retry-policy registry (ticket 182)
 
