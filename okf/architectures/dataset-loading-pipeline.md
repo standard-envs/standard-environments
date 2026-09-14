@@ -39,11 +39,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-14T21:31:00Z"
+  at: "2026-09-14T21:54:27Z"
 verified:
   by: "codex/pr381-review"
-  at: "2026-09-14T21:31:00Z"
-  method: "Explicit CLI-run selection excludes failed source and analyzer trials only after directory, target, and UUID evidence is validated; 60 focused importer checks pass."
+  at: "2026-09-14T21:54:27Z"
+  method: "Explicit CLI-run selection validates source and analyzer UUIDs and declared targets before filtering, then reads full auxiliary evidence only for selected directories; 63 focused checks pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -60,7 +60,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-14T21:31:00Z"
+timestamp: "2026-09-14T21:54:27Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -343,9 +343,12 @@ disjoint `excluded_trials` set whose union exactly covers its lock-backed
 source trial directories. Only selected trials are projected. Analyzer
 evidence applies the same target selection, while preflight still requires
 every lock-backed analyzer attempt to have a readable result, a valid target,
-and a UUID unique across selected and excluded directories. Malformed files
-inside a proven excluded analyzer directory do not quarantine selected trials;
-unreadable identity evidence cannot silently turn an attempt into an exclusion.
+and a UUID unique across selected and excluded directories. Analyzer targets
+must belong to the declared selected/excluded source set. Source UUIDs are also
+checked across that full set before the shared result reader loads rewards and
+trajectory sidecars only for selected directories. Malformed files inside a
+proven excluded analyzer directory do not quarantine selected trials; unreadable
+identity evidence cannot silently turn an attempt into an exclusion.
 
 ## Configuration Reference
 

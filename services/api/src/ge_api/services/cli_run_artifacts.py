@@ -21,6 +21,7 @@ from ge_api.services.dataset_catalog import (
     maintenance_blockers,
 )
 from ge_api.services.results import _read_trial_results, _TrialCandidate
+from ge_core.harbor.evidence import strip_reserved_fields
 
 _MAX_JSON_BYTES = 32 * 1024 * 1024
 
@@ -283,6 +284,28 @@ def _candidate_map(
     return candidates
 
 
+def _assert_unique_trial_identities(
+    directory: Path, trial_names: frozenset[str]
+) -> None:
+    """Reject UUID reuse without loading excluded trials' auxiliary evidence."""
+    trial_ids: set[UUID] = set()
+    for trial_name in sorted(trial_names):
+        result_path = directory / trial_name / "result.json"
+        if result_path.is_symlink():
+            continue
+        try:
+            payload, _raw = _read_json_object(result_path)
+            payload = cast(dict[str, Any], strip_reserved_fields(payload))
+        except (OSError, ValueError, RecursionError):
+            continue
+        trial_id = _uuid(payload.get("id"))
+        if trial_id is None:
+            continue
+        if trial_id in trial_ids:
+            raise ValueError("source job contains duplicate trial identities")
+        trial_ids.add(trial_id)
+
+
 def _report_core(report: Mapping[str, Any]) -> str:
     """Canonical comparison key for the fields copied into retained sidecars."""
     return json.dumps(
@@ -341,10 +364,11 @@ def _assert_symlink_free_analysis_job(
 
 
 def _selected_analysis_directories(
-    directory: Path, selected_trial_names: frozenset[str] | None
+    directory: Path, selection: _TrialSelection | None
 ) -> frozenset[str] | None:
-    if selected_trial_names is None:
+    if selection is None:
         return None
+    known_trial_names = selection.selected | selection.excluded
     included: set[str] = set()
     trial_ids: set[UUID] = set()
     for child in directory.iterdir():
@@ -370,7 +394,10 @@ def _selected_analysis_directories(
         task_name = payload.get("task_name")
         if not isinstance(task_name, str) or not task_name.startswith("analyze-"):
             raise ValueError("analysis trial has no target identity")
-        if task_name.removeprefix("analyze-") in selected_trial_names:
+        target = task_name.removeprefix("analyze-")
+        if target not in known_trial_names:
+            raise ValueError("analysis trial targets an unknown source trial")
+        if target in selection.selected:
             included.add(child.name)
     return frozenset(included)
 
@@ -423,11 +450,13 @@ def _analysis_index(
     jobs_root: Path,
     value: object,
     *,
-    selected_trial_names: frozenset[str] | None,
+    selection: _TrialSelection | None,
 ) -> _AnalysisIndex:
     directory, job_ref = _job_directory(jobs_root, value)
-    included_directories = _selected_analysis_directories(
-        directory, selected_trial_names
+    included_directories = _selected_analysis_directories(directory, selection)
+    selected_trial_names = selection.selected if selection is not None else None
+    known_trial_names = (
+        selection.selected | selection.excluded if selection is not None else None
     )
     _assert_symlink_free_analysis_job(
         directory, included_directories=included_directories
@@ -447,6 +476,8 @@ def _analysis_index(
         target = value.get("trial_name")
         if not isinstance(target, str) or not target:
             continue
+        if known_trial_names is not None and target not in known_trial_names:
+            raise ValueError("analysis aggregate targets an unknown source trial")
         if selected_trial_names is not None and target not in selected_trial_names:
             continue
         reports.setdefault(target, []).append(
@@ -514,7 +545,7 @@ def _analysis_indexes(
     jobs_root: Path,
     run: Mapping[str, Any],
     *,
-    selected_trial_names: frozenset[str] | None,
+    selection: _TrialSelection | None,
 ) -> tuple[_AnalysisIndex, ...]:
     singular = run.get("analyze_job")
     plural = run.get("analyze_jobs")
@@ -534,7 +565,7 @@ def _analysis_indexes(
         _analysis_index(
             jobs_root,
             value,
-            selected_trial_names=selected_trial_names,
+            selection=selection,
         )
         for value in values
     )
@@ -751,11 +782,18 @@ def _inventory_dataset(
         if source_job_id is None:
             raise ValueError("source job has no UUID identity")
         selection = _trial_selection(run)
-        batch = _read_trial_results(source_directory)
         source_trial_names = frozenset(
             path.name
             for path in source_directory.iterdir()
             if path.is_dir() and (path / "lock.json").is_file()
+        )
+        if selection is not None:
+            _assert_unique_trial_identities(source_directory, source_trial_names)
+        batch = _read_trial_results(
+            source_directory,
+            included_directories=(
+                selection.selected if selection is not None else None
+            ),
         )
         candidates = _candidate_map(
             batch,
@@ -784,7 +822,7 @@ def _inventory_dataset(
         analysis_indexes = _analysis_indexes(
             jobs_root,
             run,
-            selected_trial_names=selection.selected if selection is not None else None,
+            selection=selection,
         )
     except (OSError, ValueError) as exc:
         return None, [

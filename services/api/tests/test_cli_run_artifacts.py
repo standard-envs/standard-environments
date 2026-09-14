@@ -1564,6 +1564,54 @@ def test_selected_analyzer_cannot_reuse_an_excluded_trial_identity(
     assert issue.detail == "analysis job contains duplicate trial identities"
 
 
+def test_selected_source_cannot_reuse_an_excluded_trial_identity(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    source = jobs_root / "example/source/run-1"
+    excluded = json.loads((source / "task-c__trial/result.json").read_text())
+    selected_path = source / "task-a__trial/result.json"
+    selected = json.loads(selected_path.read_text())
+    selected["id"] = excluded["id"]
+    selected_path.write_text(json.dumps(selected))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "source job contains duplicate trial identities"
+
+
+def test_unknown_analyzer_target_invalidates_selected_evidence(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    result_path = jobs_root / "example/analyze/run-1/analysis-2/result.json"
+    result = json.loads(result_path.read_text())
+    result["task_name"] = "analyze-task-x__trial"
+    result_path.write_text(json.dumps(result))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "analysis trial targets an unknown source trial"
+
+
 def test_trial_payload_name_must_match_its_source_directory(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     verification_path = catalog_root / "example/verification.json"
