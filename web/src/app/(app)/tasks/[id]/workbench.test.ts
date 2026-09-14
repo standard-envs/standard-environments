@@ -111,6 +111,77 @@ describe("platform gateway launch", () => {
     );
   });
 
+  it("carries launch options on a single OpenRouter-routed exact target (PR 388 walkthrough)", () => {
+    const credentialId = "66666666-6666-4666-8666-666666666666";
+    const start = vi.fn().mockResolvedValue({});
+    const junie: AgentRosterEntry = {
+      name: "junie",
+      state: "available",
+      credentialProvider: "openrouter",
+      credentialKinds: ["api_key"],
+      satisfyingCredentialId: credentialId,
+      satisfyingCredentialSource: "byo_api_key",
+      routing: {
+        classification: "shared-routing",
+        acceptedProviders: ["openrouter"],
+        credentialChannel: "model_connection",
+        evidenceFreshness: "fresh",
+      },
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["openai/gpt-4.1"],
+        freshness: "fresh",
+        models: [
+          {
+            providerModelId: "openai/gpt-4.1",
+            harborModelName: "openrouter/openai/gpt-4.1",
+            displayName: "GPT-4.1",
+            contextLength: 1_000_000,
+            inputModalities: ["text"],
+            outputModalities: ["text"],
+            supportedParameters: [],
+            price: null,
+            efforts: [],
+            isFree: false,
+            available: true,
+          },
+        ],
+      },
+      launchOptions: [
+        { name: "timeout_ms", kind: "int", choices: [], source: "cli_flag" },
+        { name: "output_format", kind: "enum", choices: ["text", "json"], source: "cli_flag" },
+      ],
+    };
+
+    startConfiguredRun({
+      roster: [junie],
+      selectedTargets: [
+        {
+          harness: "junie",
+          providerModelId: "openai/gpt-4.1",
+          credentialId,
+          credentialSource: "byo_api_key",
+          options: { timeout_ms: 5000, output_format: "json" },
+        },
+      ],
+      judgeSources: [],
+      judgeBackend: "",
+      judgeModel: "",
+      judgeEffort: "",
+      judgeCredentialId: "",
+      sandboxProvider: "docker",
+      start,
+    });
+
+    expect(start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        selection: [expect.objectContaining({ harness: "junie" })],
+        credentialId,
+        agentOptions: { timeout_ms: 5000, output_format: "json" },
+      }),
+    );
+  });
+
   it("turns retained exact-route proof into an explicit credentialless gateway request", () => {
     const model = "inclusionai/ling-3.0-flash-fin:free";
     const start = vi.fn().mockResolvedValue({});

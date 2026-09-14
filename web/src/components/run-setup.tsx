@@ -281,6 +281,12 @@ export function runTargetRefusal(
   vaultCredentials?: readonly Credential[],
 ): string | null {
   if (chosenTargets.length === 0) return null;
+  if (
+    chosenTargets.length > 1 &&
+    chosenTargets.some((target) => Object.keys(target.options ?? {}).length > 0)
+  ) {
+    return "Launch options apply to a single target.";
+  }
   const credentials = new Set(
     chosenTargets.map((target) => target.credentialId ?? ""),
   );

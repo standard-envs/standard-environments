@@ -181,7 +181,10 @@ mirrors the server before launch: undeclared name, gateway route, declared
 enum choice, whole-number int, boolean bool, and a bound value the picked
 model does not offer. The same component sits in `AgentSelector` and the task
 workbench's `EmptyRun`; the request carries `agentOptions` -> `agent_options`
-on jobs and run groups. No harness-specific code remains in the web launcher.
+on jobs and run groups, on the single-agent form and on a single exact target
+alike (an OpenRouter-routed harness submits as one exact target; a
+multi-target order with options is refused before launch). No
+harness-specific code remains in the web launcher.
 
 ## Retry-policy registry (ticket 182)
 

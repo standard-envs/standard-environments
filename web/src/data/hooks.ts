@@ -299,7 +299,6 @@ export function usePlatformRun(
             ? {
                 agent: selection,
                 ...(model ? { model } : {}),
-                ...(agentOptions ? { agentOptions } : {}),
               }
             : {
                 targets: selection.map((target) => ({
@@ -307,6 +306,7 @@ export function usePlatformRun(
                   providerModelId: target.providerModelId,
                 })),
               }),
+          ...(agentOptions ? { agentOptions } : {}),
           ...(credentialId ? { credentialId } : {}),
           ...(judgeCredentialId ? { judgeCredentialId } : {}),
           ...(env ? { env } : {}),

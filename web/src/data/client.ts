@@ -599,10 +599,10 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
         : {
             agents: [input.agent],
             ...(input.model ? { models: [input.model] } : {}),
-            ...(input.agentOptions && Object.keys(input.agentOptions).length > 0
-              ? { agent_options: input.agentOptions }
-              : {}),
           }),
+      ...(input.agentOptions && Object.keys(input.agentOptions).length > 0
+        ? { agent_options: input.agentOptions }
+        : {}),
       ...(input.credentialId ? { credential_id: input.credentialId } : {}),
       ...(input.gateway ? { gateway: input.gateway } : {}),
       ...(input.judgeCredentialId

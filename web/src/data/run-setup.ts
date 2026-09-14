@@ -261,6 +261,11 @@ export function configuredRunRequest({
     : routed
       ? {
           selection: selectedTargets,
+          // One exact target may carry options (PR 388 walkthrough); the
+          // refusal above keeps a multi-target order option-free.
+          ...(selectedTargets.length === 1 && first.options
+            ? { agentOptions: first.options }
+            : {}),
           credentialId: first.credentialId,
           judgeCredentialId: judgeCredentialId || undefined,
           env: judgeEnv,

@@ -944,6 +944,17 @@ export function AgentSelector({
                       ) : null}
                       <SelfHostedOptions agent={agent} />
                     </select>
+                    <LaunchOptionControls
+                      agent={agent}
+                      target={target}
+                      onChange={(next) =>
+                        onTargetsChange(
+                          targets.map((item, itemIndex) =>
+                            itemIndex === index ? next : item,
+                          ),
+                        )
+                      }
+                    />
                   </>
                 ) : null}
               </div>

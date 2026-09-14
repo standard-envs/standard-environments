@@ -700,6 +700,20 @@ describe("runTargetRefusal with launch options (layer 3)", () => {
     ).toBe("reasoning_effort high is not offered for acme/one.");
   });
 
+  it("refuses options once more than one target is ordered", () => {
+    expect(
+      runTargetRefusal([optioned, { ...optioned, name: "goose" }], [
+        {
+          harness: "aider",
+          providerModelId: "acme/one",
+          credentialId: "cred-1",
+          options: { map_tokens: 1024 },
+        },
+        { harness: "goose", providerModelId: "acme/one", credentialId: "cred-1" },
+      ]),
+    ).toBe("Launch options apply to a single target.");
+  });
+
   it("refuses options on a platform-gateway target", () => {
     const gatewayAgent = agent({
       launchOptions: optioned.launchOptions,
