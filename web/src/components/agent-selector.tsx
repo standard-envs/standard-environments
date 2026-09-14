@@ -321,6 +321,17 @@ function nativeCredential(
   };
 }
 
+/** The effort rides on the target; "" clears it so the model's default rules.
+ *  A model change builds a fresh target, which drops a stale effort with it. */
+function withModelEffort(
+  target: RunTargetSelection,
+  effort: string,
+): RunTargetSelection {
+  const { modelEffort, ...rest } = target;
+  void modelEffort;
+  return effort ? { ...rest, modelEffort: effort } : rest;
+}
+
 /** The combobox's own routes are the source of truth (ticket 169 §2): a
  *  live-only pick still builds a valid target without re-deriving membership. */
 function targetForSelectedOption(
@@ -792,6 +803,39 @@ export function AgentSelector({
                         </span>
                       </details>
                     ) : null}
+                    {selectedModel &&
+                    selectedModel.efforts.length > 0 &&
+                    !target.gateway ? (
+                      <label className="flex items-center gap-2 font-mono text-[10px] text-faint">
+                        reasoning effort
+                        <select
+                          aria-label={`${target.harness} reasoning effort`}
+                          className="h-6 rounded-sm border border-border bg-bg px-1 font-mono text-[10px] text-muted"
+                          value={target.modelEffort ?? ""}
+                          onChange={(event) =>
+                            onTargetsChange(
+                              targets.map((item, itemIndex) =>
+                                itemIndex === index
+                                  ? withModelEffort(item, event.target.value)
+                                  : item,
+                              ),
+                            )
+                          }
+                        >
+                          <option value="">
+                            model default
+                            {selectedModel.defaultEffort
+                              ? ` (${selectedModel.defaultEffort})`
+                              : ""}
+                          </option>
+                          {selectedModel.efforts.map((effort) => (
+                            <option key={effort} value={effort}>
+                              {effort}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : null}
                   </>
                 ) : models || gatewayModels ? (
                   <>
@@ -868,6 +912,39 @@ export function AgentSelector({
                             : ""}
                         </span>
                       </details>
+                    ) : null}
+                    {selectedModel &&
+                    selectedModel.efforts.length > 0 &&
+                    !target.gateway ? (
+                      <label className="flex items-center gap-2 font-mono text-[10px] text-faint">
+                        reasoning effort
+                        <select
+                          aria-label={`${target.harness} reasoning effort`}
+                          className="h-6 rounded-sm border border-border bg-bg px-1 font-mono text-[10px] text-muted"
+                          value={target.modelEffort ?? ""}
+                          onChange={(event) =>
+                            onTargetsChange(
+                              targets.map((item, itemIndex) =>
+                                itemIndex === index
+                                  ? withModelEffort(item, event.target.value)
+                                  : item,
+                              ),
+                            )
+                          }
+                        >
+                          <option value="">
+                            model default
+                            {selectedModel.defaultEffort
+                              ? ` (${selectedModel.defaultEffort})`
+                              : ""}
+                          </option>
+                          {selectedModel.efforts.map((effort) => (
+                            <option key={effort} value={effort}>
+                              {effort}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                     ) : null}
                   </>
                 ) : agent.modelCatalog.choices.length > 0 ||

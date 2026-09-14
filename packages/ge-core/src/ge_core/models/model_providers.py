@@ -118,6 +118,8 @@ class ModelProvider:
     effort_values: frozenset[str] = frozenset()
     #: Whether a catalog model that names an effort tier requires the selector.
     effort_required: bool = False
+    #: Harbor ``agents[].kwargs`` name that carries the run's reasoning effort.
+    effort_agent_kwarg: str | None = None
     disabled_reason: str | None = None
     delivery: DeliveryMode = DeliveryMode.NATIVE
 
@@ -137,6 +139,10 @@ class ModelProvider:
             raise ValueError("an effort selector and its closed values travel together")
         if self.effort_required and self.effort_env is None:
             raise ValueError("a required effort policy needs an effort selector")
+        if self.effort_agent_kwarg is not None and self.effort_env is None:
+            raise ValueError(
+                "an agent effort kwarg needs the provider's effort selector"
+            )
         if not set(self.catalog_credential_kinds) <= set(self.credential_kinds):
             raise ValueError("a catalog credential kind must also be a launch kind")
         if (
@@ -208,6 +214,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 admits=is_codex_judge_model,
                 effort_env="CODEX_MODEL_EFFORT",
                 effort_values=CODEX_MODEL_EFFORTS,
+                effort_agent_kwarg="reasoning_effort",
             ),
             ModelProvider(
                 id="claude-code",

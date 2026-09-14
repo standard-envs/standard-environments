@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { selectAvailableTargets } from "@/components/run-setup";
 import type {
+  AgentCatalogModel,
   AgentRosterEntry,
   Credential,
   RunTargetSelection,
@@ -2176,5 +2177,90 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
       },
     ]);
     expect(route()).toHaveValue(`byok:${CHEAPER_ID}`);
+  });
+});
+
+describe("AgentSelector reasoning effort (2026-09-14)", () => {
+  const astra: AgentCatalogModel = {
+    ...model("gpt-6-astra"),
+    efforts: ["low", "high", "xhigh"],
+    defaultEffort: "high",
+  };
+  const plain = model("gpt-5.5");
+  const base = openRouterAgent("codex");
+  const codex: AgentRosterEntry = {
+    ...base,
+    modelCatalog: {
+      ...base.modelCatalog,
+      choices: ["gpt-6-astra", "gpt-5.5"],
+      models: [astra, plain],
+      providerTotal: 2,
+    },
+  };
+  const effort = () =>
+    screen.queryByRole("combobox", { name: "codex reasoning effort" });
+
+  it("offers the picked model's effort tiers with the model default first", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    render(
+      <AgentSelector
+        agents={[codex]}
+        targets={[
+          { harness: "codex", providerModelId: "gpt-6-astra", credentialId: CREDENTIAL_ID },
+        ]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
+    const select = effort();
+    expect(select).not.toBeNull();
+    expect(select).toHaveValue("");
+    expect(
+      within(select!).getByRole("option", { name: "model default (high)" }),
+    ).toBeVisible();
+    await user.selectOptions(select!, "xhigh");
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      {
+        harness: "codex",
+        providerModelId: "gpt-6-astra",
+        credentialId: CREDENTIAL_ID,
+        modelEffort: "xhigh",
+      },
+    ]);
+  });
+
+  it("clears the effort back to the model default", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    render(
+      <AgentSelector
+        agents={[codex]}
+        targets={[
+          {
+            harness: "codex",
+            providerModelId: "gpt-6-astra",
+            credentialId: CREDENTIAL_ID,
+            modelEffort: "xhigh",
+          },
+        ]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
+    expect(effort()).toHaveValue("xhigh");
+    await user.selectOptions(effort()!, "");
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      { harness: "codex", providerModelId: "gpt-6-astra", credentialId: CREDENTIAL_ID },
+    ]);
+  });
+
+  it("stays hidden for a model without effort tiers", () => {
+    render(
+      <AgentSelector
+        agents={[codex]}
+        targets={[{ harness: "codex", providerModelId: "gpt-5.5", credentialId: CREDENTIAL_ID }]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    expect(effort()).toBeNull();
   });
 });

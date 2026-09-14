@@ -360,6 +360,9 @@ export interface RunTargetSelection {
   readonly gateway?: "litellm";
   readonly credentialId?: string;
   readonly credentialSource?: CredentialSource;
+  /** Reasoning effort for the native route; absent means the model's default.
+   *  Offered only when the picked catalog model lists `efforts` (2026-09-14). */
+  readonly modelEffort?: string;
   /** The pick's own source freshness (PR 236, Greptile P1): lets launch
    *  validation trust a live-fresh pick over a stale embedded snapshot. */
   readonly modelFreshness?: CatalogFreshness;

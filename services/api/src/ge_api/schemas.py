@@ -605,6 +605,9 @@ class JobSubmitRequest(BaseModel):
     expected_revision_id: UUID | None = None
     agents: list[str] = Field(default_factory=list)
     models: list[str] | None = None
+    #: Reasoning effort for the one native agent; the provider row names the
+    #: Harbor kwarg and vocabulary, the live catalog model its own tiers.
+    model_effort: str | None = Field(default=None, min_length=1, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     #: Explicit platform route. Omitted preserves direct/BYO selection.
     gateway: Literal["litellm"] | None = None
@@ -652,6 +655,8 @@ class JobSubmitRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a job needs agents or an exact target matrix")
+        if self.model_effort is not None and (self.targets or len(self.agents) != 1):
+            raise ValueError("model_effort applies to exactly one agent")
         return self
 
 
@@ -709,6 +714,8 @@ class RunGroupLaunchRequest(BaseModel):
 
     agents: list[str] = Field(default_factory=list)
     models: list[str] | None = None
+    #: Same rule as `JobSubmitRequest.model_effort`, applied to every child job.
+    model_effort: str | None = Field(default=None, min_length=1, max_length=32)
     targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
     gateway: Literal["litellm"] | None = None
     n_attempts: int = Field(default=1, ge=1, le=8)
@@ -738,6 +745,8 @@ class RunGroupLaunchRequest(BaseModel):
                 raise ValueError("exact targets use the server price snapshot estimate")
         elif not self.agents:
             raise ValueError("a run group needs agents or an exact target matrix")
+        if self.model_effort is not None and (self.targets or len(self.agents) != 1):
+            raise ValueError("model_effort applies to exactly one agent")
         return self
 
 

@@ -78,6 +78,9 @@ export type StartRunInput = RunSubject & {
   /** Legacy single-agent path. */
   readonly agent?: string;
   readonly model?: string;
+  /** Reasoning effort for the single native agent; the server checks it
+   *  against the provider row and the live catalog model (2026-09-14). */
+  readonly modelEffort?: string;
   /** Ordered live-catalog path; credential identity is coherent at request level. */
   readonly targets?: readonly Pick<
     RunTargetSelection,
@@ -586,6 +589,7 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
         : {
             agents: [input.agent],
             ...(input.model ? { models: [input.model] } : {}),
+            ...(input.modelEffort ? { model_effort: input.modelEffort } : {}),
           }),
       ...(input.credentialId ? { credential_id: input.credentialId } : {}),
       ...(input.gateway ? { gateway: input.gateway } : {}),

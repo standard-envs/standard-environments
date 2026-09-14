@@ -6739,6 +6739,19 @@
             ],
             "title": "Judge Credential Id"
           },
+          "model_effort": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Effort"
+          },
           "models": {
             "anyOf": [
               {
@@ -8781,6 +8794,19 @@
               }
             ],
             "title": "Judge Credential Id"
+          },
+          "model_effort": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Effort"
           },
           "models": {
             "anyOf": [
