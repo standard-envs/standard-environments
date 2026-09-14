@@ -341,6 +341,10 @@ async def resolve_trial_artifacts(
     *,
     storage: ObjectStorage | None = None,
     artifact_cache_root: Path | None = None,
+    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> ResolvedTrialArtifacts | None:
     """Authorize *trial_id* and locate the directories its traces live in.
 
@@ -363,6 +367,10 @@ async def resolve_trial_artifacts(
         storage=storage,
         artifact_cache_root=artifact_cache_root,
         before_recovery=session.close,
+        max_snapshot_bytes=max_snapshot_bytes,
+        max_cache_bytes=max_cache_bytes,
+        max_snapshot_files=max_snapshot_files,
+        max_cache_files=max_cache_files,
     )
     try:
         trial_dir = safe_trial_directory(output_path, trial.trial_name)
