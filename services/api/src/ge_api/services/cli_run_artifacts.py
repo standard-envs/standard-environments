@@ -252,15 +252,15 @@ def _candidate_map(batch: Any, *, root: Path) -> dict[str, _TrialCandidate]:
         if not isinstance(trial_name, str) or not trial_name:
             continue
         try:
-            bound_result, _ = _read_json_object(root / trial_name / "result.json")
-        except (OSError, ValueError) as exc:
+            expected = root / trial_name / "result.json"
+            if candidate.result_path != expected or not expected.resolve(
+                strict=True
+            ).is_relative_to(root.resolve(strict=True)):
+                raise ValueError
+        except (OSError, RuntimeError, ValueError) as exc:
             raise ValueError(
                 "trial result is not bound to its source directory"
             ) from exc
-        if bound_result.get("trial_name") != trial_name or bound_result.get(
-            "id"
-        ) != candidate.result.get("id"):
-            raise ValueError("trial name does not match its source directory")
         if trial_name in candidates:
             raise ValueError("source job contains duplicate trial names")
         candidates[trial_name] = candidate
@@ -682,7 +682,9 @@ def _inventory_dataset(
         selection = _trial_selection(run)
         batch = _read_trial_results(source_directory)
         source_trial_names = frozenset(
-            path.parent.name for path in source_directory.glob("*/result.json")
+            path.name
+            for path in source_directory.iterdir()
+            if path.is_dir() and not path.is_symlink()
         )
         candidates = _candidate_map(batch, root=source_directory)
         if selection is not None:

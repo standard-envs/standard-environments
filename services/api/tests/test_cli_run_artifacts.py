@@ -1346,6 +1346,61 @@ def test_unreadable_excluded_trial_does_not_block_selected_trials(
     assert inventory.issues == ()
 
 
+def test_excluded_trial_without_result_does_not_block_selected_trials(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["trials"] = run["trials"][:2]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+    (jobs_root / "example/source/run-1/task-c__trial/result.json").unlink()
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert {trial.trial_name for trial in dataset.trials} == {
+        "task-a__trial",
+        "task-b__trial",
+    }
+    assert inventory.issues == ()
+
+
+def test_candidate_binding_uses_the_sanitized_result_path(tmp_path: Path) -> None:
+    catalog_root, jobs_root, source_trials, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    source = jobs_root / "example/source/run-1"
+    selected_path = source / "task-a__trial/result.json"
+    selected = json.loads(selected_path.read_text())
+    nested: object = "too deep"
+    for _ in range(130):
+        nested = {"child": nested}
+    selected["structurally_excessive"] = nested
+    selected_path.write_text(json.dumps(selected))
+
+    forged_path = source / "task-c__trial/result.json"
+    forged = json.loads(forged_path.read_text())
+    forged["trial_name"] = "task-a__trial"
+    forged["id"] = str(source_trials[0])
+    forged_path.write_text(json.dumps(forged))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "trial result is not bound to its source directory"
+
+
 def test_malformed_excluded_analysis_does_not_block_selected_trials(
     tmp_path: Path,
 ) -> None:

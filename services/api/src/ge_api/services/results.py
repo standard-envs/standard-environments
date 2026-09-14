@@ -242,6 +242,7 @@ class _TrialEvidence:
 class _TrialCandidate:
     result: object
     evidence: _TrialEvidence
+    result_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -465,6 +466,7 @@ def _read_trial_results(
                         else None
                     ),
                 ),
+                result_path=result_path,
             )
         )
     return _TrialReadBatch(candidates, unreadable)
