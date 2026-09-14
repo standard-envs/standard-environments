@@ -964,6 +964,25 @@ async def test_succeeded_analysis_with_no_result_records_a_readable_error(
     assert read_back.json()["error"] == analysis.error
 
 
+def test_analysis_source_filesystem_errors_remain_retryable(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ge_api.services import trial_analysis
+
+    def fail_lookup(_output_dir, _trial_name):
+        raise OSError("mount temporarily unavailable")
+
+    monkeypatch.setattr(trial_analysis, "safe_trial_directory", fail_lookup)
+
+    with pytest.raises(OSError, match="mount temporarily unavailable"):
+        trial_analysis._resolved_source(
+            trial_id=uuid4(),
+            trial_name="trial",
+            agent_name="nop",
+            output_dir=tmp_path,
+        )
+
+
 async def test_stranger_sees_scores_costs_and_agent_metadata(client, corpus) -> None:
     """Exactly what the ruling says is readable, asserted field by field.
 

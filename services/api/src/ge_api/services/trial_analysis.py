@@ -423,16 +423,16 @@ def _resolved_source(
 ) -> ResolvedTrialArtifacts:
     try:
         trial_dir = safe_trial_directory(output_dir, trial_name)
-        if not trial_dir.is_dir():
-            raise TrialAnalysisRefused("source trial artifacts are unavailable")
-        resolved_output = output_dir.resolve()
-        job_dir = (
-            resolved_output
-            if (resolved_output / "harbor.log").is_file()
-            else resolved_output.parent.parent
-        )
-    except (OSError, ValueError) as exc:
+    except ValueError as exc:
         raise TrialAnalysisRefused("source trial artifacts are unavailable") from exc
+    if not trial_dir.is_dir():
+        raise TrialAnalysisRefused("source trial artifacts are unavailable")
+    resolved_output = output_dir.resolve()
+    job_dir = (
+        resolved_output
+        if (resolved_output / "harbor.log").is_file()
+        else resolved_output.parent.parent
+    )
     return ResolvedTrialArtifacts(
         trial_id=trial_id,
         trial_dir=trial_dir,

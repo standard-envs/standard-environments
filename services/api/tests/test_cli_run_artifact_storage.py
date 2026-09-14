@@ -76,10 +76,27 @@ async def test_concurrent_retained_snapshot_recovery_converges(tmp_path: Path) -
     snapshot = tmp_path / "snapshot"
     shutil.copytree(source_trial, snapshot / trial_name)
     shutil.copyfile(source_job / "job.log", snapshot / "harbor.log")
-    storage = LocalFileStorage(tmp_path / "object-store")
-    stored = await storage.put_dir_layered(snapshot)
+    backing_storage = LocalFileStorage(tmp_path / "object-store")
+    stored = await backing_storage.put_dir_layered(snapshot)
     importer_path = Path("/other-host/cache") / stored.digest.replace(":", "-")
     cache = tmp_path / "api-cache"
+
+    class _CountingStorage:
+        def __init__(self) -> None:
+            self.prefix_reads = 0
+
+        async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+            self.prefix_reads += 1
+            await asyncio.sleep(0.01)
+            return await backing_storage.get_prefix(digest, max_bytes)
+
+        async def materialise_dir(self, digest: str, target: Path) -> None:
+            await backing_storage.materialise_dir(digest, target)
+
+        async def extract_dir(self, digest: str, target: Path) -> None:
+            await backing_storage.extract_dir(digest, target)
+
+    storage = _CountingStorage()
 
     first, second = await asyncio.gather(
         resolve_retained_output_dir(
@@ -92,6 +109,28 @@ async def test_concurrent_retained_snapshot_recovery_converges(tmp_path: Path) -
 
     assert first == second == bundle_path(cache, stored.digest)
     assert (first / trial_name / "agent/trajectory.json").is_file()
+    assert storage.prefix_reads == 1
+
+
+@pytest.mark.asyncio
+async def test_retained_snapshot_commit_failure_propagates(tmp_path: Path) -> None:
+    _source_job, source_trial, trial_name = _write_source(tmp_path)
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(source_trial, snapshot / trial_name)
+    storage = LocalFileStorage(tmp_path / "object-store")
+    stored = await storage.put_dir_layered(snapshot)
+    importer_path = Path("/other-host/cache") / stored.digest.replace(":", "-")
+
+    async def fail_commit() -> None:
+        raise RuntimeError("commit failed")
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await resolve_retained_output_dir(
+            importer_path,
+            storage=storage,
+            artifact_cache_root=tmp_path / "api-cache",
+            before_recovery=fail_commit,
+        )
 
 
 @pytest.mark.asyncio
@@ -173,7 +212,7 @@ async def test_retained_snapshot_larger_than_read_budget_is_not_materialised(
     )
 
     assert resolved == importer_path
-    assert not (tmp_path / "api-cache").exists()
+    assert not bundle_path(tmp_path / "api-cache", stored.digest).exists()
 
 
 @pytest.mark.asyncio
@@ -233,6 +272,36 @@ async def test_retained_snapshot_cache_refuses_restore_when_full(
     assert first.is_dir()
     assert second == Path("/other-host") / stored[1].digest.replace(":", "-")
     assert not second.exists()
+
+
+@pytest.mark.asyncio
+async def test_retained_snapshot_cache_counts_abandoned_materialisation(
+    tmp_path: Path,
+) -> None:
+    _source_job, source_trial, trial_name = _write_source(tmp_path)
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(source_trial, snapshot / trial_name)
+    storage = LocalFileStorage(tmp_path / "object-store")
+    stored = await storage.put_dir_layered(snapshot)
+    logical_size = sum(
+        path.stat().st_size for path in snapshot.rglob("*") if path.is_file()
+    )
+    importer_path = Path("/other-host/cache") / stored.digest.replace(":", "-")
+    cache = tmp_path / "api-cache"
+    abandoned = cache / ".materialising-dead"
+    abandoned.mkdir(parents=True)
+    (abandoned / "payload").write_bytes(b"x")
+
+    resolved = await resolve_retained_output_dir(
+        importer_path,
+        storage=storage,
+        artifact_cache_root=cache,
+        max_snapshot_bytes=logical_size,
+        max_cache_bytes=logical_size,
+    )
+
+    assert resolved == importer_path
+    assert not bundle_path(cache, stored.digest).exists()
 
 
 @pytest.mark.asyncio

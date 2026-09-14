@@ -257,27 +257,9 @@ async def resolve_retained_output_dir(
             return target
     except OSError:
         pass
+    if before_recovery is not None:
+        await before_recovery()
     try:
-        if before_recovery is not None:
-            await before_recovery()
-        raw_manifest = await storage.get_prefix(
-            digest, _MAX_ARTIFACT_MANIFEST_BYTES + 1
-        )
-        if (
-            len(raw_manifest) > _MAX_ARTIFACT_MANIFEST_BYTES
-            or digest_bytes(raw_manifest) != digest
-        ):
-            return path
-        entries = decode_layer_manifest(raw_manifest)
-        logical_bytes = sum(entry.size or 0 for entry in entries)
-        entry_count = len(entries)
-        if (
-            logical_bytes > max_snapshot_bytes
-            or logical_bytes > max_cache_bytes
-            or entry_count > max_snapshot_files
-            or entry_count > max_cache_files
-        ):
-            return path
         async with (
             _ARTIFACT_RECOVERY_LOCK,
             _exclusive_artifact_cache(artifact_cache_root),
@@ -287,6 +269,24 @@ async def resolve_retained_output_dir(
                     return target
             except OSError:
                 pass
+            raw_manifest = await storage.get_prefix(
+                digest, _MAX_ARTIFACT_MANIFEST_BYTES + 1
+            )
+            if (
+                len(raw_manifest) > _MAX_ARTIFACT_MANIFEST_BYTES
+                or await asyncio.to_thread(digest_bytes, raw_manifest) != digest
+            ):
+                return path
+            entries = await asyncio.to_thread(decode_layer_manifest, raw_manifest)
+            logical_bytes = sum(entry.size or 0 for entry in entries)
+            entry_count = len(entries)
+            if (
+                logical_bytes > max_snapshot_bytes
+                or logical_bytes > max_cache_bytes
+                or entry_count > max_snapshot_files
+                or entry_count > max_cache_files
+            ):
+                return path
             has_capacity = await asyncio.to_thread(
                 _artifact_cache_has_capacity,
                 artifact_cache_root,
@@ -330,7 +330,7 @@ def _artifact_cache_has_capacity(
     total = 0
     total_files = 0
     for candidate in root.iterdir():
-        if not candidate.is_dir() or digest_from_bundle_path(candidate) is None:
+        if candidate.is_symlink() or not candidate.is_dir():
             continue
         try:
             entries = [
@@ -344,7 +344,7 @@ def _artifact_cache_has_capacity(
                 if item.is_file()
             )
         except OSError:
-            continue
+            return False
         total += size
         total_files += len(entries)
     return (
