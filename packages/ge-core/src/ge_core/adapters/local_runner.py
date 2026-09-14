@@ -59,6 +59,7 @@ from ge_core.harbor.evidence import (
     EvidenceCleanupResult,
     gc_plugin_state_pass,
 )
+from ge_core.harbor.launch_options import LaunchOptionRefused, admit_launch_options
 from ge_core.harbor.local_image_staging import frozen_images, stage_local_images
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.provider_support import gateway_channel_for
@@ -502,6 +503,15 @@ class LocalHarborRunner:
                 raise UnsafeModelRoute("Harbor agent entry must name a harness")
             if not _flat_scalar_mapping(agent.get("kwargs")):
                 raise UnsafeModelRoute("Harbor agent kwargs must be flat scalars")
+            if agent.get("kwargs"):
+                # Only options the pinned agent declares and the policy admits
+                # reach Harbor (launch options, 2026-09-14).
+                try:
+                    agent["kwargs"] = admit_launch_options(
+                        agent["name"], agent["kwargs"]
+                    )
+                except LaunchOptionRefused as exc:
+                    raise UnsafeModelRoute(str(exc)) from exc
             if ":" in agent["name"] or agent.get("import_path") is not None:
                 raise UnsafeModelRoute("User-supplied agent imports are not permitted")
             binding = custom_agent_binding(agent["name"])

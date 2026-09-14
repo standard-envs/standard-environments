@@ -1,0 +1,159 @@
+"""Launch options are projected from Harbor's own agent declarations (2026-09-14)."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from ge_core.adapters.local_runner import LocalHarborRunner, UnsafeModelRoute
+from ge_core.harbor.launch_options import (
+    LAUNCH_OPTION_POLICY,
+    LaunchOption,
+    LaunchOptionPolicy,
+    LaunchOptionRefused,
+    admit_launch_options,
+    declared_launch_options,
+    launch_options_for,
+    provider_row_for_harness,
+    user_facing_launch_options,
+)
+from ge_core.models.model_providers import MODEL_PROVIDERS
+
+
+class _FakeAgent:
+    """An agent shaped like Harbor's: a pin bump adding a flag needs no edit here."""
+
+    CLI_FLAGS = [
+        SimpleNamespace(
+            kwarg="verbosity", type="enum", choices=["low", "high"], default="low"
+        ),
+        SimpleNamespace(kwarg="test_cmd", type="str", choices=None, default=None),
+        SimpleNamespace(kwarg="stream", type="bool", choices=None, default=None),
+    ]
+    ENV_VARS = [
+        SimpleNamespace(kwarg="max_turns", type="int", choices=None, default=None),
+        SimpleNamespace(kwarg="verbosity", type="str", choices=None, default=None),
+    ]
+
+
+def test_declared_options_follow_the_agent_class_first_name_wins() -> None:
+    options = {o.name: o for o in declared_launch_options(_FakeAgent)}
+
+    assert set(options) == {"verbosity", "test_cmd", "stream", "max_turns"}
+    assert options["verbosity"] == LaunchOption(
+        name="verbosity", kind="enum", choices=("low", "high"), default="low"
+    )
+    assert options["max_turns"].source == "env_var"
+
+
+def test_policy_admits_kinds_by_default_and_denies_reviewed_names() -> None:
+    options = {o.name: o for o in declared_launch_options(_FakeAgent)}
+
+    assert LAUNCH_OPTION_POLICY.admits(options["verbosity"])
+    assert LAUNCH_OPTION_POLICY.admits(options["stream"])
+    assert LAUNCH_OPTION_POLICY.admits(options["max_turns"])
+    assert not LAUNCH_OPTION_POLICY.admits(options["test_cmd"])
+    lenient = LaunchOptionPolicy(allowed_str_names=frozenset({"test_cmd"}))
+    assert lenient.admits(options["test_cmd"])
+
+
+def test_codex_effort_is_an_enum_over_the_provider_vocabulary() -> None:
+    """The provider row binds `reasoning_effort` to the catalog's efforts, so the
+    option is user-facing although Harbor declares it as a free string."""
+    options = {o.name: o for o in user_facing_launch_options("codex")}
+
+    effort = options["reasoning_effort"]
+    assert effort.kind == "enum"
+    assert effort.catalog_field == "efforts"
+    assert set(effort.choices) == MODEL_PROVIDERS["codex"].effort_values
+    assert options["reasoning_summary"].kind == "enum"
+    assert options["web_search"].choices == ("disabled", "cached", "live")
+
+
+def test_claude_code_options_come_straight_from_harbor() -> None:
+    options = {o.name: o for o in user_facing_launch_options("claude-code")}
+
+    assert "ultracode" in options["reasoning_effort"].choices
+    assert options["reasoning_effort"].catalog_field is None
+    assert options["max_turns"].kind == "int"
+    assert "allowed_tools" not in options  # denied by name
+    assert "max_budget_usd" not in options  # cost limits wait for the meter rule
+
+
+def test_unbound_free_strings_stay_off_until_probed() -> None:
+    """aider declares `reasoning_effort` as a free string with no vocabulary; it is
+    declared but not user-facing (probe the live CLI before offering it)."""
+    assert any(o.name == "reasoning_effort" for o in launch_options_for("aider"))
+    assert all(
+        o.name != "reasoning_effort" for o in user_facing_launch_options("aider")
+    )
+    assert provider_row_for_harness("aider") is None
+
+
+def test_admission_coerces_kinds_and_refuses_everything_else() -> None:
+    assert admit_launch_options("codex", {"reasoning_effort": "xhigh"}) == {
+        "reasoning_effort": "xhigh"
+    }
+    assert admit_launch_options(
+        "claude-code", {"max_turns": "12", "reasoning_effort": "ultracode"}
+    ) == {"max_turns": 12, "reasoning_effort": "ultracode"}
+    assert admit_launch_options("aider", {"stream": "false"}) == {"stream": False}
+    with pytest.raises(
+        LaunchOptionRefused, match="does not accept launch option test_cmd"
+    ):
+        admit_launch_options("aider", {"test_cmd": "rm -rf /"})
+    with pytest.raises(LaunchOptionRefused, match="does not accept launch option nope"):
+        admit_launch_options("codex", {"nope": 1})
+    with pytest.raises(LaunchOptionRefused, match="reasoning_effort does not accept"):
+        admit_launch_options("codex", {"reasoning_effort": "turbo"})
+    with pytest.raises(LaunchOptionRefused, match="max_turns does not accept"):
+        admit_launch_options("claude-code", {"max_turns": "twelve"})
+    with pytest.raises(LaunchOptionRefused, match="not a pinned Harbor agent"):
+        admit_launch_options("not-an-agent", {"x": 1})
+
+
+def test_a_catalog_model_narrows_a_bound_option() -> None:
+    assert admit_launch_options(
+        "codex",
+        {"reasoning_effort": "high"},
+        catalog_choices={"efforts": ["low", "high"]},
+    ) == {"reasoning_effort": "high"}
+    with pytest.raises(LaunchOptionRefused, match="not offered for the picked model"):
+        admit_launch_options(
+            "codex",
+            {"reasoning_effort": "ultra"},
+            catalog_choices={"efforts": ["low", "high"]},
+        )
+    # A present model with no tiers offers none (PR 384 rule).
+    with pytest.raises(LaunchOptionRefused, match="not offered for the picked model"):
+        admit_launch_options(
+            "codex", {"reasoning_effort": "high"}, catalog_choices={"efforts": []}
+        )
+    # Unbound options ignore catalog narrowing.
+    assert admit_launch_options(
+        "codex", {"web_search": "live"}, catalog_choices={"efforts": []}
+    ) == {"web_search": "live"}
+
+
+def test_the_runner_admits_only_declared_user_facing_kwargs(tmp_path) -> None:
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    def render(kwargs: dict) -> dict:
+        from uuid import uuid4
+
+        from ge_core.ports.runner import JobSpec
+
+        spec = JobSpec(
+            job_id=uuid4(),
+            harbor_job_config={"agents": [{"name": "codex", "kwargs": kwargs}]},
+        )
+        return runner._render_config(spec)
+
+    assert render({"reasoning_effort": "xhigh"})["agents"][0]["kwargs"] == {
+        "reasoning_effort": "xhigh"
+    }
+    with pytest.raises(UnsafeModelRoute, match="does not accept launch option"):
+        render({"model_name_override": "gpt-99"})
+    with pytest.raises(UnsafeModelRoute, match="reasoning_effort does not accept"):
+        render({"reasoning_effort": "turbo"})

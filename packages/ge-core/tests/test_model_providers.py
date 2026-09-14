@@ -142,7 +142,23 @@ def test_an_agent_effort_kwarg_needs_the_effort_selector() -> None:
     codex = MODEL_PROVIDERS["codex"]
     assert codex.effort_agent_kwarg == "reasoning_effort"
     assert codex.effort_env == "CODEX_MODEL_EFFORT"
+    assert codex.catalog_option_bindings == (("reasoning_effort", "efforts"),)
     assert MODEL_PROVIDERS["claude-code"].effort_agent_kwarg is None
+
+
+def test_catalog_option_bindings_are_one_fact_with_the_effort_kwarg() -> None:
+    """Launch options (2026-09-14): a binding may target only `efforts`, needs the
+    vocabulary, and the legacy effort kwarg must be the bound option."""
+    with pytest.raises(ValueError, match="only to the catalog's efforts"):
+        _row(catalog_option_bindings=(("reasoning_effort", "models"),))
+    with pytest.raises(ValueError, match="needs the provider's effort vocabulary"):
+        _row(catalog_option_bindings=(("reasoning_effort", "efforts"),))
+    with pytest.raises(ValueError, match="must be the option bound to efforts"):
+        _row(
+            effort_env="FAKE_EFFORT",
+            effort_values=frozenset({"low"}),
+            effort_agent_kwarg="reasoning_effort",
+        )
 
 
 # The migration-literal substring alarm that lived here is RETIRED: the

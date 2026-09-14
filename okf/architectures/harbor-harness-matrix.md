@@ -25,6 +25,7 @@ related:
   - "okf/architectures/oidc-byok-vaulting.md"
   - "okf/architectures/self-hosted-model-relay.md"
   - "okf/schemas/agent-roster.md"
+  - "packages/ge-core/src/ge_core/harbor/launch_options.py"
   - "okf/research/acceptance-trials.md"
 depends_on:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -299,3 +300,21 @@ The roster fetches operator-funded registrations only when both the gateway
 lifecycle and LiteLLM client are configured. A LiteLLM catalog error is logged
 and degrades to the fresh OpenRouter catalog or the retained smoke model; it
 does not make the roster endpoint unavailable.
+
+## Launch options projected from Harbor declarations — 2026-09-14 (layer 1)
+
+Each pinned Harbor agent declares its tunables as `CLI_FLAGS` / `ENV_VARS`
+descriptors (`kwarg`, `type` in str/int/bool/enum, `choices`, `default`).
+`ge_core.harbor.launch_options` projects them into `LaunchOption` rows per
+harness and applies one policy: enum, bool and int options are user-facing by
+default; free strings are not unless the provider row binds them to a catalog
+field; command, path, package, permission and cost-limit names are denied until
+reviewed (`LAUNCH_OPTION_POLICY.denied_names`). The provider row's
+`catalog_option_bindings` (codex: `reasoning_effort → efforts`) turns a bound
+option into an enum over `effort_values`, and a picked catalog model narrows it
+further at admission. `admit_launch_options` coerces values by kind and refuses
+anything undeclared, denied, mistyped or outside the model's tiers; the local
+runner admits `agents[].kwargs` through it before Harbor sees them, so a Harbor
+pin bump surfaces a new flag with no edit outside the policy table. Layer 2
+publishes the options on the roster and accepts them at submission; layer 3
+renders them generically and retires `model_effort`.

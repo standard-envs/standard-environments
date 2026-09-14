@@ -120,6 +120,8 @@ class ModelProvider:
     effort_required: bool = False
     #: Harbor ``agents[].kwargs`` name that carries the run's reasoning effort.
     effort_agent_kwarg: str | None = None
+    #: Launch options whose choices come from a catalog field, as (option, field).
+    catalog_option_bindings: tuple[tuple[str, str], ...] = ()
     disabled_reason: str | None = None
     delivery: DeliveryMode = DeliveryMode.NATIVE
 
@@ -143,6 +145,17 @@ class ModelProvider:
             raise ValueError(
                 "an agent effort kwarg needs the provider's effort selector"
             )
+        bindings = dict(self.catalog_option_bindings)
+        if any(field != "efforts" for field in bindings.values()):
+            raise ValueError("a launch option may bind only to the catalog's efforts")
+        if bindings and not self.effort_values:
+            raise ValueError(
+                "an efforts binding needs the provider's effort vocabulary"
+            )
+        if self.effort_agent_kwarg is not None and (
+            bindings.get(self.effort_agent_kwarg) != "efforts"
+        ):
+            raise ValueError("the effort kwarg must be the option bound to efforts")
         if not set(self.catalog_credential_kinds) <= set(self.credential_kinds):
             raise ValueError("a catalog credential kind must also be a launch kind")
         if (
@@ -215,6 +228,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 effort_env="CODEX_MODEL_EFFORT",
                 effort_values=CODEX_MODEL_EFFORTS,
                 effort_agent_kwarg="reasoning_effort",
+                catalog_option_bindings=(("reasoning_effort", "efforts"),),
             ),
             ModelProvider(
                 id="claude-code",
