@@ -20,8 +20,8 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
 verified:
   by: "controller"
-  at: "2026-09-14T15:29:52Z"
-  method: "PR 379 r5: offered-only picker and OpenRouter choice rule; roster suites 70 green; then as before: PR 379 r4: credential_choice_overflow cap documented; roster suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
+  at: "2026-09-14T15:32:56Z"
+  method: "PR 379 r6: credential_choices described as the offered subset; then as before: PR 379 r5: offered-only picker and OpenRouter choice rule; roster suites 70 green; then as before: PR 379 r4: credential_choice_overflow cap documented; roster suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
   status: pass
 stale_after: "2027-08-31"
 related:
@@ -110,8 +110,10 @@ on the dev roster: 18.2 MB became 0.37 MB for 53 agents.
 When several usable vault credentials fit an agent and none is the designated
 default, the roster no longer hides the native path. Each item carries:
 
-- `credential_choices`: every runnable credential for the agent's provider and
-  kinds — `credential_id`, `kind`, `source`, `label`, `preferred`, and the
+- `credential_choices`: the offered runnable credentials for the agent's
+  provider and kinds, at most `MAX_CREDENTIAL_CHOICES` (the rest are counted in
+  `credential_choice_overflow`, never enumerated) — `credential_id`, `kind`,
+  `source`, `label`, `preferred`, and the
   `model_catalog` that credential path derives (the provider's live row outranks
   the credential-path settings list). Lists repeated across items compact through
   `shared_models` like every other catalog.

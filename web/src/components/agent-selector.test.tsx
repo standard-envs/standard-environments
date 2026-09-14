@@ -2128,6 +2128,36 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     expect(screen.getByText(/Main Sub · byo_oauth credential/)).toBeVisible();
   });
 
+  it("disables a BYO route whose catalog has nothing selectable (CodeRabbit, PR 379)", () => {
+    const dead: AgentRosterEntry = {
+      ...codex,
+      modelRoutes: [
+        {
+          ...codex.modelRoutes![0],
+          catalog: {
+            state: "gateway_proven",
+            choices: [],
+            freshness: "unavailable",
+            reason: "credential_unusable",
+          },
+        },
+      ],
+    };
+    render(
+      <AgentSelector
+        agents={[dead]}
+        targets={[{ harness: "codex" }]}
+        onTargetsChange={() => {}}
+        credentials={vault}
+      />,
+    );
+    expect(
+      within(route()).getByRole("option", {
+        name: /main key — via Platform LiteLLM \(credential_unusable\)/,
+      }),
+    ).toBeDisabled();
+  });
+
   it("lists a CheaperInference BYO route as an explicit pick that funds the gateway", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();

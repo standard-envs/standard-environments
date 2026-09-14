@@ -186,6 +186,16 @@ function nativeCredentialRefusal(
   ) {
     return `The selected credential cannot run ${agent.name}.`;
   }
+  if (
+    agent.credentialChoices?.length &&
+    !agent.credentialChoices.some(
+      (choice) => choice.credentialId === target.credentialId,
+    )
+  ) {
+    // Past the roster's cap there is no credential-scoped catalog to validate
+    // against (CodeRabbit, PR 379).
+    return `The selected credential is not offered for ${agent.name}; mark it default in Settings.`;
+  }
   return null;
 }
 
