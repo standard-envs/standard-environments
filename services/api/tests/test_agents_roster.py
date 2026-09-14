@@ -2127,10 +2127,10 @@ async def test_unique_satisfying_credential_scopes_public_model_choices(
     users: dict[str, str],
 ) -> None:
     """The public selector must never advertise another credential's models."""
-    from ge_api.deps import get_api_settings
+    from ge_api.deps import get_api_config
     from ge_api.settings import ApiSettings
 
-    api_app.dependency_overrides[get_api_settings] = lambda: ApiSettings(
+    api_app.dependency_overrides[get_api_config] = lambda: ApiSettings(
         credential_model_catalogs=[
             {
                 "provider": "openai",
@@ -2644,10 +2644,10 @@ async def test_ambiguous_credentials_never_publish_configured_model_choices(
     client: httpx.AsyncClient,
     users: dict[str, str],
 ) -> None:
-    from ge_api.deps import get_api_settings
+    from ge_api.deps import get_api_config
     from ge_api.settings import ApiSettings
 
-    api_app.dependency_overrides[get_api_settings] = lambda: ApiSettings(
+    api_app.dependency_overrides[get_api_config] = lambda: ApiSettings(
         credential_model_catalogs=[
             {
                 "provider": "openai",
@@ -2765,10 +2765,10 @@ async def test_mixed_kind_credentials_are_offered_as_distinct_choices(
 ) -> None:
     """2026-09-14: a subscription and an API key for OpenAI, no default, left codex
     with only the platform gateway. Both must be offered, with their own catalogs."""
-    from ge_api.deps import get_api_settings
+    from ge_api.deps import get_api_config
     from ge_api.settings import ApiSettings
 
-    api_app.dependency_overrides[get_api_settings] = lambda: ApiSettings(
+    api_app.dependency_overrides[get_api_config] = lambda: ApiSettings(
         credential_model_catalogs=[
             {"provider": "openai", "kind": "api_key", "choices": ["openai/key-model"]},
             {

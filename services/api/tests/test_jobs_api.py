@@ -40,7 +40,7 @@ from ge_api.db.tables import (
     Trial,
     UserCredential,
 )
-from ge_api.deps import get_harness_registry
+from ge_api.deps import get_api_config, get_harness_registry
 from ge_api.services.authoring import create_or_resume_new_draft
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.credentials import register_credential
@@ -3398,7 +3398,7 @@ async def test_cheaperinference_budget_uses_the_highest_input_or_cache_rate(
     api_settings = get_api_settings().model_copy(
         update={"job_blended_usd_per_million_tokens": 0.01}
     )
-    api_app.dependency_overrides[get_api_settings] = lambda: api_settings
+    api_app.dependency_overrides[get_api_config] = lambda: api_settings
 
     try:
         response = await client.post(
@@ -3417,7 +3417,7 @@ async def test_cheaperinference_budget_uses_the_highest_input_or_cache_rate(
             headers=as_user("dev-contributor"),
         )
     finally:
-        api_app.dependency_overrides.pop(get_api_settings)
+        api_app.dependency_overrides.pop(get_api_config)
 
     assert response.status_code == 202, response.text
     assert response.json()["estimated_usd"] == pytest.approx(0.084)

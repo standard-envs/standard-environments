@@ -21,9 +21,9 @@ from ge_api.db.tables import (
     UserCredential,
     ValidityGateRun,
 )
-from ge_api.deps import get_object_storage
+from ge_api.deps import get_api_config, get_object_storage
 from ge_api.main import create_app
-from ge_api.settings import ApiSettings, get_api_settings
+from ge_api.settings import ApiSettings
 from ge_api.testing import as_user
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.task import GateRung
@@ -328,7 +328,7 @@ async def test_exact_gate_read_quotes_the_same_server_defaults_post_enforces(
         gate_estimated_usd=0.31,
         gate_quality_estimated_usd=0.22,
     )
-    api_app.dependency_overrides[get_api_settings] = lambda: settings
+    api_app.dependency_overrides[get_api_config] = lambda: settings
     draft = await _create_draft(client, users, name="configured-gate-estimate")
     credential = await _quality_credential(session, users)
     revision_id = draft["current"]["revision_id"]
@@ -361,7 +361,7 @@ async def test_gate_preflight_max_refuses_upward_drift_and_understated_overrides
     session,
     users,
 ) -> None:
-    api_app.dependency_overrides[get_api_settings] = lambda: ApiSettings(
+    api_app.dependency_overrides[get_api_config] = lambda: ApiSettings(
         gate_estimated_usd=0.31,
         gate_quality_estimated_usd=0.22,
     )
