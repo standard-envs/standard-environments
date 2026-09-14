@@ -243,10 +243,22 @@ def _uuid(value: object) -> UUID | None:
         return None
 
 
-def _candidate_map(batch: Any, *, root: Path) -> dict[str, _TrialCandidate]:
+def _candidate_map(
+    batch: Any,
+    *,
+    root: Path,
+    included_directories: frozenset[str] | None = None,
+) -> dict[str, _TrialCandidate]:
     candidates: dict[str, _TrialCandidate] = {}
     for candidate in batch.candidates:
         if not isinstance(candidate.result, dict):
+            continue
+        source_name = (
+            candidate.result_path.parent.name
+            if candidate.result_path is not None
+            else None
+        )
+        if included_directories is not None and source_name not in included_directories:
             continue
         trial_name = candidate.result.get("trial_name")
         if not isinstance(trial_name, str) or not trial_name:
@@ -684,9 +696,15 @@ def _inventory_dataset(
         source_trial_names = frozenset(
             path.name
             for path in source_directory.iterdir()
-            if path.is_dir() and not path.is_symlink()
+            if path.is_dir() and (path / "lock.json").is_file()
         )
-        candidates = _candidate_map(batch, root=source_directory)
+        candidates = _candidate_map(
+            batch,
+            root=source_directory,
+            included_directories=(
+                selection.selected if selection is not None else None
+            ),
+        )
         if selection is not None:
             if selection.selected.difference(source_trial_names):
                 raise ValueError("selected trial is absent from the source job")

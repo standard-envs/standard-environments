@@ -1398,7 +1398,51 @@ def test_candidate_binding_uses_the_sanitized_result_path(tmp_path: Path) -> Non
     assert inventory.datasets == ()
     [issue] = inventory.issues
     assert issue.code == "run_evidence_invalid"
-    assert issue.detail == "trial result is not bound to its source directory"
+    assert issue.detail == "selected trial is absent or unreadable"
+
+
+def test_parseable_malformed_excluded_trial_does_not_block_selected_trials(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["trials"] = run["trials"][:2]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    excluded_path = jobs_root / "example/source/run-1/task-c__trial/result.json"
+    excluded = json.loads(excluded_path.read_text())
+    excluded["trial_name"] = "stale-excluded-name"
+    excluded_path.write_text(json.dumps(excluded))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert {trial.trial_name for trial in dataset.trials} == {
+        "task-a__trial",
+        "task-b__trial",
+    }
+    assert inventory.issues == ()
+
+
+def test_selection_coverage_ignores_job_auxiliary_directories(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+    (jobs_root / "example/source/run-1/auxiliary").mkdir()
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert len(dataset.trials) == 2
+    assert inventory.issues == ()
 
 
 def test_malformed_excluded_analysis_does_not_block_selected_trials(
@@ -1429,8 +1473,12 @@ def test_trial_payload_name_must_match_its_source_directory(tmp_path: Path) -> N
     verification_path = catalog_root / "example/verification.json"
     verification = json.loads(verification_path.read_text())
     run = verification["runs"][0]
-    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
-    run["excluded_trials"] = ["task-c__trial"]
+    run["selected_trials"] = [
+        "task-a__trial",
+        "task-b__trial",
+        "task-c__trial",
+    ]
+    run["excluded_trials"] = []
     verification_path.write_text(json.dumps(verification))
 
     source = jobs_root / "example/source/run-1"
