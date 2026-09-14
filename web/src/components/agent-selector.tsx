@@ -27,7 +27,7 @@ import { LaunchOptionControls } from "@/components/launch-option-controls";
 import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
 import { carryLaunchOptions } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
-import type { OpenRouterModelOption } from "@/lib/model-search";
+import { liveModelFromOption, type OpenRouterModelOption } from "@/lib/model-search";
 import { modelTokenPriceLabel } from "@/lib/model-pricing";
 import { probeReasonLabel } from "@/lib/self-hosted";
 
@@ -522,6 +522,9 @@ export function AgentSelector({
   credentials?: readonly Credential[];
 }) {
   const [pendingHarness, setPendingHarness] = useState("");
+  const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
+    {},
+  );
   const addable = useMemo(
     () =>
       agents.map((agent) => ({
@@ -690,9 +693,10 @@ export function AgentSelector({
             .some((model) => model.providerModelId === gatewayModel) ||
             agent.modelCatalog.choices.includes(gatewayModel ?? "") ||
             Boolean(agent.gatewayModels?.choices.includes(gatewayModel ?? ""));
-          const selectedModel = [...(models ?? []), ...(gatewayModels ?? [])].find(
-            (model) => model.providerModelId === target.providerModelId,
-          );
+          const selectedModel =
+            [...(models ?? []), ...(gatewayModels ?? [])].find(
+              (model) => model.providerModelId === target.providerModelId,
+            ) ?? liveModels[target.providerModelId ?? ""];
           const selfHostedTarget = agentOffersSelfHostedModel(
             agent,
             target.providerModelId,
@@ -769,15 +773,21 @@ export function AgentSelector({
                       credentialId={target.credentialId}
                       disabled={nothingSelectable}
                       devUserId={devUserId}
-                      onSelect={(option: OpenRouterModelOption) =>
+                      onSelect={(option: OpenRouterModelOption) => {
+                        // A pick beyond the embedded page keeps its tiers here
+                        // so catalog-bound controls still render (Devin, PR 388).
+                        setLiveModels((current) => ({
+                          ...current,
+                          [option.providerModelId]: liveModelFromOption(option),
+                        }));
                         onTargetsChange(
                           targets.map((item, itemIndex) =>
                             itemIndex === index
                               ? targetForSelectedOption(agent, item, option)
                               : item,
                           ),
-                        )
-                      }
+                        );
+                      }}
                     />
                     {selectedModel ? (
                       <details className="font-mono text-[10px] text-faint">

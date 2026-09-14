@@ -174,9 +174,11 @@ Layer 3 (web): `LaunchOptionControls` renders one control per roster
 bool as a select with the default first (`model default (x)` for a
 catalog-bound row, taken from the picked model's `efforts`/`default_effort`),
 int as a number input, str as text. Controls are hidden on a gateway route and
-a catalog-bound control until the picked model lists a vocabulary. A rebuilt
-target carries its options across credential changes; a model change resets
-only catalog-bound options (`carryLaunchOptions`). `launchOptionRefusal`
+a catalog-bound control until the picked model lists a vocabulary (a
+live-search pick beyond the embedded page keeps its tiers on the option, so
+the bound control still renders). A rebuilt target carries its options across
+credential changes in both the launcher and the workbench (`carryLaunchOptions`,
+`carryOptionsIntoPick`); a model change resets only catalog-bound options. `launchOptionRefusal`
 mirrors the server before launch: undeclared name, gateway route, declared
 enum choice, whole-number int, boolean bool, and a bound value the picked
 model does not offer. The same component sits in `AgentSelector` and the task

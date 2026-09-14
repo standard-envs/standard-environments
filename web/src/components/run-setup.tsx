@@ -274,6 +274,17 @@ export function resolveRunTargetRefusal(
   );
 }
 
+/** A repick of the same agent (another credential, the same or a new model)
+ *  keeps its options the way `AgentSelector` does; a new agent starts clean. */
+export function carryOptionsIntoPick(
+  agent: AgentRosterEntry,
+  previous: RunTargetSelection | null,
+  next: RunTargetSelection,
+): RunTargetSelection {
+  if (!previous || previous.harness !== next.harness) return next;
+  return carryLaunchOptions(agent, previous, next);
+}
+
 export function runTargetRefusal(
   roster: readonly AgentRosterEntry[],
   chosenTargets: readonly RunTargetSelection[],
@@ -571,8 +582,7 @@ export function useRunSetupController(
         gateway,
         credentialId,
       );
-      setChosenTargets([
-        {
+      const built: RunTargetSelection = {
           harness: agent.name,
           providerModelId:
             providerModelId &&
@@ -592,10 +602,12 @@ export function useRunSetupController(
           agent.satisfyingCredentialSource
             ? { credentialSource: agent.satisfyingCredentialSource }
             : {}),
-        },
+      };
+      setChosenTargets((current) => [
+        carryOptionsIntoPick(agent, (current ?? selectedTargets)[0] ?? null, built),
       ]);
     },
-    [roster],
+    [roster, selectedTargets],
   );
   const pickModel = useCallback(
     (
