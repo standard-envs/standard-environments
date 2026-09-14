@@ -2697,13 +2697,8 @@ def _oracle_document_complete(
     *,
     calibration: OracleCalibrationPolicy | None = None,
 ) -> bool:
-    """Validate ordinary or explicitly calibrated semantic oracle evidence.
-
-    Ordinary oracle evidence keeps the existing passing contract. A derivation-only
-    calibration instead requires one exception-free result whose reward exactly
-    matches each digest-pinned, task-scoped expectation. The same sampled oracle
-    document may retain ordinary controls, but each one must earn exactly 1.0.
-    """
+    """Validate ordinary or calibrated semantic-oracle evidence.
+    Calibrated documents may retain only perfect ordinary controls."""
     if calibration is None:
         return (
             "calibration" not in document
