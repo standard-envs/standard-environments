@@ -1414,6 +1414,7 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
     )
     credential = SimpleNamespace(
         credential_id=UUID("11111111-1111-1111-1111-111111111111"),
+        label="fake",
         user_id="contributor",
         provider=CredentialProvider.OPENROUTER,
         kind=CredentialKind.API_KEY,
@@ -1422,6 +1423,8 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
         expires_at=None,
         revoked_at=None,
         is_default=False,
+        last_used_at=None,
+        created_at=datetime(2026, 9, 1, tzinfo=UTC),
     )
     definition = SimpleNamespace(
         name="aider",
@@ -1542,6 +1545,7 @@ async def test_openrouter_no_compatible_models_keeps_identity_unset(
     )
     credential = SimpleNamespace(
         credential_id=UUID("22222222-2222-2222-2222-222222222222"),
+        label="fake",
         user_id="contributor",
         provider=CredentialProvider.OPENROUTER,
         kind=CredentialKind.API_KEY,
@@ -1550,6 +1554,8 @@ async def test_openrouter_no_compatible_models_keeps_identity_unset(
         expires_at=None,
         revoked_at=None,
         is_default=False,
+        last_used_at=None,
+        created_at=datetime(2026, 9, 1, tzinfo=UTC),
     )
     definition = SimpleNamespace(
         name="aider",
@@ -1654,6 +1660,7 @@ async def test_roster_bounds_a_large_catalog_to_the_documented_page(
     )
     credential = SimpleNamespace(
         credential_id=UUID("33333333-3333-3333-3333-333333333333"),
+        label="fake",
         user_id="contributor",
         provider=CredentialProvider.OPENROUTER,
         kind=CredentialKind.API_KEY,
@@ -1662,6 +1669,8 @@ async def test_roster_bounds_a_large_catalog_to_the_documented_page(
         expires_at=None,
         revoked_at=None,
         is_default=False,
+        last_used_at=None,
+        created_at=datetime(2026, 9, 1, tzinfo=UTC),
     )
     definition = SimpleNamespace(
         name="aider",
@@ -2660,12 +2669,20 @@ async def test_ambiguous_credentials_never_publish_configured_model_choices(
     response = await client.get("/agents", headers=as_user(users["contributor"]))
 
     by_name = {entry["name"]: entry for entry in response.json()["items"]}
-    assert by_name["codex"]["satisfying_credential_id"] is None
-    assert by_name["codex"]["model_catalog"] == {
-        "state": "runtime_default",
-        "choices": [],
-    }
-    assert "ambiguity-canary" not in response.text
+    codex = by_name["codex"]
+    # No silent selection: the agent-level catalog stays empty and nothing is
+    # picked, but each runnable credential is offered with its own catalog.
+    assert codex["satisfying_credential_id"] is None
+    assert codex["credential_choice_required"] is True
+    assert codex["model_catalog"] == {"state": "runtime_default", "choices": []}
+    assert [c["label"] for c in codex["credential_choices"]] == ["first", "second"]
+    # Each choice carries the catalog its own path derives (the provider's live
+    # row outranks the static list), and none is marked preferred.
+    assert all(
+        c["model_catalog"]["state"] and c["preferred"] is False
+        for c in codex["credential_choices"]
+    )
+    assert "ambiguity-canary" not in json.dumps(codex["model_catalog"])
 
 
 async def test_multiple_satisfying_credentials_disable_without_silent_selection(
@@ -2693,9 +2710,16 @@ async def test_multiple_satisfying_credentials_disable_without_silent_selection(
         entry for entry in response.json()["items"] if entry["name"] == "claude-code"
     )
 
-    assert claude["state"] == "unavailable"
+    # Runnable, but the caller picks: two choices, none preferred, no guess.
+    assert claude["state"] == "available"
+    assert claude["reason"] is None
     assert claude["satisfying_credential_id"] is None
-    assert "choose one explicitly" in claude["reason"]
+    assert claude["credential_choice_required"] is True
+    assert sorted(c["label"] for c in claude["credential_choices"]) == [
+        "first",
+        "second",
+    ]
+    assert {c["kind"] for c in claude["credential_choices"]} == {"api_key"}
 
 
 async def test_designated_default_makes_an_ambiguous_roster_path_available(
@@ -2730,6 +2754,69 @@ async def test_designated_default_makes_an_ambiguous_roster_path_available(
 
     assert claude["state"] == "available"
     assert claude["satisfying_credential_id"] == chosen_id
+    assert claude["credential_choice_required"] is False
+    preferred = [c for c in claude["credential_choices"] if c["preferred"]]
+    assert [c["credential_id"] for c in preferred] == [chosen_id]
+    assert len(claude["credential_choices"]) == 2
+
+
+async def test_mixed_kind_credentials_are_offered_as_distinct_choices(
+    api_app, client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """2026-09-14: a subscription and an API key for OpenAI, no default, left codex
+    with only the platform gateway. Both must be offered, with their own catalogs."""
+    from ge_api.deps import get_api_settings
+    from ge_api.settings import ApiSettings
+
+    api_app.dependency_overrides[get_api_settings] = lambda: ApiSettings(
+        credential_model_catalogs=[
+            {"provider": "openai", "kind": "api_key", "choices": ["openai/key-model"]},
+            {
+                "provider": "openai",
+                "kind": "oauth_subscription",
+                "choices": ["openai/sub-model"],
+            },
+        ]
+    )
+    await _register(
+        client,
+        users,
+        provider="openai",
+        kind="oauth_subscription",
+        label="Main Sub",
+        secret=json.dumps(
+            {
+                "tokens": {
+                    "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                    "refresh_token": "rt_" + "Wx5pQr8" * 6,
+                }
+            }
+        ),
+    )
+    await _register(
+        client,
+        users,
+        provider="openai",
+        kind="api_key",
+        label="openai_api_key",
+        secret="sk-proj-" + "A1b2C3d" * 7,
+    )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    codex = next(e for e in response.json()["items"] if e["name"] == "codex")
+    assert codex["state"] == "available"
+    assert codex["satisfying_credential_id"] is None
+    assert codex["credential_choice_required"] is True
+    by_kind = {c["kind"]: c for c in codex["credential_choices"]}
+    assert set(by_kind) == {"oauth_subscription", "api_key"}
+    assert by_kind["oauth_subscription"]["label"] == "Main Sub"
+    assert by_kind["oauth_subscription"]["source"] == "byo_oauth"
+    assert by_kind["api_key"]["source"] == "byo_api_key"
+    # Each choice carries its own catalog object; whether it is populated depends
+    # on the catalog service, which the unit test below pins per credential.
+    assert all("model_catalog" in c for c in codex["credential_choices"])
+    assert all(c["preferred"] is False for c in codex["credential_choices"])
 
 
 async def test_dynamic_selection_refuses_explicit_cross_agent_credential(
@@ -3317,3 +3404,383 @@ async def test_shutdown_awaits_cancelled_warm_up_tasks() -> None:
     await started.wait()
     await cancel_platform_catalog_warm([task])
     assert task.done() and task.cancelled()
+
+
+async def test_choice_catalogs_enumerate_with_their_own_credential_on_scoped_rows() -> (
+    None
+):
+    """Devin (PR 379): on an account-scoped catalog row, a non-preferred credential
+    must not inherit the preferred credential's catalog."""
+    from ge_api.services import agents as agents_service
+    from ge_core.models.model_providers import (
+        ModelProvider,
+        ModelSurface,
+        providers_for_surface,
+    )
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        FreshnessRequirement,
+        ModelCatalog,
+    )
+
+    observed = datetime(2026, 9, 14, 14, tzinfo=UTC)
+
+    def catalog_for(credential_id: UUID, model: str) -> ModelCatalog:
+        return ModelCatalog(
+            provider=CredentialProvider.OPENAI,
+            credential_id=credential_id,
+            endpoint="https://api.openai.example/v1",
+            freshness=CatalogFreshness.FRESH,
+            models=(
+                CatalogModel(
+                    provider_model_id=model,
+                    harbor_model_name=f"openai/{model}",
+                    display_name=model,
+                    context_length=128_000,
+                    input_modalities=("text",),
+                    output_modalities=("text",),
+                    supported_parameters=(),
+                    price=None,
+                ),
+            ),
+            observed_at=observed,
+            fresh_until=observed + timedelta(seconds=300),
+            stale_until=observed + timedelta(seconds=1800),
+            provider_total=1,
+        )
+
+    preferred_id = UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
+    other_id = UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+    # The real registry row: `openai` enumerates its catalog per API key.
+    row = next(p for p in providers_for_surface(ModelSurface.RUN) if p.id == "openai")
+    assert CredentialKind.API_KEY in row.catalog_credential_kinds
+    fetched: list[tuple[str, UUID | None]] = []
+
+    class FakeCatalogs:
+        def provider_for_harness(self, name: str) -> ModelProvider | None:
+            return None
+
+        async def catalog(self, provider_id, *, credential=None, freshness=None):
+            fetched.append(
+                (provider_id, credential.credential_id if credential else None)
+            )
+            assert freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
+            return catalog_for(credential.credential_id, "other-account-model")
+
+    def credential(credential_id: UUID) -> SimpleNamespace:
+        # The fields credential_ref() and credential_health() read off a row.
+        return SimpleNamespace(
+            credential_id=credential_id,
+            label="key",
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.API_KEY,
+            user_id="contributor",
+            secret_ref=f"vault://{credential_id}",
+            expires_at=None,
+            revoked_at=None,
+        )
+
+    class QuietSession:
+        async def refresh(self, _row) -> None:
+            return None
+
+    served = {"openai": catalog_for(preferred_id, "preferred-account-model")}
+    definition = SimpleNamespace(name="qwen-coder", model_catalog_state=None)
+    common = dict(
+        session=QuietSession(),
+        definition=definition,
+        catalogs=FakeCatalogs(),
+        served=served,
+        provider_by_credential_path={
+            (CredentialProvider.OPENAI, CredentialKind.API_KEY): row
+        },
+        catalog_by_credential_path={},
+    )
+
+    preferred = await agents_service._native_catalog_for(
+        credential(preferred_id), **common
+    )
+    other = await agents_service._native_catalog_for(credential(other_id), **common)
+
+    assert preferred.choices == ["openai/preferred-account-model"]
+    assert other.choices == ["openai/other-account-model"]
+    assert fetched == [("openai", other_id)]
+
+
+async def test_a_revocation_during_the_catalog_fetch_yields_an_unusable_catalog() -> (
+    None
+):
+    """Devin (PR 379 round 2): the per-credential fetch rechecks health after the
+    await, like surface_catalogs, so a concurrent revocation cannot publish models."""
+    from ge_api.services import agents as agents_service
+    from ge_core.models.model_providers import ModelSurface, providers_for_surface
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        CatalogUnavailableReason,
+        ModelCatalog,
+    )
+
+    observed = datetime(2026, 9, 14, 15, tzinfo=UTC)
+    credential_id = UUID("cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+    row = next(p for p in providers_for_surface(ModelSurface.RUN) if p.id == "openai")
+    credential = SimpleNamespace(
+        credential_id=credential_id,
+        label="key",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        user_id="contributor",
+        secret_ref=f"vault://{credential_id}",
+        expires_at=None,
+        revoked_at=None,
+    )
+
+    class FakeCatalogs:
+        def provider_for_harness(self, name: str):
+            return None
+
+        async def catalog(self, provider_id, *, credential=None, freshness=None):
+            return ModelCatalog(
+                provider=CredentialProvider.OPENAI,
+                credential_id=credential_id,
+                endpoint="https://api.openai.example/v1",
+                freshness=CatalogFreshness.FRESH,
+                models=(
+                    CatalogModel(
+                        provider_model_id="leaked",
+                        harbor_model_name="openai/leaked",
+                        display_name="leaked",
+                        context_length=1,
+                        input_modalities=("text",),
+                        output_modalities=("text",),
+                        supported_parameters=(),
+                        price=None,
+                    ),
+                ),
+                observed_at=observed,
+                fresh_until=observed + timedelta(seconds=300),
+                stale_until=observed + timedelta(seconds=1800),
+                provider_total=1,
+            )
+
+    class RevokingSession:
+        async def refresh(self, target) -> None:
+            target.revoked_at = observed  # revoked while provider I/O was in flight
+
+    result = await agents_service._native_catalog_for(
+        credential,
+        session=RevokingSession(),
+        definition=SimpleNamespace(name="qwen-coder", model_catalog_state=None),
+        catalogs=FakeCatalogs(),
+        served={},
+        provider_by_credential_path={
+            (CredentialProvider.OPENAI, CredentialKind.API_KEY): row
+        },
+        catalog_by_credential_path={},
+    )
+
+    assert result.freshness is CatalogFreshness.UNAVAILABLE
+    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert result.choices == [] and not result.models
+
+
+async def test_choice_catalogs_never_touch_the_session_concurrently(
+    client: httpx.AsyncClient, users: dict[str, str], monkeypatch
+) -> None:
+    """Devin (PR 379 round 3): two account-scoped fetches per roster call must
+    refresh() one at a time; an AsyncSession refuses overlapping operations."""
+    from ge_api.services import agents as agents_service
+
+    real = agents_service._native_catalog_for
+    active = 0
+    overlaps = 0
+
+    async def guarded(*args, **kwargs):
+        nonlocal active, overlaps
+        active += 1
+        if active > 1:
+            overlaps += 1
+        try:
+            await asyncio.sleep(0)  # yield so a gather would interleave here
+            return await real(*args, **kwargs)
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(agents_service, "_native_catalog_for", guarded)
+    for label, suffix in (("first", "A1b2C3d"), ("second", "Z9y8X7w")):
+        await _register(
+            client,
+            users,
+            provider="openai",
+            kind="api_key",
+            label=label,
+            secret="sk-proj-" + suffix * 7,
+        )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    codex = next(e for e in response.json()["items"] if e["name"] == "codex")
+    assert len(codex["credential_choices"]) == 2
+    assert overlaps == 0
+
+
+async def test_credential_choices_are_capped_and_the_rest_counted(
+    client: httpx.AsyncClient, users: dict[str, str], monkeypatch
+) -> None:
+    """Codex security (PR 379): many same-provider credentials must not inflate
+    provider I/O or the response; the cap holds and the remainder is counted."""
+    from ge_api.services import agents as agents_service
+
+    fetches = 0
+    real = agents_service._native_catalog_for
+
+    async def counting(*args, **kwargs):
+        nonlocal fetches
+        if kwargs["definition"].name == "codex":
+            fetches += 1
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(agents_service, "_native_catalog_for", counting)
+    monkeypatch.setattr(agents_service, "MAX_CREDENTIAL_CHOICES", 3)
+    for index in range(5):
+        await _register(
+            client,
+            users,
+            provider="openai",
+            kind="api_key",
+            label=f"key-{index}",
+            secret="sk-proj-" + f"Cap{index}Key9" * 7,
+        )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    codex = next(e for e in response.json()["items"] if e["name"] == "codex")
+    assert len(codex["credential_choices"]) == 3
+    assert codex["credential_choice_overflow"] == 2
+    assert codex["credential_choice_required"] is True
+    assert fetches == 3
+
+
+async def test_several_openrouter_keys_without_a_default_offer_a_choice(
+    monkeypatch,
+) -> None:
+    """Devin (PR 379 r5): two usable OpenRouter keys and no default used to leave
+    the agent unavailable; now the caller picks one and each choice carries the
+    public catalog filtered through the pinned Harbor route."""
+    from ge_api.services import agents as agents_service
+    from ge_core.models.agent_roster import AgentAvailability, ModelCatalogState
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+    )
+
+    observed = datetime(2026, 9, 14, 15, tzinfo=UTC)
+    catalog = ModelCatalog(
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=None,
+        endpoint="https://openrouter.example/api/v1",
+        freshness=CatalogFreshness.FRESH,
+        models=(
+            CatalogModel(
+                provider_model_id="openai/gpt-4.1",
+                harbor_model_name="openrouter/openai/gpt-4.1",
+                display_name="GPT 4.1",
+            ),
+            CatalogModel(
+                provider_model_id="vendor/unrouted",
+                harbor_model_name="openrouter/vendor/unrouted",
+                display_name="Unrouted",
+            ),
+        ),
+        observed_at=observed,
+        fresh_until=observed + timedelta(seconds=300),
+        stale_until=observed + timedelta(seconds=1800),
+        provider_total=2,
+    )
+
+    def key(n: int):
+        return SimpleNamespace(
+            credential_id=UUID(
+                f"{n}{n}{n}{n}{n}{n}{n}{n}-{n}{n}{n}{n}-{n}{n}{n}{n}-{n}{n}{n}{n}-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}"
+            ),
+            label=f"key-{n}",
+            user_id="contributor",
+            provider=CredentialProvider.OPENROUTER,
+            kind=CredentialKind.API_KEY,
+            secret_ref="opaque-ref",
+            revoked=False,
+            expires_at=None,
+            revoked_at=None,
+            is_default=False,
+            last_used_at=None,
+            created_at=datetime(2026, 9, n, tzinfo=UTC),
+        )
+
+    keys = [key(4), key(5)]
+    definition = SimpleNamespace(
+        name="aider",
+        error=None,
+        credential_provider=CredentialProvider.OPENROUTER,
+        credential_kinds=(CredentialKind.API_KEY,),
+        model_catalog_state=ModelCatalogState.CREDENTIAL_DERIVED,
+        discovery_fallback=False,
+        model_connection=object(),
+    )
+
+    class FakeSession:
+        async def refresh(self, ref) -> None:
+            return None
+
+    class FakeGateway:
+        async def list_models(self, credential_ref, freshness):
+            return catalog
+
+    def routes(definition, harbor_model_name: str) -> bool:
+        return harbor_model_name in {
+            "openrouter/__ge_catalog_probe__",
+            "openrouter/openai/gpt-4.1",
+        }
+
+    async def fake_list_credentials(session, user_id):
+        return keys
+
+    monkeypatch.setattr(agents_service, "list_credentials", fake_list_credentials)
+    monkeypatch.setattr(
+        agents_service, "credential_health", lambda ref: CredentialHealth.VALID
+    )
+    monkeypatch.setattr(
+        catalogs_service, "credential_health", lambda ref: CredentialHealth.VALID
+    )
+    monkeypatch.setattr(
+        agents_service,
+        "credential_source_for",
+        lambda kind: CredentialSource.BYO_API_KEY,
+    )
+    monkeypatch.setattr(
+        agents_service, "native_agent_definitions", lambda: [definition]
+    )
+    monkeypatch.setattr(agents_service, "resolves_openrouter_model", routes)
+    monkeypatch.setattr(agents_service, "routes_openrouter_model", routes)
+
+    rows = await agents_service.list_agent_roster(
+        FakeSession(),
+        user_id="contributor",
+        catalogs=build_model_catalog_service(FakeGateway()),
+        model_catalogs=(),
+    )
+
+    row = next(item for item in rows if item.name == "aider")
+    assert row.state is AgentAvailability.AVAILABLE
+    assert row.reason is None
+    assert row.credential_choice_required is True
+    assert row.satisfying_credential_id is None
+    assert row.model_catalog.choices == []
+    assert [choice.label for choice in row.credential_choices] == ["key-5", "key-4"]
+    for choice in row.credential_choices:
+        assert choice.preferred is False
+        assert choice.model_catalog.choices == ["openrouter/openai/gpt-4.1"]
