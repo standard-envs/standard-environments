@@ -4842,9 +4842,8 @@ async def test_gcp_image_success_does_not_release_an_aws_job(session, users):
 async def test_a_rollback_inside_one_poll_does_not_break_the_rest_of_the_tick(
     session, users, runner, worker_settings, monkeypatch
 ) -> None:
-    """2026-09-14: a poll that rolled back expired every `running` row the tick
-    still held; the next iteration's attribute read raised `MissingGreenlet`
-    and the remaining jobs were skipped ("worker tick failed; continuing")."""
+    """2026-09-14: a poll's rollback expired the rows the tick still held; the
+    next read raised `MissingGreenlet` and the remaining jobs were skipped."""
     service = make_service(session, runner, worker_settings)
     runner.status_value = RunStatus.RUNNING
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")

@@ -2330,9 +2330,8 @@ class GcpBatchRunner:
         )
 
     async def _materialise(self, typed: GcpBatchHandle) -> GcpBatchHandle:
-        # Two pollers of one job (a second worker, an overlapping tick) must not
-        # extract into the same tree at once: the loser saw a half-written
-        # target and reported "output not materialised" on a succeeded job.
+        # Two pollers of one job must not extract into the same tree at once:
+        # the loser reported "output not materialised" on a succeeded job.
         async with _materialise_lock(self.job_dir(typed.job_id)):
             phases = (
                 (BatchPhase.AGENT, typed.agent),
@@ -2342,7 +2341,13 @@ class GcpBatchRunner:
                 if record is None or record.output_digest is None:
                     continue
                 target = self.job_dir(typed.job_id) / phase.value
-                marker = target / LOCAL_JOBS_SUBDIR / str(typed.job_id) / "result.json"
+                # A regrade's agent archive keeps its source job's CAS layout (182).
+                archive_job = (
+                    typed.regrade_source_job_id or typed.job_id
+                    if phase is BatchPhase.AGENT
+                    else typed.job_id
+                )
+                marker = target / LOCAL_JOBS_SUBDIR / str(archive_job) / "result.json"
                 if marker.is_file():
                     continue
                 if target.is_dir():

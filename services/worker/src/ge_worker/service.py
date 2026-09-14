@@ -3784,9 +3784,8 @@ class JobService:
                 for job in running
                 if job.environment == RunnerEnvironment.AWSBATCH.value
             ]
-            # Plain values, not ORM rows: a rollback inside one poll expires
-            # every row loaded above, and the next iteration's attribute read
-            # would lazy-load outside the async context (MissingGreenlet).
+            # Plain values, not ORM rows: a rollback inside one poll expires every
+            # row loaded above and the next read would lazy-load (MissingGreenlet).
             local_running = [
                 (job.job_id, job.cancel_requested_at is not None)
                 for job in running

@@ -18,7 +18,7 @@ from ge_worker.instance_lock import (
     acquire_instance_locks,
     lock_path,
 )
-from ge_worker.schema_gate import DatabaseSchemaMismatch
+from ge_worker.schema_gate import DatabaseSchemaMismatch, WorkerFailFast
 
 
 def test_a_second_worker_on_the_same_kind_is_refused_with_the_holder_pid(
@@ -148,3 +148,10 @@ async def test_a_schema_refusal_releases_the_lock(monkeypatch, tmp_path) -> None
         await worker_main.run()
 
     assert released == ["released"]
+
+
+def test_an_empty_kind_list_is_refused(tmp_path: Path) -> None:
+    """`store.adopt_running` treats no kinds as no filter: it must not run unlocked."""
+    with pytest.raises(WorkerFailFast, match="GE_WORKER_KINDS is empty"):
+        acquire_instance_locks(tmp_path, [])
+    assert not (tmp_path / ".worker-locks").exists()

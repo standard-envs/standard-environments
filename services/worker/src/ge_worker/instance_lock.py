@@ -1,12 +1,5 @@
-"""One worker per kind per work dir, enforced with an exclusive file lock.
-
-Two workers polling the same kinds against one `.ge-data` both adopt every
-RUNNING row (`store.adopt_running` has no lease filter) and race each other on
-the job's local output tree; the loser records `output not materialised` on a
-job that in fact succeeded (2026-09-14). The lock is per kind so a second pool
-serving disjoint kinds can still share the host, which is the deployment shape
-`WorkerSettings.kinds` was designed for.
-"""
+"""One worker per kind per work dir, held by an exclusive flock from startup.
+Two workers on one kind both adopt every RUNNING row and race on its output tree."""
 
 from __future__ import annotations
 
@@ -65,11 +58,15 @@ def _holder_pid(fd: int) -> int | None:
 
 def acquire_instance_locks(work_dir: Path, kinds: Iterable[str]) -> InstanceLocks:
     """Take every kind's lock or none; raise `WorkerAlreadyRunning` on contention."""
+    wanted = sorted(set(kinds))
+    if not wanted:
+        # An empty kind list is "no filter" to the store: it would poll unlocked.
+        raise WorkerFailFast("GE_WORKER_KINDS is empty; a worker must name its kinds")
     lock_dir = Path(work_dir) / LOCK_DIR_NAME
     lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     locks = InstanceLocks()
     try:
-        for kind in sorted(set(kinds)):
+        for kind in wanted:
             path = lock_path(work_dir, kind)
             fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             try:

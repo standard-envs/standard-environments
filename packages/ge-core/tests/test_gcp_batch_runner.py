@@ -5344,11 +5344,8 @@ def test_reset_contract_cache_also_forgets_the_resolver_tag_entry() -> None:
 async def test_two_concurrent_terminal_polls_materialise_once_without_error(
     tmp_path: Path,
 ) -> None:
-    """Two pollers of one finished job (2026-09-14: a second worker process).
-
-    Before the per-job materialise lock the loser saw the winner's half-written
-    `agent/` tree and reported `output not materialised` on a succeeded job.
-    """
+    """Two pollers of one finished job (2026-09-14: a second worker process);
+    without the per-job lock the loser reported `output not materialised`."""
     h = Harness(tmp_path)
     spec = h.spec()
     handle = await h.launch(spec)
@@ -5369,3 +5366,44 @@ async def test_two_concurrent_terminal_polls_materialise_once_without_error(
     agent_tree = h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(spec.job_id)
     assert json.loads((agent_tree / "result.json").read_text())["phase"] == "agent"
     assert _typed(await h.runner.status(handle)).materialised
+
+
+async def test_two_concurrent_terminal_polls_of_a_regrade_keep_the_source_layout(
+    tmp_path: Path,
+) -> None:
+    """PR 386 review: a regrade's agent archive is keyed by its source job, so
+    the second poller must look for that marker, not the replacement job's."""
+    h = Harness(tmp_path)
+    source_job_id = uuid4()
+    retained = await h.ship_done(source_job_id, BatchPhase.AGENT)
+    spec = h.spec()
+    spec = spec.model_copy(
+        update={
+            "harbor_job_config": {
+                "tasks": spec.harbor_job_config["tasks"],
+                "verifier": {"env": {"REWARDKIT_JUDGE": "codex"}},
+                "source_jobs": [
+                    {
+                        "action": "regrade",
+                        "type": "cas",
+                        "path": (
+                            f"{TASK_PATH_SCHEME}{retained.output_digest}:{source_job_id}"
+                        ),
+                    }
+                ],
+            }
+        }
+    )
+    handle = await h.launch(spec)
+    assert _typed(handle).phase is BatchPhase.GRADER
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+
+    first, second = await asyncio.gather(
+        h.runner.status(handle), h.runner.status(handle)
+    )
+
+    assert (first.status, second.status) == (RunStatus.SUCCEEDED, RunStatus.SUCCEEDED)
+    assert first.error is None and second.error is None
+    agent_tree = h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(source_job_id)
+    assert json.loads((agent_tree / "result.json").read_text())["phase"] == "agent"
