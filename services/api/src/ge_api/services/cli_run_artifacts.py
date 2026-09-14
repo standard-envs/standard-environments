@@ -248,6 +248,7 @@ def _candidate_map(
     *,
     root: Path,
     included_directories: frozenset[str] | None = None,
+    included_task_names: frozenset[str] | None = None,
 ) -> dict[str, _TrialCandidate]:
     candidates: dict[str, _TrialCandidate] = {}
     for candidate in batch.candidates:
@@ -259,6 +260,9 @@ def _candidate_map(
             else None
         )
         if included_directories is not None and source_name not in included_directories:
+            continue
+        task_name = candidate.result.get("task_name")
+        if included_task_names is not None and task_name not in included_task_names:
             continue
         trial_name = candidate.result.get("trial_name")
         if not isinstance(trial_name, str) or not trial_name:
@@ -408,7 +412,16 @@ def _analysis_index(
         tuple[str, str], list[tuple[str, _TrialCandidate]]
     ] = {}
     legacy_targets: set[str] = set()
-    for trial_name, candidate in _candidate_map(batch, root=directory).items():
+    included_task_names = (
+        frozenset(f"analyze-{name}" for name in selected_trial_names)
+        if selected_trial_names is not None
+        else None
+    )
+    for trial_name, candidate in _candidate_map(
+        batch,
+        root=directory,
+        included_task_names=included_task_names,
+    ).items():
         if not isinstance(candidate.result, Mapping):
             continue
         task_name = candidate.result.get("task_name")
