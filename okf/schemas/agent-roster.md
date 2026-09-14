@@ -20,8 +20,8 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
 verified:
   by: "controller"
-  at: "2026-09-14T14:24:08Z"
-  method: "roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
+  at: "2026-09-14T15:12:58Z"
+  method: "PR 379 r4: credential_choice_overflow cap documented; roster suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
   status: pass
 stale_after: "2027-08-31"
 related:
@@ -119,6 +119,12 @@ default, the roster no longer hides the native path. Each item carries:
   `available`, `satisfying_credential_id` is null, the agent-level `model_catalog`
   stays empty (nothing is selected for the caller), and the launcher refuses to
   submit a native target until one choice is on it.
+
+- `credential_choice_overflow`: runnable credentials beyond the per-agent cap
+  (`MAX_CREDENTIAL_CHOICES`, 8). Choices are offered preferred-first, then by
+  most recent use, then newest; the remainder is counted, not enumerated, so one
+  caller cannot inflate provider I/O or the response (Codex security, PR 379).
+  The launcher shows the count and points at Settings to mark a default.
 
 `satisfying_credential_id` keeps its meaning: the preferred or sole runnable
 credential, and the `preferred` flag marks the same one inside the choices.

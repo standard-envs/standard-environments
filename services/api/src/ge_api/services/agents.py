@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -63,6 +64,10 @@ from ge_core.ports.model_gateway import (
 )
 
 __all__ = ["list_agent_roster"]
+
+#: Credentials offered per agent with a materialised catalog; the rest are counted.
+#: Bounds provider I/O and response size per roster call (Codex, PR 379).
+MAX_CREDENTIAL_CHOICES = 8
 
 # The roster embeds a bounded page per row (ticket 169 review); search and
 # admission read the adapter's full retained catalog, never this page.
@@ -232,6 +237,23 @@ def _routing_facts(
     )
 
 
+def _offered_credentials(
+    runnable: Sequence[UserCredential], preferred: UserCredential | None
+) -> list[UserCredential]:
+    """Preferred first, then most recently used, then newest; capped at
+    MAX_CREDENTIAL_CHOICES so one caller cannot inflate a roster call."""
+    floor = datetime.min.replace(tzinfo=UTC)
+    ordered = sorted(
+        runnable,
+        key=lambda c: (
+            c is not preferred,
+            -(c.last_used_at or floor).timestamp(),
+            -c.created_at.timestamp(),
+        ),
+    )
+    return ordered[:MAX_CREDENTIAL_CHOICES]
+
+
 async def _native_catalog_for(
     selected: UserCredential,
     *,
@@ -398,6 +420,8 @@ async def list_agent_roster(
             if credential_health(credential) in RUNNABLE_HEALTH
         ]
         runnable_selected = preferred_credential(runnable)
+        offered = _offered_credentials(runnable, runnable_selected)
+        credential_choice_overflow = len(runnable) - len(offered)
 
         # Sequential on purpose: each call may refresh() a row on the shared
         # AsyncSession, which forbids concurrent operations (Devin, PR 379 r3).
@@ -411,7 +435,7 @@ async def list_agent_roster(
                 provider_by_credential_path=provider_by_credential_path,
                 catalog_by_credential_path=catalog_by_credential_path,
             )
-            for credential in runnable
+            for credential in offered
         ]
         credential_choices = [
             AgentCredentialChoiceRead(
@@ -422,9 +446,7 @@ async def list_agent_roster(
                 preferred=credential is runnable_selected,
                 model_catalog=choice_catalog,
             )
-            for credential, choice_catalog in zip(
-                runnable, choice_catalogs, strict=True
-            )
+            for credential, choice_catalog in zip(offered, choice_catalogs, strict=True)
         ]
         credential_choice_required = False
 
@@ -688,6 +710,7 @@ async def list_agent_roster(
                 satisfying_credential_source=satisfying_source,
                 credential_choices=credential_choices,
                 credential_choice_required=credential_choice_required,
+                credential_choice_overflow=credential_choice_overflow,
                 reason=reason,
                 model_catalog=model_catalog,
                 routing=_routing_facts(

@@ -2135,6 +2135,8 @@ class AgentRosterRead(BaseModel):
     #: preferred one or None, and `credential_choice_required` = the caller picks.
     credential_choices: list[AgentCredentialChoiceRead] = Field(default_factory=list)
     credential_choice_required: bool = False
+    #: Runnable credentials beyond the roster's per-agent cap (bounded expansion).
+    credential_choice_overflow: int = 0
     routing: HarnessRoutingRead
     #: Live OpenRouter models available through a proven platform transport.
     gateway_models: AgentModelCatalogRead | None = None

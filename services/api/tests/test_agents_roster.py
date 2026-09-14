@@ -1423,6 +1423,8 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
         expires_at=None,
         revoked_at=None,
         is_default=False,
+        last_used_at=None,
+        created_at=datetime(2026, 9, 1, tzinfo=UTC),
     )
     definition = SimpleNamespace(
         name="aider",
@@ -1552,6 +1554,8 @@ async def test_openrouter_no_compatible_models_keeps_identity_unset(
         expires_at=None,
         revoked_at=None,
         is_default=False,
+        last_used_at=None,
+        created_at=datetime(2026, 9, 1, tzinfo=UTC),
     )
     definition = SimpleNamespace(
         name="aider",
@@ -1665,6 +1669,8 @@ async def test_roster_bounds_a_large_catalog_to_the_documented_page(
         expires_at=None,
         revoked_at=None,
         is_default=False,
+        last_used_at=None,
+        created_at=datetime(2026, 9, 1, tzinfo=UTC),
     )
     definition = SimpleNamespace(
         name="aider",
@@ -3618,3 +3624,41 @@ async def test_choice_catalogs_never_touch_the_session_concurrently(
     codex = next(e for e in response.json()["items"] if e["name"] == "codex")
     assert len(codex["credential_choices"]) == 2
     assert overlaps == 0
+
+
+async def test_credential_choices_are_capped_and_the_rest_counted(
+    client: httpx.AsyncClient, users: dict[str, str], monkeypatch
+) -> None:
+    """Codex security (PR 379): many same-provider credentials must not inflate
+    provider I/O or the response; the cap holds and the remainder is counted."""
+    from ge_api.services import agents as agents_service
+
+    fetches = 0
+    real = agents_service._native_catalog_for
+
+    async def counting(*args, **kwargs):
+        nonlocal fetches
+        if kwargs["definition"].name == "codex":
+            fetches += 1
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(agents_service, "_native_catalog_for", counting)
+    monkeypatch.setattr(agents_service, "MAX_CREDENTIAL_CHOICES", 3)
+    for index in range(5):
+        await _register(
+            client,
+            users,
+            provider="openai",
+            kind="api_key",
+            label=f"key-{index}",
+            secret="sk-proj-" + f"Cap{index}Key9" * 7,
+        )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    codex = next(e for e in response.json()["items"] if e["name"] == "codex")
+    assert len(codex["credential_choices"]) == 3
+    assert codex["credential_choice_overflow"] == 2
+    assert codex["credential_choice_required"] is True
+    assert fetches == 3
