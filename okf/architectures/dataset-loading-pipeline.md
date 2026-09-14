@@ -39,11 +39,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-14T22:45:47Z"
+  at: "2026-09-14T23:06:27Z"
 verified:
   by: "codex/pr381-review"
-  at: "2026-09-14T22:45:47Z"
-  method: "Explicit CLI-run selection preserves readable UUID checks across excessive JSON and rejects unreadable or symlink-hidden selected analyzer evidence; 66 focused checks pass."
+  at: "2026-09-14T23:06:27Z"
+  method: "Explicit CLI-run selection rejects symlinked selected source results and unreadable or symlink-hidden retained analyzer evidence while leaving unselected abandoned attempts advisory; 68 focused checks pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -60,7 +60,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-14T22:45:47Z"
+timestamp: "2026-09-14T23:06:27Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -351,7 +351,9 @@ proven excluded analyzer directory do not quarantine selected trials; unreadable
 identity evidence cannot silently turn an attempt into an exclusion. A source
 trial's raw UUID is recorded before recursive payload sanitization, so an
 otherwise excessive excluded payload cannot hide a collision, while any selected
-analyzer result that the shared reader cannot sanitize invalidates the run. Source
+source-result symlink or analyzer result that the shared reader cannot sanitize
+invalidates the run. Without explicit selection, an unreadable abandoned analyzer
+attempt remains skippable when the aggregate has complete matching evidence. Source
 coverage is checked before selected names construct reader paths, and analyzer
 UUID uniqueness spans every job named by `analyze_jobs`, not only each job in
 isolation. A symlinked analyzer-attempt directory is rejected before filtering

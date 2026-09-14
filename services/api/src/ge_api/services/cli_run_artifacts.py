@@ -284,13 +284,17 @@ def _candidate_map(
 
 
 def _assert_unique_trial_identities(
-    directory: Path, trial_names: frozenset[str]
+    directory: Path,
+    trial_names: frozenset[str],
+    selected_trial_names: frozenset[str],
 ) -> None:
     """Reject UUID reuse without loading excluded trials' auxiliary evidence."""
     trial_ids: set[UUID] = set()
     for trial_name in sorted(trial_names):
         result_path = directory / trial_name / "result.json"
         if result_path.is_symlink():
+            if trial_name in selected_trial_names:
+                raise ValueError("selected trial result is symlinked")
             continue
         try:
             payload, _raw = _read_json_object(result_path)
@@ -485,7 +489,7 @@ def _analysis_index(
         )
 
     batch = _read_trial_results(directory, included_directories=included_directories)
-    if batch.unreadable:
+    if selection is not None and batch.unreadable:
         raise ValueError("analysis trial result is unreadable")
     candidate_by_target_core: dict[
         tuple[str, str], list[tuple[str, _TrialCandidate]]
@@ -800,7 +804,9 @@ def _inventory_dataset(
                 raise ValueError(
                     "selected_trials and excluded_trials must cover the source job"
                 )
-            _assert_unique_trial_identities(source_directory, source_trial_names)
+            _assert_unique_trial_identities(
+                source_directory, source_trial_names, selection.selected
+            )
         batch = _read_trial_results(
             source_directory,
             included_directories=(
