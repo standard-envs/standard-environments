@@ -12,7 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from ge_core.bundle import materialise_bundle
+from ge_api.services.trial_artifacts import (
+    DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    DEFAULT_ARTIFACT_CACHE_MAX_FILES,
+    DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    materialise_retained_bundle,
+)
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.ports.storage import ObjectStorage
 
@@ -38,6 +44,14 @@ _READ_EVIDENCE_PATHS = (
     Path("exception.txt"),
 )
 _STEP_READ_EVIDENCE_NAMES = frozenset({"reward-details.json", "reward-errors.json"})
+
+
+def _tree_requirements(root: Path) -> tuple[int, int]:
+    entries = [item for item in root.rglob("*") if not item.is_symlink()]
+    logical_bytes = sum(
+        item.stat(follow_symlinks=False).st_size for item in entries if item.is_file()
+    )
+    return logical_bytes, len(entries)
 
 
 def _is_read_evidence_path(relative: Path) -> bool:
@@ -250,13 +264,19 @@ async def store_cli_trial_artifacts(
     trial_name: str,
     source_job_dir: Path,
     source_trial_dir: Path,
+    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> StoredCliTrialArtifacts:
     """Upload and cache the complete artifact tree for one projected job."""
     artifact_cache_root = Path(artifact_cache_root)
     artifact_cache_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    staging_root = artifact_cache_root.parent / f".{artifact_cache_root.name}-staging"
+    staging_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     staging = Path(
         tempfile.mkdtemp(
-            prefix=f".cli-run-{projected_job_id}-", dir=artifact_cache_root
+            prefix=f"cli-run-{projected_job_id}-", dir=staging_root
         )
     )
     try:
@@ -264,10 +284,26 @@ async def store_cli_trial_artifacts(
         _reconstruct_missing_reward_details(staging / trial_name)
         _copy_job_log(source_job_dir, staging / "harbor.log")
         trial_digest = strict_tree_digest(staging / trial_name)
+        logical_bytes, entry_count = _tree_requirements(staging)
+        if logical_bytes > max_snapshot_bytes or entry_count > max_snapshot_files:
+            raise ValueError("historical artifact snapshot exceeds configured limits")
         stored = await storage.put_dir_layered(staging)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    output_dir = await materialise_bundle(storage, stored.digest, artifact_cache_root)
+
+    async def snapshot_requirements() -> tuple[int, int]:
+        return logical_bytes, entry_count
+
+    output_dir = await materialise_retained_bundle(
+        storage,
+        stored.digest,
+        artifact_cache_root,
+        requirements=snapshot_requirements,
+        max_cache_bytes=max_cache_bytes,
+        max_cache_files=max_cache_files,
+    )
+    if output_dir is None:
+        raise ValueError("historical artifact cache exceeds configured limits")
     return StoredCliTrialArtifacts(
         snapshot_digest=stored.digest,
         trial_digest=trial_digest,

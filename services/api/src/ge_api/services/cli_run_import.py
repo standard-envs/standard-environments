@@ -39,6 +39,12 @@ from ge_api.services.cli_run_artifacts import (
 from ge_api.services.results import ingest_job_result, prelock_trial_identities
 from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_api.services.trial_analysis import TRIAL_ANALYZE_KIND
+from ge_api.services.trial_artifacts import (
+    DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    DEFAULT_ARTIFACT_CACHE_MAX_FILES,
+    DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+)
 from ge_core.bundle import digest_from_bundle_path
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
@@ -796,6 +802,10 @@ async def _preserve_artifacts(
     source_trial_dir: Path,
     storage: ObjectStorage,
     artifact_cache_root: Path,
+    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> bool:
     job = await session.get(JobSubmission, job_id)
     trial = await session.get(Trial, trial_id)
@@ -809,6 +819,10 @@ async def _preserve_artifacts(
             trial_name=trial_name,
             source_job_dir=source_job_dir,
             source_trial_dir=source_trial_dir,
+            max_snapshot_bytes=max_snapshot_bytes,
+            max_cache_bytes=max_cache_bytes,
+            max_snapshot_files=max_snapshot_files,
+            max_cache_files=max_cache_files,
         )
         changed = attach_stored_cli_artifacts(job, trial, stored)
     except CliRunImportConflict:
@@ -835,6 +849,10 @@ async def apply_cli_run_import(
     *,
     storage: ObjectStorage,
     artifact_cache_root: Path,
+    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> CliRunImportReport:
     """Apply one dataset atomically inside a caller-owned transaction."""
     planned, already_present, publication_dataset_id = await _plan(session, inventory)
@@ -868,6 +886,10 @@ async def apply_cli_run_import(
                     source_trial_dir=item.artifact.source_trial_dir,
                     storage=storage,
                     artifact_cache_root=artifact_cache_root,
+                    max_snapshot_bytes=max_snapshot_bytes,
+                    max_cache_bytes=max_cache_bytes,
+                    max_snapshot_files=max_snapshot_files,
+                    max_cache_files=max_cache_files,
                 )
             )
             if not item.analysis_exists:
@@ -888,6 +910,10 @@ async def apply_cli_run_import(
                     source_trial_dir=item.artifact.analysis.source_trial_dir,
                     storage=storage,
                     artifact_cache_root=artifact_cache_root,
+                    max_snapshot_bytes=max_snapshot_bytes,
+                    max_cache_bytes=max_cache_bytes,
+                    max_snapshot_files=max_snapshot_files,
+                    max_cache_files=max_cache_files,
                 )
             )
     observed = (

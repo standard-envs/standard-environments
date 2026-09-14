@@ -259,47 +259,77 @@ async def resolve_retained_output_dir(
         pass
     if before_recovery is not None:
         await before_recovery()
-    try:
-        async with (
-            _ARTIFACT_RECOVERY_LOCK,
-            _exclusive_artifact_cache(artifact_cache_root),
+
+    async def snapshot_requirements() -> tuple[int, int] | None:
+        raw_manifest = await storage.get_prefix(
+            digest, _MAX_ARTIFACT_MANIFEST_BYTES + 1
+        )
+        if (
+            len(raw_manifest) > _MAX_ARTIFACT_MANIFEST_BYTES
+            or await asyncio.to_thread(digest_bytes, raw_manifest) != digest
         ):
-            try:
-                if target.is_dir() and any(target.iterdir()):
-                    return target
-            except OSError:
-                pass
-            raw_manifest = await storage.get_prefix(
-                digest, _MAX_ARTIFACT_MANIFEST_BYTES + 1
-            )
-            if (
-                len(raw_manifest) > _MAX_ARTIFACT_MANIFEST_BYTES
-                or await asyncio.to_thread(digest_bytes, raw_manifest) != digest
-            ):
-                return path
-            entries = await asyncio.to_thread(decode_layer_manifest, raw_manifest)
-            logical_bytes = sum(entry.size or 0 for entry in entries)
-            entry_count = len(entries)
-            if (
-                logical_bytes > max_snapshot_bytes
-                or logical_bytes > max_cache_bytes
-                or entry_count > max_snapshot_files
-                or entry_count > max_cache_files
-            ):
-                return path
-            has_capacity = await asyncio.to_thread(
-                _artifact_cache_has_capacity,
-                artifact_cache_root,
-                required_bytes=logical_bytes,
-                max_bytes=max_cache_bytes,
-                required_files=entry_count,
-                max_files=max_cache_files,
-            )
-            if not has_capacity:
-                return path
-            return await materialise_bundle(storage, digest, artifact_cache_root)
+            return None
+        entries = await asyncio.to_thread(decode_layer_manifest, raw_manifest)
+        logical_bytes = sum(entry.size or 0 for entry in entries)
+        entry_count = len(entries)
+        if (
+            logical_bytes > max_snapshot_bytes
+            or logical_bytes > max_cache_bytes
+            or entry_count > max_snapshot_files
+            or entry_count > max_cache_files
+        ):
+            return None
+        return logical_bytes, entry_count
+
+    try:
+        recovered = await materialise_retained_bundle(
+            storage,
+            digest,
+            artifact_cache_root,
+            requirements=snapshot_requirements,
+            max_cache_bytes=max_cache_bytes,
+            max_cache_files=max_cache_files,
+        )
+        return recovered or path
     except Exception:  # noqa: BLE001 -- recovery cannot worsen a local cache miss
         return path
+
+
+async def materialise_retained_bundle(
+    storage: ObjectStorage,
+    digest: str,
+    artifact_cache_root: Path,
+    *,
+    requirements: Callable[[], Awaitable[tuple[int, int] | None]],
+    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
+) -> Path | None:
+    """Admit and materialise one snapshot under the shared cache lock."""
+    target = bundle_path(artifact_cache_root, digest)
+    async with (
+        _ARTIFACT_RECOVERY_LOCK,
+        _exclusive_artifact_cache(artifact_cache_root),
+    ):
+        try:
+            if target.is_dir() and any(target.iterdir()):
+                return target
+        except OSError:
+            pass
+        required = await requirements()
+        if required is None:
+            return None
+        required_bytes, required_files = required
+        has_capacity = await asyncio.to_thread(
+            _artifact_cache_has_capacity,
+            artifact_cache_root,
+            required_bytes=required_bytes,
+            max_bytes=max_cache_bytes,
+            required_files=required_files,
+            max_files=max_cache_files,
+        )
+        if not has_capacity:
+            return None
+        return await materialise_bundle(storage, digest, artifact_cache_root)
 
 
 @asynccontextmanager
@@ -404,13 +434,10 @@ async def resolve_trial_artifacts(
         trial_dir = safe_trial_directory(output_path, trial.trial_name)
     except (OSError, ValueError):
         return None
-    # ``harbor.log`` belongs to the *job*, one level above Harbor's output
-    # directory: the local runner spawns with ``cwd=job_dir`` and
-    # ``--output-dir <job_dir>/jobs/<job_id>`` (ge_core.adapters.local_runner).
+    # CLI snapshots store Harbor logs at the output root; runner outputs use
+    # the ordinary `<job>/jobs/<id>` shape.
     try:
         output_dir = output_path.resolve()
-        # Historical CLI snapshots store the Harbor log at the output root;
-        # ordinary runner outputs retain the `<job>/jobs/<id>` shape.
         job_dir = (
             output_dir
             if (output_dir / "harbor.log").is_file()

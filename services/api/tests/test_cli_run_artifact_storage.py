@@ -409,6 +409,28 @@ async def test_store_cli_trial_artifacts_uploads_and_materialises_complete_snaps
 
 
 @pytest.mark.asyncio
+async def test_store_cli_trial_artifacts_obeys_shared_cache_capacity(
+    tmp_path: Path,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    cache = tmp_path / "artifact-cache"
+    occupied = cache / "sha256-occupied"
+    occupied.mkdir(parents=True)
+    (occupied / "payload").write_bytes(b"x")
+
+    with pytest.raises(ValueError, match="cache exceeds configured limits"):
+        await store_cli_trial_artifacts(
+            LocalFileStorage(tmp_path / "object-store"),
+            cache,
+            projected_job_id=uuid4(),
+            trial_name=trial_name,
+            source_job_dir=source_job,
+            source_trial_dir=source_trial,
+            max_cache_bytes=1,
+        )
+
+
+@pytest.mark.asyncio
 async def test_store_cli_trial_artifacts_preserves_symlinks_without_dereferencing(
     tmp_path: Path,
 ) -> None:
