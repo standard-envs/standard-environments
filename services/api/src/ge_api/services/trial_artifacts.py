@@ -36,6 +36,7 @@ import asyncio
 import codecs
 import fcntl
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -46,7 +47,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import ExitStack, asynccontextmanager, contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path, PurePosixPath
@@ -76,6 +77,8 @@ from ge_core.native_projection_registry import (
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
+
+logger = logging.getLogger(__name__)
 
 #: The same shape ``ge_worker.native_tail`` accepts for an agent transcript.
 _AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -232,11 +235,40 @@ class ResolvedTrialArtifacts:
     agent_name: str
     cache_root: Path | None = None
     snapshot_digest: str | None = None
+    snapshot_lease: SnapshotLease | None = None
 
     @contextmanager
     def cache_lease(self) -> Iterator[None]:
+        if self.snapshot_lease is not None:
+            with self.snapshot_lease.hold():
+                yield
+            return
         with _retained_snapshot_lease(self):
             yield
+
+
+@dataclass(slots=True)
+class SnapshotLease:
+    handle: Any = field(repr=False)
+    depth: int = field(default=0, init=False, repr=False)
+
+    @contextmanager
+    def hold(self) -> Iterator[None]:
+        if self.handle.closed:
+            raise RuntimeError("snapshot lease is already released")
+        self.depth += 1
+        try:
+            yield
+        finally:
+            self.depth -= 1
+            if self.depth == 0:
+                self.close()
+
+    def close(self) -> None:
+        if self.handle.closed:
+            return
+        fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
+        self.handle.close()
 
 
 async def resolve_retained_output_dir(
@@ -301,6 +333,7 @@ async def resolve_retained_output_dir(
         )
         return recovered or path
     except Exception:  # noqa: BLE001 -- recovery cannot worsen a local cache miss
+        logger.warning("retained snapshot recovery failed", exc_info=True)
         return path
 
 
@@ -314,41 +347,125 @@ async def materialise_retained_bundle(
     max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> Path | None:
     """Admit and materialise one snapshot under the shared cache lock."""
-    target = bundle_path(artifact_cache_root, digest)
     async with (
         _ARTIFACT_RECOVERY_LOCK,
         _exclusive_artifact_cache(artifact_cache_root),
     ):
-        try:
-            if target.is_dir() and any(target.iterdir()):
-                return target
-        except OSError:
-            pass
-        required = await requirements()
-        if required is None:
-            return None
-        required_bytes, required_files = required
-        has_capacity = await asyncio.to_thread(
-            _artifact_cache_has_capacity,
+        return await _materialise_retained_bundle_locked(
+            storage,
+            digest,
             artifact_cache_root,
+            requirements=requirements,
+            max_cache_bytes=max_cache_bytes,
+            max_cache_files=max_cache_files,
+        )
+
+
+async def _materialise_retained_bundle_locked(
+    storage: ObjectStorage,
+    digest: str,
+    artifact_cache_root: Path,
+    *,
+    requirements: Callable[[], Awaitable[tuple[int, int] | None]],
+    max_cache_bytes: int,
+    max_cache_files: int,
+) -> Path | None:
+    target = bundle_path(artifact_cache_root, digest)
+    try:
+        if target.is_dir() and any(target.iterdir()):
+            return target
+    except OSError:
+        pass
+    required = await requirements()
+    if required is None:
+        return None
+    required_bytes, required_files = required
+    has_capacity = await asyncio.to_thread(
+        _artifact_cache_has_capacity,
+        artifact_cache_root,
+        required_bytes=required_bytes,
+        max_bytes=max_cache_bytes,
+        required_files=required_files,
+        max_files=max_cache_files,
+    )
+    if not has_capacity:
+        has_capacity = await asyncio.to_thread(
+            _evict_unleased_snapshots,
+            artifact_cache_root,
+            protected=target,
             required_bytes=required_bytes,
             max_bytes=max_cache_bytes,
             required_files=required_files,
             max_files=max_cache_files,
         )
-        if not has_capacity:
-            has_capacity = await asyncio.to_thread(
-                _evict_unleased_snapshots,
-                artifact_cache_root,
-                protected=target,
-                required_bytes=required_bytes,
-                max_bytes=max_cache_bytes,
-                required_files=required_files,
-                max_files=max_cache_files,
-            )
-        if not has_capacity:
+    if not has_capacity:
+        return None
+    return await materialise_bundle(storage, digest, artifact_cache_root)
+
+
+async def resolve_retained_output_lease(
+    output_dir: Path | str,
+    *,
+    storage: ObjectStorage | None = None,
+    artifact_cache_root: Path | None = None,
+    before_recovery: Callable[[], Awaitable[None]] | None = None,
+    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
+    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
+    max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
+) -> tuple[Path, Path | None, str | None, SnapshotLease | None]:
+    """Resolve output and transfer a held cache lease to its reader."""
+    path = Path(output_dir)
+    digest = digest_from_bundle_path(path)
+    if storage is None or artifact_cache_root is None or digest is None:
+        return path, None, None, None
+    target = bundle_path(artifact_cache_root, digest)
+    try:
+        if path != target and path.is_dir() and any(path.iterdir()):
+            return path, None, None, None
+    except OSError:
+        pass
+
+    async def requirements() -> tuple[int, int] | None:
+        raw = await storage.get_prefix(digest, _MAX_ARTIFACT_MANIFEST_BYTES + 1)
+        if (
+            len(raw) > _MAX_ARTIFACT_MANIFEST_BYTES
+            or await asyncio.to_thread(digest_bytes, raw) != digest
+        ):
             return None
-        return await materialise_bundle(storage, digest, artifact_cache_root)
+        entries = await asyncio.to_thread(decode_layer_manifest, raw)
+        logical_bytes = sum(entry.size or 0 for entry in entries)
+        if (
+            logical_bytes > max_snapshot_bytes
+            or logical_bytes > max_cache_bytes
+            or len(entries) > max_snapshot_files
+            or len(entries) > max_cache_files
+        ):
+            return None
+        return logical_bytes, len(entries)
+
+    if before_recovery is not None:
+        await before_recovery()
+    try:
+        async with (
+            _ARTIFACT_RECOVERY_LOCK,
+            _exclusive_artifact_cache(artifact_cache_root),
+        ):
+            recovered = await _materialise_retained_bundle_locked(
+                storage,
+                digest,
+                artifact_cache_root,
+                requirements=requirements,
+                max_cache_bytes=max_cache_bytes,
+                max_cache_files=max_cache_files,
+            )
+            if recovered is None:
+                return path, None, None, None
+            lease = _acquire_snapshot_lease(artifact_cache_root, digest)
+            return recovered, artifact_cache_root, digest, lease
+    except Exception:  # noqa: BLE001 -- recovery cannot worsen a local cache miss
+        logger.warning("leased retained snapshot recovery failed", exc_info=True)
+        return path, None, None, None
 
 
 @asynccontextmanager
@@ -410,21 +527,37 @@ def _lease_path(root: Path, digest: str) -> Path:
     return leases / digest.replace(":", "-")
 
 
+def _acquire_snapshot_lease(root: Path, digest: str) -> SnapshotLease:
+    handle = _lease_path(root, digest).open("a+b")
+    fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
+    target = bundle_path(root, digest)
+    with suppress(OSError):
+        os.utime(target)
+    return SnapshotLease(handle)
+
+
+@contextmanager
+def _exclusive_artifact_cache_sync(root: Path) -> Iterator[None]:
+    root = Path(root)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle = (root / ".recovery.lock").open("a+b")
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
 @contextmanager
 def _retained_snapshot_lease(resolved: ResolvedTrialArtifacts) -> Iterator[None]:
     if resolved.cache_root is None or resolved.snapshot_digest is None:
         yield
         return
-    handle = _lease_path(resolved.cache_root, resolved.snapshot_digest).open("a+b")
-    try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
-        target = bundle_path(resolved.cache_root, resolved.snapshot_digest)
-        with suppress(OSError):
-            os.utime(target)
+    with _exclusive_artifact_cache_sync(resolved.cache_root):
+        lease = _acquire_snapshot_lease(resolved.cache_root, resolved.snapshot_digest)
+    with lease.hold():
         yield
-    finally:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        handle.close()
 
 
 def _lease_snapshot(function: Callable[..., Any]) -> Callable[..., Any]:
@@ -459,13 +592,15 @@ def _evict_unleased_snapshots(
     except OSError:
         return False
     for _accessed_at, candidate, digest in sorted(candidates):
-        handle = _lease_path(root, digest).open("a+b")
+        lease_path = _lease_path(root, digest)
+        handle = lease_path.open("a+b")
         try:
             try:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 continue
             shutil.rmtree(candidate, ignore_errors=False)
+            lease_path.unlink(missing_ok=True)
         except OSError:
             return False
         finally:
@@ -525,7 +660,12 @@ async def resolve_trial_artifacts(
     job = await session.get(JobSubmission, trial.job_id)
     if job is None or job.output_dir is None:
         return None
-    output_path = await resolve_retained_output_dir(
+    (
+        output_path,
+        retained_cache_root,
+        retained_digest,
+        snapshot_lease,
+    ) = await resolve_retained_output_lease(
         job.output_dir,
         storage=storage,
         artifact_cache_root=artifact_cache_root,
@@ -538,6 +678,8 @@ async def resolve_trial_artifacts(
     try:
         trial_dir = safe_trial_directory(output_path, trial.trial_name)
     except (OSError, ValueError):
+        if snapshot_lease is not None:
+            snapshot_lease.close()
         return None
     # CLI snapshots store Harbor logs at the output root; runner outputs use
     # the ordinary `<job>/jobs/<id>` shape.
@@ -549,15 +691,9 @@ async def resolve_trial_artifacts(
             else output_dir.parent.parent
         )
     except OSError:
+        if snapshot_lease is not None:
+            snapshot_lease.close()
         return None
-    retained_digest = digest_from_bundle_path(output_path)
-    retained_cache_root = (
-        artifact_cache_root
-        if artifact_cache_root is not None
-        and retained_digest is not None
-        and output_path == bundle_path(artifact_cache_root, retained_digest)
-        else None
-    )
     return ResolvedTrialArtifacts(
         trial_id=trial_id,
         trial_dir=trial_dir,
@@ -565,6 +701,7 @@ async def resolve_trial_artifacts(
         agent_name=trial.agent_name,
         cache_root=retained_cache_root,
         snapshot_digest=retained_digest,
+        snapshot_lease=snapshot_lease,
     )
 
 

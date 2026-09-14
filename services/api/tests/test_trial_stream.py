@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import threading
 from contextlib import suppress
 from pathlib import Path
@@ -981,6 +982,39 @@ async def test_completed_trial_uuid_resolves_the_same_authoritative_stream(
             harbor_payload={},
         )
     )
+    await session.flush()
+
+    response = await client.get(
+        f"/trials/{FINAL_TRIAL_ID}/stream", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 200, response.text
+    assert "event: complete" in response.text
+    assert '"message":"authoritative answer"' in response.text
+
+
+async def test_imported_trial_stream_recovers_its_cross_host_snapshot(
+    client, session, users, stream_task, tmp_path, api_app
+) -> None:
+    job, trial_dir = await _stream_job(session, stream_task, tmp_path)
+    _terminal_stream(job, trial_dir)
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Trial(
+            trial_id=FINAL_TRIAL_ID,
+            job_id=job.job_id,
+            trial_name=trial_dir.name,
+            task_id=stream_task.task_id,
+            task_name=stream_task.qualified_name,
+            agent_name="codex",
+            submitted_by="dev-contributor",
+            credential_source=CredentialSource.UNKNOWN,
+            harbor_payload={},
+        )
+    )
+    stored = await api_app.state.services.storage.put_dir_layered(Path(job.output_dir))
+    shutil.rmtree(Path(job.output_dir))
+    job.output_dir = f"/other-host/cli-cache/{stored.digest.replace(':', '-')}"
     await session.flush()
 
     response = await client.get(

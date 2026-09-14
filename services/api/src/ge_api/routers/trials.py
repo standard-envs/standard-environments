@@ -22,6 +22,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 from watchfiles import awatch
 
 from ge_api.db.session import get_sessionmaker
@@ -185,10 +186,23 @@ async def stream_trial(
     request: Request,
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
+    artifact_storage: ArtifactStorage,
+    settings: ApiConfig,
     trial_id: str,
 ) -> StreamingResponse:
     """Stream normalized preview steps, then the worker-sealed ATIF document."""
-    resolved = await resolve_trial_stream(session, principal, trial_id)
+    resolved = await resolve_trial_stream(
+        session,
+        principal,
+        trial_id,
+        storage=artifact_storage,
+        artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
+        max_snapshot_bytes=settings.trial_artifact_snapshot_max_bytes,
+        max_cache_bytes=settings.trial_artifact_cache_max_bytes,
+        max_snapshot_files=settings.trial_artifact_snapshot_max_files,
+        max_cache_files=settings.trial_artifact_cache_max_files,
+    )
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -204,7 +218,7 @@ async def stream_trial(
     except ValueError:
         cursor = 0
 
-    async def events():
+    async def unleased_events():
         nonlocal cursor
         degraded_announced = False
         watcher = awatch(
@@ -361,8 +375,14 @@ async def stream_trial(
                 await next_change
             await watcher.aclose()
 
+    async def events():
+        with resolved.cache_lease():
+            async for event in unleased_events():
+                yield event
+
     return EventStreamResponse(
         events(),
+        background=BackgroundTask(resolved.close),
         headers={
             "Cache-Control": "private, no-store",
             "Vary": "X-Dev-User",

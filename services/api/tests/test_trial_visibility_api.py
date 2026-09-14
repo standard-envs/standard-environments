@@ -801,7 +801,7 @@ async def test_owner_can_launch_and_read_completed_trial_analysis(
 
 
 async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
-    client, session, corpus, tmp_path, api_app
+    client, session, corpus, tmp_path, api_app, monkeypatch
 ) -> None:
     trial = corpus["benchmark_trial"]
     source_output = tmp_path / "source" / "jobs" / "source-job"
@@ -846,6 +846,17 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     async def release_connection() -> None:
         nonlocal recovery_released_connection
         recovery_released_connection = True
+
+    from ge_api.services import trial_analysis
+
+    original_read_artifact = trial_analysis.read_artifact
+
+    def read_while_leased(resolved, name):
+        assert resolved.snapshot_lease is not None
+        assert not resolved.snapshot_lease.handle.closed
+        return original_read_artifact(resolved, name)
+
+    monkeypatch.setattr(trial_analysis, "read_artifact", read_while_leased)
 
     wrapper = await prepare_trial_analysis(
         session,

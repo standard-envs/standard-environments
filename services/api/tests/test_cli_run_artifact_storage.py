@@ -22,10 +22,12 @@ from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
     list_artifacts,
     resolve_retained_output_dir,
+    resolve_retained_output_lease,
 )
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import bundle_path, digest_from_bundle_path
 from ge_core.harbor.batch_evidence import strict_tree_digest
+from ge_core.layer_manifest import decode_layer_manifest
 
 
 def _write_source(root: Path) -> tuple[Path, Path, str]:
@@ -294,6 +296,61 @@ async def test_retained_snapshot_cache_evicts_only_an_unleased_lru_snapshot(
 
 
 @pytest.mark.asyncio
+async def test_resolved_snapshot_lease_closes_the_admission_eviction_gap(
+    tmp_path: Path,
+) -> None:
+    _source_job, source_trial, trial_name = _write_source(tmp_path)
+    storage = LocalFileStorage(tmp_path / "object-store")
+    stored = []
+    sizes = []
+    for label in ("first", "second"):
+        snapshot = tmp_path / f"snapshot-{label}"
+        shutil.copytree(source_trial, snapshot / trial_name)
+        (snapshot / trial_name / f"{label}.txt").write_text(label)
+        stored.append(await storage.put_dir_layered(snapshot))
+        sizes.append(
+            sum(path.stat().st_size for path in snapshot.rglob("*") if path.is_file())
+        )
+    cache = tmp_path / "api-cache"
+    limit = max(sizes)
+
+    first, _, _, first_lease = await resolve_retained_output_lease(
+        Path("/other-host") / stored[0].digest.replace(":", "-"),
+        storage=storage,
+        artifact_cache_root=cache,
+        max_snapshot_bytes=limit,
+        max_cache_bytes=limit,
+    )
+    assert first_lease is not None
+    second_path = Path("/other-host") / stored[1].digest.replace(":", "-")
+    blocked, _, _, blocked_lease = await resolve_retained_output_lease(
+        second_path,
+        storage=storage,
+        artifact_cache_root=cache,
+        max_snapshot_bytes=limit,
+        max_cache_bytes=limit,
+    )
+    assert blocked == second_path
+    assert blocked_lease is None
+    first_lease.close()
+
+    second, _, _, second_lease = await resolve_retained_output_lease(
+        second_path,
+        storage=storage,
+        artifact_cache_root=cache,
+        max_snapshot_bytes=limit,
+        max_cache_bytes=limit,
+    )
+
+    assert second.is_dir()
+    assert not first.exists()
+    assert second_lease is not None
+    second_lease.close()
+    first_lease_path = cache / ".leases" / stored[0].digest.replace(":", "-")
+    assert not first_lease_path.exists()
+
+
+@pytest.mark.asyncio
 async def test_retained_snapshot_cache_counts_abandoned_materialisation(
     tmp_path: Path,
 ) -> None:
@@ -425,6 +482,46 @@ async def test_store_cli_trial_artifacts_uploads_and_materialises_complete_snaps
         "harbor.log",
         "verifier/reward-details.json",
     }
+
+
+@pytest.mark.asyncio
+async def test_store_snapshot_file_limit_matches_the_layer_manifest(
+    tmp_path: Path,
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    storage = LocalFileStorage(tmp_path / "object-store")
+    cache = tmp_path / "artifact-cache"
+    stored = await store_cli_trial_artifacts(
+        storage,
+        cache,
+        projected_job_id=uuid4(),
+        trial_name=trial_name,
+        source_job_dir=source_job,
+        source_trial_dir=source_trial,
+    )
+    manifest = decode_layer_manifest(await storage.get_bytes(stored.snapshot_digest))
+
+    exact = await store_cli_trial_artifacts(
+        storage,
+        cache,
+        projected_job_id=uuid4(),
+        trial_name=trial_name,
+        source_job_dir=source_job,
+        source_trial_dir=source_trial,
+        max_snapshot_files=len(manifest),
+    )
+    assert exact.snapshot_digest == stored.snapshot_digest
+
+    with pytest.raises(ValueError, match="configured limits"):
+        await store_cli_trial_artifacts(
+            storage,
+            cache,
+            projected_job_id=uuid4(),
+            trial_name=trial_name,
+            source_job_dir=source_job,
+            source_trial_dir=source_trial,
+            max_snapshot_files=len(manifest) - 1,
+        )
 
 
 @pytest.mark.asyncio

@@ -41,8 +41,9 @@ from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
     ResolvedTrialArtifacts,
+    SnapshotLease,
     read_artifact,
-    resolve_retained_output_dir,
+    resolve_retained_output_lease,
 )
 from ge_core.live_trajectory import safe_trial_directory
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialHealth, CredentialRole
@@ -420,6 +421,9 @@ def _resolved_source(
     trial_name: str,
     agent_name: str,
     output_dir: Path,
+    cache_root: Path | None = None,
+    snapshot_digest: str | None = None,
+    snapshot_lease: SnapshotLease | None = None,
 ) -> ResolvedTrialArtifacts:
     try:
         trial_dir = safe_trial_directory(output_dir, trial_name)
@@ -438,6 +442,9 @@ def _resolved_source(
         trial_dir=trial_dir,
         job_dir=job_dir,
         agent_name=agent_name,
+        cache_root=cache_root,
+        snapshot_digest=snapshot_digest,
+        snapshot_lease=snapshot_lease,
     )
 
 
@@ -486,7 +493,12 @@ async def prepare_trial_analysis(
     trial_name = trial.trial_name
     agent_name = trial.agent_name
     harbor_payload = trial.harbor_payload
-    output_dir = await resolve_retained_output_dir(
+    (
+        output_dir,
+        cache_root,
+        snapshot_digest,
+        snapshot_lease,
+    ) = await resolve_retained_output_lease(
         source_job.output_dir,
         storage=storage,
         artifact_cache_root=artifact_cache_root,
@@ -496,26 +508,35 @@ async def prepare_trial_analysis(
         max_snapshot_files=max_snapshot_files,
         max_cache_files=max_cache_files,
     )
-    resolved = _resolved_source(
-        trial_id=trial_id,
-        trial_name=trial_name,
-        agent_name=agent_name,
-        output_dir=output_dir,
-    )
+    try:
+        resolved = _resolved_source(
+            trial_id=trial_id,
+            trial_name=trial_name,
+            agent_name=agent_name,
+            output_dir=output_dir,
+            cache_root=cache_root,
+            snapshot_digest=snapshot_digest,
+            snapshot_lease=snapshot_lease,
+        )
+    except Exception:
+        if snapshot_lease is not None:
+            snapshot_lease.close()
+        raise
 
-    snapshot = wrapper.parent / f"analysis-source-{analysis_job_id}"
-    snapshot.mkdir(parents=True, exist_ok=True)
-    (snapshot / "trial.log").write_text("retained scrubbed trial snapshot\n")
-    (snapshot / "result.json").write_text(
-        scrub(json.dumps(harbor_payload, ensure_ascii=False, indent=2))
-    )
-    for name in ("agent/trajectory.json", "verifier/reward-details.json"):
-        artifact = read_artifact(resolved, name)
-        if artifact is None:
-            continue
-        target = snapshot / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(scrub(artifact.text))
+    with resolved.cache_lease():
+        snapshot = wrapper.parent / f"analysis-source-{analysis_job_id}"
+        snapshot.mkdir(parents=True, exist_ok=True)
+        (snapshot / "trial.log").write_text("retained scrubbed trial snapshot\n")
+        (snapshot / "result.json").write_text(
+            scrub(json.dumps(harbor_payload, ensure_ascii=False, indent=2))
+        )
+        for name in ("agent/trajectory.json", "verifier/reward-details.json"):
+            artifact = read_artifact(resolved, name)
+            if artifact is None:
+                continue
+            target = snapshot / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(scrub(artifact.text))
 
     from harbor.analyze.analyzer import (
         DEFAULT_RUBRIC_PATH,
