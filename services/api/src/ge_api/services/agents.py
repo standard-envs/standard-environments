@@ -237,6 +237,19 @@ def _routing_facts(
     )
 
 
+def _openrouter_compatible(
+    definition: Any, catalog: ModelCatalog | None
+) -> list[CatalogModel]:
+    """Models of a served OpenRouter catalog that route through this harness."""
+    if catalog is None:
+        return []
+    return [
+        model
+        for model in catalog.models
+        if routes_openrouter_model(definition, model.harbor_model_name)
+    ]
+
+
 def _offered_credentials(
     runnable: Sequence[UserCredential], preferred: UserCredential | None
 ) -> list[UserCredential]:
@@ -422,21 +435,39 @@ async def list_agent_roster(
         runnable_selected = preferred_credential(runnable)
         offered = _offered_credentials(runnable, runnable_selected)
         credential_choice_overflow = len(runnable) - len(offered)
+        probe = "openrouter/__ge_catalog_probe__"
+        openrouter_path = routes_openrouter_model(definition, probe)
+        # The public OpenRouter list every key enumerates (193); a choice's
+        # catalog is that list filtered through the pinned Harbor route.
+        public_openrouter = openrouter_catalog or platform_openrouter_catalog
 
         # Sequential on purpose: each call may refresh() a row on the shared
         # AsyncSession, which forbids concurrent operations (Devin, PR 379 r3).
-        choice_catalogs = [
-            await _native_catalog_for(
-                credential,
-                session=session,
-                definition=definition,
-                catalogs=catalogs,
-                served=served,
-                provider_by_credential_path=provider_by_credential_path,
-                catalog_by_credential_path=catalog_by_credential_path,
+        choice_catalogs: list[AgentModelCatalogRead] = []
+        for credential in offered:
+            if (
+                openrouter_path
+                and credential.provider is CredentialProvider.OPENROUTER
+                and public_openrouter is not None
+            ):
+                choice_catalogs.append(
+                    _live_catalog(
+                        public_openrouter,
+                        _openrouter_compatible(definition, public_openrouter),
+                    )
+                )
+                continue
+            choice_catalogs.append(
+                await _native_catalog_for(
+                    credential,
+                    session=session,
+                    definition=definition,
+                    catalogs=catalogs,
+                    served=served,
+                    provider_by_credential_path=provider_by_credential_path,
+                    catalog_by_credential_path=catalog_by_credential_path,
+                )
             )
-            for credential in offered
-        ]
         credential_choices = [
             AgentCredentialChoiceRead(
                 credential_id=credential.credential_id,
@@ -461,8 +492,6 @@ async def list_agent_roster(
             choices=model_choices,
         )
 
-        probe = "openrouter/__ge_catalog_probe__"
-        openrouter_path = routes_openrouter_model(definition, probe)
         accepts_openrouter = harness_accepts_provider(
             definition.name, CredentialProvider.OPENROUTER.value
         )
@@ -481,11 +510,7 @@ async def list_agent_roster(
         )
         compatible_models: list[CatalogModel] = []
         if openrouter_path and openrouter_catalog is not None:
-            compatible_models = [
-                model
-                for model in openrouter_catalog.models
-                if routes_openrouter_model(definition, model.harbor_model_name)
-            ]
+            compatible_models = _openrouter_compatible(definition, openrouter_catalog)
 
         gateway_model = (
             None
@@ -602,10 +627,19 @@ async def list_agent_roster(
                         else openrouter_catalog.freshness.value
                     )
                     reason = f"OpenRouter catalog unavailable ({reason_value})."
+            elif openrouter_runnable and _openrouter_compatible(
+                definition, platform_openrouter_catalog
+            ):
+                # Several usable keys, no default: the caller picks one; the
+                # choices carry the public catalog (Devin, PR 379 r5).
+                state = AgentAvailability.AVAILABLE
+                reason = None
+                credential_choice_required = True
             elif openrouter_runnable:
                 reason = (
-                    "More than one usable openrouter credential can fetch this "
-                    "catalog; revoke extras before discovery."
+                    "More than one usable openrouter credential and no default; "
+                    "mark one default in Settings or pick one at launch once the "
+                    "OpenRouter catalog is served."
                 )
             elif len(openrouter_candidates) == 1:
                 selected = openrouter_candidates[0]

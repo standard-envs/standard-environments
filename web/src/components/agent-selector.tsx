@@ -363,10 +363,16 @@ function routeCredentials(
   credentials: readonly Credential[] | undefined,
 ): readonly Credential[] {
   if (!credentials || !agent.credentialProvider) return [];
+  // A usable credential the roster left off its capped choices has no
+  // credential-scoped catalog yet, so it is not selectable (Devin, PR 379 r5).
+  const offered = agent.credentialChoices?.length
+    ? new Set(agent.credentialChoices.map((choice) => choice.credentialId))
+    : undefined;
   return credentials.filter(
     (credential) =>
       credential.provider === agent.credentialProvider &&
-      agent.credentialKinds.includes(credential.kind),
+      agent.credentialKinds.includes(credential.kind) &&
+      (!credential.usable || !offered || offered.has(credential.id)),
   );
 }
 
