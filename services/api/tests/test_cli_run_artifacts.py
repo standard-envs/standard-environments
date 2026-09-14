@@ -1664,6 +1664,30 @@ def test_unselected_analyzer_attempt_does_not_block_complete_evidence(
     assert inventory.issues == ()
 
 
+def test_misbound_redundant_analyzer_attempt_does_not_block_complete_evidence(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    analysis = jobs_root / "example/analyze/run-1"
+    abandoned = analysis / "abandoned-attempt"
+    shutil.copytree(analysis / "analysis-0", abandoned)
+    result_path = abandoned / "result.json"
+    result = json.loads(result_path.read_text())
+    result["id"] = str(uuid4())
+    result["trial_name"] = "stale-analyzer-name"
+    result_path.write_text(json.dumps(result))
+    artifact_path = abandoned / "artifacts/analysis.json"
+    artifact = json.loads(artifact_path.read_text())
+    artifact["summary"] = "stale redundant result"
+    artifact_path.write_text(json.dumps(artifact))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert len(dataset.trials) == 3
+    assert inventory.issues == ()
+
+
 def test_unknown_analyzer_target_invalidates_selected_evidence(tmp_path: Path) -> None:
     catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
     verification_path = catalog_root / "example/verification.json"

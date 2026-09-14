@@ -43,11 +43,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-14T23:14:27Z"
+  at: "2026-09-14T23:23:48Z"
 verified:
   by: "codex/pr381-merge-review"
-  at: "2026-09-14T23:14:27Z"
-  method: "Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection rejects ambiguous selected source and analyzer identities without making abandoned unselected attempts fatal; focused checks and full CI pass."
+  at: "2026-09-14T23:23:48Z"
+  method: "Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection rejects ambiguous selected source and analyzer identities without making unreadable or noncontributing abandoned attempts fatal; 69 focused checks pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -64,7 +64,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-14T23:14:27Z"
+timestamp: "2026-09-14T23:23:48Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -393,6 +393,9 @@ coverage is checked before selected names construct reader paths, and analyzer
 UUID uniqueness spans every job named by `analyze_jobs`, not only each job in
 isolation. A symlinked analyzer-attempt directory is rejected before filtering
 because its target identity cannot be proven to belong only to an excluded trial.
+Without explicit selection, directory binding is enforced after an analyzer result
+is shown to match the retained aggregate, so a parseable abandoned attempt with a
+stale embedded name and a different report cannot invalidate complete evidence.
 Shared result reads retain deterministic path ordering with or without an explicit
 directory subset.
 

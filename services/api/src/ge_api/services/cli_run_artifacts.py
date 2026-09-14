@@ -264,23 +264,31 @@ def _candidate_map(
         task_name = candidate.result.get("task_name")
         if included_task_names is not None and task_name not in included_task_names:
             continue
-        trial_name = candidate.result.get("trial_name")
-        if not isinstance(trial_name, str) or not trial_name:
+        raw_trial_name = candidate.result.get("trial_name")
+        if not isinstance(raw_trial_name, str) or not raw_trial_name:
             continue
-        try:
-            expected = root / trial_name / "result.json"
-            if candidate.result_path != expected or not expected.resolve(
-                strict=True
-            ).is_relative_to(root.resolve(strict=True)):
-                raise ValueError
-        except (OSError, RuntimeError, ValueError) as exc:
-            raise ValueError(
-                "trial result is not bound to its source directory"
-            ) from exc
+        trial_name = _bound_trial_name(candidate, root=root)
         if trial_name in candidates:
             raise ValueError("source job contains duplicate trial names")
         candidates[trial_name] = candidate
     return candidates
+
+
+def _bound_trial_name(candidate: _TrialCandidate, *, root: Path) -> str:
+    if not isinstance(candidate.result, Mapping):
+        raise ValueError("trial result has no trial name")
+    trial_name = candidate.result.get("trial_name")
+    if not isinstance(trial_name, str) or not trial_name:
+        raise ValueError("trial result has no trial name")
+    try:
+        expected = root / trial_name / "result.json"
+        if candidate.result_path != expected or not expected.resolve(
+            strict=True
+        ).is_relative_to(root.resolve(strict=True)):
+            raise ValueError
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError("trial result is not bound to its source directory") from exc
+    return trial_name
 
 
 def _assert_unique_trial_identities(
@@ -495,17 +503,21 @@ def _analysis_index(
         tuple[str, str], list[tuple[str, _TrialCandidate]]
     ] = {}
     legacy_targets: set[str] = set()
-    included_task_names = (
-        frozenset(f"analyze-{name}" for name in selected_trial_names)
-        if selected_trial_names is not None
-        else None
-    )
-    for trial_name, candidate in _candidate_map(
-        batch,
-        root=directory,
-        included_task_names=included_task_names,
-    ).items():
+    report_cores = {
+        (target, _report_core(report))
+        for target, attempts in reports.items()
+        for report, _raw in attempts
+    }
+    seen_trial_names: set[str] = set()
+    for candidate in batch.candidates:
         if not isinstance(candidate.result, Mapping):
+            continue
+        source_name = (
+            candidate.result_path.parent.name
+            if candidate.result_path is not None
+            else None
+        )
+        if source_name is None:
             continue
         task_name = candidate.result.get("task_name")
         if not isinstance(task_name, str) or not task_name.startswith("analyze-"):
@@ -515,20 +527,39 @@ def _analysis_index(
             continue
         if selected_trial_names is not None and target not in selected_trial_names:
             continue
+        trial_name = (
+            _bound_trial_name(candidate, root=directory)
+            if selection is not None
+            else None
+        )
+        if trial_name is not None:
+            if trial_name in seen_trial_names:
+                raise ValueError("source job contains duplicate trial names")
+            seen_trial_names.add(trial_name)
         artifact_paths = (
-            directory / trial_name / "artifacts/analysis.json",
-            directory / trial_name / "analysis.json",
+            directory / source_name / "artifacts/analysis.json",
+            directory / source_name / "analysis.json",
         )
         artifact_path = next((path for path in artifact_paths if path.exists()), None)
         if artifact_path is None:
             legacy_targets.add(target)
             cores = _embedded_analysis_cores(
-                directory / trial_name / "agent/trajectory.json"
+                directory / source_name / "agent/trajectory.json"
             )
         else:
             artifact, _ = _read_json_object(artifact_path)
             cores = frozenset({_report_core(artifact)})
-        for core in cores:
+        retained_cores = frozenset(
+            core for core in cores if (target, core) in report_cores
+        )
+        if not retained_cores:
+            continue
+        if trial_name is None:
+            trial_name = _bound_trial_name(candidate, root=directory)
+            if trial_name in seen_trial_names:
+                raise ValueError("source job contains duplicate trial names")
+            seen_trial_names.add(trial_name)
+        for core in retained_cores:
             candidate_by_target_core.setdefault((target, core), []).append(
                 (trial_name, candidate)
             )
