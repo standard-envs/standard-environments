@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -187,6 +188,37 @@ async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(
             pass
 
     assert events == ["listener closed", "storage close failed", "engine disposed"]
+
+
+async def test_lifespan_closes_primary_storage_when_artifact_storage_build_fails(
+    monkeypatch,
+) -> None:
+    events: list[str] = []
+
+    class PrimaryStorage:
+        async def close(self) -> None:
+            events.append("primary storage closed")
+
+    def fail_artifact_storage(_settings):
+        raise RuntimeError("artifact storage build failed")
+
+    async def dispose_engine() -> None:
+        events.append("engine disposed")
+
+    monkeypatch.setattr(
+        main_module,
+        "build_services",
+        lambda *_args, **_kwargs: SimpleNamespace(storage=PrimaryStorage()),
+    )
+    monkeypatch.setattr(main_module, "build_object_storage", fail_artifact_storage)
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+    app = create_app(ApiSettings())
+
+    with pytest.raises(RuntimeError, match="artifact storage build failed"):
+        async with lifespan(app):
+            pass
+
+    assert events == ["primary storage closed", "engine disposed"]
 
 
 def test_api_mcp_catalog_root_is_explicit_configuration(
