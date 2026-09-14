@@ -41,7 +41,7 @@ import stat
 import tarfile
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -55,6 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services.visibility import public_task_trial_clause
+from ge_core.bundle import digest_from_bundle_path, materialise_bundle
 from ge_core.codex_projection import TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
@@ -65,6 +66,7 @@ from ge_core.native_projection_registry import (
     incremental_projector_for,
 )
 from ge_core.ports.identity import Principal
+from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
 
 #: The same shape ``ge_worker.native_tail`` accepts for an agent transcript.
@@ -213,6 +215,31 @@ class ResolvedTrialArtifacts:
     agent_name: str
 
 
+async def resolve_retained_output_dir(
+    output_dir: Path | str,
+    *,
+    storage: ObjectStorage | None = None,
+    artifact_cache_root: Path | None = None,
+    before_recovery: Callable[[], Awaitable[None]] | None = None,
+) -> Path:
+    """Use local output or rebuild a retained CLI snapshot in this host's cache."""
+    path = Path(output_dir)
+    digest = digest_from_bundle_path(path)
+    try:
+        if path.is_dir() and (digest is None or any(path.iterdir())):
+            return path
+    except OSError:
+        pass
+    if storage is None or artifact_cache_root is None or digest is None:
+        return path
+    if before_recovery is not None:
+        await before_recovery()
+    try:
+        return await materialise_bundle(storage, digest, artifact_cache_root)
+    except FileNotFoundError:
+        return path
+
+
 def trial_traces_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
     """Traces are readable exactly where the trial is (rulings 7, 13-14;
     the old succeeded-run disjunct leaked private transcripts -- PR 102)."""
@@ -223,7 +250,12 @@ def trial_traces_visible_to(principal: Principal) -> sa.ColumnElement[bool]:
 
 
 async def resolve_trial_artifacts(
-    session: AsyncSession, principal: Principal, trial_id: UUID
+    session: AsyncSession,
+    principal: Principal,
+    trial_id: UUID,
+    *,
+    storage: ObjectStorage | None = None,
+    artifact_cache_root: Path | None = None,
 ) -> ResolvedTrialArtifacts | None:
     """Authorize *trial_id* and locate the directories its traces live in.
 
@@ -241,15 +273,21 @@ async def resolve_trial_artifacts(
     job = await session.get(JobSubmission, trial.job_id)
     if job is None or job.output_dir is None:
         return None
+    output_path = await resolve_retained_output_dir(
+        job.output_dir,
+        storage=storage,
+        artifact_cache_root=artifact_cache_root,
+        before_recovery=session.close,
+    )
     try:
-        trial_dir = safe_trial_directory(Path(job.output_dir), trial.trial_name)
+        trial_dir = safe_trial_directory(output_path, trial.trial_name)
     except (OSError, ValueError):
         return None
     # ``harbor.log`` belongs to the *job*, one level above Harbor's output
     # directory: the local runner spawns with ``cwd=job_dir`` and
     # ``--output-dir <job_dir>/jobs/<job_id>`` (ge_core.adapters.local_runner).
     try:
-        output_dir = Path(job.output_dir).resolve()
+        output_dir = output_path.resolve()
         # Historical CLI snapshots store the Harbor log at the output root;
         # ordinary runner outputs retain the `<job>/jobs/<id>` shape.
         job_dir = (

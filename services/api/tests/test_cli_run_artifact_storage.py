@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -16,7 +17,11 @@ from ge_api.services.cli_run_artifact_storage import (
     store_cli_trial_artifacts,
 )
 from ge_api.services.cli_run_import import attach_stored_cli_artifacts
-from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, list_artifacts
+from ge_api.services.trial_artifacts import (
+    ResolvedTrialArtifacts,
+    list_artifacts,
+    resolve_retained_output_dir,
+)
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import bundle_path, digest_from_bundle_path
 from ge_core.harbor.batch_evidence import strict_tree_digest
@@ -42,6 +47,66 @@ def _write_source(root: Path) -> tuple[Path, Path, str]:
     # not inherit that mode because the trace reader deliberately rejects it.
     (trial / "agent/trajectory.json").chmod(0o664)
     return job, trial, trial_name
+
+
+@pytest.mark.asyncio
+async def test_retained_snapshot_path_is_portable_across_hosts(tmp_path: Path) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(source_trial, snapshot / trial_name)
+    shutil.copyfile(source_job / "job.log", snapshot / "harbor.log")
+    storage = LocalFileStorage(tmp_path / "object-store")
+    stored = await storage.put_dir_layered(snapshot)
+    importer_path = Path("/other-host/cache") / stored.digest.replace(":", "-")
+
+    resolved = await resolve_retained_output_dir(
+        importer_path,
+        storage=storage,
+        artifact_cache_root=tmp_path / "api-cache",
+    )
+
+    assert resolved == bundle_path(tmp_path / "api-cache", stored.digest)
+    assert (resolved / trial_name / "agent/trajectory.json").is_file()
+    assert (resolved / "harbor.log").read_text() == "historical harbor log\n"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_retained_snapshot_recovery_converges(tmp_path: Path) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(source_trial, snapshot / trial_name)
+    shutil.copyfile(source_job / "job.log", snapshot / "harbor.log")
+    storage = LocalFileStorage(tmp_path / "object-store")
+    stored = await storage.put_dir_layered(snapshot)
+    importer_path = Path("/other-host/cache") / stored.digest.replace(":", "-")
+    cache = tmp_path / "api-cache"
+
+    first, second = await asyncio.gather(
+        resolve_retained_output_dir(
+            importer_path, storage=storage, artifact_cache_root=cache
+        ),
+        resolve_retained_output_dir(
+            importer_path, storage=storage, artifact_cache_root=cache
+        ),
+    )
+
+    assert first == second == bundle_path(cache, stored.digest)
+    assert (first / trial_name / "agent/trajectory.json").is_file()
+
+
+@pytest.mark.asyncio
+async def test_missing_retained_snapshot_keeps_unavailable_path(tmp_path: Path) -> None:
+    importer_path = Path(f"/other-host/cache/sha256-{'a' * 64}")
+    storage = LocalFileStorage(tmp_path / "empty-object-store")
+
+    resolved = await resolve_retained_output_dir(
+        importer_path,
+        storage=storage,
+        artifact_cache_root=tmp_path / "api-cache",
+    )
+
+    assert resolved == importer_path
+    assert not resolved.exists()
 
 
 @pytest.mark.asyncio

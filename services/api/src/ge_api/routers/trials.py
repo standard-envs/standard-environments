@@ -76,6 +76,7 @@ from ge_api.services.trial_analysis import (
 )
 from ge_api.services.trial_artifacts import (
     ProjectedTranscriptRead,
+    ResolvedTrialArtifacts,
     TrialArtifactContent,
     TrialArtifactRead,
     TrialOutputMemberContent,
@@ -102,6 +103,7 @@ from ge_api.services.visibility import trial_visible_to, visible_to
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
 from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
+from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import grading_failure_is_retryable
@@ -823,7 +825,7 @@ async def get_trial_rewards(
     summary="Traces and retained outputs this trial produced",
 )
 async def list_trial_artifacts(
-    principal: CurrentUser, session: DbSession, trial_id: UUID
+    principal: CurrentUser, session: DbSession, services: CoreServices, trial_id: UUID
 ) -> list[TrialArtifactRead]:
     """Every catalogued run artifact on disk, whatever the grading outcome.
 
@@ -836,7 +838,7 @@ async def list_trial_artifacts(
     Visibility: exactly the trial's (`trial_traces_visible_to` — own or
     public task; rulings 7, 13-14).
     """
-    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    resolved = await _resolve_trial_artifacts(session, principal, services, trial_id)
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -854,11 +856,11 @@ async def list_trial_artifacts(
     summary="Re-fold a single-agent-step transcript at any size (181)",
 )
 async def get_trial_projected_transcript(
-    principal: CurrentUser, session: DbSession, trial_id: UUID
+    principal: CurrentUser, session: DbSession, services: CoreServices, trial_id: UUID
 ) -> ProjectedTranscriptRead:
     """A retained trial's raw transcript re-folded when the sealed trajectory is
     one agent step, any size (181). Declared before the greedy `{name:path}` route."""
-    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    resolved = await _resolve_trial_artifacts(session, principal, services, trial_id)
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -883,11 +885,12 @@ async def get_trial_projected_transcript(
 async def download_trial_output(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
     member: Annotated[str, Query(min_length=1)],
 ) -> StreamingResponse:
-    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    resolved = await _resolve_trial_artifacts(session, principal, services, trial_id)
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -916,11 +919,12 @@ async def download_trial_output(
 async def get_trial_output(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     trial_id: UUID,
     archive: Annotated[str, Query(min_length=1)],
     member: Annotated[str, Query(min_length=1)],
 ) -> TrialOutputMemberContent:
-    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    resolved = await _resolve_trial_artifacts(session, principal, services, trial_id)
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -940,14 +944,18 @@ async def get_trial_output(
     response_class=StreamingResponse,
 )
 async def download_trial_artifact(
-    principal: CurrentUser, session: DbSession, trial_id: UUID, name: str
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    trial_id: UUID,
+    name: str,
 ) -> StreamingResponse:
     """The whole scrubbed trace, streamed as an attachment (140.C).
 
     Declared before the JSON route below because `{name:path}` is greedy and
     would otherwise swallow `/download` into the artifact name.
     """
-    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    resolved = await _resolve_trial_artifacts(session, principal, services, trial_id)
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -974,7 +982,11 @@ async def download_trial_artifact(
     summary="One trace, bounded and scrubbed",
 )
 async def get_trial_artifact(
-    principal: CurrentUser, session: DbSession, trial_id: UUID, name: str
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    trial_id: UUID,
+    name: str,
 ) -> TrialArtifactContent:
     """One named trace as scrubbed text.
 
@@ -984,7 +996,7 @@ async def get_trial_artifact(
     is what a reader opened it for, and refusing would hide exactly the longest
     runs.
     """
-    resolved = await resolve_trial_artifacts(session, principal, trial_id)
+    resolved = await _resolve_trial_artifacts(session, principal, services, trial_id)
     if resolved is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
@@ -996,6 +1008,21 @@ async def get_trial_artifact(
             detail=f"no artifact {name!r} for trial {trial_id}",
         )
     return artifact
+
+
+async def _resolve_trial_artifacts(
+    session: DbSession,
+    principal: Principal,
+    services: CoreServices,
+    trial_id: UUID,
+) -> ResolvedTrialArtifacts | None:
+    return await resolve_trial_artifacts(
+        session,
+        principal,
+        trial_id,
+        storage=services.storage,
+        artifact_cache_root=services.settings.bundle_root / "trial-artifacts",
+    )
 
 
 async def _get_visible_trial(session: DbSession, principal, trial_id: UUID) -> Trial:
