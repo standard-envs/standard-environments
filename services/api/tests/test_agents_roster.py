@@ -3475,9 +3475,14 @@ async def test_choice_catalogs_enumerate_with_their_own_credential_on_scoped_row
             revoked_at=None,
         )
 
+    class QuietSession:
+        async def refresh(self, _row) -> None:
+            return None
+
     served = {"openai": catalog_for(preferred_id, "preferred-account-model")}
     definition = SimpleNamespace(name="qwen-coder", model_catalog_state=None)
     common = dict(
+        session=QuietSession(),
         definition=definition,
         catalogs=FakeCatalogs(),
         served=served,
@@ -3495,3 +3500,80 @@ async def test_choice_catalogs_enumerate_with_their_own_credential_on_scoped_row
     assert preferred.choices == ["openai/preferred-account-model"]
     assert other.choices == ["openai/other-account-model"]
     assert fetched == [("openai", other_id)]
+
+
+async def test_a_revocation_during_the_catalog_fetch_yields_an_unusable_catalog() -> (
+    None
+):
+    """Devin (PR 379 round 2): the per-credential fetch rechecks health after the
+    await, like surface_catalogs, so a concurrent revocation cannot publish models."""
+    from ge_api.services import agents as agents_service
+    from ge_core.models.model_providers import ModelSurface, providers_for_surface
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        CatalogUnavailableReason,
+        ModelCatalog,
+    )
+
+    observed = datetime(2026, 9, 14, 15, tzinfo=UTC)
+    credential_id = UUID("cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+    row = next(p for p in providers_for_surface(ModelSurface.RUN) if p.id == "openai")
+    credential = SimpleNamespace(
+        credential_id=credential_id,
+        label="key",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        user_id="contributor",
+        secret_ref=f"vault://{credential_id}",
+        expires_at=None,
+        revoked_at=None,
+    )
+
+    class FakeCatalogs:
+        def provider_for_harness(self, name: str):
+            return None
+
+        async def catalog(self, provider_id, *, credential=None, freshness=None):
+            return ModelCatalog(
+                provider=CredentialProvider.OPENAI,
+                credential_id=credential_id,
+                endpoint="https://api.openai.example/v1",
+                freshness=CatalogFreshness.FRESH,
+                models=(
+                    CatalogModel(
+                        provider_model_id="leaked",
+                        harbor_model_name="openai/leaked",
+                        display_name="leaked",
+                        context_length=1,
+                        input_modalities=("text",),
+                        output_modalities=("text",),
+                        supported_parameters=(),
+                        price=None,
+                    ),
+                ),
+                observed_at=observed,
+                fresh_until=observed + timedelta(seconds=300),
+                stale_until=observed + timedelta(seconds=1800),
+                provider_total=1,
+            )
+
+    class RevokingSession:
+        async def refresh(self, target) -> None:
+            target.revoked_at = observed  # revoked while provider I/O was in flight
+
+    result = await agents_service._native_catalog_for(
+        credential,
+        session=RevokingSession(),
+        definition=SimpleNamespace(name="qwen-coder", model_catalog_state=None),
+        catalogs=FakeCatalogs(),
+        served={},
+        provider_by_credential_path={
+            (CredentialProvider.OPENAI, CredentialKind.API_KEY): row
+        },
+        catalog_by_credential_path={},
+    )
+
+    assert result.freshness is CatalogFreshness.UNAVAILABLE
+    assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+    assert result.choices == [] and not result.models

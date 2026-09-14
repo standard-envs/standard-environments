@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
@@ -234,6 +235,7 @@ def _routing_facts(
 async def _native_catalog_for(
     selected: UserCredential,
     *,
+    session: AsyncSession,
     definition: Any,
     catalogs: ModelCatalogService,
     served: Mapping[str, ModelCatalog],
@@ -260,6 +262,18 @@ async def _native_catalog_for(
             credential=credential_ref(selected),
             freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
         )
+        # Same recheck as surface_catalogs: provider I/O held no DB lock, so a
+        # revocation during the fetch must not surface through this catalog.
+        await session.refresh(selected)
+        if credential_health(selected) not in RUNNABLE_HEALTH:
+            served_row = replace(
+                served_row,
+                freshness=CatalogFreshness.UNAVAILABLE,
+                models=(),
+                fresh_until=None,
+                stale_until=None,
+                reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+            )
     if served_row is not None:
         return _live_catalog(served_row, list(served_row.models))
     static = catalog_by_credential_path.get((selected.provider, selected.kind))
@@ -386,6 +400,7 @@ async def list_agent_roster(
             *(
                 _native_catalog_for(
                     credential,
+                    session=session,
                     definition=definition,
                     catalogs=catalogs,
                     served=served,
@@ -600,6 +615,7 @@ async def list_agent_roster(
             satisfying_source = credential_source_for(selected.kind)
             model_catalog = await _native_catalog_for(
                 selected,
+                session=session,
                 definition=definition,
                 catalogs=catalogs,
                 served=served,
