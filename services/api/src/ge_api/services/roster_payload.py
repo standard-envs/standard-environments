@@ -30,6 +30,7 @@ def _catalogs(entry: AgentRosterRead) -> list[AgentModelCatalogRead]:
     if entry.self_hosted_models is not None:
         found.append(entry.self_hosted_models)
     found.extend(route.catalog for route in entry.model_routes)
+    found.extend(choice.model_catalog for choice in entry.credential_choices)
     return found
 
 
@@ -66,6 +67,11 @@ def dedupe_roster_models(
             update["model_routes"] = [
                 route.model_copy(update={"catalog": hoist(route.catalog)})
                 for route in entry.model_routes
+            ]
+        if entry.credential_choices:
+            update["credential_choices"] = [
+                choice.model_copy(update={"model_catalog": hoist(choice.model_catalog)})
+                for choice in entry.credential_choices
             ]
         rewritten.append(entry.model_copy(update=update))
     return rewritten, shared
