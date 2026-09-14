@@ -886,9 +886,14 @@ async def get_trial_projected_transcript(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
         )
     async with _PROJECTION_SLOTS:
-        projected = await asyncio.to_thread(
-            project_oversized_transcript, resolved.trial_dir, resolved.agent_name
-        )
+
+        def project() -> ProjectedTranscriptRead | None:
+            with resolved.cache_lease():
+                return project_oversized_transcript(
+                    resolved.trial_dir, resolved.agent_name
+                )
+
+        projected = await asyncio.to_thread(project)
     if projected is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

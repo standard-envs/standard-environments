@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pytest
 
+import ge_api.services.cli_run_artifact_storage as artifact_storage
 from ge_api.services.cli_run_artifact_storage import (
     StoredCliTrialArtifacts,
     store_cli_trial_artifacts,
@@ -236,7 +237,7 @@ async def test_retained_snapshot_entry_budget_counts_empty_directories(
 
 
 @pytest.mark.asyncio
-async def test_retained_snapshot_cache_refuses_restore_when_full(
+async def test_retained_snapshot_cache_evicts_only_an_unleased_lru_snapshot(
     tmp_path: Path,
 ) -> None:
     _source_job, source_trial, trial_name = _write_source(tmp_path)
@@ -261,17 +262,35 @@ async def test_retained_snapshot_cache_refuses_restore_when_full(
         max_snapshot_bytes=limit,
         max_cache_bytes=limit,
     )
+    second_path = Path("/other-host") / stored[1].digest.replace(":", "-")
+    leased = ResolvedTrialArtifacts(
+        trial_id=uuid4(),
+        trial_dir=first / trial_name,
+        job_dir=first,
+        agent_name="codex",
+        cache_root=cache,
+        snapshot_digest=stored[0].digest,
+    )
+    with leased.cache_lease():
+        blocked = await resolve_retained_output_dir(
+            second_path,
+            storage=storage,
+            artifact_cache_root=cache,
+            max_snapshot_bytes=limit,
+            max_cache_bytes=limit,
+        )
+        assert first.is_dir()
     second = await resolve_retained_output_dir(
-        Path("/other-host") / stored[1].digest.replace(":", "-"),
+        second_path,
         storage=storage,
         artifact_cache_root=cache,
         max_snapshot_bytes=limit,
         max_cache_bytes=limit,
     )
 
-    assert first.is_dir()
-    assert second == Path("/other-host") / stored[1].digest.replace(":", "-")
-    assert not second.exists()
+    assert blocked == second_path
+    assert second.is_dir()
+    assert not first.exists()
 
 
 @pytest.mark.asyncio
@@ -427,6 +446,38 @@ async def test_store_cli_trial_artifacts_obeys_shared_cache_capacity(
             source_job_dir=source_job,
             source_trial_dir=source_trial,
             max_cache_bytes=1,
+        )
+
+
+@pytest.mark.asyncio
+async def test_store_cli_trial_artifacts_stops_before_copying_oversized_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_job, source_trial, trial_name = _write_source(tmp_path)
+    existing_bytes = sum(
+        path.lstat().st_size
+        for path in source_trial.rglob("*")
+        if path.is_file() and not path.is_symlink()
+    )
+    oversized = source_trial / "zz-oversized.bin"
+    oversized.write_bytes(b"x" * 4096)
+    copyfile = artifact_storage.shutil.copyfile
+
+    def guarded_copy(source, target, *, follow_symlinks=True):
+        if Path(source) == oversized:
+            pytest.fail("oversized source was copied before the limit refusal")
+        return copyfile(source, target, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(artifact_storage.shutil, "copyfile", guarded_copy)
+    with pytest.raises(ValueError, match="snapshot exceeds configured limits"):
+        await store_cli_trial_artifacts(
+            LocalFileStorage(tmp_path / "object-store"),
+            tmp_path / "artifact-cache",
+            projected_job_id=uuid4(),
+            trial_name=trial_name,
+            source_job_dir=source_job,
+            source_trial_dir=source_trial,
+            max_snapshot_bytes=existing_bytes,
         )
 
 

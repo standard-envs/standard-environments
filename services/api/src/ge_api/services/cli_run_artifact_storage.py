@@ -46,12 +46,21 @@ _READ_EVIDENCE_PATHS = (
 _STEP_READ_EVIDENCE_NAMES = frozenset({"reward-details.json", "reward-errors.json"})
 
 
-def _tree_requirements(root: Path) -> tuple[int, int]:
-    entries = [item for item in root.rglob("*") if not item.is_symlink()]
-    logical_bytes = sum(
-        item.stat(follow_symlinks=False).st_size for item in entries if item.is_file()
-    )
-    return logical_bytes, len(entries)
+@dataclass(slots=True)
+class _SnapshotBudget:
+    max_bytes: int
+    max_entries: int
+    logical_bytes: int = 0
+    entries: int = 0
+
+    def reserve(self, *, size: int = 0) -> None:
+        if (
+            self.logical_bytes + size > self.max_bytes
+            or self.entries + 1 > self.max_entries
+        ):
+            raise ValueError("historical artifact snapshot exceeds configured limits")
+        self.logical_bytes += size
+        self.entries += 1
 
 
 def _is_read_evidence_path(relative: Path) -> bool:
@@ -101,7 +110,7 @@ def _retained_symlink(source: Path, root: Path) -> dict[str, str]:
     return {"path": source.relative_to(root).as_posix(), "target": target}
 
 
-def _copy_regular_tree(source: Path, target: Path) -> None:
+def _copy_regular_tree(source: Path, target: Path, budget: _SnapshotBudget) -> None:
     """Copy one settled Harbor trial without following special paths.
 
     Symlinks become an inert manifest of path and raw link text. The snapshot
@@ -113,6 +122,7 @@ def _copy_regular_tree(source: Path, target: Path) -> None:
     reserved = source / _RETAINED_SYMLINKS_NAME
     if reserved.is_symlink() or reserved.exists():
         raise ValueError(f"historical trial uses reserved path: {reserved}")
+    budget.reserve()
     target.mkdir(mode=0o755, parents=True)
     retained_symlinks: list[dict[str, str]] = []
     for root, directory_names, file_names in os.walk(source, followlinks=False):
@@ -129,6 +139,7 @@ def _copy_regular_tree(source: Path, target: Path) -> None:
                 continue
             if not stat.S_ISDIR(child_stat.st_mode):
                 raise ValueError(f"historical artifacts require regular paths: {child}")
+            budget.reserve()
             (destination_root / name).mkdir(mode=0o755)
         for name in sorted(file_names):
             child = root_path / name
@@ -140,10 +151,13 @@ def _copy_regular_tree(source: Path, target: Path) -> None:
             if not stat.S_ISREG(child_stat.st_mode):
                 raise ValueError(f"historical artifacts require regular paths: {child}")
             destination = destination_root / name
+            budget.reserve(size=child_stat.st_size)
             shutil.copyfile(child, destination, follow_symlinks=False)
+            if destination.stat(follow_symlinks=False).st_size != child_stat.st_size:
+                raise ValueError(f"historical artifact changed while copying: {child}")
             destination.chmod(0o644)
     if retained_symlinks:
-        (target / _RETAINED_SYMLINKS_NAME).write_text(
+        document = (
             json.dumps(
                 {
                     "entries": sorted(
@@ -156,10 +170,12 @@ def _copy_regular_tree(source: Path, target: Path) -> None:
             )
             + "\n"
         )
+        budget.reserve(size=len(document.encode()))
+        (target / _RETAINED_SYMLINKS_NAME).write_text(document)
         (target / _RETAINED_SYMLINKS_NAME).chmod(0o644)
 
 
-def _copy_job_log(source_job_dir: Path, target: Path) -> None:
+def _copy_job_log(source_job_dir: Path, target: Path, budget: _SnapshotBudget) -> None:
     for name in ("harbor.log", "job.log"):
         source = Path(source_job_dir) / name
         if not source.exists():
@@ -167,7 +183,10 @@ def _copy_job_log(source_job_dir: Path, target: Path) -> None:
         source_stat = source.lstat()
         if not stat.S_ISREG(source_stat.st_mode) or source.is_symlink():
             raise ValueError(f"historical artifacts require regular paths: {source}")
+        budget.reserve(size=source_stat.st_size)
         shutil.copyfile(source, target, follow_symlinks=False)
+        if target.stat(follow_symlinks=False).st_size != source_stat.st_size:
+            raise ValueError(f"historical artifact changed while copying: {source}")
         target.chmod(0o644)
         return
 
@@ -184,7 +203,9 @@ def _json_object(path: Path) -> dict[str, object] | None:
     return value
 
 
-def _reconstruct_missing_reward_details(trial_dir: Path) -> None:
+def _reconstruct_missing_reward_details(
+    trial_dir: Path, budget: _SnapshotBudget
+) -> None:
     """Write an aggregate-only sidecar when clause-level details are absent."""
     verifier_dir = trial_dir / "verifier"
     details_path = verifier_dir / "reward-details.json"
@@ -249,10 +270,12 @@ def _reconstruct_missing_reward_details(trial_dir: Path) -> None:
         }
         for dimension, value in sorted(rewards.items())
     }
-    verifier_dir.mkdir(mode=0o755, parents=True, exist_ok=True)
-    details_path.write_text(
-        json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    )
+    if not verifier_dir.exists():
+        budget.reserve()
+        verifier_dir.mkdir(mode=0o755, parents=True)
+    payload = json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    budget.reserve(size=len(payload.encode()))
+    details_path.write_text(payload)
     details_path.chmod(0o644)
 
 
@@ -275,24 +298,20 @@ async def store_cli_trial_artifacts(
     staging_root = artifact_cache_root.parent / f".{artifact_cache_root.name}-staging"
     staging_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     staging = Path(
-        tempfile.mkdtemp(
-            prefix=f"cli-run-{projected_job_id}-", dir=staging_root
-        )
+        tempfile.mkdtemp(prefix=f"cli-run-{projected_job_id}-", dir=staging_root)
     )
+    budget = _SnapshotBudget(max_snapshot_bytes, max_snapshot_files)
     try:
-        _copy_regular_tree(source_trial_dir, staging / trial_name)
-        _reconstruct_missing_reward_details(staging / trial_name)
-        _copy_job_log(source_job_dir, staging / "harbor.log")
+        _copy_regular_tree(source_trial_dir, staging / trial_name, budget)
+        _reconstruct_missing_reward_details(staging / trial_name, budget)
+        _copy_job_log(source_job_dir, staging / "harbor.log", budget)
         trial_digest = strict_tree_digest(staging / trial_name)
-        logical_bytes, entry_count = _tree_requirements(staging)
-        if logical_bytes > max_snapshot_bytes or entry_count > max_snapshot_files:
-            raise ValueError("historical artifact snapshot exceeds configured limits")
         stored = await storage.put_dir_layered(staging)
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
     async def snapshot_requirements() -> tuple[int, int]:
-        return logical_bytes, entry_count
+        return budget.logical_bytes, budget.entries
 
     output_dir = await materialise_retained_bundle(
         storage,

@@ -38,6 +38,10 @@ class RecordingGcsStorage:
     def __init__(self, bucket: str, **kwargs: object) -> None:
         self.bucket = bucket
         self.kwargs = kwargs
+        self.close_calls = 0
+
+    async def close(self) -> None:
+        self.close_calls += 1
 
 
 class RestlessRequest:
@@ -327,13 +331,16 @@ async def test_api_process_starts_with_configured_gcs_storage(
     try:
         app = create_app(ApiSettings())
         async with lifespan(app):
-            assert isinstance(app.state.services.storage, RecordingGcsStorage)
-            assert isinstance(app.state.artifact_storage, RecordingGcsStorage)
-            assert app.state.artifact_storage is not app.state.services.storage
+            primary = app.state.services.storage
+            artifacts = app.state.artifact_storage
+            assert isinstance(primary, RecordingGcsStorage)
+            assert isinstance(artifacts, RecordingGcsStorage)
+            assert artifacts is not primary
     finally:
         get_settings.cache_clear()
 
     assert constructed == [(GCS_BUCKET, GCS_KWARGS)] * 2
+    assert primary.close_calls == artifacts.close_calls == 1
 
 
 async def test_api_and_canonical_cli_share_object_storage_factory(

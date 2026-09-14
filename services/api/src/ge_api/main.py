@@ -196,9 +196,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await listener.close()
         finally:
             try:
-                artifact_storage = app.state.artifact_storage
-                if hasattr(artifact_storage, "close"):
-                    await artifact_storage.close()
+                first_error: Exception | None = None
+                storages = (app.state.artifact_storage, app.state.services.storage)
+                for storage in storages:
+                    try:
+                        if hasattr(storage, "close"):
+                            await storage.close()
+                    except Exception as exc:  # noqa: BLE001 -- close the other client
+                        first_error = first_error or exc
+                if first_error is not None:
+                    raise first_error
             finally:
                 await dispose_engine()
 

@@ -39,14 +39,16 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import stat
 import tarfile
 import threading
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
-from contextlib import ExitStack, asynccontextmanager, contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import wraps
 from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import UUID
@@ -228,6 +230,13 @@ class ResolvedTrialArtifacts:
     trial_dir: Path
     job_dir: Path
     agent_name: str
+    cache_root: Path | None = None
+    snapshot_digest: str | None = None
+
+    @contextmanager
+    def cache_lease(self) -> Iterator[None]:
+        with _retained_snapshot_lease(self):
+            yield
 
 
 async def resolve_retained_output_dir(
@@ -328,6 +337,16 @@ async def materialise_retained_bundle(
             max_files=max_cache_files,
         )
         if not has_capacity:
+            has_capacity = await asyncio.to_thread(
+                _evict_unleased_snapshots,
+                artifact_cache_root,
+                protected=target,
+                required_bytes=required_bytes,
+                max_bytes=max_cache_bytes,
+                required_files=required_files,
+                max_files=max_cache_files,
+            )
+        if not has_capacity:
             return None
         return await materialise_bundle(storage, digest, artifact_cache_root)
 
@@ -360,6 +379,8 @@ def _artifact_cache_has_capacity(
     total = 0
     total_files = 0
     for candidate in root.iterdir():
+        if candidate.name == ".leases":
+            continue
         if candidate.is_symlink() or not candidate.is_dir():
             continue
         try:
@@ -380,6 +401,90 @@ def _artifact_cache_has_capacity(
     return (
         total + required_bytes <= max_bytes
         and total_files + required_files <= max_files
+    )
+
+
+def _lease_path(root: Path, digest: str) -> Path:
+    leases = Path(root) / ".leases"
+    leases.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return leases / digest.replace(":", "-")
+
+
+@contextmanager
+def _retained_snapshot_lease(resolved: ResolvedTrialArtifacts) -> Iterator[None]:
+    if resolved.cache_root is None or resolved.snapshot_digest is None:
+        yield
+        return
+    handle = _lease_path(resolved.cache_root, resolved.snapshot_digest).open("a+b")
+    try:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_SH)
+        target = bundle_path(resolved.cache_root, resolved.snapshot_digest)
+        with suppress(OSError):
+            os.utime(target)
+        yield
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def _lease_snapshot(function: Callable[..., Any]) -> Callable[..., Any]:
+    @wraps(function)
+    def wrapped(
+        resolved: ResolvedTrialArtifacts,
+        *args: Any,
+        **kwargs: Any,
+    ) -> Any:
+        with resolved.cache_lease():
+            return function(resolved, *args, **kwargs)
+
+    return wrapped
+
+
+def _evict_unleased_snapshots(
+    root: Path,
+    *,
+    protected: Path,
+    required_bytes: int,
+    max_bytes: int,
+    required_files: int,
+    max_files: int,
+) -> bool:
+    candidates: list[tuple[int, Path, str]] = []
+    try:
+        for candidate in Path(root).iterdir():
+            digest = digest_from_bundle_path(candidate)
+            if candidate == protected or digest is None or not candidate.is_dir():
+                continue
+            candidates.append((candidate.stat().st_mtime_ns, candidate, digest))
+    except OSError:
+        return False
+    for _accessed_at, candidate, digest in sorted(candidates):
+        handle = _lease_path(root, digest).open("a+b")
+        try:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            shutil.rmtree(candidate, ignore_errors=False)
+        except OSError:
+            return False
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            handle.close()
+        if _artifact_cache_has_capacity(
+            root,
+            required_bytes=required_bytes,
+            max_bytes=max_bytes,
+            required_files=required_files,
+            max_files=max_files,
+        ):
+            return True
+    return _artifact_cache_has_capacity(
+        root,
+        required_bytes=required_bytes,
+        max_bytes=max_bytes,
+        required_files=required_files,
+        max_files=max_files,
     )
 
 
@@ -445,11 +550,21 @@ async def resolve_trial_artifacts(
         )
     except OSError:
         return None
+    retained_digest = digest_from_bundle_path(output_path)
+    retained_cache_root = (
+        artifact_cache_root
+        if artifact_cache_root is not None
+        and retained_digest is not None
+        and output_path == bundle_path(artifact_cache_root, retained_digest)
+        else None
+    )
     return ResolvedTrialArtifacts(
         trial_id=trial_id,
         trial_dir=trial_dir,
         job_dir=job_dir,
         agent_name=trial.agent_name,
+        cache_root=retained_cache_root,
+        snapshot_digest=retained_digest,
     )
 
 
@@ -718,6 +833,7 @@ def _readable_output(media_type: str) -> bool:
     }
 
 
+@_lease_snapshot
 def read_output_member(
     resolved: ResolvedTrialArtifacts, archive_name: str, member_name: str
 ) -> TrialOutputMemberContent | None:
@@ -755,6 +871,7 @@ def _scrubbed_output_head(payload: bytes) -> str:
     return text
 
 
+@_lease_snapshot
 def open_output_member_download(
     resolved: ResolvedTrialArtifacts, archive_name: str, member_name: str
 ) -> ArtifactDownload | None:
@@ -775,6 +892,7 @@ def open_output_member_download(
     )
 
 
+@_lease_snapshot
 def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
     """The trace and output entries that exist and are safe. Blocking."""
     rows: list[TrialArtifactRead] = []
@@ -822,6 +940,7 @@ def list_artifacts(resolved: ResolvedTrialArtifacts) -> list[TrialArtifactRead]:
     return rows
 
 
+@_lease_snapshot
 def read_artifact(
     resolved: ResolvedTrialArtifacts, name: str
 ) -> TrialArtifactContent | None:
@@ -1143,6 +1262,7 @@ def download_filename(trial_id: UUID, name: str) -> str:
     return f"{trial_id}-{safe_name.strip('-') or 'artifact'}"
 
 
+@_lease_snapshot
 def open_artifact_download(
     resolved: ResolvedTrialArtifacts, name: str
 ) -> ArtifactDownload | None:
@@ -1393,6 +1513,7 @@ def _drop_partial_prefix(payload: bytes) -> bytes:
     return payload
 
 
+@_lease_snapshot
 def read_retained_reward_details(
     resolved: ResolvedTrialArtifacts,
     *,
