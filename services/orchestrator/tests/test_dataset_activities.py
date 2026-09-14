@@ -15,6 +15,10 @@ import pytest
 from temporalio.exceptions import ApplicationError
 
 from ge_api.services.dataset_admission import (
+    AdmissionFinding,
+    AdmissionReport,
+    AdmissionTaskTree,
+    ResolvedProductMetadata,
     admission_report_from_document,
     validate_dataset_admission,
 )
@@ -622,6 +626,55 @@ async def test_prepare_force_add_does_not_bypass_receipt_tampering(
         )
 
     assert caught.value.type == "admission_receipt:digest_mismatch"
+
+
+async def test_force_add_does_not_bypass_oracle_calibration_authorization(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    definition, _ = _write_valid_catalog(tmp_path)
+    report = AdmissionReport(
+        decision="blocked",
+        receipt_path="enterpriseops/admission.json",
+        receipt_digest=definition.admission_digest,
+        findings=(
+            AdmissionFinding(
+                code="oracle_calibration:approval_mismatch",
+                detail="oracle calibration does not match a server-owned approval",
+                evidence_path="enterpriseops/evidence/oracle.json",
+            ),
+        ),
+        report_bytes=b"{}\n",
+        product_metadata=ResolvedProductMetadata(
+            title="EnterpriseOps",
+            summary="Admission fixture.",
+            source_publication_date="2025-04-01",
+            domain="IT",
+            category="service-management",
+        ),
+        task_trees=(
+            AdmissionTaskTree(
+                identity="enterpriseops/incident-1", digest="sha256:" + "f" * 64
+            ),
+        ),
+        source_manifest_digest="sha256:" + "e" * 64,
+    )
+    context = SimpleNamespace(
+        definition=SimpleNamespace(**definition.model_dump(mode="json")),
+        run=SimpleNamespace(force_add=True),
+    )
+    activities = DatasetActivities(
+        settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.validate_dataset_admission",
+        lambda *args, **kwargs: report,
+    )
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities._full_admission_report(context)  # type: ignore[arg-type]
+
+    assert caught.value.type == "oracle_calibration:approval_mismatch"
 
 
 async def test_mark_cancelled_completes_projection_without_deleting_evidence(

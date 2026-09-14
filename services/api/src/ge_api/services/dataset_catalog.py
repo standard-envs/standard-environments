@@ -179,12 +179,21 @@ def load_catalog_snapshot(catalog_root: Path) -> ParsedCatalogSnapshot:
     snapshot = parse_catalog_snapshot(raw)
     entries: list[CatalogPipelineEntry] = []
     for entry in snapshot.entries:
+        # Calibrated receipts require full admission regardless of their
+        # producer-authored readiness; ordinary receipts retain cheap sync.
         report = validate_dataset_admission(
             catalog_root,
             entry.definition,
-            mode="sync",
+            mode="calibration",
         )
         definition = entry.definition
+        calibration_promoted = (
+            definition.readiness == "generated"
+            and report.decision == "pass"
+            and report.approved_oracle_calibration
+        )
+        if calibration_promoted:
+            definition = definition.model_copy(update={"readiness": "runnable"})
         if definition.admission_path is not None:
             definition = definition.model_copy(
                 update={"admission_decision": report.decision}
@@ -193,6 +202,7 @@ def load_catalog_snapshot(catalog_root: Path) -> ParsedCatalogSnapshot:
             blocker
             for blocker in entry.blockers
             if blocker != "admission_receipt:unchecked"
+            and not (calibration_promoted and blocker == "catalog_readiness:generated")
         )
         blockers = tuple(
             dict.fromkeys(

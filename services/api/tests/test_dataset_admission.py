@@ -19,6 +19,7 @@ from ge_api.services.dataset_admission import (
     AdmissionReceipt,
     AdmissionReportCorrupt,
     AllowedNopExceptionPolicy,
+    OracleCalibrationPolicy,
     admission_report_from_document,
     build_admission_report,
     validate_dataset_admission,
@@ -324,6 +325,17 @@ def _task_identity_digest(*task_names: str) -> str:
     return _digest(_canonical_bytes(sorted(task_names)))
 
 
+def _conversion_mapping_digest(*rows: dict[str, object]) -> str:
+    return admission_module._conversion_mapping_digest(
+        [
+            admission_module._ConversionIndexRow.model_validate_json(
+                _canonical_bytes(row)
+            )
+            for row in rows
+        ]
+    )
+
+
 def _write_valid_catalog(
     catalog_root: Path,
 ) -> tuple[DatasetPipelineDefinition, dict[str, object]]:
@@ -420,6 +432,57 @@ def _rewrite_conversion_index(
     assert isinstance(conversion_index, dict)
     conversion_index["digest"] = _digest(index_bytes)
     return _rewrite_receipt(catalog_root, definition, receipt)
+
+
+def _add_task_from_existing_source(
+    catalog_root: Path,
+    definition: DatasetPipelineDefinition,
+    receipt: dict[str, object],
+    task_id: str,
+) -> DatasetPipelineDefinition:
+    dataset_root = catalog_root / "enterpriseops"
+    task_root = dataset_root / "tasks" / task_id
+    (task_root / "tests").mkdir(parents=True)
+    (task_root / "instruction.md").write_text(
+        str(_harbor_task(task_id)["instruction"]), encoding="utf-8"
+    )
+    (task_root / "task.toml").write_bytes(_task_toml(task_id))
+    (task_root / "tests" / "test.sh").write_text(
+        "#!/bin/sh\nexit 0\n", encoding="utf-8"
+    )
+    task_ids = ("incident-1", task_id)
+    manifest_bytes = _manifest_bytes(*task_ids)
+    second_task = _harbor_task(task_id)
+    second_task["source_task_id"] = "incident-1"
+    task_index_bytes = _canonical_bytes([_harbor_task(), second_task])
+    (dataset_root / "tasks" / "dataset.toml").write_bytes(manifest_bytes)
+    (dataset_root / "task-index.json").write_bytes(task_index_bytes)
+    output = receipt["output_inventory"]
+    assert isinstance(output, dict)
+    output.update(
+        {
+            "manifest_digest": _digest(manifest_bytes),
+            "task_count": 2,
+            "task_identity_digest": _task_identity_digest(
+                *(f"enterpriseops/{item}" for item in task_ids)
+            ),
+            "task_index_digest": _digest(task_index_bytes),
+        }
+    )
+    conversion = receipt["conversion_index"]
+    assert isinstance(conversion, dict)
+    conversion["task_identity_count"] = 2
+    identity = receipt["identity"]
+    assert isinstance(identity, dict)
+    identity["expected_task_count"] = 2
+    first_row = _conversion_index_row()
+    second_row = _conversion_index_row(task_id)
+    for field in ("source_identity", "source_task_id", "source_values_digest"):
+        second_row[field] = first_row[field]
+    definition = definition.model_copy(update={"task_count": 2})
+    return _rewrite_conversion_index(
+        catalog_root, definition, receipt, [first_row, second_row]
+    )
 
 
 def _replace_source_with_parquet(
@@ -3514,8 +3577,343 @@ def test_full_validation_accepts_digest_pinned_nop_exception_evidence(
     assert report.findings == ()
 
 
+def test_full_validation_accepts_digest_pinned_derivation_oracle_calibration(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_id = "enterpriseops/incident-1"
+    calibration = {
+        "controls": [{"expected_reward": 0.75, "task_id": task_id}],
+        "kind": "derivation_only_semantic_oracle",
+        "scope": "listed_tasks",
+    }
+    oracle = {
+        "calibration": calibration,
+        "kind": "oracle",
+        "scope": "sampled",
+        "status": "calibrated",
+        "task_ids": [task_id],
+        "trials": [{"exceptions": 0, "reward": 0.75, "task_id": task_id}],
+    }
+    oracle_bytes = _canonical_bytes(oracle)
+    (tmp_path / "enterpriseops/evidence/oracle.json").write_bytes(oracle_bytes)
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    reference = execution["oracle"]
+    assert isinstance(reference, dict)
+    reference["calibration"] = calibration
+    reference["digest"] = _digest(oracle_bytes)
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+    monkeypatch.setitem(
+        admission_module._APPROVED_ORACLE_CALIBRATIONS,
+        (definition.source_id, definition.source_revision),
+        admission_module._OracleCalibrationApproval(
+            catalog_dataset_id=definition.catalog_dataset_id,
+            manifest_digest=str(receipt["output_inventory"]["manifest_digest"]),
+            source_artifact_digests=frozenset(
+                artifact["digest"]
+                for artifact in receipt["source_inventory"]["artifacts"]
+            ),
+            task_identity_count=1,
+            task_identity_digest=_task_identity_digest(task_id),
+            task_tree_set_digest=admission_module._task_tree_set_digest(
+                {task_id: str(_conversion_index_row()["task_tree_digest"])}
+            ),
+            conversion_mapping_digest=_conversion_mapping_digest(
+                _conversion_index_row()
+            ),
+            controls=((task_id, 0.75, _conversion_index_row()["task_tree_digest"]),),
+        ),
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="calibration")
+
+    assert report.decision == "pass"
+    assert report.findings == ()
+    assert report.approved_oracle_calibration is True
+
+    monkeypatch.delitem(
+        admission_module._APPROVED_ORACLE_CALIBRATIONS,
+        (definition.source_id, definition.source_revision),
+    )
+    unapproved = validate_dataset_admission(tmp_path, definition, mode="calibration")
+
+    assert "oracle_calibration:approval_mismatch" in _codes(unapproved)
+    assert unapproved.approved_oracle_calibration is False
+
+
+def test_full_validation_rejects_calibration_when_an_unapproved_task_is_added(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_id = "enterpriseops/incident-1"
+    calibration = {
+        "controls": [{"expected_reward": 0.75, "task_id": task_id}],
+        "kind": "derivation_only_semantic_oracle",
+        "scope": "listed_tasks",
+    }
+    oracle = {
+        "calibration": calibration,
+        "kind": "oracle",
+        "scope": "sampled",
+        "status": "calibrated",
+        "task_ids": [task_id],
+        "trials": [{"exceptions": 0, "reward": 0.75, "task_id": task_id}],
+    }
+    oracle_bytes = _canonical_bytes(oracle)
+    (tmp_path / "enterpriseops/evidence/oracle.json").write_bytes(oracle_bytes)
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    reference = execution["oracle"]
+    assert isinstance(reference, dict)
+    reference["calibration"] = calibration
+    reference["digest"] = _digest(oracle_bytes)
+    definition = _add_task_from_existing_source(
+        tmp_path, definition, receipt, "incident-2"
+    )
+    monkeypatch.setitem(
+        admission_module._APPROVED_ORACLE_CALIBRATIONS,
+        (definition.source_id, definition.source_revision),
+        admission_module._OracleCalibrationApproval(
+            catalog_dataset_id=definition.catalog_dataset_id,
+            manifest_digest=str(receipt["output_inventory"]["manifest_digest"]),
+            source_artifact_digests=frozenset(
+                artifact["digest"]
+                for artifact in receipt["source_inventory"]["artifacts"]
+            ),
+            task_identity_count=1,
+            task_identity_digest=_task_identity_digest(task_id),
+            task_tree_set_digest=admission_module._task_tree_set_digest(
+                {task_id: str(_conversion_index_row()["task_tree_digest"])}
+            ),
+            conversion_mapping_digest=_conversion_mapping_digest(
+                _conversion_index_row()
+            ),
+            controls=((task_id, 0.75, _conversion_index_row()["task_tree_digest"]),),
+        ),
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "oracle_calibration:approval_mismatch" in _codes(report)
+    assert "execution_evidence:oracle_incomplete" not in _codes(report)
+
+
+@pytest.mark.parametrize(
+    "approval_mismatch",
+    [
+        "source_digest",
+        "catalog_dataset_id",
+        "manifest_digest",
+        "task_identity_count",
+        "task_identity_digest",
+        "conversion_mapping_digest",
+        "task_tree_digest",
+        "task_tree_set_digest",
+    ],
+)
+def test_full_validation_rejects_calibration_for_untrusted_content(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    approval_mismatch: str,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_id = "enterpriseops/incident-1"
+    calibration = {
+        "controls": [{"expected_reward": 0.75, "task_id": task_id}],
+        "kind": "derivation_only_semantic_oracle",
+        "scope": "listed_tasks",
+    }
+    oracle = {
+        "calibration": calibration,
+        "kind": "oracle",
+        "scope": "sampled",
+        "status": "calibrated",
+        "task_ids": [task_id],
+        "trials": [{"exceptions": 0, "reward": 0.75, "task_id": task_id}],
+    }
+    oracle_bytes = _canonical_bytes(oracle)
+    (tmp_path / "enterpriseops/evidence/oracle.json").write_bytes(oracle_bytes)
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    reference = execution["oracle"]
+    assert isinstance(reference, dict)
+    reference["calibration"] = calibration
+    reference["digest"] = _digest(oracle_bytes)
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+    source_inventory = receipt["source_inventory"]
+    assert isinstance(source_inventory, dict)
+    artifacts = source_inventory["artifacts"]
+    assert isinstance(artifacts, list)
+    source_digests = frozenset(
+        str(artifact["digest"]) for artifact in artifacts if isinstance(artifact, dict)
+    )
+    task_tree_digest = str(_conversion_index_row()["task_tree_digest"])
+    task_identity_count = 1
+    task_identity_digest = _task_identity_digest(task_id)
+    task_tree_set_digest = admission_module._task_tree_set_digest(
+        {task_id: task_tree_digest}
+    )
+    conversion_mapping_digest = _conversion_mapping_digest(_conversion_index_row())
+    catalog_dataset_id = definition.catalog_dataset_id
+    manifest_digest = str(receipt["output_inventory"]["manifest_digest"])
+    if approval_mismatch == "source_digest":
+        source_digests = frozenset({"sha256:" + "0" * 64})
+    elif approval_mismatch == "catalog_dataset_id":
+        catalog_dataset_id = "other/dataset"
+    elif approval_mismatch == "manifest_digest":
+        manifest_digest = "sha256:" + "0" * 64
+    elif approval_mismatch == "task_identity_count":
+        task_identity_count = 2
+    elif approval_mismatch == "task_identity_digest":
+        task_identity_digest = "sha256:" + "0" * 64
+    elif approval_mismatch == "conversion_mapping_digest":
+        conversion_mapping_digest = "sha256:" + "0" * 64
+    elif approval_mismatch == "task_tree_digest":
+        task_tree_digest = "sha256:" + "0" * 64
+    else:
+        task_tree_set_digest = "sha256:" + "0" * 64
+    monkeypatch.setitem(
+        admission_module._APPROVED_ORACLE_CALIBRATIONS,
+        (definition.source_id, definition.source_revision),
+        admission_module._OracleCalibrationApproval(
+            catalog_dataset_id=catalog_dataset_id,
+            manifest_digest=manifest_digest,
+            source_artifact_digests=source_digests,
+            task_identity_count=task_identity_count,
+            task_identity_digest=task_identity_digest,
+            task_tree_set_digest=task_tree_set_digest,
+            conversion_mapping_digest=conversion_mapping_digest,
+            controls=((task_id, 0.75, task_tree_digest),),
+        ),
+    )
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "oracle_calibration:approval_mismatch" in _codes(report)
+    assert "execution_evidence:oracle_incomplete" not in _codes(report)
+
+
+@pytest.mark.parametrize(
+    ("renamed_dataset_id", "renamed_version"),
+    [
+        ("trusted-looking/renamed", "1.0.0"),
+        ("enterpriseops/enterpriseops", "9.9.9"),
+    ],
+)
+def test_full_validation_rejects_calibration_when_publication_identity_changes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    renamed_dataset_id: str,
+    renamed_version: str,
+) -> None:
+    definition, receipt = _write_valid_catalog(tmp_path)
+    task_id = "enterpriseops/incident-1"
+    calibration = {
+        "controls": [{"expected_reward": 0.75, "task_id": task_id}],
+        "kind": "derivation_only_semantic_oracle",
+        "scope": "listed_tasks",
+    }
+    oracle = {
+        "calibration": calibration,
+        "kind": "oracle",
+        "scope": "sampled",
+        "status": "calibrated",
+        "task_ids": [task_id],
+        "trials": [{"exceptions": 0, "reward": 0.75, "task_id": task_id}],
+    }
+    oracle_bytes = _canonical_bytes(oracle)
+    (tmp_path / "enterpriseops/evidence/oracle.json").write_bytes(oracle_bytes)
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    reference = execution["oracle"]
+    assert isinstance(reference, dict)
+    reference["calibration"] = calibration
+    reference["digest"] = _digest(oracle_bytes)
+
+    output = receipt["output_inventory"]
+    identity = receipt["identity"]
+    assert isinstance(output, dict)
+    assert isinstance(identity, dict)
+    approved_manifest_digest = str(output["manifest_digest"])
+    approved_dataset_id = definition.catalog_dataset_id
+    monkeypatch.setitem(
+        admission_module._APPROVED_ORACLE_CALIBRATIONS,
+        (definition.source_id, definition.source_revision),
+        admission_module._OracleCalibrationApproval(
+            catalog_dataset_id=approved_dataset_id,
+            manifest_digest=approved_manifest_digest,
+            source_artifact_digests=frozenset(
+                artifact["digest"]
+                for artifact in receipt["source_inventory"]["artifacts"]
+            ),
+            task_identity_count=1,
+            task_identity_digest=_task_identity_digest(task_id),
+            task_tree_set_digest=admission_module._task_tree_set_digest(
+                {task_id: str(_conversion_index_row()["task_tree_digest"])}
+            ),
+            conversion_mapping_digest=_conversion_mapping_digest(
+                _conversion_index_row()
+            ),
+            controls=((task_id, 0.75, _conversion_index_row()["task_tree_digest"]),),
+        ),
+    )
+
+    manifest_bytes = (
+        _manifest_bytes("incident-1")
+        .replace(
+            b'name = "enterpriseops/enterpriseops"',
+            f'name = "{renamed_dataset_id}"'.encode(),
+        )
+        .replace(b'version = "1.0.0"', f'version = "{renamed_version}"'.encode())
+    )
+    (tmp_path / "enterpriseops/tasks/dataset.toml").write_bytes(manifest_bytes)
+    output["manifest_digest"] = _digest(manifest_bytes)
+    identity["catalog_dataset_id"] = renamed_dataset_id
+    definition = definition.model_copy(
+        update={"catalog_dataset_id": renamed_dataset_id}
+    )
+    definition = _rewrite_receipt(tmp_path, definition, receipt)
+
+    report = validate_dataset_admission(tmp_path, definition, mode="full")
+
+    assert "oracle_calibration:approval_mismatch" in _codes(report)
+    assert report.approved_oracle_calibration is False
+
+
+def test_conversion_mapping_digest_binds_each_source_to_its_task() -> None:
+    original = [
+        _conversion_index_row("incident-1"),
+        _conversion_index_row("incident-2"),
+    ]
+    permuted = copy.deepcopy(original)
+    source_fields = (
+        "source_artifact",
+        "source_identity",
+        "source_task_id",
+        "source_values_digest",
+    )
+    for field in source_fields:
+        permuted[0][field], permuted[1][field] = (
+            permuted[1][field],
+            permuted[0][field],
+        )
+
+    assert {
+        str(row["harbor_name"]): str(row["task_tree_digest"]) for row in original
+    } == {str(row["harbor_name"]): str(row["task_tree_digest"]) for row in permuted}
+    assert _conversion_mapping_digest(*original) != _conversion_mapping_digest(
+        *permuted
+    )
+
+
 # --- sampled gate evidence: 3 nop + 3 oracle + 3 real trials on the SAME tasks ---
-from ge_api.services.dataset_admission import _gate_document_complete  # noqa: E402
+from ge_api.services.dataset_admission import (  # noqa: E402
+    _gate_document_complete,
+    _oracle_document_complete,
+)
 
 
 def _gate_doc(
@@ -3663,6 +4061,155 @@ def test_nop_exception_trials_require_explicit_evidence_and_receipt_policy() -> 
         {"ds/t1"},
         {"ds/t1"},
     )
+
+
+def _derivation_oracle_doc(
+    *,
+    task_rewards: list[tuple[str, float]] | None = None,
+) -> dict[str, object]:
+    values = task_rewards or [("ds/t1", 0.75), ("ds/t2", 0.625)]
+    calibration = {
+        "controls": [
+            {"expected_reward": reward, "task_id": task_id}
+            for task_id, reward in values
+        ],
+        "kind": "derivation_only_semantic_oracle",
+        "scope": "listed_tasks",
+    }
+    return _gate_doc(
+        "oracle",
+        [task_id for task_id, _ in values],
+        status="calibrated",
+        scope="sampled",
+        calibration=calibration,
+        trials=[
+            {"exceptions": 0, "reward": reward, "task_id": task_id}
+            for task_id, reward in values
+        ],
+    )
+
+
+def _derivation_oracle_policy(
+    document: dict[str, object],
+) -> OracleCalibrationPolicy:
+    return OracleCalibrationPolicy.model_validate_json(
+        json.dumps(document["calibration"])
+    )
+
+
+def test_derivation_oracle_is_complete_when_every_control_matches() -> None:
+    document = _derivation_oracle_doc()
+    policy = _derivation_oracle_policy(document)
+
+    assert _oracle_document_complete(
+        document,
+        {"ds/t1", "ds/t2", "ds/t3"},
+        {"ds/t1", "ds/t2"},
+        calibration=policy,
+    )
+
+
+@pytest.mark.parametrize(
+    ("mutation", "value"),
+    [
+        ("wrong_status", "passed"),
+        ("wrong_kind", "nop"),
+        ("wrong_reward", 0.74),
+        ("policy_mismatch", 0.74),
+        ("exception", 1),
+        ("missing_trial", None),
+        ("outside_task", "ds/t3"),
+        ("extra_trial_field", "unexpected"),
+    ],
+)
+def test_derivation_oracle_calibration_fails_closed_on_mismatch(
+    mutation: str, value: object
+) -> None:
+    document = _derivation_oracle_doc()
+    policy = _derivation_oracle_policy(document)
+    trials = document["trials"]
+    assert isinstance(trials, list)
+    first = trials[0]
+    assert isinstance(first, dict)
+    if mutation == "wrong_status":
+        document["status"] = value
+    elif mutation == "wrong_kind":
+        document["kind"] = value
+    elif mutation == "wrong_reward":
+        first["reward"] = value
+    elif mutation == "policy_mismatch":
+        calibration = document["calibration"]
+        assert isinstance(calibration, dict)
+        controls = calibration["controls"]
+        assert isinstance(controls, list)
+        control = controls[0]
+        assert isinstance(control, dict)
+        control["expected_reward"] = value
+    elif mutation == "exception":
+        first["exceptions"] = value
+    elif mutation == "missing_trial":
+        trials.pop()
+    elif mutation == "outside_task":
+        first["task_id"] = value
+    elif mutation == "extra_trial_field":
+        first["detail"] = value
+
+    assert not _oracle_document_complete(
+        document,
+        {"ds/t1", "ds/t2", "ds/t3"},
+        {"ds/t1", "ds/t2"},
+        calibration=policy,
+    )
+
+
+def test_derivation_oracle_evidence_requires_an_explicit_receipt_policy() -> None:
+    document = _derivation_oracle_doc(task_rewards=[("ds/t1", 0.75)])
+
+    assert not _oracle_document_complete(
+        document,
+        {"ds/t1"},
+        {"ds/t1"},
+    )
+
+
+def test_ordinary_oracle_rejects_undeclared_calibration_fields() -> None:
+    document = _derivation_oracle_doc(task_rewards=[("ds/t1", 0.75)])
+    document["status"] = "passed"
+
+    assert not _oracle_document_complete(
+        document,
+        {"ds/t1"},
+        {"ds/t1"},
+    )
+
+
+@pytest.mark.parametrize("expected_reward", [0.0, 1.0, -0.1, 1.1, float("nan")])
+def test_derivation_oracle_policy_requires_a_finite_sub_one_reward(
+    expected_reward: float,
+) -> None:
+    document = _derivation_oracle_doc(task_rewards=[("ds/t1", expected_reward)])
+
+    with pytest.raises(ValueError):
+        _derivation_oracle_policy(document)
+
+
+def test_derivation_oracle_policy_requires_unique_control_tasks() -> None:
+    document = _derivation_oracle_doc(task_rewards=[("ds/t1", 0.75), ("ds/t1", 0.625)])
+
+    with pytest.raises(ValueError):
+        _derivation_oracle_policy(document)
+
+
+def test_nop_reference_cannot_declare_an_oracle_calibration() -> None:
+    receipt = _receipt()
+    execution = receipt["execution_evidence"]
+    assert isinstance(execution, dict)
+    nop = execution["nop"]
+    assert isinstance(nop, dict)
+    nop["calibration"] = _derivation_oracle_doc()["calibration"]
+
+    with pytest.raises(ValueError):
+        _validate(receipt)
 
 
 def test_gate_evidence_missing_a_real_agent_task_is_incomplete() -> None:

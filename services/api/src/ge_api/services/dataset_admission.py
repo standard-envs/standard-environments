@@ -38,7 +38,55 @@ from ge_core.models.common import Digest
 
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 NonNegative = Annotated[int, Field(ge=0)]
+SubOneReward = Annotated[float, Field(gt=0, lt=1, allow_inf_nan=False)]
 _DEFAULT_IMPORT_LIMITS = ImportLimits()
+
+
+@dataclass(frozen=True, slots=True)
+class _OracleCalibrationApproval:
+    catalog_dataset_id: str
+    manifest_digest: str
+    source_artifact_digests: frozenset[str]
+    task_identity_count: int
+    task_identity_digest: str
+    task_tree_set_digest: str
+    conversion_mapping_digest: str
+    controls: tuple[tuple[str, float, str], ...]
+
+
+_APPROVED_ORACLE_CALIBRATIONS: dict[tuple[str, str], _OracleCalibrationApproval] = {
+    (
+        "deccan-ai/dra-bench",
+        "0433d1c0775249ab768eeded9575011b77dd52be",
+    ): _OracleCalibrationApproval(
+        catalog_dataset_id="dra-bench/dra-bench",
+        manifest_digest=(
+            "sha256:35d434c507516234c7e57372e122243209f55be87ff988abf350da80e28facd1"
+        ),
+        source_artifact_digests=frozenset(
+            {"sha256:1a7d3b4ce0b071a063ed1dcc87370e8a04d1b487ea2fe0a8e300f1d0bd178b79"}
+        ),
+        task_identity_count=42,
+        task_identity_digest=(
+            "sha256:14684891703046ae76b03876dbf9c77acba53c2950952aa683349494c7bbe260"
+        ),
+        task_tree_set_digest=(
+            "sha256:56274503256898eb13ecc10b4b139e847a802cd48bab6a653056b9e7af6f3e1b"
+        ),
+        conversion_mapping_digest=(
+            "sha256:8392f4e5da41b5df5264cb700abf913907575639061979530c294c087b9df7c2"
+        ),
+        controls=(
+            (
+                "dra-bench/cost-optimization-dra-001",
+                0.75,
+                "sha256:7378057ac500cbc76d903175e2ff1020f8fa20bf618422a3c27ddd166b3994d9",
+            ),
+        ),
+    ),
+}
+
+
 _APPROVED_BLOCKER_CODES = frozenset(
     {
         "catalog_readiness:generated",
@@ -262,6 +310,30 @@ class NopEvidenceReference(EvidenceReference):
     allowed_exception: AllowedNopExceptionPolicy | None = None
 
 
+class OracleCalibrationControl(_ClosedModel):
+    task_id: NonEmpty
+    expected_reward: SubOneReward
+
+
+class OracleCalibrationPolicy(_ClosedModel):
+    kind: Literal["derivation_only_semantic_oracle"]
+    scope: Literal["listed_tasks"]
+    controls: tuple[OracleCalibrationControl, ...]
+
+    @model_validator(mode="after")
+    def nonempty_unique_control_scope(self) -> Self:
+        task_ids = tuple(control.task_id for control in self.controls)
+        if not task_ids:
+            raise ValueError("oracle calibration policy requires a control scope")
+        if len(task_ids) != len(set(task_ids)):
+            raise ValueError("oracle calibration control scope must be unique")
+        return self
+
+
+class OracleEvidenceReference(EvidenceReference):
+    calibration: OracleCalibrationPolicy | None = None
+
+
 class RealAgentEvidence(EvidenceReference):
     environment_subtype: NonEmpty
 
@@ -306,7 +378,7 @@ class _TaskTreeManifestRow(_ClosedModel):
 
 class ExecutionEvidence(_ClosedModel):
     nop: NopEvidenceReference
-    oracle: EvidenceReference
+    oracle: OracleEvidenceReference
     real_agents: tuple[RealAgentEvidence, ...]
 
 
@@ -421,6 +493,9 @@ class AdmissionReport:
     #: (path, digest) for every already-verified README/LICENSE source-inventory
     #: artifact (ticket 134 P2-a) -- curation re-hashes against these.
     license_evidence: tuple[tuple[str, str], ...] = ()
+    # Runtime-only authorization result. It is derived from the same receipt
+    # bytes as this report and deliberately omitted from persisted report bytes.
+    approved_oracle_calibration: bool = False
 
 
 @dataclass(slots=True)
@@ -452,6 +527,7 @@ def build_admission_report(
     task_trees: tuple[AdmissionTaskTree, ...] = (),
     source_manifest_digest: str | None = None,
     license_evidence: tuple[tuple[str, str], ...] = (),
+    approved_oracle_calibration: bool = False,
 ) -> AdmissionReport:
     if (decision == "pass" and findings) or (decision == "blocked" and not findings):
         raise ValueError("report decision and findings must agree")
@@ -510,6 +586,7 @@ def build_admission_report(
         task_trees=task_trees,
         source_manifest_digest=source_manifest_digest,
         license_evidence=license_evidence,
+        approved_oracle_calibration=approved_oracle_calibration,
     )
 
 
@@ -1512,6 +1589,40 @@ def _task_identity_set_digest(task_identities: set[str]) -> str:
     encoded = (
         json.dumps(
             sorted(task_identities),
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+        + b"\n"
+    )
+    return _digest_bytes(encoded)
+
+
+def _task_tree_set_digest(task_trees: dict[str, str]) -> str:
+    encoded = (
+        json.dumps(
+            [
+                {"digest": task_trees[identity], "identity": identity}
+                for identity in sorted(task_trees)
+            ],
+            ensure_ascii=False,
+            allow_nan=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        ).encode("utf-8")
+        + b"\n"
+    )
+    return _digest_bytes(encoded)
+
+
+def _conversion_mapping_digest(rows: list[_ConversionIndexRow]) -> str:
+    encoded = (
+        json.dumps(
+            [
+                row.model_dump(mode="json")
+                for row in sorted(rows, key=lambda row: row.harbor_name)
+            ],
             ensure_ascii=False,
             allow_nan=False,
             separators=(",", ":"),
@@ -2550,6 +2661,62 @@ def _allowed_nop_exception_complete(
     return observed == gate_task_ids
 
 
+def _oracle_document_complete(
+    document: dict[str, object],
+    task_identities: set[str],
+    covered: set[str],
+    *,
+    calibration: OracleCalibrationPolicy | None = None,
+) -> bool:
+    """Validate ordinary or explicitly calibrated semantic-oracle evidence.
+    Calibration requires digest-pinned, exception-free results at approved rewards."""
+    if calibration is None:
+        return (
+            "calibration" not in document
+            and "trials" not in document
+            and _gate_document_complete(document, "oracle", task_identities, covered)
+        )
+    controls = calibration.controls
+    control_task_ids = [control.task_id for control in controls]
+    task_ids = document.get("task_ids")
+    if not (
+        document.get("kind") == "oracle"
+        and document.get("status") == "calibrated"
+        and document.get("calibration") == calibration.model_dump(mode="json")
+        and isinstance(task_ids, list)
+        and task_ids == control_task_ids
+        and set(control_task_ids).issubset(task_identities)
+        and covered.issubset(control_task_ids)
+    ):
+        return False
+    trials = document.get("trials")
+    if not isinstance(trials, list) or len(trials) != len(controls):
+        return False
+    expected = {control.task_id: control.expected_reward for control in controls}
+    observed: set[str] = set()
+    for trial in trials:
+        if not isinstance(trial, dict) or set(trial) != {
+            "exceptions",
+            "reward",
+            "task_id",
+        }:
+            return False
+        task_id = trial.get("task_id")
+        reward = trial.get("reward")
+        if not (
+            isinstance(task_id, str)
+            and task_id in expected
+            and task_id not in observed
+            and type(reward) is float
+            and reward == expected[task_id]
+            and type(trial.get("exceptions")) is int
+            and trial.get("exceptions") == 0
+        ):
+            return False
+        observed.add(task_id)
+    return observed == set(control_task_ids)
+
+
 def _gate_evidence_complete(
     context: _ValidationContext,
     reference: EvidenceReference,
@@ -2569,6 +2736,68 @@ def _gate_evidence_complete(
             if isinstance(reference, NopEvidenceReference)
             else None
         ),
+    )
+
+
+def _oracle_evidence_complete(
+    context: _ValidationContext,
+    reference: OracleEvidenceReference,
+    covered: set[str],
+) -> bool:
+    calibration = reference.calibration
+    if calibration is not None and not _oracle_calibration_approved(
+        context, calibration
+    ):
+        return False
+    document, digest_matches = _read_evidence(context, reference)
+    if document is None or not digest_matches:
+        return False
+    return _oracle_document_complete(
+        document,
+        context.task_identities,
+        covered,
+        calibration=calibration,
+    )
+
+
+def _oracle_calibration_approved(
+    context: _ValidationContext, calibration: OracleCalibrationPolicy
+) -> bool:
+    approved = _APPROVED_ORACLE_CALIBRATIONS.get(
+        (context.definition.source_id, context.definition.source_revision)
+    )
+    if approved is None:
+        return False
+    source_digests = frozenset(
+        str(artifact.digest) for artifact in context.receipt.source_inventory.artifacts
+    )
+    conversion_rows = {
+        row.harbor_name: str(row.task_tree_digest) for row in context.conversion_rows
+    }
+    declared = {
+        control.task_id: (
+            control.expected_reward,
+            conversion_rows.get(control.task_id),
+        )
+        for control in calibration.controls
+    }
+    approved_controls = {
+        task_id: (reward, task_tree_digest)
+        for task_id, reward, task_tree_digest in approved.controls
+    }
+    return (
+        context.definition.catalog_dataset_id == approved.catalog_dataset_id
+        and str(context.receipt.output_inventory.manifest_digest)
+        == approved.manifest_digest
+        and source_digests == approved.source_artifact_digests
+        and len(context.conversion_rows) == approved.task_identity_count
+        and len(context.task_identities) == approved.task_identity_count
+        and _task_identity_set_digest(context.task_identities)
+        == approved.task_identity_digest
+        and _task_tree_set_digest(conversion_rows) == approved.task_tree_set_digest
+        and _conversion_mapping_digest(context.conversion_rows)
+        == approved.conversion_mapping_digest
+        and declared == approved_controls
     )
 
 
@@ -2594,11 +2823,30 @@ def _validate_execution_evidence(
         document, digest_matches = _read_evidence(context, reference)
         if document is not None and digest_matches:
             real_task_ids |= _real_agent_task_ids(document) or set()
+    oracle_authorized = (
+        evidence.oracle.calibration is None
+        or _oracle_calibration_approved(context, evidence.oracle.calibration)
+    )
+    if not oracle_authorized:
+        findings.append(
+            _execution_finding(
+                "oracle_calibration:approval_mismatch",
+                evidence.oracle.path.as_posix(),
+                "oracle calibration does not match a server-owned approval",
+            )
+        )
     for kind, gate_reference, code in (
         ("nop", evidence.nop, "execution_evidence:nop_incomplete"),
         ("oracle", evidence.oracle, "execution_evidence:oracle_incomplete"),
     ):
-        if not _gate_evidence_complete(context, gate_reference, kind, real_task_ids):
+        if kind == "oracle" and not oracle_authorized:
+            continue
+        complete = (
+            _oracle_evidence_complete(context, gate_reference, real_task_ids)
+            if isinstance(gate_reference, OracleEvidenceReference)
+            else _gate_evidence_complete(context, gate_reference, kind, real_task_ids)
+        )
+        if not complete:
             findings.append(
                 _execution_finding(
                     code,
@@ -2653,7 +2901,7 @@ def validate_dataset_admission(
     catalog_root: Path,
     definition: DatasetPipelineDefinition,
     *,
-    mode: Literal["sync", "full"],
+    mode: Literal["sync", "full", "calibration"],
     limits: ImportLimits = _DEFAULT_IMPORT_LIMITS,
 ) -> AdmissionReport:
     receipt_path = definition.admission_path
@@ -2710,7 +2958,7 @@ def _validate_receipt_bytes(
     receipt_path: PurePosixPath,
     receipt_bytes: bytes,
     definition: DatasetPipelineDefinition,
-    mode: Literal["sync", "full"],
+    mode: Literal["sync", "full", "calibration"],
     limits: ImportLimits,
 ) -> AdmissionReport:
     receipt_digest = _digest_bytes(receipt_bytes)
@@ -2785,7 +3033,12 @@ def _validate_receipt_bytes(
     task_trees: tuple[AdmissionTaskTree, ...] = ()
     source_manifest_digest: str | None = None
     license_evidence: tuple[tuple[str, str], ...] = ()
-    if mode == "full":
+    approved_oracle_calibration = False
+    full_validation = mode == "full" or (
+        mode == "calibration"
+        and receipt.execution_evidence.oracle.calibration is not None
+    )
+    if full_validation:
         context = _ValidationContext(
             root_fd=root_fd,
             definition=definition,
@@ -2813,6 +3066,11 @@ def _validate_receipt_bytes(
         )
         source_manifest_digest = receipt.output_inventory.manifest_digest
         license_evidence = _license_evidence(receipt)
+        calibration = receipt.execution_evidence.oracle.calibration
+        approved_oracle_calibration = (
+            calibration is not None
+            and _oracle_calibration_approved(context, calibration)
+        )
     if findings:
         return build_admission_report(
             decision="blocked",
@@ -2823,6 +3081,7 @@ def _validate_receipt_bytes(
             task_trees=task_trees,
             source_manifest_digest=source_manifest_digest,
             license_evidence=license_evidence,
+            approved_oracle_calibration=approved_oracle_calibration,
         )
     return build_admission_report(
         decision="pass",
@@ -2833,6 +3092,7 @@ def _validate_receipt_bytes(
         task_trees=task_trees,
         source_manifest_digest=source_manifest_digest,
         license_evidence=license_evidence,
+        approved_oracle_calibration=approved_oracle_calibration,
     )
 
 
@@ -2853,6 +3113,9 @@ __all__ = [
     "MetadataValue",
     "MetadataWaiver",
     "NopEvidenceReference",
+    "OracleCalibrationControl",
+    "OracleCalibrationPolicy",
+    "OracleEvidenceReference",
     "OutputInventory",
     "ProductMetadata",
     "RealAgentEvidence",
