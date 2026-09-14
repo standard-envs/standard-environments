@@ -399,6 +399,17 @@ export interface HarnessRouting {
   readonly evidenceError?: string;
 }
 
+/** One runnable vault credential that can run an agent natively, with the
+ *  catalog its credential path derives (a choice the caller makes, never a guess). */
+export interface AgentCredentialChoice {
+  readonly credentialId: string;
+  readonly kind: CredentialKind;
+  readonly source: CredentialSource;
+  readonly label: string;
+  readonly preferred: boolean;
+  readonly modelCatalog: AgentModelCatalog;
+}
+
 export interface AgentRosterEntry {
   readonly name: string;
   readonly state: "available" | "unavailable";
@@ -406,6 +417,10 @@ export interface AgentRosterEntry {
   readonly credentialKinds: readonly CredentialKind[];
   readonly satisfyingCredentialId?: string;
   readonly satisfyingCredentialSource?: CredentialSource;
+  /** Every runnable native credential; `credentialChoiceRequired` means none is
+   *  preferred and the contributor picks one before a native run can start. */
+  readonly credentialChoices?: readonly AgentCredentialChoice[];
+  readonly credentialChoiceRequired?: boolean;
   /** Server-authored and rendered verbatim; unavailable agents are visible
    *  because hiding one makes the remedy impossible to discover. */
   readonly reason?: string;

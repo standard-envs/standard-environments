@@ -541,3 +541,43 @@ describe("useDelistedTargetConfirmation", () => {
     expect(runTargetRefusal(roster, chosen, result.current)).toBeNull();
   });
 });
+
+describe("runTargetRefusal when the roster requires a credential choice (2026-09-14)", () => {
+  const ambiguous = agent({
+    satisfyingCredentialId: undefined,
+    satisfyingCredentialSource: undefined,
+    credentialChoiceRequired: true,
+    credentialChoices: [
+      {
+        credentialId: "cred-1",
+        kind: "api_key",
+        source: "byo_api_key",
+        label: "first",
+        preferred: false,
+        modelCatalog: { state: "credential_derived", choices: ["acme/one"] },
+      },
+      {
+        credentialId: "cred-2",
+        kind: "api_key",
+        source: "byo_api_key",
+        label: "second",
+        preferred: false,
+        modelCatalog: { state: "credential_derived", choices: ["acme/one"] },
+      },
+    ],
+  });
+
+  it("refuses a native target until a credential is picked", () => {
+    expect(runTargetRefusal([ambiguous], [{ harness: "aider" }])).toBe(
+      "Choose a credential for aider.",
+    );
+  });
+
+  it("accepts the target once one of the offered credentials is on it", () => {
+    expect(
+      runTargetRefusal([ambiguous], [
+        { harness: "aider", providerModelId: "acme/one", credentialId: "cred-2" },
+      ]),
+    ).toBeNull();
+  });
+});

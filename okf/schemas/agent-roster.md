@@ -20,8 +20,8 @@ sources:
   - "packages/ge-core/src/ge_core/adapters/litellm_proxy.py"
 verified:
   by: "controller"
-  at: "2026-09-13T14:23:27Z"
-  method: "PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
+  at: "2026-09-14T14:24:08Z"
+  method: "roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK cache-price registration does not change the agent roster JSON contract. Focused core/API checks passed."
   status: pass
 stale_after: "2027-08-31"
 related:
@@ -104,6 +104,24 @@ whose `models` list appears more than once on the page (`model_catalog`,
 on the table, and a page with no repeats omits `shared_models`. The web client
 hydrates references in `fetchAgentRoster` and refuses a dangling one. Measured
 on the dev roster: 18.2 MB became 0.37 MB for 53 agents.
+
+## Credential Choices (2026-09-14)
+
+When several usable vault credentials fit an agent and none is the designated
+default, the roster no longer hides the native path. Each item carries:
+
+- `credential_choices`: every runnable credential for the agent's provider and
+  kinds — `credential_id`, `kind`, `source`, `label`, `preferred`, and the
+  `model_catalog` that credential path derives (the provider's live row outranks
+  the credential-path settings list). Lists repeated across items compact through
+  `shared_models` like every other catalog.
+- `credential_choice_required`: true when no choice is preferred. The agent is
+  `available`, `satisfying_credential_id` is null, the agent-level `model_catalog`
+  stays empty (nothing is selected for the caller), and the launcher refuses to
+  submit a native target until one choice is on it.
+
+`satisfying_credential_id` keeps its meaning: the preferred or sole runnable
+credential, and the `preferred` flag marks the same one inside the choices.
 
 ## Example Gateway-Proven Item
 

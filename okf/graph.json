@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-13T17:37:21.812372+00:00",
+    "extracted_at": "2026-09-14T14:24:08.608972+00:00",
     "root_path": ".",
     "node_count": 348,
     "edge_count": 866,
@@ -558,8 +558,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "f8fb92c9e24fe6fa1d64c0c8f94d1cacad5123055400134e3a35969d7c2e2435",
-        "word_count": 4321,
+        "sha256": "8a5747f93b44eefa6c7ac36689c1d763a08f2d8629c483fa8e8f1214f452f160",
+        "word_count": 4768,
         "verified_count": 1,
         "generated": {
           "by": "controller",
@@ -620,7 +620,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "b0c3dad1b990c88760f5603854b4bd12f42d5ffd49e531b408d784efd6f1a3f3",
+        "sha256": "bc22ae23fe9dfa99fc061f374da3a2ee81457218ab65ec5b77c457083e5ca68c",
         "word_count": 2125,
         "verified_count": 1
       }
@@ -697,13 +697,13 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-13T00:00:00Z",
+      "timestamp": "2026-09-13T18:21:48Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ca577b1c362ef00336c91000b6870f108e1e21f4f33e3aafd979cb2834d018e2",
-        "word_count": 2463,
+        "sha256": "6003e6f950b08b818c7531df1fb85105a98f716c9e84f9f3ae0cf63b36c2c7fc",
+        "word_count": 2485,
         "verified_count": 1
       }
     },
@@ -754,7 +754,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a674e740dfa2e82fad00f1b7f14aaaa332f08890bbd3c93f7379f8b7c6f1891d",
+        "sha256": "2e7be8755e2e760ffc381b0b90c94d448f4884d845e768c2070a44a6d4d6a1d3",
         "word_count": 2825,
         "verified_count": 1
       }
@@ -983,7 +983,7 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "0ab59c2223c401f01fdafa6ecaceab9dc0b321b3539b3cd5120e6500dd8682b4",
+        "sha256": "14b44e2630a526f131aa0773b426e2dd370f9cf81018bd5de185cd8a9fa2f896",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1757,8 +1757,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "e7e754ab22764f440c4523fc5b41d40a3b907177ad00a7d9fc9b72bb4cec1de9",
-        "word_count": 1133,
+        "sha256": "c5064cf591f09bc9d0e461c4d5ffd6df129ad217e8637c0c62df1bf27e80f60d",
+        "word_count": 1268,
         "verified_count": 1
       }
     },
@@ -11347,7 +11347,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "conversion-import-boundary.md",
-        "line_number": 218,
+        "line_number": 280,
         "raw_target": "conversion-import-boundary.md"
       }
     },
@@ -11361,7 +11361,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "temporal-orchestration.md",
-        "line_number": 218,
+        "line_number": 280,
         "raw_target": "temporal-orchestration.md"
       }
     },
@@ -11375,7 +11375,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-vm-gcp-batch.md",
-        "line_number": 237,
+        "line_number": 299,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -11389,7 +11389,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "content-addressed-storage.md",
-        "line_number": 237,
+        "line_number": 299,
         "raw_target": "content-addressed-storage.md"
       }
     },
@@ -11403,7 +11403,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 341,
+        "line_number": 403,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },
@@ -12196,7 +12196,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "registry and retained proof",
-        "line_number": 300,
+        "line_number": 302,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -12210,7 +12210,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "outcomes",
-        "line_number": 300,
+        "line_number": 302,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12224,7 +12224,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 339,
+        "line_number": 341,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

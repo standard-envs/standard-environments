@@ -262,6 +262,43 @@
         "title": "AgentCatalogModelRead",
         "type": "object"
       },
+      "AgentCredentialChoiceRead": {
+        "description": "One runnable vault credential that can run this agent natively, with the\nmodel catalog that credential path derives (SPEC \u00a78.4a: choice, never a guess).",
+        "properties": {
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CredentialKind"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "model_catalog": {
+            "$ref": "#/components/schemas/AgentModelCatalogRead"
+          },
+          "preferred": {
+            "title": "Preferred",
+            "type": "boolean"
+          },
+          "source": {
+            "$ref": "#/components/schemas/CredentialSource"
+          }
+        },
+        "required": [
+          "credential_id",
+          "kind",
+          "source",
+          "label",
+          "preferred",
+          "model_catalog"
+        ],
+        "title": "AgentCredentialChoiceRead",
+        "type": "object"
+      },
       "AgentModelCatalogRead": {
         "description": "Static legacy choices or a bounded caller-private live snapshot.",
         "properties": {
@@ -626,6 +663,18 @@
       "AgentRosterRead": {
         "description": "One native agent resolved against the caller's credential metadata.",
         "properties": {
+          "credential_choice_required": {
+            "default": false,
+            "title": "Credential Choice Required",
+            "type": "boolean"
+          },
+          "credential_choices": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCredentialChoiceRead"
+            },
+            "title": "Credential Choices",
+            "type": "array"
+          },
           "credential_kinds": {
             "items": {
               "$ref": "#/components/schemas/CredentialKind"

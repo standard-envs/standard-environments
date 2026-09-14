@@ -298,6 +298,9 @@ export function runTargetRefusal(
     const agent = roster.find((candidate) => candidate.name === target.harness);
     if (!agent) return "The selected harness is no longer in the server roster.";
     if (agent.state !== "available") return agent.reason ?? "unavailable";
+    if (agent.credentialChoiceRequired && !target.gateway && !target.credentialId) {
+      return `Choose a credential for ${agent.name}.`;
+    }
     if (
       agentOffersAnyByokModel(agent, target.providerModelId) &&
       !agentOffersGatewayModel(agent, target.providerModelId) &&

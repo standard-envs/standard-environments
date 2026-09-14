@@ -1414,6 +1414,7 @@ async def test_revoked_openrouter_credential_clears_satisfying_identity(
     )
     credential = SimpleNamespace(
         credential_id=UUID("11111111-1111-1111-1111-111111111111"),
+        label="fake",
         user_id="contributor",
         provider=CredentialProvider.OPENROUTER,
         kind=CredentialKind.API_KEY,
@@ -1542,6 +1543,7 @@ async def test_openrouter_no_compatible_models_keeps_identity_unset(
     )
     credential = SimpleNamespace(
         credential_id=UUID("22222222-2222-2222-2222-222222222222"),
+        label="fake",
         user_id="contributor",
         provider=CredentialProvider.OPENROUTER,
         kind=CredentialKind.API_KEY,
@@ -1654,6 +1656,7 @@ async def test_roster_bounds_a_large_catalog_to_the_documented_page(
     )
     credential = SimpleNamespace(
         credential_id=UUID("33333333-3333-3333-3333-333333333333"),
+        label="fake",
         user_id="contributor",
         provider=CredentialProvider.OPENROUTER,
         kind=CredentialKind.API_KEY,
@@ -2660,12 +2663,20 @@ async def test_ambiguous_credentials_never_publish_configured_model_choices(
     response = await client.get("/agents", headers=as_user(users["contributor"]))
 
     by_name = {entry["name"]: entry for entry in response.json()["items"]}
-    assert by_name["codex"]["satisfying_credential_id"] is None
-    assert by_name["codex"]["model_catalog"] == {
-        "state": "runtime_default",
-        "choices": [],
-    }
-    assert "ambiguity-canary" not in response.text
+    codex = by_name["codex"]
+    # No silent selection: the agent-level catalog stays empty and nothing is
+    # picked, but each runnable credential is offered with its own catalog.
+    assert codex["satisfying_credential_id"] is None
+    assert codex["credential_choice_required"] is True
+    assert codex["model_catalog"] == {"state": "runtime_default", "choices": []}
+    assert [c["label"] for c in codex["credential_choices"]] == ["first", "second"]
+    # Each choice carries the catalog its own path derives (the provider's live
+    # row outranks the static list), and none is marked preferred.
+    assert all(
+        c["model_catalog"]["choices"] and c["preferred"] is False
+        for c in codex["credential_choices"]
+    )
+    assert "ambiguity-canary" not in json.dumps(codex["model_catalog"])
 
 
 async def test_multiple_satisfying_credentials_disable_without_silent_selection(
@@ -2693,9 +2704,16 @@ async def test_multiple_satisfying_credentials_disable_without_silent_selection(
         entry for entry in response.json()["items"] if entry["name"] == "claude-code"
     )
 
-    assert claude["state"] == "unavailable"
+    # Runnable, but the caller picks: two choices, none preferred, no guess.
+    assert claude["state"] == "available"
+    assert claude["reason"] is None
     assert claude["satisfying_credential_id"] is None
-    assert "choose one explicitly" in claude["reason"]
+    assert claude["credential_choice_required"] is True
+    assert sorted(c["label"] for c in claude["credential_choices"]) == [
+        "first",
+        "second",
+    ]
+    assert {c["kind"] for c in claude["credential_choices"]} == {"api_key"}
 
 
 async def test_designated_default_makes_an_ambiguous_roster_path_available(
@@ -2730,6 +2748,67 @@ async def test_designated_default_makes_an_ambiguous_roster_path_available(
 
     assert claude["state"] == "available"
     assert claude["satisfying_credential_id"] == chosen_id
+    assert claude["credential_choice_required"] is False
+    preferred = [c for c in claude["credential_choices"] if c["preferred"]]
+    assert [c["credential_id"] for c in preferred] == [chosen_id]
+    assert len(claude["credential_choices"]) == 2
+
+
+async def test_mixed_kind_credentials_are_offered_as_distinct_choices(
+    api_app, client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """2026-09-14: a subscription and an API key for OpenAI, no default, left codex
+    with only the platform gateway. Both must be offered, with their own catalogs."""
+    from ge_api.deps import get_api_settings
+    from ge_api.settings import ApiSettings
+
+    api_app.dependency_overrides[get_api_settings] = lambda: ApiSettings(
+        credential_model_catalogs=[
+            {"provider": "openai", "kind": "api_key", "choices": ["openai/key-model"]},
+            {
+                "provider": "openai",
+                "kind": "oauth_subscription",
+                "choices": ["openai/sub-model"],
+            },
+        ]
+    )
+    await _register(
+        client,
+        users,
+        provider="openai",
+        kind="oauth_subscription",
+        label="Main Sub",
+        secret=json.dumps(
+            {
+                "tokens": {
+                    "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                    "refresh_token": "rt_" + "Wx5pQr8" * 6,
+                }
+            }
+        ),
+    )
+    await _register(
+        client,
+        users,
+        provider="openai",
+        kind="api_key",
+        label="openai_api_key",
+        secret="sk-proj-" + "A1b2C3d" * 7,
+    )
+
+    response = await client.get("/agents", headers=as_user(users["contributor"]))
+
+    codex = next(e for e in response.json()["items"] if e["name"] == "codex")
+    assert codex["state"] == "available"
+    assert codex["satisfying_credential_id"] is None
+    assert codex["credential_choice_required"] is True
+    by_kind = {c["kind"]: c for c in codex["credential_choices"]}
+    assert set(by_kind) == {"oauth_subscription", "api_key"}
+    assert by_kind["oauth_subscription"]["label"] == "Main Sub"
+    assert by_kind["oauth_subscription"]["source"] == "byo_oauth"
+    assert by_kind["api_key"]["source"] == "byo_api_key"
+    assert all(c["model_catalog"]["choices"] for c in codex["credential_choices"])
+    assert all(c["preferred"] is False for c in codex["credential_choices"])
 
 
 async def test_dynamic_selection_refuses_explicit_cross_agent_credential(
