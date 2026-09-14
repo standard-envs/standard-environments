@@ -293,19 +293,18 @@ async def resolve_retained_output_dir(
     """Use local output or rebuild a retained CLI snapshot in this host's cache."""
     path = Path(output_dir)
     digest = digest_from_bundle_path(path)
+    target = (
+        bundle_path(artifact_cache_root, digest)
+        if artifact_cache_root is not None and digest is not None
+        else None
+    )
     try:
-        if path.is_dir() and (digest is None or any(path.iterdir())):
+        if path != target and path.is_dir() and (digest is None or any(path.iterdir())):
             return path
     except OSError:
         pass
     if storage is None or artifact_cache_root is None or digest is None:
         return path
-    target = bundle_path(artifact_cache_root, digest)
-    try:
-        if target.is_dir() and any(target.iterdir()):
-            return target
-    except OSError:
-        pass
     if before_recovery is not None:
         await before_recovery()
 
@@ -338,6 +337,8 @@ async def resolve_retained_output_dir(
             requirements=snapshot_requirements,
             max_cache_bytes=max_cache_bytes,
             max_cache_files=max_cache_files,
+            max_snapshot_bytes=max_snapshot_bytes,
+            max_snapshot_files=max_snapshot_files,
         )
         return recovered or path
     except Exception:  # noqa: BLE001 -- recovery cannot worsen a local cache miss
@@ -353,6 +354,8 @@ async def materialise_retained_bundle(
     requirements: Callable[[], Awaitable[tuple[int, int] | None]],
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
+    max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
+    max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
 ) -> Path | None:
     """Admit and materialise one snapshot without locking unrelated downloads."""
     recovered, _lease = await _materialise_retained_bundle(
@@ -362,6 +365,8 @@ async def materialise_retained_bundle(
         requirements=requirements,
         max_cache_bytes=max_cache_bytes,
         max_cache_files=max_cache_files,
+        max_snapshot_bytes=max_snapshot_bytes,
+        max_snapshot_files=max_snapshot_files,
         acquire_lease=False,
     )
     return recovered
@@ -375,6 +380,8 @@ async def _materialise_retained_bundle(
     requirements: Callable[[], Awaitable[tuple[int, int] | None]],
     max_cache_bytes: int,
     max_cache_files: int,
+    max_snapshot_bytes: int,
+    max_snapshot_files: int,
     acquire_lease: bool,
 ) -> tuple[Path | None, SnapshotLease | None]:
     artifact_cache_root = Path(artifact_cache_root)
@@ -387,6 +394,16 @@ async def _materialise_retained_bundle(
             _exclusive_artifact_cache(artifact_cache_root),
         ):
             if _populated_directory(target):
+                if not _warm_snapshot_is_admissible(
+                    artifact_cache_root,
+                    target,
+                    digest,
+                    max_snapshot_bytes=max_snapshot_bytes,
+                    max_cache_bytes=max_cache_bytes,
+                    max_snapshot_files=max_snapshot_files,
+                    max_cache_files=max_cache_files,
+                ):
+                    return None, None
                 lease = (
                     _acquire_snapshot_lease(artifact_cache_root, digest)
                     if acquire_lease
@@ -405,6 +422,16 @@ async def _materialise_retained_bundle(
                 _exclusive_artifact_cache(artifact_cache_root),
             ):
                 if _populated_directory(target):
+                    if not _warm_snapshot_is_admissible(
+                        artifact_cache_root,
+                        target,
+                        digest,
+                        max_snapshot_bytes=max_snapshot_bytes,
+                        max_cache_bytes=max_cache_bytes,
+                        max_snapshot_files=max_snapshot_files,
+                        max_cache_files=max_cache_files,
+                    ):
+                        return None, None
                     lease = (
                         _acquire_snapshot_lease(artifact_cache_root, digest)
                         if acquire_lease
@@ -514,6 +541,8 @@ async def resolve_retained_output_lease(
             requirements=requirements,
             max_cache_bytes=max_cache_bytes,
             max_cache_files=max_cache_files,
+            max_snapshot_bytes=max_snapshot_bytes,
+            max_snapshot_files=max_snapshot_files,
             acquire_lease=True,
         )
         if recovered is None:
@@ -529,6 +558,81 @@ def _populated_directory(path: Path) -> bool:
         return path.is_dir() and any(path.iterdir())
     except OSError:
         return False
+
+
+def _retained_snapshot_usage(path: Path) -> tuple[int, int] | None:
+    """Measure one warm cache entry using layered-manifest entry semantics."""
+    logical_bytes = 0
+    entries = 0
+    try:
+        for child in path.rglob("*"):
+            child_stat = child.lstat()
+            if stat.S_ISLNK(child_stat.st_mode):
+                return None
+            if stat.S_ISREG(child_stat.st_mode):
+                logical_bytes += child_stat.st_size
+            elif not stat.S_ISDIR(child_stat.st_mode):
+                return None
+            entries += 1
+    except OSError:
+        return None
+    return logical_bytes, entries
+
+
+def _remove_unleased_snapshot(root: Path, target: Path, digest: str) -> bool:
+    lease_path = _lease_path(root, digest)
+    handle = lease_path.open("a+b")
+    try:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        shutil.rmtree(target, ignore_errors=False)
+        lease_path.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+    finally:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        handle.close()
+
+
+def _warm_snapshot_is_admissible(
+    root: Path,
+    target: Path,
+    digest: str,
+    *,
+    max_snapshot_bytes: int,
+    max_cache_bytes: int,
+    max_snapshot_files: int,
+    max_cache_files: int,
+) -> bool:
+    usage = _retained_snapshot_usage(target)
+    if usage is None or (
+        usage[0] > max_snapshot_bytes
+        or usage[0] > max_cache_bytes
+        or usage[1] > max_snapshot_files
+        or usage[1] > max_cache_files
+    ):
+        _remove_unleased_snapshot(root, target, digest)
+        return False
+    if _artifact_cache_has_capacity(
+        root,
+        required_bytes=0,
+        max_bytes=max_cache_bytes,
+        required_files=0,
+        max_files=max_cache_files,
+    ) or _evict_unleased_snapshots(
+        root,
+        protected=target,
+        required_bytes=0,
+        max_bytes=max_cache_bytes,
+        required_files=0,
+        max_files=max_cache_files,
+    ):
+        return True
+    _remove_unleased_snapshot(root, target, digest)
+    return False
 
 
 def _set_artifact_cache_reservation(

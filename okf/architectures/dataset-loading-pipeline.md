@@ -41,11 +41,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-14T22:04:50Z"
+  at: "2026-09-14T22:36:24Z"
 verified:
   by: "codex/pr380-review"
-  at: "2026-09-14T22:04:50Z"
-  method: "Imported trial snapshots reclaim interrupted downloads, rebind copied live controls, and recover digest-backed baselines for the declared legacy reward-details repair; 60 focused checks pass."
+  at: "2026-09-14T22:36:24Z"
+  method: "Imported trial snapshots preserve manifest-backed repair evidence across eviction and revalidate warm cache entries against current byte and file limits; 63 focused checks pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -62,7 +62,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-14T22:04:50Z"
+timestamp: "2026-09-14T22:36:24Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -357,9 +357,13 @@ projected job UUID before upload, allowing UUID-based stream playback after a
 cross-host restore. Before evaluating the one permitted legacy repair that adds
 reconstructed aggregate reward details, the importer recovers and leases the
 old digest-backed snapshot, hashes its file inventory, and then compares the new
-snapshot against that immutable baseline even if cache admission later evicts
-the local copy. A restore that cannot fit retains the existing unavailable-
-artifact response. Warm cache reads do not depend on object storage availability.
+snapshot's immutable uploaded manifest against that baseline. The upload also
+records which reward-details documents passed the declared aggregate-only shape,
+so concurrent cache eviction cannot change the repair decision. A restore that
+cannot fit retains the existing unavailable-artifact response. Warm cache reads
+do not depend on object storage availability, but they are measured under the
+cache lock and refused under newly lowered byte or entry limits; an unleased
+over-limit entry is removed without consulting object storage.
 
 ## Configuration Reference
 

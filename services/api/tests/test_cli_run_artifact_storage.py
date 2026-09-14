@@ -22,6 +22,7 @@ from ge_api.services.cli_run_artifact_storage import (
 )
 from ge_api.services.cli_run_import import (
     _recover_snapshot_files,
+    _snapshot_files,
     attach_stored_cli_artifacts,
 )
 from ge_api.services.trial_artifacts import (
@@ -634,6 +635,50 @@ async def test_warm_retained_snapshot_cache_does_not_read_storage(
     assert second == first
 
 
+@pytest.mark.parametrize(
+    "limit_name",
+    [
+        "max_snapshot_bytes",
+        "max_cache_bytes",
+        "max_snapshot_files",
+        "max_cache_files",
+    ],
+)
+@pytest.mark.asyncio
+async def test_warm_retained_snapshot_obeys_lowered_limits_without_storage(
+    tmp_path: Path, limit_name: str
+) -> None:
+    _source_job, source_trial, trial_name = _write_source(tmp_path)
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(source_trial, snapshot / trial_name)
+    storage = LocalFileStorage(tmp_path / "object-store")
+    stored = await storage.put_dir_layered(snapshot)
+    importer_path = Path("/other-host/cache") / stored.digest.replace(":", "-")
+    cache = tmp_path / "api-cache"
+    await resolve_retained_output_dir(
+        importer_path, storage=storage, artifact_cache_root=cache
+    )
+    logical_bytes = sum(
+        child.stat().st_size for child in snapshot.rglob("*") if child.is_file()
+    )
+    entries = sum(1 for _child in snapshot.rglob("*"))
+    lowered = logical_bytes - 1 if limit_name.endswith("bytes") else entries - 1
+
+    class _UnavailableStorage:
+        async def get_prefix(self, _digest: str, _max_bytes: int) -> bytes:
+            raise AssertionError("warm cache limit checks must not read storage")
+
+    resolved = await resolve_retained_output_dir(
+        importer_path,
+        storage=_UnavailableStorage(),
+        artifact_cache_root=cache,
+        **{limit_name: lowered},
+    )
+
+    assert resolved == importer_path
+    assert not bundle_path(cache, stored.digest).exists()
+
+
 @pytest.mark.asyncio
 async def test_retained_snapshot_manifest_read_is_bounded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -684,6 +729,7 @@ async def test_store_cli_trial_artifacts_uploads_and_materialises_complete_snaps
     assert first.snapshot_digest != first.trial_digest
     assert first.output_dir == second.output_dir
     assert digest_from_bundle_path(first.output_dir) == first.snapshot_digest
+    assert first.snapshot_files == _snapshot_files(first.output_dir)
     assert strict_tree_digest(first.output_dir / trial_name) == first.trial_digest
     assert (first.output_dir / trial_name / "agent/trajectory.json").is_file()
     assert (first.output_dir / trial_name / "agent/codex.txt").is_file()
@@ -1177,7 +1223,7 @@ def test_attach_allows_only_the_aggregate_details_snapshot_upgrade(
 
 
 @pytest.mark.asyncio
-async def test_evicted_baseline_can_authorize_aggregate_details_upgrade(
+async def test_evicted_snapshots_can_authorize_aggregate_details_upgrade(
     tmp_path: Path,
 ) -> None:
     old = tmp_path / "old"
@@ -1212,15 +1258,20 @@ async def test_evicted_baseline_can_authorize_aggregate_details_upgrade(
             }
         )
     )
+    new_files = _snapshot_files(new)
+    shutil.rmtree(new)
     job = type("Job", (), {"output_dir": remote_path})()
     trial = type("Trial", (), {"artifacts_digest": "sha256:" + "a" * 64})()
     stored = StoredCliTrialArtifacts(
         snapshot_digest="sha256:" + "b" * 64,
         trial_digest="sha256:" + "c" * 64,
         output_dir=new,
+        snapshot_files=new_files,
+        historical_aggregate_details=frozenset({"trial/verifier/reward-details.json"}),
     )
 
     assert previous_files is not None
+    assert new_files is not None
     assert attach_stored_cli_artifacts(
         job,
         trial,

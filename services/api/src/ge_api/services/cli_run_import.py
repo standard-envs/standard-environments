@@ -30,6 +30,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.cli_run_artifact_storage import (
     StoredCliTrialArtifacts,
+    _is_historical_aggregate_details,
     store_cli_trial_artifacts,
 )
 from ge_api.services.cli_run_artifacts import (
@@ -724,10 +725,17 @@ def attach_stored_cli_artifacts(
     )
     if digest_changed or snapshot_changed:
         legacy_outer_digest = trial.artifacts_digest == stored.snapshot_digest
+        new_files = getattr(stored, "snapshot_files", None)
         aggregate_upgrade = _aggregate_details_only_upgrade(
             Path(job.output_dir) if job.output_dir else None,
             stored.output_dir,
             old_files=previous_snapshot_files,
+            new_files=new_files,
+            historical_aggregate_details=(
+                getattr(stored, "historical_aggregate_details", frozenset())
+                if new_files is not None
+                else None
+            ),
         )
         if not legacy_outer_digest and not aggregate_upgrade:
             raise CliRunImportConflict("historical artifact snapshot changed")
@@ -764,11 +772,14 @@ def _aggregate_details_only_upgrade(
     new_root: Path,
     *,
     old_files: dict[str, str] | None = None,
+    new_files: dict[str, str] | None = None,
+    historical_aggregate_details: frozenset[str] | None = None,
 ) -> bool:
     """Permit the one declared v1 snapshot repair and no other byte drift."""
     if old_files is None:
         old_files = _snapshot_files(old_root)
-    new_files = _snapshot_files(new_root)
+    if new_files is None:
+        new_files = _snapshot_files(new_root)
     if old_files is None or new_files is None:
         return False
     added = set(new_files) - set(old_files)
@@ -779,28 +790,9 @@ def _aggregate_details_only_upgrade(
     [details_name] = added
     if not details_name.endswith("/verifier/reward-details.json"):
         return False
-    try:
-        document = json.loads((new_root / details_name).read_bytes())
-    except (json.JSONDecodeError, OSError, RecursionError):
-        return False
-    if not isinstance(document, dict) or not document:
-        return False
-    for detail in document.values():
-        if (
-            not isinstance(detail, dict)
-            or detail.get("kind") != "historical-aggregate"
-            or detail.get("source") != "verifier_result.rewards"
-            or not isinstance(detail.get("criteria"), list)
-            or len(detail["criteria"]) != 1
-        ):
-            return False
-        [criterion] = detail["criteria"]
-        criterion_id = (
-            str(criterion.get("id", "")) if isinstance(criterion, dict) else ""
-        )
-        if not criterion_id.startswith("historical_aggregate:"):
-            return False
-    return True
+    if historical_aggregate_details is not None:
+        return details_name in historical_aggregate_details
+    return _is_historical_aggregate_details(new_root / details_name)
 
 
 async def _recover_snapshot_files(

@@ -20,6 +20,7 @@ from ge_api.services.trial_artifacts import (
     materialise_retained_bundle,
 )
 from ge_core.harbor.batch_evidence import strict_tree_digest
+from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     make_stream_ref,
@@ -34,6 +35,8 @@ class StoredCliTrialArtifacts:
     snapshot_digest: str
     trial_digest: str
     output_dir: Path
+    snapshot_files: dict[str, str] | None = None
+    historical_aggregate_details: frozenset[str] = frozenset()
 
 
 _RETAINED_SYMLINKS_NAME = ".ge-retained-symlinks.json"
@@ -50,6 +53,32 @@ _READ_EVIDENCE_PATHS = (
     Path("exception.txt"),
 )
 _STEP_READ_EVIDENCE_NAMES = frozenset({"reward-details.json", "reward-errors.json"})
+_MAX_LAYER_MANIFEST_BYTES = 32 * 1024 * 1024
+
+
+def _is_historical_aggregate_details(path: Path) -> bool:
+    try:
+        document = json.loads(path.read_bytes())
+    except (json.JSONDecodeError, OSError, RecursionError):
+        return False
+    if not isinstance(document, dict) or not document:
+        return False
+    for detail in document.values():
+        if (
+            not isinstance(detail, dict)
+            or detail.get("kind") != "historical-aggregate"
+            or detail.get("source") != "verifier_result.rewards"
+            or not isinstance(detail.get("criteria"), list)
+            or len(detail["criteria"]) != 1
+        ):
+            return False
+        [criterion] = detail["criteria"]
+        criterion_id = (
+            str(criterion.get("id", "")) if isinstance(criterion, dict) else ""
+        )
+        if not criterion_id.startswith("historical_aggregate:"):
+            return False
+    return True
 
 
 @dataclass(slots=True)
@@ -370,6 +399,26 @@ async def store_cli_trial_artifacts(
         _copy_job_log(source_job_dir, staging / "harbor.log", budget)
         trial_digest = strict_tree_digest(staging / trial_name)
         stored = await storage.put_dir_layered(staging)
+        raw_manifest = await storage.get_prefix(
+            stored.digest, _MAX_LAYER_MANIFEST_BYTES + 1
+        )
+        if (
+            len(raw_manifest) > _MAX_LAYER_MANIFEST_BYTES
+            or digest_bytes(raw_manifest) != stored.digest
+        ):
+            raise ValueError("stored historical artifact manifest is invalid")
+        entries = decode_layer_manifest(raw_manifest)
+        snapshot_files = {
+            entry.path: entry.digest.removeprefix("sha256:")
+            for entry in entries
+            if not entry.directory and entry.digest is not None
+        }
+        historical_aggregate_details = frozenset(
+            name
+            for name in snapshot_files
+            if name.endswith("/verifier/reward-details.json")
+            and _is_historical_aggregate_details(staging / name)
+        )
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
@@ -383,6 +432,8 @@ async def store_cli_trial_artifacts(
         requirements=snapshot_requirements,
         max_cache_bytes=max_cache_bytes,
         max_cache_files=max_cache_files,
+        max_snapshot_bytes=max_snapshot_bytes,
+        max_snapshot_files=max_snapshot_files,
     )
     if output_dir is None:
         raise ValueError("historical artifact cache exceeds configured limits")
@@ -390,6 +441,8 @@ async def store_cli_trial_artifacts(
         snapshot_digest=stored.digest,
         trial_digest=trial_digest,
         output_dir=output_dir,
+        snapshot_files=snapshot_files,
+        historical_aggregate_details=historical_aggregate_details,
     )
 
 
