@@ -279,6 +279,24 @@ with path.open('a+b') as handle:
         process.wait(timeout=5)
 
 
+@pytest.mark.asyncio
+async def test_materialisation_lock_registry_is_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "api-cache"
+    monkeypatch.setattr(trial_artifacts, "_MATERIALISATION_LOCK_SHARDS", 4)
+
+    for ordinal in range(100):
+        digest = f"sha256:{ordinal:064x}"
+        async with trial_artifacts._exclusive_snapshot_materialisation(
+            cache, digest
+        ):
+            pass
+
+    locks = cache / ".materialisation-locks"
+    assert len(tuple(locks.iterdir())) <= 4
+
+
 def test_resolved_close_waits_for_an_active_reader(tmp_path: Path) -> None:
     handle = (tmp_path / "lease").open("a+b")
     lease = trial_artifacts.SnapshotLease(handle)

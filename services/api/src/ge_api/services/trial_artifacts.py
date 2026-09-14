@@ -35,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import codecs
 import fcntl
+import hashlib
 import json
 import logging
 import mimetypes
@@ -104,6 +105,7 @@ DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES = 100_000
 DEFAULT_ARTIFACT_CACHE_MAX_FILES = 250_000
 _ARTIFACT_RECOVERY_LOCK = asyncio.Lock()
 _ARTIFACT_CACHE_RESERVATIONS: dict[Path, tuple[int, int]] = {}
+_MATERIALISATION_LOCK_SHARDS = 256
 
 #: Largest raw transcript this API will fully read and re-fold (181). Above
 #: this, a retained trial keeps its existing tail-and-download-link view.
@@ -598,10 +600,12 @@ def _active_artifact_cache_reservations(root: Path) -> tuple[int, int]:
 async def _exclusive_snapshot_materialisation(
     root: Path, digest: str
 ) -> AsyncIterator[Any]:
-    """Singleflight one digest without serializing unrelated downloads."""
+    """Singleflight a digest through a bounded cross-process lock registry."""
     locks = Path(root) / ".materialisation-locks"
     locks.mkdir(mode=0o700, parents=True, exist_ok=True)
-    handle = (locks / digest.replace(":", "-")).open("a+b")
+    digest_hash = hashlib.sha256(digest.encode()).digest()
+    shard = int.from_bytes(digest_hash[:4], "big") % _MATERIALISATION_LOCK_SHARDS
+    handle = (locks / f"{shard:04x}").open("a+b")
     try:
         await asyncio.to_thread(fcntl.flock, handle.fileno(), fcntl.LOCK_EX)
         yield handle
