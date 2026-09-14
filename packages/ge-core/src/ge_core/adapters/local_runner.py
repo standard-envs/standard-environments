@@ -265,7 +265,7 @@ def _route_identity(entries: Any) -> Any:
     if not isinstance(entries, list):
         return entries
     return [
-        {key: entry[key] for key in ("name", "model_name") if key in entry}
+        {key: value for key, value in entry.items() if key != "kwargs"}
         if isinstance(entry, dict)
         else entry
         for entry in entries

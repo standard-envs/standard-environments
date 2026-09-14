@@ -1348,12 +1348,8 @@ async def _validate_models_for_selected_credential(
     service: ModelCatalogService | None = None,
     agents: Sequence[str] = (),
 ) -> dict[str, ModelCatalog]:
-    """Fail closed when an explicit model cannot follow its bound credential.
-
-    A harness with a provider row is checked against that provider's live
-    catalog; everything else against the configured credential-path list.
-    Returns the catalogs it served, by provider id, for follow-on checks.
-    """
+    """Fail closed when an explicit model cannot follow its bound credential
+    (live provider catalog, else the credential-path list); returns served catalogs."""
     if not models:
         return {}
     credential = selected.get(CredentialRole.AGENT)
@@ -1431,24 +1427,22 @@ def model_effort_kwargs(
     *,
     agent: str,
     model_effort: str | None,
-    catalog_model: CatalogModel | None,
+    catalog_models: Sequence[CatalogModel] = (),
 ) -> dict[str, str]:
     """Harbor ``agents[].kwargs`` carrying the run's reasoning effort, or refuse:
-    the provider row names the kwarg and vocabulary, the catalog model its tiers."""
+    the provider row names the kwarg and vocabulary, each catalog model its tiers."""
     if model_effort is None:
         return {}
     if row is None or row.effort_agent_kwarg is None:
         raise JobSubmissionRefused(f"{agent} does not accept a model effort")
     if model_effort not in row.effort_values:
         raise JobSubmissionRefused(f"model effort is not a supported {row.id} level")
-    if (
-        catalog_model is not None
-        and catalog_model.efforts
-        and model_effort not in catalog_model.efforts
-    ):
-        raise JobSubmissionRefused(
-            f"model effort is not offered for {catalog_model.provider_model_id}"
-        )
+    for catalog_model in catalog_models:
+        # A present catalog model is the per-slug authority; no tiers means none.
+        if model_effort not in catalog_model.efforts:
+            raise JobSubmissionRefused(
+                f"model effort is not offered for {catalog_model.provider_model_id}"
+            )
     return {row.effort_agent_kwarg: model_effort}
 
 
@@ -2074,19 +2068,18 @@ async def submit_task_job(
         served_row = (
             served_by_provider.get(effort_row.id) if effort_row is not None else None
         )
-        catalog_model = next(
-            (
-                model
-                for model in (served_row.models if served_row is not None else ())
-                if models and model.harbor_model_name == models[0]
-            ),
-            None,
-        )
+        served_models = served_row.models if served_row is not None else ()
+        # Every fanned-out model runs with the same kwargs, so each must offer it.
+        catalog_models = [
+            model
+            for model in served_models
+            if model.harbor_model_name in (models or ())
+        ]
         agent_kwargs = model_effort_kwargs(
             effort_row,
             agent=effective_agents[0],
             model_effort=model_effort,
-            catalog_model=catalog_model,
+            catalog_models=catalog_models,
         )
 
     prepared_route: ModelRoute | None = None
