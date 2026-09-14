@@ -491,7 +491,9 @@ async def published_corpus_images(session: AsyncSession) -> None:
 
 
 @pytest.fixture
-def api_app(session: AsyncSession, bundle_storage, published_corpus_images):
+def api_app(
+    session: AsyncSession, bundle_storage, published_corpus_images, tmp_path: Path
+):
     """The FastAPI app, wired to the test session and temp storage.
 
     `get_session` is overridden with one that does *not* commit. The real
@@ -501,6 +503,7 @@ def api_app(session: AsyncSession, bundle_storage, published_corpus_images):
     from ge_api.deps import get_harness_registry, get_session
     from ge_api.main import create_app
     from ge_core.adapters.factory import build_services
+    from ge_core.adapters.local_storage import LocalFileStorage
     from ge_core.harbor.harness_registry import HarnessRegistryView
 
     app = create_app()
@@ -511,6 +514,10 @@ def api_app(session: AsyncSession, bundle_storage, published_corpus_images):
         litellm_proxy=None,
         model_gateway=InertOpenRouterGateway(),
     )
+    # Production gives artifact reads their own adapter and materialisation
+    # semaphore while both adapters address the same GCS bucket. Mirror that
+    # topology locally: distinct adapter instances over one content store.
+    app.state.artifact_storage = LocalFileStorage(tmp_path / "blobs")
 
     class _SuiteSession:
         # Routes releasing their connection pre-stream call close(); in the

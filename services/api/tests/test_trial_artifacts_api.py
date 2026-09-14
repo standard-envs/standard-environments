@@ -22,7 +22,6 @@ import io
 import json
 import os
 import tarfile
-from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -935,11 +934,8 @@ async def test_artifact_authorization_precedes_retained_snapshot_recovery(
     await session.flush()
     monkeypatch.setattr(
         api_app.state,
-        "services",
-        replace(
-            api_app.state.services,
-            storage=_StorageMustNotBeRead("unauthorized request"),
-        ),
+        "artifact_storage",
+        _StorageMustNotBeRead("unauthorized request"),
     )
 
     response = await client.get(
@@ -968,8 +964,8 @@ async def test_ordinary_local_and_missing_non_digest_paths_do_not_read_storage(
     await session.flush()
     monkeypatch.setattr(
         api_app.state,
-        "services",
-        replace(api_app.state.services, storage=_StorageMustNotBeRead("ordinary path")),
+        "artifact_storage",
+        _StorageMustNotBeRead("ordinary path"),
     )
 
     local = await client.get(
