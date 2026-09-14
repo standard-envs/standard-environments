@@ -43,11 +43,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-14T23:40:16Z"
+  at: "2026-09-14T23:53:15Z"
 verified:
   by: "codex/pr381-merge-review"
-  at: "2026-09-14T23:40:16Z"
-  method: "Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; 72 focused checks pass."
+  at: "2026-09-14T23:53:15Z"
+  method: "Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -64,7 +64,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-14T23:40:16Z"
+timestamp: "2026-09-14T23:53:15Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -401,8 +401,10 @@ is shown to match the retained aggregate, so a parseable abandoned attempt with 
 stale embedded name and a different report cannot invalidate complete evidence.
 Shared result reads retain deterministic path ordering with or without an explicit
 directory subset. Selected source trial directories must themselves be regular
-directories so inventory cannot accept evidence that artifact preservation will
-later reject as a symlink.
+directories with symlink-free retained evidence so inventory cannot accept paths
+that artifact preservation will later reject. Without explicit selection, a
+misbound source result is omitted with an advisory issue while other valid trials
+remain importable.
 
 ## Configuration Reference
 

@@ -249,8 +249,9 @@ def _candidate_map(
     root: Path,
     included_directories: frozenset[str] | None = None,
     included_task_names: frozenset[str] | None = None,
-) -> dict[str, _TrialCandidate]:
+) -> tuple[dict[str, _TrialCandidate], int]:
     candidates: dict[str, _TrialCandidate] = {}
+    unbound = 0
     for candidate in batch.candidates:
         if not isinstance(candidate.result, dict):
             continue
@@ -267,11 +268,17 @@ def _candidate_map(
         raw_trial_name = candidate.result.get("trial_name")
         if not isinstance(raw_trial_name, str) or not raw_trial_name:
             continue
-        trial_name = _bound_trial_name(candidate, root=root)
+        try:
+            trial_name = _bound_trial_name(candidate, root=root)
+        except ValueError:
+            if included_directories is not None:
+                raise
+            unbound += 1
+            continue
         if trial_name in candidates:
             raise ValueError("source job contains duplicate trial names")
         candidates[trial_name] = candidate
-    return candidates
+    return candidates, unbound
 
 
 def _bound_trial_name(candidate: _TrialCandidate, *, root: Path) -> str:
@@ -314,6 +321,22 @@ def _assert_unique_trial_identities(
         if trial_id in trial_ids:
             raise ValueError("source job contains duplicate trial identities")
         trial_ids.add(trial_id)
+
+
+def _assert_symlink_free_selected_source_trial(directory: Path) -> None:
+    """Keep selected source evidence compatible with regular-tree preservation."""
+    if stat.S_ISLNK(directory.lstat().st_mode):
+        raise ValueError("selected source trial directory is symlinked")
+    for root, directory_names, file_names in os.walk(directory, followlinks=False):
+        root_path = Path(root)
+        for name in (*directory_names, *file_names):
+            child = root_path / name
+            if stat.S_ISLNK(child.lstat().st_mode) and not (
+                root_path == directory and name == "result.json"
+            ):
+                raise ValueError(
+                    "selected source trial contains a symlinked evidence path"
+                )
 
 
 def _report_core(report: Mapping[str, Any]) -> str:
@@ -854,10 +877,8 @@ def _inventory_dataset(
                 raise ValueError(
                     "selected_trials and excluded_trials must cover the source job"
                 )
-            if any(
-                source_trial_paths[name].is_symlink() for name in selection.selected
-            ):
-                raise ValueError("selected source trial directory is symlinked")
+            for name in sorted(selection.selected):
+                _assert_symlink_free_selected_source_trial(source_trial_paths[name])
             _assert_unique_trial_identities(
                 source_directory, source_trial_names, selection.selected
             )
@@ -867,7 +888,7 @@ def _inventory_dataset(
                 selection.selected if selection is not None else None
             ),
         )
-        candidates = _candidate_map(
+        candidates, unbound_source_results = _candidate_map(
             batch,
             root=source_directory,
             included_directories=(
@@ -904,6 +925,16 @@ def _inventory_dataset(
                 dataset_id,
                 "source_trial_unreadable",
                 f"{batch.unreadable} source trial result(s) were unreadable",
+                job_ref,
+            )
+        )
+    if unbound_source_results:
+        issues.append(
+            InventoryIssue(
+                dataset_id,
+                "source_trial_incomplete",
+                f"{unbound_source_results} source trial result(s) were not bound "
+                "to their directories",
                 job_ref,
             )
         )

@@ -1730,6 +1730,26 @@ def test_selected_source_trial_directory_cannot_be_a_symlink(tmp_path: Path) -> 
     assert issue.detail == "selected source trial directory is symlinked"
 
 
+def test_selected_source_trial_cannot_contain_a_nested_symlink(tmp_path: Path) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    verification_path = catalog_root / "example/verification.json"
+    verification = json.loads(verification_path.read_text())
+    run = verification["runs"][0]
+    run["selected_trials"] = ["task-a__trial", "task-b__trial"]
+    run["excluded_trials"] = ["task-c__trial"]
+    verification_path.write_text(json.dumps(verification))
+
+    selected = jobs_root / "example/source/run-1/task-a__trial"
+    (selected / "nested-link").symlink_to(tmp_path / "outside")
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    assert inventory.datasets == ()
+    [issue] = inventory.issues
+    assert issue.code == "run_evidence_invalid"
+    assert issue.detail == "selected source trial contains a symlinked evidence path"
+
+
 def test_unselected_analyzer_attempt_does_not_block_complete_evidence(
     tmp_path: Path,
 ) -> None:
@@ -1953,6 +1973,29 @@ def test_unreadable_source_trial_never_becomes_a_candidate(tmp_path: Path) -> No
         "task-c__trial",
     ]
     assert [issue.code for issue in inventory.issues] == ["source_trial_unreadable"]
+
+
+def test_misbound_source_trial_does_not_hide_valid_unselected_trials(
+    tmp_path: Path,
+) -> None:
+    catalog_root, jobs_root, _, _ = _accepted_evidence(tmp_path)
+    bad = jobs_root / "example/source/run-1/task-b__trial/result.json"
+    payload = json.loads(bad.read_text())
+    payload["trial_name"] = "stale-trial-name"
+    bad.write_text(json.dumps(payload))
+
+    inventory = inventory_cli_runs(catalog_root, jobs_root)
+
+    [dataset] = inventory.datasets
+    assert [trial.trial_name for trial in dataset.trials] == [
+        "task-a__trial",
+        "task-c__trial",
+    ]
+    [issue] = inventory.issues
+    assert issue.code == "source_trial_incomplete"
+    assert (
+        issue.detail == "1 source trial result(s) were not bound to their directories"
+    )
 
 
 def test_inventory_executes_no_subprocesses(
