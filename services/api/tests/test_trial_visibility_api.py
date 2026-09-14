@@ -841,13 +841,21 @@ async def test_analysis_wrapper_contains_only_scrubbed_retained_evidence(
     job = await session.get(JobSubmission, analysis.job_id)
     assert job is not None
 
+    recovery_released_connection = False
+
+    async def release_connection() -> None:
+        nonlocal recovery_released_connection
+        recovery_released_connection = True
+
     wrapper = await prepare_trial_analysis(
         session,
         job,
         storage=api_app.state.services.storage,
         artifact_cache_root=tmp_path / "analysis-source-cache",
+        before_recovery=release_connection,
     )
 
+    assert recovery_released_connection
     copied = wrapper / "environment" / "trial" / "agent" / "trajectory.json"
     assert copied.is_file()
     assert secret not in copied.read_text()

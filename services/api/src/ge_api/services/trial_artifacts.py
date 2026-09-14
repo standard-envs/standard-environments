@@ -63,7 +63,6 @@ from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
 from ge_core.layer_manifest import (
-    LayerManifestError,
     decode_layer_manifest,
     digest_bytes,
 )
@@ -258,9 +257,9 @@ async def resolve_retained_output_dir(
             return target
     except OSError:
         pass
-    if before_recovery is not None:
-        await before_recovery()
     try:
+        if before_recovery is not None:
+            await before_recovery()
         raw_manifest = await storage.get_prefix(
             digest, _MAX_ARTIFACT_MANIFEST_BYTES + 1
         )
@@ -270,36 +269,37 @@ async def resolve_retained_output_dir(
         ):
             return path
         entries = decode_layer_manifest(raw_manifest)
-    except FileNotFoundError:
-        return path
-    except LayerManifestError:
-        return path
-    logical_bytes = sum(entry.size or 0 for entry in entries)
-    entry_count = len(entries)
-    if (
-        logical_bytes > max_snapshot_bytes
-        or logical_bytes > max_cache_bytes
-        or entry_count > max_snapshot_files
-        or entry_count > max_cache_files
-    ):
-        return path
-    async with _ARTIFACT_RECOVERY_LOCK, _exclusive_artifact_cache(artifact_cache_root):
-        try:
-            if target.is_dir() and any(target.iterdir()):
-                return target
-        except OSError:
-            pass
-        has_capacity = await asyncio.to_thread(
-            _artifact_cache_has_capacity,
-            artifact_cache_root,
-            required_bytes=logical_bytes,
-            max_bytes=max_cache_bytes,
-            required_files=entry_count,
-            max_files=max_cache_files,
-        )
-        if not has_capacity:
+        logical_bytes = sum(entry.size or 0 for entry in entries)
+        entry_count = len(entries)
+        if (
+            logical_bytes > max_snapshot_bytes
+            or logical_bytes > max_cache_bytes
+            or entry_count > max_snapshot_files
+            or entry_count > max_cache_files
+        ):
             return path
-        return await materialise_bundle(storage, digest, artifact_cache_root)
+        async with (
+            _ARTIFACT_RECOVERY_LOCK,
+            _exclusive_artifact_cache(artifact_cache_root),
+        ):
+            try:
+                if target.is_dir() and any(target.iterdir()):
+                    return target
+            except OSError:
+                pass
+            has_capacity = await asyncio.to_thread(
+                _artifact_cache_has_capacity,
+                artifact_cache_root,
+                required_bytes=logical_bytes,
+                max_bytes=max_cache_bytes,
+                required_files=entry_count,
+                max_files=max_cache_files,
+            )
+            if not has_capacity:
+                return path
+            return await materialise_bundle(storage, digest, artifact_cache_root)
+    except Exception:  # noqa: BLE001 -- recovery cannot worsen a local cache miss
+        return path
 
 
 @asynccontextmanager

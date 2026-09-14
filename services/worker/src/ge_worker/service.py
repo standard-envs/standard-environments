@@ -1350,6 +1350,7 @@ class JobService:
                     max_cache_bytes=api_settings.trial_artifact_cache_max_bytes,
                     max_snapshot_files=api_settings.trial_artifact_snapshot_max_files,
                     max_cache_files=api_settings.trial_artifact_cache_max_files,
+                    before_recovery=session.commit,
                 )
             else:
                 if job.environment not in {

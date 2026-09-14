@@ -41,7 +41,7 @@ generated:
 verified:
   by: "codex/pr380-review"
   at: "2026-09-14T17:58:00Z"
-  method: "Imported trial snapshots recover through a dedicated storage adapter with manifest byte/file preflight and bounded LRU cache eviction; 48 focused storage and startup tests passed."
+  method: "Imported trial snapshots recover through a dedicated storage adapter with bounded manifest reads and cross-process cache admission; focused storage and startup tests passed."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:

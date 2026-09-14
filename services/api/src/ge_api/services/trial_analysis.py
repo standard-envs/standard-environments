@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -468,6 +468,7 @@ async def prepare_trial_analysis(
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
     max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
+    before_recovery: Callable[[], Awaitable[None]] | None = None,
 ) -> Path:
     """Build Harbor's wrapper from a bounded, scrubbed trial snapshot."""
     analysis_job_id = job.job_id
@@ -489,7 +490,7 @@ async def prepare_trial_analysis(
         source_job.output_dir,
         storage=storage,
         artifact_cache_root=artifact_cache_root,
-        before_recovery=session.close,
+        before_recovery=before_recovery,
         max_snapshot_bytes=max_snapshot_bytes,
         max_cache_bytes=max_cache_bytes,
         max_snapshot_files=max_snapshot_files,
@@ -574,12 +575,18 @@ async def record_trial_analysis(
     result_job = await _load_job(session, job_id)
     if result_job is None or result_job.output_dir is None:
         raise TrialAnalysisRefused("analysis job disappeared")
-    trial_dir = _resolved_source(
-        trial_id=result_trial.trial_id,
-        trial_name=result_trial.trial_name,
-        agent_name=result_trial.agent_name,
-        output_dir=Path(result_job.output_dir),
-    ).trial_dir
+    try:
+        trial_dir = _resolved_source(
+            trial_id=result_trial.trial_id,
+            trial_name=result_trial.trial_name,
+            agent_name=result_trial.agent_name,
+            output_dir=Path(result_job.output_dir),
+        ).trial_dir
+    except TrialAnalysisRefused:
+        analysis.error = "analysis result invalid: result artifact is missing"
+        analysis.result_recorded_at = datetime.now(UTC)
+        await session.flush()
+        return
     candidates = (
         trial_dir / "artifacts" / "analysis.json",
         trial_dir / "analysis.json",

@@ -110,6 +110,47 @@ async def test_missing_retained_snapshot_keeps_unavailable_path(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
+async def test_retained_snapshot_storage_failure_keeps_unavailable_path(
+    tmp_path: Path,
+) -> None:
+    importer_path = Path(f"/other-host/cache/sha256-{'a' * 64}")
+
+    class _UnavailableStorage:
+        async def get_prefix(self, _digest: str, _max_bytes: int) -> bytes:
+            raise RuntimeError("object store unavailable")
+
+    resolved = await resolve_retained_output_dir(
+        importer_path,
+        storage=_UnavailableStorage(),
+        artifact_cache_root=tmp_path / "api-cache",
+    )
+
+    assert resolved == importer_path
+
+
+@pytest.mark.asyncio
+async def test_retained_snapshot_cache_failure_keeps_unavailable_path(
+    tmp_path: Path,
+) -> None:
+    _source_job, source_trial, trial_name = _write_source(tmp_path)
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(source_trial, snapshot / trial_name)
+    storage = LocalFileStorage(tmp_path / "object-store")
+    stored = await storage.put_dir_layered(snapshot)
+    importer_path = Path("/other-host/cache") / stored.digest.replace(":", "-")
+    invalid_cache_root = tmp_path / "cache-is-a-file"
+    invalid_cache_root.write_text("not a directory")
+
+    resolved = await resolve_retained_output_dir(
+        importer_path,
+        storage=storage,
+        artifact_cache_root=invalid_cache_root,
+    )
+
+    assert resolved == importer_path
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "limit", [{"max_snapshot_bytes": 1}, {"max_snapshot_files": 1}]
 )
