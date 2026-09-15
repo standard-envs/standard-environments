@@ -370,13 +370,21 @@ def _validate_projection_policy(
 ) -> None:
     metadata = (submission.harbor_job_config or {}).get(PROJECTION_KEY)
     actual = metadata.get("policy") if isinstance(metadata, dict) else "full"
-    if actual != policy or (policy != "full" and metadata.get("role") != role):
+    if actual != policy:
         raise CliRunImportConflict("historical evidence projection policy changed")
-    if policy != "full" and (
-        not isinstance(metadata.get("private_snapshot_digest"), str)
-        or not isinstance(metadata.get("public_snapshot_digest"), str)
-    ):
-        raise CliRunImportConflict("historical evidence projection provenance missing")
+    if policy != "full":
+        if not isinstance(metadata, dict):
+            raise CliRunImportConflict(
+                "historical evidence projection provenance missing"
+            )
+        if metadata.get("role") != role:
+            raise CliRunImportConflict("historical evidence projection policy changed")
+        if not isinstance(
+            metadata.get("private_snapshot_digest"), str
+        ) or not isinstance(metadata.get("public_snapshot_digest"), str):
+            raise CliRunImportConflict(
+                "historical evidence projection provenance missing"
+            )
 
 
 async def _plan(
@@ -455,10 +463,11 @@ async def _plan(
             expected=_expected_analysis_record(artifact.analysis, target),
             changed_message="source analysis changed",
         )
-        for exists, job_id, role in (
+        projections: tuple[tuple[bool, UUID, EvidenceRole], ...] = (
             (run_exists, run_job_id, "real_agent"),
             (analysis_exists, analysis_job_id, "analysis"),
-        ):
+        )
+        for exists, job_id, role in projections:
             if exists:
                 submission = await session.get(JobSubmission, job_id)
                 _validate_projection_policy(submission, evidence_policy, role)

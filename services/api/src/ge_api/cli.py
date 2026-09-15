@@ -44,6 +44,7 @@ import sys
 import tempfile
 from dataclasses import asdict, replace
 from pathlib import Path, PurePosixPath
+from typing import TypedDict
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -63,6 +64,7 @@ from ge_api.schemas import SandboxSelection
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundles import BundleError
+from ge_api.services.cli_evidence_policy import EvidencePolicy
 from ge_api.services.cli_run_artifacts import (
     CliRunInventory,
     DatasetPublicationTarget,
@@ -187,6 +189,11 @@ from ge_core.ports.identity import IdentityProvider, Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
+
+
+class _EvidencePolicyKwargs(TypedDict, total=False):
+    evidence_policy: EvidencePolicy
+
 
 #: Imports are platform actions, not contributions, so they are owned by an
 #: admin by default. `tasks.contributor_id` is a foreign key and something has
@@ -1889,8 +1896,16 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         )
         return 2
 
-    evidence_policy = getattr(args, "evidence_policy", "full")
-    policy_kwargs = (
+    raw_evidence_policy = getattr(args, "evidence_policy", "full")
+    evidence_policy: EvidencePolicy
+    if raw_evidence_policy == "full":
+        evidence_policy = "full"
+    elif raw_evidence_policy == "numeric-grading-v1":
+        evidence_policy = "numeric-grading-v1"
+    else:
+        print("error: unknown evidence policy", file=sys.stderr)
+        return 2
+    policy_kwargs: _EvidencePolicyKwargs = (
         {"evidence_policy": evidence_policy} if evidence_policy != "full" else {}
     )
     existing_publication_evidence = getattr(

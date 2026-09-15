@@ -498,6 +498,8 @@ async def store_cli_trial_artifacts(
                     prefix=f"cli-public-{projected_job_id}-", dir=staging_root
                 )
             )
+            if evidence_role is None:
+                raise ValueError("protected evidence requires explicit projection role")
             _protected_projection(
                 staging,
                 trial_name,
@@ -536,6 +538,8 @@ async def store_cli_trial_artifacts(
                 raise ValueError(
                     "historical evidence projection provenance changed before upload"
                 )
+            if private_staging is None:
+                raise ValueError("protected original staging is unavailable")
             original = await storage.put_dir_layered(private_staging)
             original_manifest = await storage.get_prefix(
                 original.digest, _MAX_LAYER_MANIFEST_BYTES + 1
