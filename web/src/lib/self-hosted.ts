@@ -171,12 +171,22 @@ export function capabilityChips(model: EndpointModel): readonly CapabilityChip[]
   return chips;
 }
 
+/** Formats a probe or model id can name that are never GGUF builds (mirrors the API). */
+const NON_GGUF_FORMATS = ["mlx", "safetensors"];
+
+/** The probed format decides; the model id is only a hint when the format is unknown. */
+export function isGgufModel(model: EndpointModel): boolean {
+  const format = (model.modelFormat ?? "").toLowerCase();
+  if (format === "gguf") return true;
+  if (NON_GGUF_FORMATS.includes(format)) return false;
+  const id = model.modelId.toLowerCase();
+  if (id.includes("gguf")) return true;
+  return false;
+}
+
 /** A GGUF build the platform will not run until its quantization is known. */
 export function needsQuantization(model: EndpointModel): boolean {
-  return (
-    !model.quantization &&
-    (model.modelFormat === "gguf" || model.modelId.toLowerCase().includes("gguf"))
-  );
+  return !model.quantization && isGgufModel(model);
 }
 
 function formatCompact(value: number): string {

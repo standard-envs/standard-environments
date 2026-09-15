@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { EndpointModel, EndpointStatus } from "@/contracts";
 
 import {
+  needsQuantization,
   capabilityChips,
   isSelfHostedAlias,
   lastSeenNote,
@@ -94,6 +95,21 @@ describe("capabilityChips", () => {
       "llama.cpp b10840-58670d128",
       "loaded",
     ]);
+  });
+
+  it("does not demand a quantization when the probe names a non-GGUF format", () => {
+    // PR 400 r4: mirrors the API's gguf_format(): the probed format outranks an id hint.
+    expect(
+      needsQuantization(
+        model({ modelId: "team/Qwen3-GGUF-Reupload", modelFormat: "safetensors" }),
+      ),
+    ).toBe(false);
+    expect(
+      needsQuantization(model({ modelId: "team/Qwen3-MLX-4bit", modelFormat: null })),
+    ).toBe(false);
+    expect(
+      needsQuantization(model({ modelId: "unsloth/Qwen-GGUF", modelFormat: null })),
+    ).toBe(true);
   });
 
   it("warns when a GGUF model has no exact quantization", () => {
