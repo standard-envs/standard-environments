@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T18:15:45.987323+00:00",
+    "extracted_at": "2026-09-15T19:26:43.306830+00:00",
     "root_path": ".",
     "node_count": 358,
     "edge_count": 890,
@@ -1752,13 +1752,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-15T14:22:53Z",
+      "timestamp": "2026-09-15T19:25:18Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "de25d31525b720610a05ff3a6dc4f26969f2e5c422618a43370f4261c925457e",
-        "word_count": 1795,
+        "sha256": "e6a7e519069d280c570e587c9627f49bb8395a37abbc74cbc2c8545e61656db6",
+        "word_count": 1837,
         "verified_count": 1
       }
     },

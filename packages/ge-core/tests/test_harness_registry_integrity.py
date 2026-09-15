@@ -998,3 +998,35 @@ def test_copilot_gateway_preserves_namespaced_model_and_scoped_credentials() -> 
     }
     with pytest.raises(ValueError, match="smoke"):
         view.platform_litellm_plan(("copilot-cli",), _LING)
+
+
+def test_a_schema_six_snapshot_is_rebuilt_so_inherited_self_hosted_proofs_apply(
+    tmp_path: Path, fresh_registry_time: datetime
+) -> None:
+    """PR 398 review: a fresh v6 snapshot must not outlive the derivation change."""
+    path = tmp_path / "harnesses.json"
+    proof_path = tmp_path / "gateway-smokes.json"
+    source_sha256 = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[
+        "goose"
+    ].source_sha256
+    record_gateway_smoke_proof(
+        proof_path, _goose_smoke_proof(source_sha256=source_sha256)
+    )
+    ledger_digest = json.loads(proof_path.read_text(encoding="utf-8"))["digest"]
+    now = fresh_registry_time
+    snapshot = discover_harness_registry(generated_at=now)
+    snapshot["schema_version"] = 6
+    snapshot["smoke_proofs_digest"] = ledger_digest
+    for row in snapshot["harnesses"]:
+        if row["name"] == "goose":
+            row["gateway_smoke_proven"] = True
+            row["gateway_smoke_model"] = _LING
+    snapshot["digest"] = harness_registry._snapshot_digest(snapshot)
+    write_harness_registry(path, snapshot)
+
+    result = refresh_harness_registry(path, smoke_proof_path=proof_path, now=now)
+
+    assert result.refreshed is True
+    goose = next(row for row in result.snapshot["harnesses"] if row["name"] == "goose")
+    assert goose["self_hosted_smoke_proven"] is True
+    assert result.snapshot["schema_version"] == harness_registry.SCHEMA_VERSION
