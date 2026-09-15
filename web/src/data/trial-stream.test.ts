@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  retryTrialGrading,
   fetchTrialAnalysis,
   TrialStreamError,
   fetchRecordedTrajectory,
@@ -396,6 +397,42 @@ describe("streamTrial", () => {
 
     expect(events.map((event) => event.type)).toEqual(["complete"]);
     expect(elapsed).toBeLessThan(2_000);
+  });
+});
+
+describe("retryTrialGrading", () => {
+  const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
+
+  it("posts the picked judge as the API's snake-case request", async () => {
+    const fetchMock = vi.fn(async () =>
+      Response.json({ job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await retryTrialGrading(TRIAL, {
+      judgeCredentialId: "f170263d-a7da-4471-9eb4-97d1972ba455",
+      env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.6-sol" },
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(apiUrl(`/trials/${TRIAL}/retry-grading`));
+    expect(init.headers).toEqual({ "content-type": "application/json" });
+    expect(JSON.parse(String(init.body))).toEqual({
+      judge_credential_id: "f170263d-a7da-4471-9eb4-97d1972ba455",
+      env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.6-sol" },
+    });
+  });
+
+  it("posts no body when the source judge is kept", async () => {
+    const fetchMock = vi.fn(async () =>
+      Response.json({ job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await retryTrialGrading(TRIAL);
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.body).toBeUndefined();
   });
 });
 
