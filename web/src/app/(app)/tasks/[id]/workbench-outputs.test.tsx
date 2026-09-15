@@ -481,9 +481,14 @@ it("workbench's grading retry chip stops polling once the replacement job lands,
   // has no steps) also GETs the bare /trials/{id} path — the identical URL
   // the retry-state endpoint uses — so the sequence below is keyed off
   // whether the retry mutation actually fired, not off a raw call count.
+  // Late Codex review on PR 396: while the replacement runs, the poll reads
+  // the small job row, not the trial detail; the detail is re-read once the
+  // job lands.
+  const REPLACEMENT = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
   let retryTriggered = false;
-  let readsAfterTrigger = 0;
-  await renderActiveWorkbench({
+  let jobReads = 0;
+  let detailReadsAfterTrigger = 0;
+  const { fetchJob } = await renderActiveWorkbench({
     fetchImpl: async (input, init) => {
       const url = String(input);
       if (url.endsWith("/artifacts")) {
@@ -491,7 +496,11 @@ it("workbench's grading retry chip stops polling once the replacement job lands,
       }
       if (init?.method === "POST") {
         retryTriggered = true;
-        return Response.json({ job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0" });
+        return Response.json({
+          job_id: REPLACEMENT,
+          status: "pending",
+          retry_of_trial_id: TRIAL_ID,
+        });
       }
       if (!url.endsWith(`/trials/${TRIAL_ID}`)) {
         return new Response(null, { status: 404 });
@@ -503,14 +512,30 @@ it("workbench's grading retry chip stops polling once the replacement job lands,
           grading_retry_job_id: null,
         });
       }
-      readsAfterTrigger += 1;
+      detailReadsAfterTrigger += 1;
+      const settled = jobReads >= 2;
       return Response.json({
-        grading_retryable: false,
-        grading_retry_reason: null,
-        grading_retry_job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
-        grading_retry_job_status: readsAfterTrigger === 1 ? "pending" : "succeeded",
+        grading_retryable: settled,
+        grading_retry_reason: settled ? null : "grading replacement is active",
+        grading_retry_job_id: REPLACEMENT,
+        grading_retry_job_status: settled ? "succeeded" : "pending",
       });
     },
+  });
+
+  // The workbench spies fetchJob for the source job; the shared control
+  // polls the replacement through the same client call, so answer by id.
+  fetchJob.mockImplementation(async (jobId: string) => {
+    if (jobId !== REPLACEMENT) return { ...JOB, status: "succeeded", trialIds: [TRIAL_ID] };
+    jobReads += 1;
+    return {
+      ...JOB,
+      id: REPLACEMENT,
+      kind: "grading-retry",
+      status: jobReads >= 2 ? "succeeded" : "running",
+      trialIds: [],
+      liveTrialIds: [],
+    };
   });
 
   await userEvent.click(await screen.findByRole("button", { name: "Retry grading" }));
@@ -521,6 +546,12 @@ it("workbench's grading retry chip stops polling once the replacement job lands,
   expect(
     await screen.findByText("grading retry succeeded", {}, { timeout: 5000 }),
   ).toBeInTheDocument();
+  // The retry action stays available beside the terminal chip.
+  expect(await screen.findByRole("button", { name: "Retry grading" })).toBeEnabled();
+  expect(jobReads).toBeGreaterThanOrEqual(2);
+  // One detail read to learn of the replacement, one after it landed; the
+  // transcript query shares this URL, so allow its reads but no 1.5s poll.
+  expect(detailReadsAfterTrigger).toBeLessThanOrEqual(4);
 });
 
 it("workbench hides grading retry while the source job is still running, shows it once terminal (round 3 finding 1)", async () => {
