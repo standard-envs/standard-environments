@@ -2009,3 +2009,285 @@ def test_inventory_executes_no_subprocesses(
     monkeypatch.setattr(subprocess, "run", forbidden)
 
     assert len(inventory_cli_runs(catalog_root, jobs_root).datasets) == 1
+
+
+def _publication_evidence(tmp_path: Path):
+    catalog, jobs, ids, ref = _accepted_evidence(tmp_path)
+
+    def required_checks(value):
+        if isinstance(value, dict):
+            if "checks" in value:
+                value["checks"]["task_specification"] = {
+                    "outcome": "pass",
+                    "explanation": "valid task",
+                }
+            for child in value.values():
+                required_checks(child)
+        elif isinstance(value, list):
+            for child in value:
+                required_checks(child)
+
+    for result_path in jobs.glob("**/*.json"):
+        result = json.loads(result_path.read_text())
+        required_checks(result)
+        if "trial_name" in result:
+            result["finished_at"] = "2026-09-15T12:00:00Z"
+        result_path.write_text(json.dumps(result))
+    return catalog, jobs, ids, ref.removeprefix("jobs/")
+
+
+def _publication_inventory(catalog: Path, jobs: Path):
+    return inventory_cli_runs(
+        catalog,
+        jobs,
+        publication_targets=(
+            DatasetPublicationTarget(
+                "example/benchmark", UUID("11111111-1111-4111-8111-111111111111")
+            ),
+        ),
+        run_ids={"example/benchmark": "accepted-run"},
+        existing_publication_evidence=True,
+    )
+
+
+def test_publication_evidence_uses_frozen_evidence_without_source_admission(
+    tmp_path, monkeypatch
+):
+    catalog, jobs, ids, _ = _publication_evidence(tmp_path)
+    path = catalog / "catalog.json"
+    document = json.loads(path.read_text())
+    document["datasets"][0]["readiness"] = "generated"
+    path.write_text(json.dumps(document))
+    before = path.read_bytes()
+    assert (
+        inventory_cli_runs(
+            catalog,
+            jobs,
+            publication_targets=(
+                DatasetPublicationTarget("example/benchmark", uuid4()),
+            ),
+        )
+        .issues[0]
+        .code
+        == "dataset_blocked"
+    )
+
+    def refuse(*args):
+        raise AssertionError("full mutable-source admission must not run")
+
+    monkeypatch.setattr(cli_run_artifacts, "load_catalog_snapshot", refuse)
+    inventory = _publication_inventory(catalog, jobs)
+    assert not inventory.issues
+    assert [trial.source_trial_id for trial in inventory.datasets[0].trials] == ids
+    assert inventory.datasets[0].publication_dataset_id == UUID(
+        "11111111-1111-4111-8111-111111111111"
+    )
+    assert all(
+        trial.trial_digest.startswith("sha256:")
+        and trial.analysis.report_digest.startswith("sha256:")
+        for trial in inventory.datasets[0].trials
+    )
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"dataset_ids": ("example",)},
+        {
+            "publication_targets": (
+                DatasetPublicationTarget("example/benchmark", uuid4()),
+            )
+        },
+    ],
+)
+def test_publication_evidence_requires_explicit_publication_and_run(tmp_path, kwargs):
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    with pytest.raises(ValueError):
+        inventory_cli_runs(catalog, jobs, existing_publication_evidence=True, **kwargs)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        {"finished_at": None},
+        {"finished_at": "bad"},
+        {"exception_info": {"exception_type": "Failure"}},
+        {"verifier_result": None},
+        {"verifier_result": {"rewards": {}}},
+        {"verifier_result": {"rewards": {"reward": True}}},
+        {"verifier_result": {"rewards": {"reward": float("nan")}}},
+        {"verifier_result": {"rewards": {"reward": float("inf")}}},
+        {"verifier_result": {"rewards": {"reward": "1"}}},
+    ],
+)
+def test_publication_evidence_rejects_incomplete_or_invalid_grade(tmp_path, mutation):
+    catalog, jobs, _, ref = _publication_evidence(tmp_path)
+    path = jobs / ref / "task-a__trial/result.json"
+    result = json.loads(path.read_text())
+    result.update(mutation)
+    path.write_text(json.dumps(result))
+    inventory = _publication_inventory(catalog, jobs)
+    assert any(
+        issue.code == "publication_evidence_incomplete" for issue in inventory.issues
+    )
+
+
+def test_publication_evidence_still_requires_exact_analyzer(tmp_path):
+    catalog, jobs, _, ref = _publication_evidence(tmp_path)
+    (jobs / ref / "task-a__trial/analysis.json").write_text("{}")
+    assert _publication_inventory(catalog, jobs).issues
+
+
+def test_publication_evidence_requires_analyzer_completion(tmp_path):
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    for path in jobs.glob("**/analysis-0/result.json"):
+        result = json.loads(path.read_text())
+        result["finished_at"] = None
+        path.write_text(json.dumps(result))
+    assert _publication_inventory(catalog, jobs).issues
+
+
+@pytest.mark.parametrize("authority", ["absent", "invalid"])
+def test_publication_completed_grade_rejects_untrusted_evidence(tmp_path, authority):
+    from dataclasses import replace
+
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    trial = _publication_inventory(catalog, jobs).datasets[0].trials[0]
+    candidate = replace(
+        trial.trial_candidate,
+        evidence=replace(trial.trial_candidate.evidence, authority=authority),
+    )
+    with pytest.raises(ValueError, match="unavailable or invalid"):
+        cli_run_artifacts._validate_completed_grade(candidate)
+
+
+@pytest.mark.parametrize("missing", ["reward_hacking", "task_specification", "both"])
+def test_explicit_publication_inventory_requires_both_canonical_checks(
+    tmp_path, missing
+):
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+
+    def remove(value):
+        if isinstance(value, dict):
+            if "checks" in value:
+                if missing == "both":
+                    value["checks"] = {"unrelated": {"outcome": "pass"}}
+                else:
+                    value["checks"].pop(missing, None)
+            for child in value.values():
+                remove(child)
+        elif isinstance(value, list):
+            for child in value:
+                remove(child)
+
+    for path in jobs.glob("**/*.json"):
+        data = json.loads(path.read_text())
+        remove(data)
+        path.write_text(json.dumps(data))
+    assert any(
+        issue.code == "publication_evidence_incomplete"
+        for issue in _publication_inventory(catalog, jobs).issues
+    )
+    assert not inventory_cli_runs(catalog, jobs).issues
+
+
+@pytest.mark.parametrize(
+    "kind,dimension,accepted",
+    [
+        ("judge", "reward", False),
+        ("unknown", "reward", False),
+        ("aggregate", "missing", False),
+        ("aggregate", "reward", True),
+    ],
+)
+def test_completed_grade_retains_persisted_reward_error_semantics(
+    tmp_path, kind, dimension, accepted
+):
+    from dataclasses import replace
+
+    from ge_api.services.cli_run_artifacts import _validate_completed_grade
+
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    trial = inventory_cli_runs(catalog, jobs).datasets[0].trials[0]
+    candidate = replace(
+        trial.trial_candidate,
+        evidence=replace(
+            trial.trial_candidate.evidence,
+            reward_errors={
+                dimension: {
+                    "status": "errored",
+                    "error": "fixture judge failure",
+                    "kind": kind,
+                    "attempts": 1,
+                }
+            },
+        ),
+    )
+    if accepted:
+        _validate_completed_grade(candidate)
+    else:
+        with pytest.raises(ValueError, match="errored reward dimension"):
+            _validate_completed_grade(candidate)
+
+
+def test_legacy_analysis_report_path_pins_exact_raw_aggregate(tmp_path):
+    from ge_core.layer_manifest import digest_bytes
+
+    catalog, jobs, _, ref = _accepted_evidence(tmp_path)
+    initial = inventory_cli_runs(catalog, jobs).datasets[0].trials[0]
+    source_sidecar = initial.source_trial_dir / "analysis.json"
+    source_sidecar.unlink()
+    artifact = inventory_cli_runs(catalog, jobs).datasets[0].trials[0].analysis
+    assert artifact.source_report_path == artifact.source_job_dir / "analysis.json"
+    assert artifact.report_digest == digest_bytes(
+        artifact.source_report_path.read_bytes()
+    )
+
+
+@pytest.mark.parametrize(
+    "phase", ["zero_usage", "source_exception", "grader_incomplete"]
+)
+def test_completed_repair_rejects_ordinary_failed_attempt_classification(
+    tmp_path, phase
+):
+    from dataclasses import replace
+
+    from ge_api.services.cli_run_artifacts import _validate_completed_grade
+
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    trial = inventory_cli_runs(catalog, jobs).datasets[0].trials[0]
+    payload = dict(trial.trial_candidate.result)
+    evidence = trial.trial_candidate.evidence
+    if phase == "zero_usage":
+        payload["agent_execution"] = {"finished_at": "2026-09-15T12:00:00Z"}
+        payload["agent_result"] = {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        }
+    elif phase == "source_exception":
+        evidence = replace(
+            evidence,
+            agent_record={"exception_info": {"exception_type": "GatewayError"}},
+        )
+    else:
+        evidence = replace(evidence, reason="batch_grader_incomplete")
+    with pytest.raises(ValueError, match="failed attempt"):
+        _validate_completed_grade(
+            replace(trial.trial_candidate, result=payload, evidence=evidence)
+        )
+
+
+@pytest.mark.parametrize("rewards", [{"score": 1}, {"mean_score": 1}])
+def test_completed_repair_rejects_missing_primary_reward(tmp_path, rewards):
+    from dataclasses import replace
+
+    from ge_api.services.cli_run_artifacts import _validate_completed_grade
+
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    candidate = inventory_cli_runs(catalog, jobs).datasets[0].trials[0].trial_candidate
+    result = {**candidate.result, "verifier_result": {"rewards": rewards}}
+    with pytest.raises(ValueError, match="primary reward"):
+        _validate_completed_grade(replace(candidate, result=result))
