@@ -63,6 +63,7 @@ DOCKER_CLIENT_ENV = {
     "DOCKER_TLS_VERIFY": "1",
     "DOCKER_CERT_PATH": "/private/docker-certs",
     "DOCKER_CONFIG": "/private/docker-config",
+    "DOCKER_DEFAULT_PLATFORM": "linux/amd64",
 }
 ProviderState = Literal["absent", "live", "unknown"]
 
@@ -233,7 +234,7 @@ def test_r11_docker_client_environment_is_minimal_and_shared(
         "HTTPS_PROXY",
         "SSL_CERT_FILE",
         "DOCKER_API_VERSION",
-        "DOCKER_DEFAULT_PLATFORM",
+        "DOCKER_BUILDKIT",
     ):
         monkeypatch.setenv(name, f"unrelated-{name.lower()}")
 
