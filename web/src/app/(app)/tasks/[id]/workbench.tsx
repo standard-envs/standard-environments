@@ -66,6 +66,8 @@ export function Workbench({
     targetRefusal,
     sandboxProvider,
     setSandboxProvider,
+    sandboxDiskGb,
+    setSandboxDiskGb,
     judgeBackend,
     pickJudgeBackend,
     judgeModel,
@@ -345,6 +347,8 @@ export function Workbench({
               onPickOptions={pickOptions}
               sandboxProvider={sandboxProvider}
               onPickSandbox={setSandboxProvider}
+              sandboxDiskGb={sandboxDiskGb}
+              onPickSandboxDiskGb={setSandboxDiskGb}
               lanes={lanes}
               lanesLoading={executionLanes.isPending}
               lanesError={executionLanes.error}

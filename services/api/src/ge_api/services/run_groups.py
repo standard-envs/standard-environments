@@ -132,6 +132,8 @@ class ExecutionSnapshot:
     #: Harbor `agents[].kwargs` shared by every entry (reasoning effort); empty
     #: for historical groups so their fingerprints are unchanged.
     agent_kwargs: tuple[tuple[str, str], ...] = ()
+    #: GCP Batch boot disk (415); None for historical groups, never fingerprinted.
+    sandbox_disk_gb: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +193,9 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
     effort option hash alike, and absent keys stay absent for older groups."""
     intent = body.model_dump(mode="json")
     run = intent["run"]
+    sandbox = run.get("sandbox")
+    if isinstance(sandbox, dict) and sandbox.get("disk_gb") is None:
+        sandbox.pop("disk_gb", None)  # 415: an unset disk is not intent
     if body.run.parallelism is None:
         run.pop("parallelism", None)
     options = dict(run.get("agent_options") or {})
@@ -226,6 +231,27 @@ def request_intent_digest(body: RunGroupSubmitRequest) -> str:
     return canonical_run_group_digest(_canonical_run_intent(body))
 
 
+def _canonical_environment(
+    snapshot: ExecutionSnapshot,
+    task_images: Sequence[CanonicalValue],
+    dataset_images: Sequence[CanonicalValue],
+) -> dict[str, CanonicalValue]:
+    """The execution-site half of the comparison fingerprint; a named boot disk
+    is a key only when set, so pre-415 groups keep their digests."""
+    environment: dict[str, CanonicalValue] = {
+        "provider": snapshot.environment,
+        "project_id": snapshot.sandbox_project_id,
+        "region": snapshot.sandbox_region,
+        "machine_type": snapshot.sandbox_machine_type,
+        "provisioning_model": snapshot.sandbox_provisioning_model,
+        "task_images": task_images,
+        "dataset_images": dataset_images,
+    }
+    if snapshot.sandbox_disk_gb is not None:
+        environment["disk_gb"] = snapshot.sandbox_disk_gb
+    return environment
+
+
 def _group_comparison_fingerprint(
     prepared: PreparedRunGroup,
     snapshot: ExecutionSnapshot,
@@ -247,15 +273,7 @@ def _group_comparison_fingerprint(
         )
         for _, model in snapshot.targets
     ]
-    environment: dict[str, CanonicalValue] = {
-        "provider": snapshot.environment,
-        "project_id": snapshot.sandbox_project_id,
-        "region": snapshot.sandbox_region,
-        "machine_type": snapshot.sandbox_machine_type,
-        "provisioning_model": snapshot.sandbox_provisioning_model,
-        "task_images": task_images,
-        "dataset_images": dataset_images,
-    }
+    environment = _canonical_environment(snapshot, task_images, dataset_images)
     task_digests = [
         {"task_digest": row.task.digest, "archive_digest": row.task.archive_digest}
         for row in prepared.tasks
@@ -373,6 +391,7 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
         sandbox_region=job.sandbox_region,
         sandbox_machine_type=job.sandbox_machine_type,
         sandbox_provisioning_model=job.sandbox_provisioning_model,
+        sandbox_disk_gb=job.sandbox_disk_gib,
     )
 
 

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,7 +21,7 @@ vi.mock("next/navigation", () => ({
 
 const LANES = [
   { provider: "docker", description: "this worker (docker or gke)", ready: true },
-  { provider: "gcpbatch", description: "GCP Batch (private VM pair)", ready: true },
+  { provider: "gcpbatch", description: "GCP Batch (private VM pair)", ready: true, sizesBootDisk: true },
   { provider: "awsbatch", description: "AWS Batch (private host pair)", ready: false, reason: "GE_AWSBATCH__ENABLED is off" },
 ] as const;
 
@@ -1021,3 +1021,144 @@ function renderEmptyRun({
     />,
   );
 }
+
+describe("gcpbatch boot disk (ticket 415)", () => {
+  it("offers a boot disk size for the gcpbatch lane and reports the pick", () => {
+    const onPick = vi.fn();
+    render(
+      <EmptyRun
+        agents={[]}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="gcpbatch"
+        onPickSandbox={vi.fn()}
+        onPickSandboxDiskGb={onPick}
+        lanes={LANES}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend="codex"
+        onPickJudgeBackend={vi.fn()}
+        judgeModel="gpt-5.6-sol"
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[
+          {
+            id: "codex",
+            state: "live",
+            models: [
+              {
+                slug: "gpt-5.6-sol",
+                efforts: ["low", "ultra"],
+                defaultEffort: "low",
+              },
+            ],
+            label: "codex — Codex CLI",
+            credentialProvider: "openai",
+            judgeSelector: "cli_name",
+            credentialRequired: true,
+          },
+        ]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+    const input = screen.getByLabelText(/boot disk/i) as HTMLInputElement;
+    expect(input.placeholder).toBe("50");
+    // Controlled input: one change event, as the browser delivers a typed "80".
+    fireEvent.change(input, { target: { value: "80" } });
+    expect(onPick).toHaveBeenLastCalledWith(80);
+  });
+
+  it("hides the boot disk size on lanes that size their own storage", () => {
+    render(
+      <EmptyRun
+        agents={[]}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="docker"
+        onPickSandbox={vi.fn()}
+        onPickSandboxDiskGb={vi.fn()}
+        lanes={LANES}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend="codex"
+        onPickJudgeBackend={vi.fn()}
+        judgeModel="gpt-5.6-sol"
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[
+          {
+            id: "codex",
+            state: "live",
+            models: [
+              {
+                slug: "gpt-5.6-sol",
+                efforts: ["low", "ultra"],
+                defaultEffort: "low",
+              },
+            ],
+            label: "codex — Codex CLI",
+            credentialProvider: "openai",
+            judgeSelector: "cli_name",
+            credentialRequired: true,
+          },
+        ]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+    expect(screen.queryByLabelText(/boot disk/i)).toBeNull();
+  });
+  it("refuses an out-of-range boot disk before the run starts (CodeRabbit, PR 392)", () => {
+    render(
+      <EmptyRun
+        agents={[]}
+        target={null}
+        onPickAgent={vi.fn()}
+        onPickModel={vi.fn()}
+        sandboxProvider="gcpbatch"
+        onPickSandbox={vi.fn()}
+        onPickSandboxDiskGb={vi.fn()}
+        sandboxDiskGb={5}
+        lanes={LANES}
+        judgeCredentialId=""
+        onPickJudgeCredential={vi.fn()}
+        judgeBackend="codex"
+        onPickJudgeBackend={vi.fn()}
+        judgeModel="gpt-5.6-sol"
+        onPickJudgeModel={vi.fn()}
+        judgeEffort=""
+        onPickJudgeEffort={vi.fn()}
+        judgeChoices={[]}
+        judgeSources={[
+          {
+            id: "codex",
+            state: "live",
+            models: [
+              {
+                slug: "gpt-5.6-sol",
+                efforts: ["low", "ultra"],
+                defaultEffort: "low",
+              },
+            ],
+            label: "codex — Codex CLI",
+            credentialProvider: "openai",
+            judgeSelector: "cli_name",
+            credentialRequired: true,
+          },
+        ]}
+        onRun={vi.fn()}
+        disabled={false}
+      />,
+    );
+    expect(screen.getByText(/boot disk must be 30 to 2000 gb/i)).toBeTruthy();
+    expect((screen.getByRole("button", { name: /run/i }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+});

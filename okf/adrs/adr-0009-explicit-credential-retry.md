@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-09-15T12:50:15Z"
+timestamp: "2026-09-15T15:56:26Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -17,8 +17,8 @@ sources:
   - "services/api/tests/test_run_groups_api.py"
 verified:
   by: "controller"
-  at: "2026-09-15T12:50:15Z"
-  method: "PR 387 r4: run-group digest test extended; retry rule unchanged; then as before: PR 387 r3: exact-target bound options refused, loader failures are 409s, canonical digest coerces values and reads the sole target's harness; then as before: PR 387 r1: run-group alias replay test added; retry rule unchanged; then as before: launch-options layer 2: run-group tests pop empty agent_options from legacy digests; retry rule unchanged; then as before: PR 384 r1: run-group test adds an effort-cohort fingerprint case; explicit-credential retry behaviour unchanged; then as before: Combined PR347 refresh locking with PR348 CheaperInference BYOK cancellation. Recorded credential identity and job-before-credential lock order remain explicit; focused credential, API, and worker checks passed. No live migration or deployment claimed."
+  at: "2026-09-15T15:56:26Z"
+  method: "ticket 415: retries copy sandbox_disk_gib with the rest of the source job's execution identity; then as before; then as before: PR 387 r4: run-group digest test extended; retry rule unchanged; then as before: PR 387 r3: exact-target bound options refused, loader failures are 409s, canonical digest coerces values and reads the sole target's harness; then as before: PR 387 r1: run-group alias replay test added; retry rule unchanged; then as before: launch-options layer 2: run-group tests pop empty agent_options from legacy digests; retry rule unchanged; then as before: PR 384 r1: run-group test adds an effort-cohort fingerprint case; explicit-credential retry behaviour unchanged; then as before: Combined PR347 refresh locking with PR348 CheaperInference BYOK cancellation. Recorded credential identity and job-before-credential lock order remain explicit; focused credential, API, and worker checks passed. No live migration or deployment claimed."
   status: pass
 related:
   - "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
