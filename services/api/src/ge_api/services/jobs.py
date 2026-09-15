@@ -101,6 +101,7 @@ from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.config import RunnerEnvironment
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.launch_options import (
@@ -165,6 +166,11 @@ GRADING_REMOTE_MULTI_REFUSAL = (
     "this run has more than one"
 )
 GRADING_OUTPUTS_UNAVAILABLE = "retained agent outputs are unavailable"
+#: Lanes whose Harbor process runs on this worker, so a regrade symlinks the
+#: retained trial tree instead of a `cas:` reference (the docker lane serves gke).
+WORKER_LOCAL_ENVIRONMENTS = frozenset(
+    {RunnerEnvironment.DOCKER.value, RunnerEnvironment.GKE.value}
+)
 
 
 class JobSubmissionRefused(RuntimeError):
@@ -1118,7 +1124,7 @@ async def retry_grading_job(
         raise JobSubmissionRefused(refusal)
     config = deepcopy(source.harbor_job_config)
     evidence_digest: str | None
-    if source.environment == "docker":
+    if source.environment in WORKER_LOCAL_ENVIRONMENTS:
         evidence_digest = await _local_regrade_evidence_digest(source, trial)
         config["n_attempts"] = 1
         config["source_jobs"] = [{"action": "regrade", "type": "local", "path": None}]
@@ -1281,11 +1287,15 @@ def grading_source_refusal(source: JobSubmission | None) -> str | None:
         return GRADING_OUTPUTS_UNAVAILABLE
     if source.kind != HARBOR_RUN_KIND:
         return GRADING_SOURCE_KIND_REFUSAL
-    if source.environment == "docker":
+    if source.environment in WORKER_LOCAL_ENVIRONMENTS:
         return None if source.output_dir is not None else GRADING_OUTPUTS_UNAVAILABLE
     from ge_api.services.run_group_lanes import lane_for  # lanes import jobs
 
-    if not lane_for(source.environment).grader_only_regrade:
+    try:
+        lane = lane_for(source.environment)
+    except KeyError:
+        lane = None
+    if lane is None or not lane.grader_only_regrade:
         return f"the {source.environment} lane has no grader-only regrade"
     if source.retained_output_ref is None:
         return GRADING_OUTPUTS_UNAVAILABLE
@@ -1346,6 +1356,17 @@ def _judge_credential_refusal(
         f"judge credential provider {credential.provider.value} cannot serve "
         f"REWARDKIT_JUDGE={judge_selector} ({row.credential_provider.value} required)"
     )
+
+
+def grading_judge_switchable(source: JobSubmission | None) -> bool:
+    """False when the source judge is a self-hosted route: a regrade clones
+    the gateway route and cannot rebuild it for another judge."""
+    if source is None:
+        return True
+    selector = next(
+        (row.value for row in source.env if row.name == "REWARDKIT_JUDGE"), None
+    )
+    return not is_self_hosted_judge_route(selector or "")
 
 
 def grading_replacement_order() -> tuple[sa.ColumnElement[Any], ...]:

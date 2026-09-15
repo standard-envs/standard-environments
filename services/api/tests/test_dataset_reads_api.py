@@ -389,6 +389,40 @@ async def test_scored_run_count_excludes_a_trial_superseded_by_successful_retry(
     assert alpha["scored_run_count"] == 1
 
 
+async def test_only_the_latest_successful_regrade_of_a_trial_is_graded(
+    client, session, two_publications
+) -> None:
+    """Codex PR 394 (late P1): finished replacements no longer block another
+    regrade, so two successful regrades of one trial must not both count."""
+    task = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == two_publications["alpha"])
+        .limit(1)
+    )
+    source = await _scored_run(session, task, seed="source-twice")
+    source_trial = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == source.job_id)
+    )
+    assert source_trial is not None
+    first = await _scored_run(session, task, seed="regrade-one")
+    first.retry_of_trial_id = source_trial.trial_id
+    first.submitted_at = datetime(2026, 9, 8, tzinfo=UTC)
+    second = await _scored_run(session, task, seed="regrade-two")
+    second.retry_of_trial_id = source_trial.trial_id
+    second.submitted_at = datetime(2026, 9, 9, tzinfo=UTC)
+    await session.flush()
+
+    runs = await client.get(
+        f"/runs?task_id={task.task_id}&graded_only=true", headers=as_user(READER)
+    )
+
+    assert [row["job_id"] for row in runs.json()["items"]] == [str(second.job_id)]
+    page = await client.get("/datasets", headers=as_user(READER))
+    alpha = next(row for row in page.json()["items"] if row["name"] == "alpha")
+    assert alpha["scored_run_count"] == 1
+
+
 async def test_scored_run_count_excludes_a_non_run_job_with_a_score(
     client, session, two_publications
 ) -> None:

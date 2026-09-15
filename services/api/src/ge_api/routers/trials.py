@@ -65,6 +65,7 @@ from ge_api.services.credentials import (
 from ge_api.services.jobs import (
     GRADING_ACTIVE_REPLACEMENT,
     JobSubmissionRefused,
+    grading_judge_switchable,
     grading_replacement_is_active,
     grading_replacement_order,
     grading_source_refusal,
@@ -571,6 +572,7 @@ async def get_trial(
         and source_job.output_dir is not None
     )
     if trial.submitted_by == principal.user_id:
+        detail.grading_judge_switchable = grading_judge_switchable(source_job)
         retry_job = await session.scalar(
             sa.select(JobSubmission)
             .where(JobSubmission.retry_of_trial_id == trial.trial_id)

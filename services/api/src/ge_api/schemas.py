@@ -1578,6 +1578,9 @@ class TrialRead(ORMModel):
     grading_retry_reason: str | None = None
     grading_retry_job_id: UUID | None = None
     grading_retry_job_status: str | None = None
+    #: False when the source judge is a self-hosted route a regrade can only
+    #: clone; the web hides the judge picker then.
+    grading_judge_switchable: bool = True
     can_analyze: bool = False
     #: The trial's summary score, embedded in the list projection (ticket
     #: 139-A item 2). `TrialRead` is built from a `Trial` row and the scores

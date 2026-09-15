@@ -12049,6 +12049,11 @@
             ],
             "title": "Finished At"
           },
+          "grading_judge_switchable": {
+            "default": true,
+            "title": "Grading Judge Switchable",
+            "type": "boolean"
+          },
           "grading_retry_job_id": {
             "anyOf": [
               {
@@ -12486,6 +12491,11 @@
               }
             ],
             "title": "Finished At"
+          },
+          "grading_judge_switchable": {
+            "default": true,
+            "title": "Grading Judge Switchable",
+            "type": "boolean"
           },
           "grading_retry_job_id": {
             "anyOf": [

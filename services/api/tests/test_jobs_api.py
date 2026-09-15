@@ -3188,6 +3188,84 @@ async def test_an_awsbatch_source_is_refused_because_its_lane_has_no_regrade(
     assert response.json()["detail"] == expected
 
 
+async def test_a_gke_source_regrades_like_docker_and_an_unknown_lane_is_refused(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 394 (late P1): a gke deployment records environment=\"gke\",
+    which EXECUTION_LANES does not list; the trial page must not 500."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="gke"
+    )
+    source.environment = "gke"
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retryable"] is True
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.environment == "gke"
+    assert replacement.harbor_job_config["source_jobs"] == [
+        {"action": "regrade", "type": "local", "path": None}
+    ]
+
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.finished_at = datetime.now(UTC)
+    await session.flush()
+    other, other_trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="modal"
+    )
+    other.environment = "modal"
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{other_trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    refused = await client.post(
+        f"/trials/{other_trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    expected = "the modal lane has no grader-only regrade"
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == expected
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == expected
+
+
+async def test_trial_detail_reports_whether_the_judge_can_be_switched(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 395 r3: a self-hosted source judge rides a gateway route a
+    regrade only clones, so the picker must know not to offer a switch."""
+    from ge_api.db.tables import JobEnv
+
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="switchable"
+    )
+
+    before = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    source.env = [JobEnv(name="REWARDKIT_JUDGE", value="openai/sh-0123abcd-judge-7b")]
+    await session.flush()
+    after = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert before.json()["grading_judge_switchable"] is True
+    assert after.json()["grading_judge_switchable"] is False
+
+
 def _remote_ref(job_id: UUID) -> str:
     # Production shape (`gcp_batch_runner` terminal ingest, PR 244 review):
     # `cas:<TypedAgentPhase.output_digest>:<job_id>`, digest `sha256:<hex>`.
