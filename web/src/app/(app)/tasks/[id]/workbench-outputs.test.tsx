@@ -20,6 +20,7 @@ import * as datasetApi from "@/data/dataset-client";
 import { queryKeys } from "@/data/hooks";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as trialStream from "@/data/trial-stream";
+import type { TrialStreamEvent } from "@/data/trial-stream";
 
 import { Workbench } from "./workbench";
 
@@ -119,7 +120,7 @@ function archiveRow(members: readonly Record<string, unknown>[]) {
  * grading_retry_reason fields).
  */
 function stubTrialFetch(
-  fetchImpl: (input: RequestInfo | URL) => Promise<Response>,
+  fetchImpl: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
 ) {
   vi.stubGlobal("fetch", vi.fn(fetchImpl));
 }
@@ -135,10 +136,40 @@ function defaultFetchImpl(retryState: Record<string, unknown> = RETRY_STATE_UNAV
   };
 }
 
+/**
+ * A live reference makes `useWorkspace` treat the live preview stream as
+ * gating `isLoading` (hooks.ts's `liveReference && liveTranscript.isPending`).
+ * Publish one `state` event synchronously, then hang — a real open stream
+ * on a trial the projector has not produced a step for yet.
+ */
+function liveStatePublisher(streamRef: string) {
+  return async (
+    _reference: string,
+    onEvent: (event: TrialStreamEvent) => void | Promise<void>,
+  ): Promise<void> => {
+    const trialName = streamRef.split(":")[1] ?? streamRef;
+    void onEvent({
+      type: "state",
+      data: {
+        stream_ref: streamRef,
+        trial_name: trialName,
+        agent_name: "codex",
+        model_name: null,
+        state: "running",
+        last_step_id: 0,
+        trial_id: null,
+        detail: null,
+      },
+    });
+    return new Promise(() => undefined);
+  };
+}
+
 async function renderActiveWorkbench(options: {
   retryState?: Record<string, unknown>;
   job?: Partial<api.PlatformJob>;
-  fetchImpl?: (input: RequestInfo | URL) => Promise<Response>;
+  fetchImpl?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  streamImpl?: typeof trialStream.streamTrial;
 } = {}) {
   vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
     task: TASK,
@@ -159,6 +190,9 @@ async function renderActiveWorkbench(options: {
   });
   vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  // Self-hosted endpoint roster (judge setup): a raw-fetch call this file's
+  // fetchImpl stubs never anticipated, so it must be mocked centrally.
+  vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
   vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({
     lanes: [{
       provider: "gcpbatch",
@@ -170,9 +204,13 @@ async function renderActiveWorkbench(options: {
       reason: null,
     }],
   });
-  // Never resolves: the live-preview stream is not what this test exercises,
-  // and a real fetch/EventSource would otherwise escape the mocked network.
-  vi.spyOn(trialStream, "streamTrial").mockReturnValue(new Promise(() => undefined));
+  // Default never resolves: the live-preview stream is not what most tests
+  // here exercise, and a real fetch/EventSource would otherwise escape the
+  // mocked network. A caller with a live trial reference must override this
+  // (see liveStatePublisher) or useWorkspace's isLoading hangs forever.
+  vi.spyOn(trialStream, "streamTrial").mockImplementation(
+    options.streamImpl ?? (() => new Promise(() => undefined)),
+  );
   stubTrialFetch(options.fetchImpl ?? defaultFetchImpl(options.retryState));
 
   const client = new QueryClient({
@@ -182,8 +220,11 @@ async function renderActiveWorkbench(options: {
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
   render(<Workbench taskId={TASK_ID} initialJobId={JOB_ID} />, { wrapper: Wrapper });
-  const outputsTab = await screen.findByRole("tab", { name: "Outputs" });
-  return { outputsTab, client, fetchJob };
+  // Transcript is always present once the run slot renders, whether the
+  // active trial is a live reference or a retained one; Outputs is not
+  // (round 2 finding 1) — callers that need it await it themselves.
+  await screen.findByRole("tab", { name: "Transcript" });
+  return { client, fetchJob };
 }
 
 afterEach(() => {
@@ -194,9 +235,9 @@ afterEach(() => {
 
 it("workbench shows an Outputs tab listing app/answer.md from the collected archive", async () => {
   const user = userEvent.setup();
-  const { outputsTab } = await renderActiveWorkbench();
+  await renderActiveWorkbench();
 
-  await user.click(outputsTab);
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
   await user.click(await screen.findByRole("button", { name: /show 2 outputs/i }));
   expect(screen.getByRole("button", { name: "app/answer.md" })).toBeInTheDocument();
   // Non-markdown members render as plain text, not a button (only Markdown
@@ -234,10 +275,10 @@ it("workbench marks grading retry unavailable with the server's reason", async (
 it("workbench refetches outputs once the run reaches a terminal status (round 1 finding 1)", async () => {
   const user = userEvent.setup();
   let artifactCalls = 0;
-  const { outputsTab, client, fetchJob } = await renderActiveWorkbench({
-    // liveTrialIds, not trialIds: activeTrial comes from the still-running
-    // job's live reference, exactly the case the finding names.
-    job: { status: "running", trialIds: [], liveTrialIds: [TRIAL_ID] },
+  const { client, fetchJob } = await renderActiveWorkbench({
+    // A retained trial can be ingested before the job's own status turns
+    // terminal (grading may still be running); trialIds is already set.
+    job: { status: "running", trialIds: [TRIAL_ID], liveTrialIds: [] },
     fetchImpl: async (input) => {
       const url = String(input);
       if (url.endsWith("/artifacts")) {
@@ -253,7 +294,7 @@ it("workbench refetches outputs once the run reaches a terminal status (round 1 
     },
   });
 
-  await user.click(outputsTab);
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
   await user.click(await screen.findByRole("button", { name: /show 1 output/i }));
   expect(screen.queryByRole("button", { name: "app/answer.md" })).not.toBeInTheDocument();
 
@@ -319,7 +360,7 @@ it("workbench resolves relative Markdown output links through the trial page's l
 
 it("workbench shows a loading state while outputs are being fetched (round 1 finding 3a)", async () => {
   const user = userEvent.setup();
-  const { outputsTab } = await renderActiveWorkbench({
+  await renderActiveWorkbench({
     fetchImpl: async (input) => {
       const url = String(input);
       if (url.endsWith("/artifacts")) return new Promise<Response>(() => undefined);
@@ -327,14 +368,14 @@ it("workbench shows a loading state while outputs are being fetched (round 1 fin
     },
   });
 
-  await user.click(outputsTab);
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
 
   expect(await screen.findByText("loading outputs…")).toBeInTheDocument();
 });
 
 it("workbench explains that a run left no retained outputs (round 1 finding 3b)", async () => {
   const user = userEvent.setup();
-  const { outputsTab } = await renderActiveWorkbench({
+  await renderActiveWorkbench({
     fetchImpl: async (input) => {
       const url = String(input);
       if (url.endsWith("/artifacts")) {
@@ -348,7 +389,7 @@ it("workbench explains that a run left no retained outputs (round 1 finding 3b)"
     },
   });
 
-  await user.click(outputsTab);
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
 
   expect(
     await screen.findByText("This run left no retained outputs."),
@@ -359,7 +400,7 @@ it("workbench explains that a run left no retained outputs (round 1 finding 3b)"
 it("workbench surfaces a failed outputs fetch with a retry that refetches (round 1 finding 3c)", async () => {
   const user = userEvent.setup();
   let artifactCalls = 0;
-  const { outputsTab } = await renderActiveWorkbench({
+  await renderActiveWorkbench({
     fetchImpl: async (input) => {
       const url = String(input);
       if (url.endsWith("/artifacts")) {
@@ -373,7 +414,7 @@ it("workbench surfaces a failed outputs fetch with a retry that refetches (round
     },
   });
 
-  await user.click(outputsTab);
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
   expect(
     await screen.findByRole("alert"),
   ).toHaveTextContent("Failed to load outputs");
@@ -384,4 +425,100 @@ it("workbench surfaces a failed outputs fetch with a retry that refetches (round
 
   await user.click(await screen.findByRole("button", { name: /show 2 outputs/i }));
   expect(screen.getByRole("button", { name: "app/answer.md" })).toBeInTheDocument();
+});
+
+it("workbench hides Outputs and grading retry until a retained trial exists, then shows them (round 2 finding 1)", async () => {
+  // Production shape of a live trial reference: `make_stream_ref` builds
+  // `<job uuid>:<trial name>` (packages/ge-core/src/ge_core/live_trajectory.py:91-93),
+  // and the job router surfaces it as liveTrialIds (services/api/src/ge_api/
+  // routers/jobs.py:99-105). Neither the artifacts route nor the trial-detail
+  // route accepts this shape — both require a trial UUID.
+  const LIVE_TRIAL_REF = `${JOB_ID}:apex-trial`;
+  let sawLiveRefRequest = false;
+  const { client, fetchJob } = await renderActiveWorkbench({
+    job: { status: "running", trialIds: [], liveTrialIds: [LIVE_TRIAL_REF] },
+    // A live reference makes useWorkspace await the live preview stream; one
+    // published state keeps the page live-loading forever, as it would for
+    // a real running trial the projector has not yet seen a step from.
+    streamImpl: liveStatePublisher(LIVE_TRIAL_REF),
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url.includes(encodeURIComponent(LIVE_TRIAL_REF))) {
+        sawLiveRefRequest = true;
+        return new Response(null, { status: 422 });
+      }
+      if (url.endsWith("/artifacts")) {
+        return Response.json([archiveRow(DEFAULT_ARCHIVE_MEMBERS)]);
+      }
+      return Response.json(RETRY_STATE_UNAVAILABLE);
+    },
+  });
+
+  // Transcript/Grades/Logs still render off the live reference; Outputs and
+  // grading retry do not exist yet, and neither ever asked the server about
+  // the live reference (would 422 in production).
+  expect(screen.queryByRole("tab", { name: "Outputs" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry grading" })).not.toBeInTheDocument();
+  expect(screen.queryByText("grading retry unavailable")).not.toBeInTheDocument();
+  expect(sawLiveRefRequest).toBe(false);
+
+  fetchJob.mockResolvedValue({
+    ...JOB,
+    status: "succeeded",
+    trialIds: [TRIAL_ID],
+    liveTrialIds: [],
+  });
+  await act(async () => {
+    await client.refetchQueries({ queryKey: queryKeys.job(JOB_ID, "dev-contributor") });
+  });
+
+  expect(await screen.findByRole("tab", { name: "Outputs" })).toBeInTheDocument();
+  expect(sawLiveRefRequest).toBe(false);
+});
+
+it("workbench's grading retry chip stops polling once the replacement job lands, without a reload (round 2 finding 2)", async () => {
+  // fetchRecordedTrajectory (useWorkspace's transcript query, since TRANSCRIPT
+  // has no steps) also GETs the bare /trials/{id} path — the identical URL
+  // the retry-state endpoint uses — so the sequence below is keyed off
+  // whether the retry mutation actually fired, not off a raw call count.
+  let retryTriggered = false;
+  let readsAfterTrigger = 0;
+  await renderActiveWorkbench({
+    fetchImpl: async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/artifacts")) {
+        return Response.json([archiveRow(DEFAULT_ARCHIVE_MEMBERS)]);
+      }
+      if (init?.method === "POST") {
+        retryTriggered = true;
+        return Response.json({ job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0" });
+      }
+      if (!url.endsWith(`/trials/${TRIAL_ID}`)) {
+        return new Response(null, { status: 404 });
+      }
+      if (!retryTriggered) {
+        return Response.json({
+          grading_retryable: true,
+          grading_retry_reason: null,
+          grading_retry_job_id: null,
+        });
+      }
+      readsAfterTrigger += 1;
+      return Response.json({
+        grading_retryable: false,
+        grading_retry_reason: null,
+        grading_retry_job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
+        grading_retry_job_status: readsAfterTrigger === 1 ? "pending" : "succeeded",
+      });
+    },
+  });
+
+  await userEvent.click(await screen.findByRole("button", { name: "Retry grading" }));
+  expect(await screen.findByText("retrying grading")).toBeInTheDocument();
+
+  // No user action and no reload between "retrying" and "succeeded": only
+  // the control's own poll can produce this transition.
+  expect(
+    await screen.findByText("grading retry succeeded", {}, { timeout: 5000 }),
+  ).toBeInTheDocument();
 });

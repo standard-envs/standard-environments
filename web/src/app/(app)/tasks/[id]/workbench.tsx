@@ -90,6 +90,11 @@ export function Workbench({
     start,
   } = setup;
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
+  /* A live reference (`<job uuid>:<trial name>`, jobs.py's stream_ref) is not
+     a trial UUID: the artifacts and trial-detail routes both 422 on it. Only
+     a retained trial id (trialIds[0]) can back Outputs or grading retry;
+     the transcript module keeps reading activeTrial for its live preview. */
+  const retainedTrial = run.job?.trialIds[0];
   const trackedJobId = run.job?.id ?? initialJobId;
 
   /**
@@ -142,15 +147,14 @@ export function Workbench({
     void queryClient.invalidateQueries({
       queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
     });
-    /* Outputs fetched while the run was still executing (activeTrial from
-       liveTrialIds) can cache an empty or partial archive; a terminal status
-       is when the retained listing is finally worth re-reading. */
-    if (activeTrial && ["failed", "cancelled", "succeeded"].includes(job.status)) {
+    /* A retained trial ingested before the job's own status turns terminal
+       can still have a partial archive; re-read once it does. */
+    if (retainedTrial && ["failed", "cancelled", "succeeded"].includes(job.status)) {
       void queryClient.invalidateQueries({
-        queryKey: tracesQueryKey(activeTrial, identity.userId),
+        queryKey: tracesQueryKey(retainedTrial, identity.userId),
       });
     }
-  }, [activeTrial, identity.userId, queryClient, run.job, taskId]);
+  }, [retainedTrial, identity.userId, queryClient, run.job, taskId]);
 
   /* The server's `passed`, not a client-side recount of the chips. The
      database defines that column (all five checks, canary and schema
@@ -324,21 +328,24 @@ export function Workbench({
               layout={workbenchLayout}
               slot="run"
               resources={resources}
-              additionalTabs={run.job ? [{
-                id: "wb-outputs",
-                title: "Outputs",
-                content: (
-                  <WorkbenchOutputsTab
-                    trialId={activeTrial}
-                    devUserId={identity.userId}
-                  />
-                ),
-              }, {
-                id: "wb-logs",
-                title: "Logs",
-                content: <div className="p-3"><JobLogs jobId={run.job.id}
-                  terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)} /></div>,
-              }] : []}
+              additionalTabs={run.job ? [
+                ...(retainedTrial ? [{
+                  id: "wb-outputs",
+                  title: "Outputs",
+                  content: (
+                    <WorkbenchOutputsTab
+                      trialId={retainedTrial}
+                      devUserId={identity.userId}
+                    />
+                  ),
+                }] : []),
+                {
+                  id: "wb-logs",
+                  title: "Logs",
+                  content: <div className="p-3"><JobLogs jobId={run.job.id}
+                    terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)} /></div>,
+                },
+              ] : []}
               actions={actions}
               capabilities={capabilities}
               className="min-h-0 flex-1"
@@ -355,10 +362,12 @@ export function Workbench({
                     kind="model"
                     value={resources.transcript?.model ?? "unknown model"}
                   />
-                  <TrialGradingRetryControl
-                    trialId={activeTrial}
-                    devUserId={identity.userId}
-                  />
+                  {retainedTrial ? (
+                    <TrialGradingRetryControl
+                      trialId={retainedTrial}
+                      devUserId={identity.userId}
+                    />
+                  ) : null}
                 </div>
               }
             />

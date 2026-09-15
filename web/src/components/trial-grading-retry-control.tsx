@@ -5,7 +5,11 @@ import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { fetchTrialRetryState, retryTrialGrading } from "@/data/trial-stream";
+import {
+  fetchTrialRetryState,
+  retryTrialGrading,
+  type TrialRetryState,
+} from "@/data/trial-stream";
 
 /** Lets a viewer re-run grading for one trial and shows where that stands. */
 export function TrialGradingRetryControl({
@@ -19,6 +23,16 @@ export function TrialGradingRetryControl({
   const state = useQuery({
     queryKey: ["trial", trialId, "grading-retry", devUserId],
     queryFn: () => fetchTrialRetryState(trialId),
+    // Otherwise the chip is stuck on "retrying grading" until reload: no
+    // refetch-on-focus is configured, and onSuccess below only invalidates
+    // once (see TrialAnalysisControl for the same poll-while-pending shape).
+    refetchInterval: (query) => {
+      const value = query.state.data as TrialRetryState | undefined;
+      return value?.replacementStatus === "pending" ||
+        value?.replacementStatus === "running"
+        ? 1500
+        : false;
+    },
   });
   const retry = useMutation({
     mutationFn: () => retryTrialGrading(trialId),
