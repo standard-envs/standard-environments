@@ -18,7 +18,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -26,8 +26,14 @@ import { EntityChip } from "@/components/ui/entity-chip";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TASK_ID } from "@/data/fixtures";
-import { isApiTrialId, type JudgeSourceCatalog } from "@/data/client";
 import {
+  fetchJob,
+  isApiTrialId,
+  type JudgeSourceCatalog,
+  type PlatformJobStatus,
+} from "@/data/client";
+import {
+  queryKeys,
   transcriptFromAtif,
   useTrialAssociation,
   useWorkspace,
@@ -47,6 +53,7 @@ import {
   fetchTrialVerifier,
   parseRecordedTrajectoryText,
   retryTrialGrading,
+  type TrialAttemptFailure,
   type TrialTrace,
 } from "@/data/trial-stream";
 import { saveBlob } from "@/lib/download";
@@ -74,6 +81,30 @@ export function shouldOfferTrialAnalysis(
   );
 }
 
+function isActiveStatus(status: PlatformJobStatus | null | undefined): boolean {
+  return status === "pending" || status === "running";
+}
+
+/** One line in the 45px header: the failure text is clipped, full in the tooltip. */
+function FailureNote({
+  failure,
+  children,
+}: {
+  failure: TrialAttemptFailure;
+  children: ReactNode;
+}) {
+  const text = failure.message ?? failure.code;
+  return (
+    <span
+      className="inline-flex min-w-0 max-w-[28rem] items-baseline gap-1 font-mono text-[10.5px] text-warn"
+      title={text}
+    >
+      <span className="truncate">{text}</span>
+      <span className="shrink-0">· {children}</span>
+    </span>
+  );
+}
+
 export function TrialGradingRetryControl({
   trialId,
   devUserId,
@@ -86,38 +117,51 @@ export function TrialGradingRetryControl({
   const state = useQuery({
     queryKey: ["trial", trialId, "grading-retry", devUserId],
     queryFn: () => fetchTrialRetryState(trialId),
-    // Refetch-on-focus is off app-wide; poll while a replacement is queued or
-    // running so the chip, score and actions move without a remount.
+  });
+  const replacementJobId = state.data?.replacementJobId ?? null;
+  const stateStatus = state.data?.replacementStatus ?? null;
+  // Refetch-on-focus is off app-wide, so an active replacement is polled; the
+  // poll reads the small job row, not the trial detail (Codex PR 395 r6).
+  const replacementJob = useQuery({
+    queryKey: queryKeys.job(replacementJobId ?? "", devUserId),
+    queryFn: () => fetchJob(replacementJobId ?? ""),
+    enabled: replacementJobId !== null && isActiveStatus(stateStatus),
     refetchInterval: (query) => {
-      const status = query.state.data?.replacementStatus;
-      return status === "pending" || status === "running" ? 1500 : false;
+      const status = query.state.data?.status;
+      return status === undefined || isActiveStatus(status) ? 1500 : false;
     },
   });
+  const replacementStatus =
+    replacementJob.data?.id === replacementJobId
+      ? replacementJob.data.status
+      : stateStatus;
+  const active = isActiveStatus(replacementStatus);
+  // The job whose finish still owes a trial-wide refresh: set when a retry is
+  // queued or seen active, cleared once its terminal state has been consumed.
+  const watched = useRef<string | null>(null);
   const retry = useMutation({
     mutationFn: (request: GradingRetryRequest) =>
       retryTrialGrading(trialId, request),
-    onSuccess: async () => {
+    onSuccess: async (jobId) => {
       setPickingJudge(false);
-      // A replacement was just queued: whatever terminal state is observed
-      // next finished it, even if the pending/running window was missed.
-      wasActive.current = true;
+      watched.current = jobId;
       await queryClient.invalidateQueries({
         queryKey: ["trial", trialId, "grading-retry", devUserId],
       });
     },
   });
-  const replacementStatusNow = state.data?.replacementStatus ?? null;
-  const wasActive = useRef(false);
   useEffect(() => {
-    const isActive =
-      replacementStatusNow === "pending" || replacementStatusNow === "running";
-    if (wasActive.current && !isActive) {
-      // The replacement just finished: the verifier, traces and outputs it
-      // rewrote are stale until re-read.
-      void queryClient.invalidateQueries({ queryKey: ["trial", trialId] });
+    if (replacementJobId === null) return;
+    if (active) {
+      watched.current = replacementJobId;
+      return;
     }
-    wasActive.current = isActive;
-  }, [queryClient, replacementStatusNow, trialId]);
+    if (watched.current !== replacementJobId) return;
+    // The replacement just finished: the verifier, traces and outputs it
+    // rewrote are stale until re-read (covers the retry-state key too).
+    watched.current = null;
+    void queryClient.invalidateQueries({ queryKey: ["trial", trialId] });
+  }, [active, queryClient, replacementJobId, trialId]);
 
   if (state.isError) {
     return (
@@ -127,14 +171,7 @@ export function TrialGradingRetryControl({
     );
   }
   if (!state.data) return null;
-  const {
-    replacementJobId,
-    replacementStatus,
-    attemptFailure,
-    judgeSwitchable,
-    sourceJudge,
-  } = state.data;
-  const active = replacementStatus === "pending" || replacementStatus === "running";
+  const { attemptFailure, judgeSwitchable, sourceJudge } = state.data;
   const replacement = replacementJobId ? (
     <Link href={`/runs?q=${encodeURIComponent(replacementJobId)}`} className="inline-flex">
       <Chip tone={active ? "accent" : replacementStatus === "succeeded" ? "ok" : "err"}>
@@ -166,21 +203,13 @@ export function TrialGradingRetryControl({
     <>
       {replacement}
       {repeats ? (
-        <span
-          className="font-mono text-[10.5px] text-warn"
-          title={attemptFailure.message ?? attemptFailure.code}
-        >
-          {attemptFailure.message ?? attemptFailure.code} · retrying with the
-          same judge will fail again
-        </span>
+        <FailureNote failure={attemptFailure}>
+          retrying with the same judge will fail again
+        </FailureNote>
       ) : verifierFailed ? (
-        <span
-          className="font-mono text-[10.5px] text-warn"
-          title={attemptFailure.message ?? attemptFailure.code}
-        >
-          {attemptFailure.message ?? attemptFailure.code} · not a judge problem;
-          a regrade repeats it until the task is fixed
-        </span>
+        <FailureNote failure={attemptFailure}>
+          not a judge problem; a regrade repeats it until the task is fixed
+        </FailureNote>
       ) : sourceJudge === null ? (
         // A deterministic verifier regrades fine without a judge; a
         // judge-graded task finishes unscored again, so say which risk applies.

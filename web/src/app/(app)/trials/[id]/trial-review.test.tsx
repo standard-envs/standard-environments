@@ -295,18 +295,40 @@ it("hides judge switching when the server says the source judge cannot change", 
   ).not.toBeInTheDocument();
 });
 
+const REPLACEMENT_JOB = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
+
+function jobRow(jobId: string, status: string) {
+  return {
+    job_id: jobId,
+    task_id: null,
+    submitted_at: "2026-09-15T16:00:00+00:00",
+    kind: "grading-retry",
+    status,
+    environment: "docker",
+  };
+}
+
 it("polls an active replacement to its terminal state without a remount", async () => {
   // Codex PR 395 r3: refetch-on-focus is off app-wide, so the chip must poll.
-  let reads = 0;
+  // Codex PR 395 r6: the poll reads the job row, not the whole trial detail.
+  let jobReads = 0;
+  let trialReads = 0;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async () => {
-      reads += 1;
+    vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes("/jobs/")) {
+        jobReads += 1;
+        return Response.json(
+          jobRow(REPLACEMENT_JOB, jobReads >= 2 ? "succeeded" : "running"),
+        );
+      }
+      trialReads += 1;
+      const settled = jobReads >= 2;
       return Response.json({
-        grading_retryable: reads >= 2,
-        grading_retry_reason: reads >= 2 ? null : "grading replacement is active",
-        grading_retry_job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
-        grading_retry_job_status: reads >= 2 ? "succeeded" : "pending",
+        grading_retryable: settled,
+        grading_retry_reason: settled ? null : "grading replacement is active",
+        grading_retry_job_id: REPLACEMENT_JOB,
+        grading_retry_job_status: settled ? "succeeded" : "pending",
       });
     }),
   );
@@ -327,6 +349,106 @@ it("polls an active replacement to its terminal state without a remount", async 
     await screen.findByRole("link", { name: "grading retry succeeded" }, { timeout: 5000 }),
   ).toBeInTheDocument();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["trial", TRIAL] });
+  await screen.findByRole("button", { name: "Retry grading" });
+  // One read to learn of the replacement, one after it finished; every tick
+  // in between hit the job row.
+  expect(trialReads).toBe(2);
+  expect(jobReads).toBeGreaterThanOrEqual(2);
+});
+
+it("refreshes again when a second replacement lands with the same terminal status", async () => {
+  // Codex PR 395 r6: succeeded -> succeeded under a new job id is a second
+  // finish; keying the refresh on status alone would miss it.
+  const SECOND_JOB = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
+  let posts = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        posts += 1;
+        return Response.json({
+          job_id: posts === 1 ? REPLACEMENT_JOB : SECOND_JOB,
+          status: "pending",
+          retry_of_trial_id: TRIAL,
+        });
+      }
+      if (String(input).includes("/jobs/")) {
+        return Response.json(jobRow(SECOND_JOB, "succeeded"));
+      }
+      return Response.json({
+        grading_retryable: true,
+        grading_retry_reason: null,
+        grading_retry_job_id:
+          posts === 0 ? null : posts === 1 ? REPLACEMENT_JOB : SECOND_JOB,
+        grading_retry_job_status: posts === 0 ? null : "succeeded",
+      });
+    }),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Retry grading" }),
+  );
+  await waitFor(() =>
+    expect(
+      invalidate.mock.calls.filter(
+        ([f]) => JSON.stringify(f?.queryKey) === JSON.stringify(["trial", TRIAL]),
+      ),
+    ).toHaveLength(1),
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Retry grading" }),
+  );
+  await waitFor(() =>
+    expect(
+      invalidate.mock.calls.filter(
+        ([f]) => JSON.stringify(f?.queryKey) === JSON.stringify(["trial", TRIAL]),
+      ),
+    ).toHaveLength(2),
+  );
+});
+
+it("clips a long failure message in the header and keeps the full text in the tooltip", async () => {
+  // Codex PR 395 r6: the header is a fixed 45px row; a provider error can be
+  // hundreds of characters.
+  const message = `judge refused: ${"x".repeat(400)}`;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        grading_retryable: true,
+        grading_retry_reason: null,
+        grading_retry_job_id: null,
+        attempt_failure: {
+          phase: "verifier",
+          code: "judge_model_unsupported",
+          message,
+          retryable: false,
+        },
+      }),
+    ),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  const note = await screen.findByTitle(message);
+  expect(note).toHaveClass("max-w-[28rem]");
+  expect(screen.getByText(message)).toHaveClass("truncate");
+  expect(screen.getByText(/same judge will fail again/)).toBeInTheDocument();
 });
 
 it("keeps the ordinary retry for a non-judge verifier failure", async () => {
