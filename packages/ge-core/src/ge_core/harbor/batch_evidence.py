@@ -122,9 +122,18 @@ def tree_digest(root: Path) -> str | None:
 
 
 def strict_tree_digest(
-    root: Path, *, max_bytes: int | None = None, max_entries: int | None = None
+    root: Path,
+    *,
+    max_bytes: int | None = None,
+    max_entries: int | None = None,
+    max_manifest_bytes: int | None = None,
 ) -> str:
-    entries = tree_entries(root, max_bytes=max_bytes, max_entries=max_entries)
+    entries = tree_entries(
+        root,
+        max_bytes=max_bytes,
+        max_entries=max_entries,
+        max_manifest_bytes=max_manifest_bytes,
+    )
     return digest_bytes(encode_layer_manifest(entries))
 
 

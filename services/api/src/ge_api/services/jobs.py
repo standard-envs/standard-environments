@@ -109,7 +109,7 @@ from ge_core.harbor.launch_options import (
     LaunchOptionRefused,
     admit_launch_options,
 )
-from ge_core.layer_manifest import LayerManifestError
+from ge_core.layer_manifest import MAX_LAYER_MANIFEST_BYTES, LayerManifestError
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
@@ -173,6 +173,9 @@ REGRADE_EVIDENCE_MAX_BYTES = 2 * 1024**3
 #: Most tree entries a worker-local regrade will list; empty files bypass the
 #: byte bound (Codex PR 397 r2). Matches the trial artifact snapshot default.
 REGRADE_EVIDENCE_MAX_ENTRIES = 100_000
+#: Path metadata is unbounded by file size (Codex PR 397 r3): the manifest a
+#: regrade digests may not exceed what any layer-manifest reader accepts.
+REGRADE_EVIDENCE_MAX_MANIFEST_BYTES = MAX_LAYER_MANIFEST_BYTES
 #: Lanes whose Harbor process runs on this worker, so a regrade symlinks the
 #: retained trial tree instead of a `cas:` reference (the docker lane serves gke).
 WORKER_LOCAL_ENVIRONMENTS = frozenset(
@@ -1290,6 +1293,7 @@ async def _local_regrade_evidence_digest(source: JobSubmission, trial: Trial) ->
                 trial_dir,
                 max_bytes=REGRADE_EVIDENCE_MAX_BYTES,
                 max_entries=REGRADE_EVIDENCE_MAX_ENTRIES,
+                max_manifest_bytes=REGRADE_EVIDENCE_MAX_MANIFEST_BYTES,
             )
         except OSError as exc:
             raise JobSubmissionRefused(

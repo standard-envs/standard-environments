@@ -8,7 +8,11 @@ from pathlib import Path
 import pytest
 
 from ge_core.harbor.batch_evidence import strict_tree_digest
-from ge_core.layer_manifest import LayerManifestError, tree_entries
+from ge_core.layer_manifest import (
+    LayerManifestError,
+    encode_layer_manifest,
+    tree_entries,
+)
 
 
 def _tree(root: Path) -> None:
@@ -49,3 +53,23 @@ def test_tree_entries_refuse_too_many_entries_even_when_empty(tmp_path: Path) ->
         tree_entries(tmp_path, max_bytes=0, max_entries=7)
     assert len(tree_entries(tmp_path, max_entries=8)) == 8
     assert strict_tree_digest(tmp_path, max_entries=8) == strict_tree_digest(tmp_path)
+
+
+def test_tree_entries_refuse_a_tree_whose_manifest_would_be_too_large(
+    tmp_path: Path,
+) -> None:
+    # Codex PR 397 r3: path metadata is unbounded by file size or count; the
+    # encoded manifest is charged per entry before any path is listed.
+    deep = tmp_path / ("n" * 200) / ("m" * 200)
+    deep.mkdir(parents=True)
+    for index in range(4):
+        (deep / f"empty-{index}").write_bytes(b"")
+
+    assert tree_entries(tmp_path, max_bytes=0, max_entries=6)
+    with pytest.raises(LayerManifestError, match="manifest exceeds"):
+        tree_entries(tmp_path, max_bytes=0, max_entries=6, max_manifest_bytes=2000)
+    entries = tree_entries(tmp_path, max_manifest_bytes=8 * 1024)
+    assert len(encode_layer_manifest(entries)) <= 8 * 1024
+    assert strict_tree_digest(tmp_path, max_manifest_bytes=8 * 1024) == (
+        strict_tree_digest(tmp_path)
+    )

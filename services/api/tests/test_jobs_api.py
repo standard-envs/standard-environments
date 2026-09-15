@@ -3332,6 +3332,29 @@ async def test_a_regrade_refuses_retained_outputs_with_too_many_entries(
     )
 
 
+async def test_a_regrade_refuses_retained_outputs_with_an_oversized_manifest(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 397 r3: long names on empty files pass the byte and entry
+    bounds; the manifest the API would encode is bounded as well."""
+    _, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="long-names"
+    )
+    (trial_dir / "agent" / ("n" * 200)).write_bytes(b"")
+    monkeypatch.setattr(
+        "ge_api.services.jobs.REGRADE_EVIDENCE_MAX_MANIFEST_BYTES", 1024
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "retained agent outputs exceed the regrade evidence bound"
+    )
+
+
 async def test_regrading_a_replacement_keeps_its_own_judge(
     client, api_app, session, users, task, tmp_path
 ) -> None:
