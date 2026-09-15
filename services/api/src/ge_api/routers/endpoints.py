@@ -22,6 +22,7 @@ from ge_api.schemas import (
     EndpointUpdate,
 )
 from ge_api.services.endpoints import (
+    EditSuperseded,
     EndpointForbidden,
     EndpointNotFound,
     EndpointRefused,
@@ -284,7 +285,12 @@ async def update_user_endpoint(
             endpoint,
             transport=getattr(request.app.state, "endpoint_transport", None),
             resolver=getattr(request.app.state, "endpoint_resolver", None),
+            expected_routing=installed,
         )
+    except EditSuperseded:
+        # A newer edit owns the routing now; it probed and cleans up itself.
+        await _persist_partial(session)
+        return _read(endpoint)
     except EndpointRefused:
         # The gateway refused the re-registration of the rows now hidden; their
         # deployments still point at the pre-edit api_base/api_key.

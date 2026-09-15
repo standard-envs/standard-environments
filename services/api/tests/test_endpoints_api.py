@@ -1712,6 +1712,58 @@ async def test_a_label_only_edit_never_probes_an_undated_endpoint(
     assert len(api_app.state.endpoint_transport.calls) == calls_before
 
 
+async def test_a_superseded_reprobe_mutates_nothing(isolated_engine, api_app) -> None:
+    """PR 401 r5: the older edit's redundant probe must not clear the probe date or
+    disconnect the endpoint a newer edit already refreshed."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import ModelEndpoint, User
+    from ge_api.services.endpoints import (
+        EditSuperseded,
+        refresh_endpoint,
+        routing_snapshot,
+    )
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    dated = datetime(2026, 9, 15, 20, tzinfo=UTC)
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id="editor", role=Role.CONTRIBUTOR, display_name="Editor"))
+        await setup.flush()
+        endpoint = ModelEndpoint(
+            user_id="editor",
+            label="before",
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="https://old.example.com",
+            status=EndpointStatus.CONNECTED,
+            last_probe_at=dated,
+        )
+        setup.add(endpoint)
+
+    async with factory() as older, older.begin():
+        held = await older.get(ModelEndpoint, endpoint.endpoint_id)
+        installed = routing_snapshot(held)
+        async with factory() as newer, newer.begin():
+            row = await newer.get(ModelEndpoint, endpoint.endpoint_id)
+            row.public_url = "https://new.example.com"
+        with pytest.raises(EditSuperseded):
+            await refresh_endpoint(
+                older,
+                api_app.state.services.secrets,
+                api_app.state.services.settings,
+                None,
+                held,
+                transport=FakeServer({("GET", "/api/v1/models"): (500, {})}),
+                resolver=FakeResolver({"new.example.com": ("1.1.1.2",)}),
+                expected_routing=installed,
+            )
+        assert held.last_probe_at == dated
+        assert held.status is EndpointStatus.CONNECTED
+
+
 async def test_endpoint_and_judge_catalogs_are_private_reads(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:

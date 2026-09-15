@@ -82,6 +82,7 @@ __all__ = [
     "create_endpoint",
     "detach_stale_deployments",
     "effective_status",
+    "EditSuperseded",
     "edit_still_current",
     "endpoint_catalog",
     "gguf_format",
@@ -558,6 +559,10 @@ async def update_endpoint(
     return endpoint, old_ref, reprobe
 
 
+class EditSuperseded(EndpointRefused):
+    """A newer edit committed other routing; this edit's follow-up work is moot."""
+
+
 def routing_snapshot(endpoint: ModelEndpoint) -> tuple[str | None, str | None]:
     """The routing fields one edit installed, to detect a newer edit later."""
     return (endpoint.public_url, endpoint.upstream_key_secret_ref)
@@ -679,11 +684,15 @@ async def refresh_endpoint(
     *,
     transport: EndpointTransport | None = None,
     resolver: Resolver | None = None,
+    expected_routing: tuple[str | None, str | None] | None = None,
 ) -> tuple[ModelEndpoint, ProbeResult]:
-    """Probe the server, upsert its models, and register them on the gateway."""
+    """Probe the server, upsert its models, and register them on the gateway.
+    `expected_routing` makes a superseded edit's reprobe a no-op under the lock."""
     await _lock(session, endpoint)
     if endpoint.revoked_at is not None:
         raise EndpointRefused("a revoked endpoint cannot be refreshed")
+    if expected_routing is not None and routing_snapshot(endpoint) != expected_routing:
+        raise EditSuperseded("a newer edit changed the routing; nothing to reprobe")
     now = datetime.now(UTC)
     run_before = endpoint.relay_run_id
     target = await _probe_target(endpoint, store, settings, resolver or Resolver())
