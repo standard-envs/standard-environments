@@ -165,7 +165,7 @@ async def test_non_string_identity_fields_are_rejected_before_upsert(
 async def test_preserve_artifacts_translates_expected_io_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    job = object()
+    job = type("Job", (), {"output_dir": None})()
     trial = object()
 
     class Session:
@@ -199,7 +199,7 @@ async def test_preserve_artifacts_translates_expected_io_failure(
 async def test_preserve_artifacts_does_not_translate_programmer_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    job = object()
+    job = type("Job", (), {"output_dir": None})()
     trial = object()
 
     class Session:

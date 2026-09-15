@@ -1338,7 +1338,29 @@ class JobService:
                 # against bytes it did not grade -- so it keeps its own path.
                 await prepare_gate_run(session, job, storage=self._services.storage)
             elif job.kind == TRIAL_ANALYZE_KIND:
-                await prepare_trial_analysis(session, job)
+                api_settings = get_api_settings()
+
+                async def commit_analysis_claim() -> None:
+                    try:
+                        await session.commit()
+                    except Exception:
+                        await session.rollback()
+                        await session.refresh(job)
+                        raise
+
+                await prepare_trial_analysis(
+                    session,
+                    job,
+                    storage=self._services.storage,
+                    artifact_cache_root=(
+                        self._services.settings.bundle_root / "trial-artifacts"
+                    ),
+                    max_snapshot_bytes=api_settings.trial_artifact_snapshot_max_bytes,
+                    max_cache_bytes=api_settings.trial_artifact_cache_max_bytes,
+                    max_snapshot_files=api_settings.trial_artifact_snapshot_max_files,
+                    max_cache_files=api_settings.trial_artifact_cache_max_files,
+                    before_recovery=commit_analysis_claim,
+                )
             else:
                 if job.environment not in {
                     RunnerEnvironment.GCPBATCH.value,

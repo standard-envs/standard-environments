@@ -242,6 +242,7 @@ class _TrialEvidence:
 class _TrialCandidate:
     result: object
     evidence: _TrialEvidence
+    result_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,6 +345,7 @@ def _read_trial_results(
     expected_platform_job_id: UUID | None = None,
     expected_harbor_job_id: UUID | None = None,
     _publish_receipt: bool = False,
+    included_directories: frozenset[str] | None = None,
 ) -> _TrialReadBatch:
     """Read trials and retain an explicit count of files that could not parse."""
     if output_dir is None:
@@ -353,7 +355,12 @@ def _read_trial_results(
         return _TrialReadBatch([], 0)
     parsed: list[tuple[Path, dict[str, Any], UUID | None]] = []
     unreadable = 0
-    for result_path in sorted(root.glob("*/result.json")):
+    result_paths = (
+        (root / name / "result.json" for name in sorted(included_directories))
+        if included_directories is not None
+        else sorted(root.glob("*/result.json"))
+    )
+    for result_path in result_paths:
         try:
             raw_payload = json.loads(result_path.read_text())
         except (OSError, json.JSONDecodeError, RecursionError):
@@ -465,6 +472,7 @@ def _read_trial_results(
                         else None
                     ),
                 ),
+                result_path=result_path,
             )
         )
     return _TrialReadBatch(candidates, unreadable)

@@ -132,6 +132,31 @@ def _terminal_candidate(root: Path) -> _TrialCandidate:
     return candidate
 
 
+def test_trial_reader_limits_results_to_named_directories(tmp_path: Path) -> None:
+    first = _trial_payload()
+    first["id"] = "11111111-1111-4111-8111-111111111111"
+    first["trial_name"] = "z-trial"
+    second = _trial_payload()
+    second["id"] = "33333333-3333-4333-8333-333333333333"
+    second["trial_name"] = "a-trial"
+    excluded = _trial_payload()
+    excluded["id"] = "44444444-4444-4444-8444-444444444444"
+    excluded["trial_name"] = "excluded-trial"
+    for payload in (first, second, excluded):
+        _write_terminal_trial(tmp_path, payload, details={})
+
+    batch = _read_trial_results(
+        tmp_path,
+        included_directories=frozenset({"z-trial", "a-trial", "missing-trial"}),
+    )
+
+    assert [candidate.result["trial_name"] for candidate in batch.candidates] == [
+        "a-trial",
+        "z-trial",
+    ]
+    assert batch.unreadable == 1
+
+
 def test_trial_reader_wires_typed_trajectory_calls_into_evidence(
     tmp_path: Path,
 ) -> None:

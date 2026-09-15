@@ -87,12 +87,16 @@ class BuildInputs:
     runner_contract: str
     tag: str
     provider: str = "gcpbatch"
+    #: Wheels of the workspace members ge-core depends on (`ge-cloud-run-identity`
+    #: since #357): pip cannot install `-e ./packages/...` inside the build.
+    workspace_wheels: tuple[str, ...] = ()
 
     def build_args(self) -> dict[str, str]:
         return {
             "HARBOR_WHEEL": self.harbor_wheel,
             "REWARDKIT_WHEEL": self.rewardkit_wheel,
             "GE_CORE_WHEEL": self.ge_core_wheel,
+            "GE_WORKSPACE_WHEELS": " ".join(self.workspace_wheels),
             "HARBOR_COMMIT": self.harbor_commit,
             "GE_MANIFEST_SCHEMA": self.manifest_schema,
             "GE_CORE_VERSION": self.ge_core_version,
@@ -149,6 +153,67 @@ def ge_core_version() -> str:
     return str(data["project"]["version"])
 
 
+#: What ge-core needs at runtime, from `uv.lock`; harbor and rewardkit travel as
+#: wheels from the pinned fork commit, so they are never named here.
+REQUIREMENTS_EXPORT_ARGS: tuple[str, ...] = (
+    "export",
+    "--frozen",
+    "--no-hashes",
+    "--no-dev",
+    "--package",
+    "ge-core",
+    "--no-emit-package",
+    "harbor",
+    "--no-emit-package",
+    "harbor-rewardkit",
+)
+
+
+def _uv_export(*extra: str) -> str:
+    return subprocess.run(
+        ["uv", *REQUIREMENTS_EXPORT_ARGS, *extra],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def workspace_members(export_text: str) -> list[str]:
+    """Repo-relative paths of the editable (`-e ./...`) members in an export."""
+    members: list[str] = []
+    for raw in export_text.splitlines():
+        line = raw.strip()
+        if not line.startswith("-e "):
+            continue
+        path = line[3:].strip()
+        if not path.startswith("./"):
+            raise PinMismatch(f"unexpected editable requirement: {line!r}")
+        members.append(path[2:])
+    return members
+
+
+def export_workspace_members() -> list[str]:
+    """Workspace members ge-core depends on, other than ge-core itself."""
+    return workspace_members(_uv_export("--no-emit-project"))
+
+
+def export_requirements() -> str:
+    """`requirements.txt` for the image: every workspace member left out, since
+    each one is staged as a wheel and installed with `--no-deps`."""
+    return _uv_export("--no-emit-workspace")
+
+
+def _wheel_key(project_dir: Path) -> str:
+    import re
+    import tomllib
+
+    name = tomllib.loads((project_dir / "pyproject.toml").read_text())["project"][
+        "name"
+    ]
+    return re.sub(r"[-_.]+", "_", str(name)).lower()
+
+
 def stage(stage_dir: Path = STAGE_DIR, *, allow_dirty: bool = False) -> BuildInputs:
     _refuse_if_dirty(allow_dirty=allow_dirty)
     pin = HarborPin.parse(declared_harbor_spec(), distribution="harbor")
@@ -190,35 +255,20 @@ def stage(stage_dir: Path = STAGE_DIR, *, allow_dirty: bool = False) -> BuildInp
                 cwd=source,
                 check=True,
             )
-    subprocess.run(
-        ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage_dir)],
-        cwd=GE_CORE,
-        check=True,
-    )
-    requirements = subprocess.run(
-        [
-            "uv",
-            "export",
-            "--frozen",
-            "--no-hashes",
-            "--no-dev",
-            "--package",
-            "ge-core",
-            "--no-emit-project",
-            "--no-emit-package",
-            "harbor",
-            "--no-emit-package",
-            "harbor-rewardkit",
-        ],
-        cwd=REPO_ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    (stage_dir / "requirements.txt").write_text(requirements)
+    members = export_workspace_members()
+    for project in (GE_CORE, *(REPO_ROOT / rel for rel in members)):
+        subprocess.run(
+            ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage_dir)],
+            cwd=project,
+            check=True,
+        )
+    (stage_dir / "requirements.txt").write_text(export_requirements())
 
     wheels = {w.name.split("-", 1)[0]: w.name for w in stage_dir.glob("*.whl")}
     try:
+        workspace_wheels = tuple(
+            wheels[_wheel_key(REPO_ROOT / rel)] for rel in sorted(members)
+        )
         return BuildInputs(
             harbor_url=pin.url,
             harbor_commit=pin.commit,
@@ -232,6 +282,7 @@ def stage(stage_dir: Path = STAGE_DIR, *, allow_dirty: bool = False) -> BuildInp
             built_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             runner_contract=runner_contract_digest(REPO_ROOT),
             tag="",
+            workspace_wheels=workspace_wheels,
         )
     except KeyError as exc:
         raise PinMismatch(f"staged wheels {sorted(wheels)} lack {exc}") from exc

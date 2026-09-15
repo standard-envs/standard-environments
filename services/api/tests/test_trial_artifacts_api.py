@@ -53,6 +53,17 @@ AGENT = "antigravity-cli"
 LEAKED = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
 
 
+class _StorageMustNotBeRead:
+    def __init__(self, context: str) -> None:
+        self.context = context
+
+    async def materialise_dir(self, digest, target):
+        raise AssertionError(f"{self.context} read {digest} into {target}")
+
+    async def extract_dir(self, digest, target):
+        raise AssertionError(f"{self.context} read {digest} into {target}")
+
+
 def _private(path: Path) -> Path:
     """Make a synthetic artifact satisfy the production reader's file contract."""
     path.chmod(0o600)
@@ -843,6 +854,130 @@ async def test_a_trial_with_no_job_or_no_output_dir_has_no_traces(
     )
 
     assert response.status_code == 404, response.text
+
+
+async def test_imported_trial_rematerialises_snapshot_from_object_storage(
+    client, session, users, tmp_path, api_app
+) -> None:
+    """An importer machine's cache path is a locator hint, not durable state."""
+    task = await _task(
+        session, name="portable-import", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+
+    source = Path(job.output_dir)
+    source_trial = source / trial.trial_name
+    trajectory = {
+        "schema_version": "ATIF-v1.7",
+        "agent": {"name": AGENT},
+        "steps": [
+            {"step_id": step_id, "source": "agent", "message": f"step {step_id}"}
+            for step_id in range(1, 10)
+        ],
+    }
+    (source_trial / "agent/trajectory.json").write_text(json.dumps(trajectory))
+    _write_output_file(source_trial, payload=b"portable retained output\n")
+    snapshot = tmp_path / "retained-snapshot"
+    snapshot.mkdir()
+    (snapshot / "harbor.log").write_text("retained importer log\n")
+    os.rename(source_trial, snapshot / trial.trial_name)
+    stored = await api_app.state.services.storage.put_dir_layered(snapshot)
+
+    # This absolute prefix belongs to the CLI importer host and deliberately
+    # does not exist on the API host. The content-addressed leaf is portable.
+    job.output_dir = f"/other-host/cli-cache/{stored.digest.replace(':', '-')}"
+    await session.flush()
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+    recorded = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json",
+        headers=as_user(RUNNER),
+    )
+    downloaded = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json/download",
+        headers=as_user(RUNNER),
+    )
+    output = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/artifacts/final.md",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert {row["name"] for row in response.json()} >= {
+        "agent/trajectory.json",
+        f"agent/{AGENT}.txt",
+        "harbor.log",
+        "artifacts/final.md",
+    }
+    assert recorded.status_code == 200, recorded.text
+    assert len(json.loads(recorded.json()["text"])["steps"]) == 9
+    assert downloaded.status_code == 200, downloaded.text
+    assert len(json.loads(downloaded.text)["steps"]) == 9
+    assert output.status_code == 200, output.text
+    assert output.json()["text"] == "portable retained output\n"
+
+
+async def test_artifact_authorization_precedes_retained_snapshot_recovery(
+    client, session, users, tmp_path, api_app, monkeypatch
+) -> None:
+    task = await _task(
+        session, name="private-portable", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None
+    job.output_dir = "/other-host/cache/sha256-" + "a" * 64
+    await session.flush()
+    monkeypatch.setattr(
+        api_app.state,
+        "artifact_storage",
+        _StorageMustNotBeRead("unauthorized request"),
+    )
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts", headers=as_user(STRANGER)
+    )
+
+    assert response.status_code == 404, response.text
+
+
+async def test_ordinary_local_and_missing_non_digest_paths_do_not_read_storage(
+    client, session, users, tmp_path, api_app, monkeypatch
+) -> None:
+    local_task = await _task(
+        session, name="ordinary-local-path", visibility=TaskVisibility.PRIVATE
+    )
+    local_trial = await _run(session, tmp_path, task=local_task)
+    missing_task = await _task(
+        session, name="ordinary-missing-path", visibility=TaskVisibility.PRIVATE
+    )
+    missing_trial = await _run(
+        session, tmp_path, task=missing_task, trial_name="widget__missing"
+    )
+    missing_job = await session.get(JobSubmission, missing_trial.job_id)
+    assert missing_job is not None
+    missing_job.output_dir = "/other-host/cache/not-a-content-digest"
+    await session.flush()
+    monkeypatch.setattr(
+        api_app.state,
+        "artifact_storage",
+        _StorageMustNotBeRead("ordinary path"),
+    )
+
+    local = await client.get(
+        f"/trials/{local_trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+    missing = await client.get(
+        f"/trials/{missing_trial.trial_id}/artifacts", headers=as_user(RUNNER)
+    )
+
+    assert local.status_code == 200, local.text
+    assert missing.status_code == 200, missing.text
+    assert missing.json() == []
 
 
 def test_safe_cut_covers_every_multiline_scrub_shape() -> None:

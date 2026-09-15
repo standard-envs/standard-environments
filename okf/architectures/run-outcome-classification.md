@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-13T16:40:55Z"
+timestamp: "2026-09-14T20:22:13Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-14T19:12:35Z"
-  method: "hooks.ts start() forwards modelEffort; run outcome and dataset publication paths unchanged, web suites 1030 green; then as before: projected transcript: any single-agent-step trajectory re-folds, not only oversize ones; web asks for the fold on that shape; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: PR348 late-review re-attestation: transient BYOK aliases are canonicalized in job aggregates before replay authentication and persistence. Trial outcome authority is unchanged; the focused API check passed."
+  at: "2026-09-14T20:22:13Z"
+  method: "Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -195,6 +195,19 @@ principal, cost ownership, and terminal analysis timestamp even when another
 administrator invokes it later. The admin-only CLI apply is also the explicit
 operator trust boundary for historical subscription trajectories; it creates
 or verifies the durable `CliJobImport` provenance in the same transaction.
+
+Historical CLI snapshots are durable in shared content-addressed object
+storage. Their `JobSubmission.output_dir` may retain an absolute cache path
+from the importer host; that prefix is a cache hint rather than the evidence
+authority. After authorizing the trial, artifact readers use the path directly
+when it exists. If it is unavailable and its leaf decodes through
+`ge_core.bundle.digest_from_bundle_path`, they materialize that exact snapshot
+under the serving API's own `bundle_root/trial-artifacts` cache. The existing
+bundle materializer verifies content and atomically converges concurrent reads.
+Non-content-addressed runner paths keep their local behavior. Imported runs are
+shown as recorded trajectory playback; this recovery does not synthesize live
+events or alter outcome classification. Worker-side completed-trial analysis
+uses the same digest recovery before assembling its scrubbed analyzer input.
 
 ## Backfill
 

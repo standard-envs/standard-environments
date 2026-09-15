@@ -19,6 +19,8 @@ ARG BUILDX_SHA256=48af8a397ebd60178778bf63611dbcebe5f5e7a9be90eb9147b24b95874557
 ARG DENO_VERSION=v2.9.5
 ARG DENO_SHA256=8b010a3b1a4a0188a67cdb8a7a27348b2a501af78aec7fc74f2ace167368d530
 ARG GE_CORE_WHEEL
+# Workspace members ge-core depends on, as wheels; `-e ./...` cannot install here.
+ARG GE_WORKSPACE_WHEELS=""
 ARG HARBOR_WHEEL
 ARG REWARDKIT_WHEEL
 ARG HARBOR_COMMIT
@@ -64,6 +66,9 @@ RUN set -eux; \
     pip install --no-cache-dir --requirement /stage/requirements.txt; \
     pip install --no-cache-dir --no-deps \
       "/stage/${HARBOR_WHEEL}" "/stage/${REWARDKIT_WHEEL}" "/stage/${GE_CORE_WHEEL}"; \
+    for wheel in ${GE_WORKSPACE_WHEELS}; do \
+      pip install --no-cache-dir --no-deps "/stage/${wheel}"; \
+    done; \
     rm -rf /stage; \
     harbor --version; \
     python -c "import ge_core.gcp_batch.runner, harbor; print('runner import ok')"

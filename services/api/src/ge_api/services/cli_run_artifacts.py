@@ -199,6 +199,43 @@ def _source_task_hints(run: Mapping[str, Any]) -> dict[str, str]:
     return hints
 
 
+@dataclass(frozen=True, slots=True)
+class _TrialSelection:
+    selected: frozenset[str]
+    excluded: frozenset[str]
+
+
+def _trial_selection(run: Mapping[str, Any]) -> _TrialSelection | None:
+    if "selected_trials" not in run:
+        if "excluded_trials" in run:
+            raise ValueError("excluded_trials requires selected_trials")
+        return None
+    raw_selected = run["selected_trials"]
+    if (
+        not isinstance(raw_selected, list)
+        or not raw_selected
+        or any(not isinstance(value, str) or not value for value in raw_selected)
+        or len(raw_selected) != len(set(raw_selected))
+    ):
+        raise ValueError("selected_trials must be a non-empty list of unique names")
+    selected = frozenset(cast(list[str], raw_selected))
+
+    if "excluded_trials" in run:
+        raw_excluded = run["excluded_trials"]
+        if (
+            not isinstance(raw_excluded, list)
+            or any(not isinstance(value, str) or not value for value in raw_excluded)
+            or len(raw_excluded) != len(set(raw_excluded))
+        ):
+            raise ValueError("excluded_trials must be a list of unique names")
+        excluded = frozenset(cast(list[str], raw_excluded))
+        if selected.intersection(excluded):
+            raise ValueError("selected_trials and excluded_trials must be disjoint")
+    else:
+        excluded = frozenset()
+    return _TrialSelection(selected, excluded)
+
+
 def _uuid(value: object) -> UUID | None:
     try:
         return UUID(str(value))
@@ -206,21 +243,100 @@ def _uuid(value: object) -> UUID | None:
         return None
 
 
-def _candidate_map(batch: Any) -> dict[str, _TrialCandidate]:
+def _candidate_map(
+    batch: Any,
+    *,
+    root: Path,
+    included_directories: frozenset[str] | None = None,
+    included_task_names: frozenset[str] | None = None,
+) -> tuple[dict[str, _TrialCandidate], int]:
     candidates: dict[str, _TrialCandidate] = {}
-    duplicates: set[str] = set()
+    unbound = 0
     for candidate in batch.candidates:
         if not isinstance(candidate.result, dict):
             continue
-        trial_name = candidate.result.get("trial_name")
-        if not isinstance(trial_name, str) or not trial_name:
+        source_name = (
+            candidate.result_path.parent.name
+            if candidate.result_path is not None
+            else None
+        )
+        if included_directories is not None and source_name not in included_directories:
+            continue
+        task_name = candidate.result.get("task_name")
+        if included_task_names is not None and task_name not in included_task_names:
+            continue
+        raw_trial_name = candidate.result.get("trial_name")
+        if not isinstance(raw_trial_name, str) or not raw_trial_name:
+            continue
+        try:
+            trial_name = _bound_trial_name(candidate, root=root)
+        except ValueError:
+            if included_directories is not None:
+                raise
+            unbound += 1
             continue
         if trial_name in candidates:
-            duplicates.add(trial_name)
+            raise ValueError("source job contains duplicate trial names")
         candidates[trial_name] = candidate
-    for trial_name in duplicates:
-        candidates.pop(trial_name, None)
-    return candidates
+    return candidates, unbound
+
+
+def _bound_trial_name(candidate: _TrialCandidate, *, root: Path) -> str:
+    if not isinstance(candidate.result, Mapping):
+        raise ValueError("trial result has no trial name")
+    trial_name = candidate.result.get("trial_name")
+    if not isinstance(trial_name, str) or not trial_name:
+        raise ValueError("trial result has no trial name")
+    try:
+        expected = root / trial_name / "result.json"
+        if candidate.result_path != expected or not expected.resolve(
+            strict=True
+        ).is_relative_to(root.resolve(strict=True)):
+            raise ValueError
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError("trial result is not bound to its source directory") from exc
+    return trial_name
+
+
+def _assert_unique_trial_identities(
+    directory: Path,
+    trial_names: frozenset[str],
+    selected_trial_names: frozenset[str],
+) -> None:
+    """Reject UUID reuse without loading excluded trials' auxiliary evidence."""
+    trial_ids: set[UUID] = set()
+    for trial_name in sorted(trial_names):
+        result_path = directory / trial_name / "result.json"
+        if result_path.is_symlink():
+            if trial_name in selected_trial_names:
+                raise ValueError("selected trial result is symlinked")
+            continue
+        try:
+            payload, _raw = _read_json_object(result_path)
+        except (OSError, ValueError, RecursionError):
+            continue
+        trial_id = _uuid(payload.get("id"))
+        if trial_id is None:
+            continue
+        if trial_id in trial_ids:
+            raise ValueError("source job contains duplicate trial identities")
+        trial_ids.add(trial_id)
+
+
+def _assert_symlink_free_selected_source_trial(directory: Path) -> None:
+    """Keep selected source evidence compatible with regular-tree preservation."""
+    if stat.S_ISLNK(directory.lstat().st_mode):
+        raise ValueError("selected source trial directory is symlinked")
+    for root, directory_names, file_names in os.walk(directory, followlinks=False):
+        root_path = Path(root)
+        for name in (*directory_names, *file_names):
+            child = root_path / name
+            if stat.S_ISLNK(child.lstat().st_mode) and not (
+                root_path == directory and name == "result.json"
+            ):
+                raise ValueError(
+                    "selected source trial contains a symlinked evidence path"
+                )
 
 
 def _report_core(report: Mapping[str, Any]) -> str:
@@ -264,14 +380,76 @@ def _analysis_report_core(value: object) -> str | None:
     return _report_core(value)
 
 
-def _assert_symlink_free_analysis_job(directory: Path) -> None:
+def _assert_symlink_free_analysis_job(
+    directory: Path, *, included_directories: frozenset[str] | None = None
+) -> None:
     """Keep generic result loading inside the retained analyzer job tree."""
     for root, directory_names, file_names in os.walk(directory, followlinks=False):
         root_path = Path(root)
+        if root_path == directory and included_directories is not None:
+            directory_names[:] = [
+                name for name in directory_names if name in included_directories
+            ]
         for name in (*directory_names, *file_names):
             child = root_path / name
             if stat.S_ISLNK(child.lstat().st_mode):
                 raise ValueError("analysis job contains a symlinked evidence path")
+
+
+def _selected_analysis_directories(
+    directory: Path,
+    selection: _TrialSelection | None,
+    trial_ids: set[UUID],
+) -> frozenset[str] | None:
+    if selection is None:
+        return None
+    known_trial_names = selection.selected | selection.excluded
+    included: set[str] = set()
+    for child in directory.iterdir():
+        if child.is_symlink():
+            raise ValueError("analysis trial directory is symlinked")
+        if not child.is_dir() or not (child / "lock.json").exists():
+            continue
+        result_path = child / "result.json"
+        if result_path.is_symlink():
+            raise ValueError("analysis trial result is symlinked")
+        try:
+            payload, _raw = _read_json_object(result_path)
+        except (OSError, ValueError) as exc:
+            raise ValueError("analysis trial result is unreadable") from exc
+        task_name = payload.get("task_name")
+        if not isinstance(task_name, str) or not task_name.startswith("analyze-"):
+            raise ValueError("analysis trial has no target identity")
+        target = task_name.removeprefix("analyze-")
+        if target not in known_trial_names:
+            raise ValueError("analysis trial targets an unknown source trial")
+        trial_id = _uuid(payload.get("id"))
+        if target in selection.excluded:
+            if trial_id is not None:
+                if trial_id in trial_ids:
+                    raise ValueError("analysis job contains duplicate trial identities")
+                trial_ids.add(trial_id)
+            continue
+        if trial_id is None:
+            raise ValueError("analysis trial has no UUID identity")
+        if trial_id in trial_ids:
+            raise ValueError("analysis job contains duplicate trial identities")
+        trial_ids.add(trial_id)
+        trial_name = payload.get("trial_name")
+        if not isinstance(trial_name, str) or not trial_name:
+            raise ValueError("selected analysis trial has no trial name")
+        try:
+            expected = directory / trial_name / "result.json"
+            if result_path != expected or not expected.resolve(
+                strict=True
+            ).is_relative_to(directory.resolve(strict=True)):
+                raise ValueError
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ValueError(
+                "selected analysis trial is not bound to its directory"
+            ) from exc
+        included.add(child.name)
+    return frozenset(included)
 
 
 def _embedded_analysis_cores(path: Path) -> frozenset[str]:
@@ -318,9 +496,24 @@ def _embedded_analysis_cores(path: Path) -> frozenset[str]:
     return frozenset(cores)
 
 
-def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
+def _analysis_index(
+    jobs_root: Path,
+    value: object,
+    *,
+    selection: _TrialSelection | None,
+    trial_ids: set[UUID],
+) -> _AnalysisIndex:
     directory, job_ref = _job_directory(jobs_root, value)
-    _assert_symlink_free_analysis_job(directory)
+    included_directories = _selected_analysis_directories(
+        directory, selection, trial_ids
+    )
+    selected_trial_names = selection.selected if selection is not None else None
+    known_trial_names = (
+        selection.selected | selection.excluded if selection is not None else None
+    )
+    _assert_symlink_free_analysis_job(
+        directory, included_directories=included_directories
+    )
     job_payload, job_raw = _read_json_object(directory / "result.json")
     job_id = _uuid(job_payload.get("id"))
     if job_id is None:
@@ -336,17 +529,36 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
         target = value.get("trial_name")
         if not isinstance(target, str) or not target:
             continue
+        if known_trial_names is not None and target not in known_trial_names:
+            raise ValueError("analysis aggregate targets an unknown source trial")
+        if selected_trial_names is not None and target not in selected_trial_names:
+            continue
         reports.setdefault(target, []).append(
             (cast(dict[str, Any], value), aggregate_raw)
         )
 
-    batch = _read_trial_results(directory)
+    batch = _read_trial_results(directory, included_directories=included_directories)
+    if selection is not None and batch.unreadable:
+        raise ValueError("analysis trial result is unreadable")
     candidate_by_target_core: dict[
         tuple[str, str], list[tuple[str, _TrialCandidate]]
     ] = {}
     legacy_targets: set[str] = set()
-    for trial_name, candidate in _candidate_map(batch).items():
+    report_cores = {
+        (target, _report_core(report))
+        for target, attempts in reports.items()
+        for report, _raw in attempts
+    }
+    seen_trial_names: set[str] = set()
+    for candidate in batch.candidates:
         if not isinstance(candidate.result, Mapping):
+            continue
+        source_name = (
+            candidate.result_path.parent.name
+            if candidate.result_path is not None
+            else None
+        )
+        if source_name is None:
             continue
         task_name = candidate.result.get("task_name")
         if not isinstance(task_name, str) or not task_name.startswith("analyze-"):
@@ -354,20 +566,41 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
         target = task_name.removeprefix("analyze-")
         if not target:
             continue
+        if selected_trial_names is not None and target not in selected_trial_names:
+            continue
+        trial_name = (
+            _bound_trial_name(candidate, root=directory)
+            if selection is not None
+            else None
+        )
+        if trial_name is not None:
+            if trial_name in seen_trial_names:
+                raise ValueError("source job contains duplicate trial names")
+            seen_trial_names.add(trial_name)
         artifact_paths = (
-            directory / trial_name / "artifacts/analysis.json",
-            directory / trial_name / "analysis.json",
+            directory / source_name / "artifacts/analysis.json",
+            directory / source_name / "analysis.json",
         )
         artifact_path = next((path for path in artifact_paths if path.exists()), None)
         if artifact_path is None:
             legacy_targets.add(target)
             cores = _embedded_analysis_cores(
-                directory / trial_name / "agent/trajectory.json"
+                directory / source_name / "agent/trajectory.json"
             )
         else:
             artifact, _ = _read_json_object(artifact_path)
             cores = frozenset({_report_core(artifact)})
-        for core in cores:
+        retained_cores = frozenset(
+            core for core in cores if (target, core) in report_cores
+        )
+        if not retained_cores:
+            continue
+        if trial_name is None:
+            trial_name = _bound_trial_name(candidate, root=directory)
+            if trial_name in seen_trial_names:
+                raise ValueError("source job contains duplicate trial names")
+            seen_trial_names.add(trial_name)
+        for core in retained_cores:
             candidate_by_target_core.setdefault((target, core), []).append(
                 (trial_name, candidate)
             )
@@ -387,7 +620,10 @@ def _analysis_index(jobs_root: Path, value: object) -> _AnalysisIndex:
 
 
 def _analysis_indexes(
-    jobs_root: Path, run: Mapping[str, Any]
+    jobs_root: Path,
+    run: Mapping[str, Any],
+    *,
+    selection: _TrialSelection | None,
 ) -> tuple[_AnalysisIndex, ...]:
     singular = run.get("analyze_job")
     plural = run.get("analyze_jobs")
@@ -403,7 +639,16 @@ def _analysis_indexes(
         raise ValueError("analyzer job references must be strings")
     if len(values) != len(set(cast(list[str], values))):
         raise ValueError("analyzer job references must be unique")
-    return tuple(_analysis_index(jobs_root, value) for value in values)
+    trial_ids: set[UUID] = set()
+    return tuple(
+        _analysis_index(
+            jobs_root,
+            value,
+            selection=selection,
+            trial_ids=trial_ids,
+        )
+        for value in values
+    )
 
 
 def _agent_and_model(payload: Mapping[str, Any]) -> tuple[str, str]:
@@ -616,7 +861,54 @@ def _inventory_dataset(
         source_job_id = _uuid(job_payload.get("id"))
         if source_job_id is None:
             raise ValueError("source job has no UUID identity")
-        analysis_indexes = _analysis_indexes(jobs_root, run)
+        selection = _trial_selection(run)
+        source_trial_paths = {
+            path.name: path
+            for path in source_directory.iterdir()
+            if path.is_dir() and (path / "lock.json").is_file()
+        }
+        source_trial_names = frozenset(source_trial_paths)
+        if selection is not None:
+            if selection.selected.difference(source_trial_names):
+                raise ValueError("selected trial is absent from the source job")
+            if selection.excluded.difference(source_trial_names):
+                raise ValueError("excluded trial is absent from the source job")
+            if selection.selected.union(selection.excluded) != source_trial_names:
+                raise ValueError(
+                    "selected_trials and excluded_trials must cover the source job"
+                )
+            for name in sorted(selection.selected):
+                _assert_symlink_free_selected_source_trial(source_trial_paths[name])
+            _assert_unique_trial_identities(
+                source_directory, source_trial_names, selection.selected
+            )
+        batch = _read_trial_results(
+            source_directory,
+            included_directories=(
+                selection.selected if selection is not None else None
+            ),
+        )
+        candidates, unbound_source_results = _candidate_map(
+            batch,
+            root=source_directory,
+            included_directories=(
+                selection.selected if selection is not None else None
+            ),
+        )
+        if selection is not None:
+            missing = selection.selected.difference(candidates)
+            if missing:
+                raise ValueError("selected trial is absent or unreadable")
+            candidates = {
+                trial_name: candidate
+                for trial_name, candidate in candidates.items()
+                if trial_name in selection.selected
+            }
+        analysis_indexes = _analysis_indexes(
+            jobs_root,
+            run,
+            selection=selection,
+        )
     except (OSError, ValueError) as exc:
         return None, [
             InventoryIssue(
@@ -627,8 +919,7 @@ def _inventory_dataset(
             )
         ]
 
-    batch = _read_trial_results(source_directory)
-    if batch.unreadable:
+    if batch.unreadable and selection is None:
         issues.append(
             InventoryIssue(
                 dataset_id,
@@ -637,9 +928,19 @@ def _inventory_dataset(
                 job_ref,
             )
         )
+    if unbound_source_results:
+        issues.append(
+            InventoryIssue(
+                dataset_id,
+                "source_trial_incomplete",
+                f"{unbound_source_results} source trial result(s) were not bound "
+                "to their directories",
+                job_ref,
+            )
+        )
     hints = _source_task_hints(run)
     trials: list[CliTrialArtifact] = []
-    for trial_name, candidate in sorted(_candidate_map(batch).items()):
+    for trial_name, candidate in sorted(candidates.items()):
         if not isinstance(candidate.result, dict):
             continue
         payload = candidate.result
