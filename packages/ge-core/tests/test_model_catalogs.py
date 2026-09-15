@@ -707,3 +707,77 @@ async def test_codex_api_catalog_keeps_a_rejected_key_unavailable(monkeypatch) -
     assert result.freshness is CatalogFreshness.UNAVAILABLE
     assert result.reason is CatalogUnavailableReason.CREDENTIAL_UNUSABLE
     assert result.models == ()
+
+
+async def test_codex_composite_never_counts_the_operator_key_as_platform_coverage() -> (
+    None
+):
+    """Codex (PR 391 r3): the operator OpenAI key is another account, so it is not
+    codex platform coverage: no credentialless CLI exposure, no startup warm."""
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.models.credential import CredentialProvider
+
+    composite = CodexModelsCatalog(
+        MODEL_PROVIDERS["codex"], _SecretStore(), platform_key="sk-operator"
+    )
+    assert composite.has_platform_key is False
+
+    service = build_model_catalog_service(
+        object(),
+        secret_store=_SecretStore(),
+        catalog_keys={CredentialProvider.OPENAI: "sk-operator"},
+    )
+    assert service.has_platform_key("codex") is False
+    assert "codex" not in service.platform_keyed_provider_ids()
+
+
+async def test_reaping_codex_drains_pipes_the_cancelled_readers_left_full(
+    monkeypatch,
+) -> None:
+    """Codex (PR 391 r3): cancellation kills the readers before `_reap` runs; the
+    reaper must drain the pipes itself or `wait()` never sees them disconnect."""
+    spawned = asyncio.Event()
+
+    class Process:
+        def __init__(self) -> None:
+            self.returncode: int | None = None
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+            self.reaped = False
+
+        def kill(self) -> None:
+            self.returncode = -9
+            # The child dies with unread output still buffered in both pipes.
+            self.stdout.feed_data(b"x" * 300_000)
+            self.stdout.feed_eof()
+            self.stderr.feed_data(b"warn")
+            self.stderr.feed_eof()
+
+        async def wait(self) -> int:
+            # asyncio resolves exit waiters only once every pipe is disconnected,
+            # which for a paused reader means once its buffer has been consumed.
+            while not (self.stdout.at_eof() and self.stderr.at_eof()):
+                await asyncio.sleep(0.01)
+            self.reaped = True
+            return -9
+
+    process = Process()
+
+    async def spawn(*args, **kwargs):
+        del args, kwargs
+        spawned.set()
+        return process
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", spawn)
+    task = asyncio.create_task(
+        CodexCliCatalog(MODEL_PROVIDERS["codex"]).list_models(
+            None, FreshnessRequirement.DISPLAY_ALLOW_STALE
+        )
+    )
+    await spawned.wait()
+    await asyncio.sleep(0)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert process.reaped

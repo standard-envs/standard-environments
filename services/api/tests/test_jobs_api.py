@@ -5269,3 +5269,108 @@ async def test_oauth_launch_with_two_non_default_api_keys_enumerates_with_its_oa
 
     assert response.status_code == 202, response.text
     assert seen == [oauth_id]
+
+
+async def test_an_oauth_launch_is_admitted_from_its_cli_list_when_the_key_is_rejected(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Codex (PR 391 r3): the sibling API key enumerates first; once the provider
+    rejects it, admission re-enumerates with the OAuth credential that launches."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import (
+        CodexModelsCatalog,
+        build_model_catalog_service,
+    )
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    row = MODEL_PROVIDERS["codex"]
+    seen: list[str] = []
+
+    class _FakeCli:
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del freshness
+            seen.append(credential.kind.value if credential else "none")
+            return ModelCatalog(
+                provider=row.credential_provider,
+                credential_id=None,
+                endpoint="codex debug models",
+                freshness=CatalogFreshness.FRESH,
+                models=(
+                    CatalogModel(
+                        provider_model_id="gpt-5.5",
+                        harbor_model_name="openai/gpt-5.5",
+                        display_name="gpt-5.5",
+                    ),
+                ),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=1,
+            )
+
+    def codex(provider, secret_store, *, refresh_seconds, platform_key):
+        return CodexModelsCatalog(
+            provider,
+            secret_store,
+            refresh_seconds=refresh_seconds,
+            transport=httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda r: httpx.Response(401, content=b"{}")
+                )
+            ),
+            platform_key=platform_key,
+            cli_catalog=_FakeCli(),
+        )
+
+    service = build_model_catalog_service(
+        object(),
+        secret_store=api_app.state.services.secrets,
+        http_adapters={"codex": codex},
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        ids = {}
+        for kind, secret in (
+            ("api_key", "sk-proj-" + "Vx3Kq9m" * 7),
+            (
+                "oauth_subscription",
+                json.dumps(
+                    {
+                        "tokens": {
+                            "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                            "refresh_token": "rt_" + "E4pLm7q" * 6,
+                        }
+                    }
+                ),
+            ),
+        ):
+            created = await client.post(
+                "/settings/credentials",
+                json={
+                    "provider": "openai",
+                    "kind": kind,
+                    "label": f"codex {kind}",
+                    "secret": secret,
+                },
+                headers=as_user("dev-contributor"),
+            )
+            assert created.status_code == 201, created.text
+            ids[kind] = created.json()["credential_id"]
+
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["codex"],
+                "credential_id": ids["oauth_subscription"],
+                "models": ["openai/gpt-5.5"],
+            },
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 202, response.text
+    assert seen == ["oauth_subscription"]

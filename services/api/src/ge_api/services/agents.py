@@ -35,6 +35,7 @@ from ge_api.services.credentials import (
 from ge_api.services.model_catalogs import (
     credential_ref,
     credential_scope,
+    rejected_elsewhere,
     surface_catalogs,
 )
 from ge_api.settings import CredentialModelCatalog
@@ -322,13 +323,22 @@ async def _native_catalog_for(
         cred_row = provider_by_credential_path.get((selected.provider, selected.kind))
         if cred_row is not None:
             row, served_row = cred_row, served.get(cred_row.id)
-    if (
-        row is not None
-        and selected.kind in row.catalog_credential_kinds
-        and (served_row is None or served_row.credential_id != selected.credential_id)
+    if row is not None and (
+        (
+            selected.kind in row.catalog_credential_kinds
+            and (
+                served_row is None or served_row.credential_id != selected.credential_id
+            )
+        )
+        or (
+            served_row is not None
+            and selected.kind in row.credential_kinds
+            and rejected_elsewhere(served_row, selected)
+        )
     ):
         # Account-scoped catalog (PR 379 review): enumerate with this credential,
-        # not with the one `credential_scope` picked for the whole path.
+        # not with the one `credential_scope` picked for the whole path; a sibling
+        # key the provider rejected never hides this choice's list (Codex, 391 r3).
         served_row = await catalogs.catalog(
             row.id,
             credential=credential_ref(selected),

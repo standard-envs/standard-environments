@@ -206,20 +206,33 @@ class _CachedCliCatalog:
         raise NotImplementedError
 
     async def _reap(self, proc: Any, tasks: Sequence[asyncio.Task[Any]]) -> None:
-        """Kill the child, let the pipe readers drain to EOF (bounded), then reap:
-        an asyncio pipe can hold `wait()` until its buffered output is consumed."""
+        """Kill the child, drain both pipes to EOF with fresh bounded readers (the
+        callers' readers are already cancelled), then reap (Codex, PR 391 r2/r3)."""
         if proc.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(
-                asyncio.gather(*tasks, return_exceptions=True), timeout=5
-            )
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        drains = [
+            asyncio.create_task(self._drain(stream))
+            for stream in (proc.stdout, proc.stderr)
+            if stream is not None
+        ]
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(
+                asyncio.gather(*drains, return_exceptions=True), timeout=5
+            )
+        for drain in drains:
+            drain.cancel()
+        await asyncio.gather(*drains, return_exceptions=True)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(proc.wait(), timeout=5)
+
+    @staticmethod
+    async def _drain(stream: asyncio.StreamReader) -> None:
+        while await stream.read(64 * 1024):
+            pass
 
     async def _read_bounded(self, stream: asyncio.StreamReader) -> bytes:
         chunks: list[bytes] = []
@@ -584,12 +597,15 @@ class CodexModelsCatalog(OpenAIModelsCatalog):
         platform_key: str | None = None,
         cli_catalog: ModelCatalogSource | None = None,
     ) -> None:
+        # The operator OpenAI key is another account: never codex platform
+        # coverage, so no credentialless CLI exposure or warm-up (Codex, r3).
+        del platform_key
         super().__init__(
             provider,
             secret_store,
             refresh_seconds=refresh_seconds,
             transport=transport,
-            platform_key=platform_key,
+            platform_key=None,
         )
         self._cli = cli_catalog or CodexCliCatalog(provider)
 
