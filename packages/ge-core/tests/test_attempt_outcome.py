@@ -384,3 +384,58 @@ def test_task_build_failure_is_unscored_and_not_automatically_retried():
     assert agent.phase == "agent" and verifier.phase == "verifier"
     assert not agent.retryable and not verifier.retryable
     assert classify_verifier_phase(record("environment"), None) is None
+
+
+# Verbatim tail of a real gcpbatch grader's verifier/test-stdout.txt
+# (job fc49424d, 2026-09-15): the apex task template's test.sh prints the
+# `[verifier] NOT SCORED` line after RewardKit's codex judge exits 1.
+NOT_SCORED_MODEL_REFUSED = (
+    "[verifier] seeded codex login cache from CODEX_AUTH_JSON\n"
+    "[verifier] grading\n"
+    "    | ValueError: Agent CLI 'codex' exited with code 1: "
+    "Reading additional input from stdin...\n"
+    "    | model: gpt-5.4-mini\n"
+    '    | ERROR: {"type":"error","status":400,"error":{"type":'
+    '"invalid_request_error","message":"The \'gpt-5.4-mini\' model is not '
+    'supported when using Codex with a ChatGPT account."}}\n'
+    "    +------------------------------------\n"
+    "[verifier] NOT SCORED: rewardkit exited 1\n"
+)
+
+
+def test_a_judge_model_the_credential_cannot_use_is_not_retryable_as_is() -> None:
+    from ge_core.harbor.attempt_outcome import (
+        JUDGE_MODEL_UNSUPPORTED,
+        classify_verifier_phase,
+    )
+
+    failure = classify_verifier_phase(
+        {"verifier_result": None}, NOT_SCORED_MODEL_REFUSED
+    )
+    assert failure is not None
+    assert failure.phase == "verifier"
+    assert failure.code == JUDGE_MODEL_UNSUPPORTED
+    assert failure.retryable is False
+    assert "gpt-5.4-mini' model is not supported" in (failure.message or "")
+
+
+def test_a_batch_grader_attestation_carries_the_verifier_detail_when_present() -> None:
+    from ge_core.harbor.attempt_outcome import (
+        JUDGE_MODEL_UNSUPPORTED,
+        VERIFIER_NOT_SCORED,
+        classify_grader_attestation,
+    )
+
+    detailed = classify_grader_attestation(
+        "batch_grader_incomplete", verifier_stdout=NOT_SCORED_MODEL_REFUSED
+    )
+    assert detailed is not None
+    assert detailed.code == JUDGE_MODEL_UNSUPPORTED
+    assert detailed.retryable is False
+    assert "gpt-5.4-mini' model is not supported" in (detailed.message or "")
+
+    bare = classify_grader_attestation("batch_grader_incomplete", verifier_stdout=None)
+    assert bare is not None
+    assert bare.code == VERIFIER_NOT_SCORED
+    assert bare.message == "batch grader did not score"
+    assert classify_grader_attestation("something_else", verifier_stdout=None) is None
