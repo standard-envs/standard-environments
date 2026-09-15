@@ -177,9 +177,9 @@ async def test_cached_net_admin_helper_reads_public_policy_without_network(
 ):
     from test_image_sources import source_task
 
+    from ge_core.harbor import source_network
     from ge_core.harbor.image_build import TaskImageBuilder
     from ge_core.harbor.image_sources import inspect_image_sources
-    from ge_core.harbor import source_network
 
     fixture = DockerFixture(tmp_path)
     await _local_sidecar(fixture, monkeypatch)
