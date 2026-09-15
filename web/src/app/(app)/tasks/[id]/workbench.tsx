@@ -95,6 +95,15 @@ export function Workbench({
      a retained trial id (trialIds[0]) can back Outputs or grading retry;
      the transcript module keeps reading activeTrial for its live preview. */
   const retainedTrial = run.job?.trialIds[0];
+  /* retryTrialGrading only refuses an *already-retrying* replacement, not a
+     still-running source job (server-side: retry_grading_job) — a retained
+     trial can exist before the job it belongs to finishes, and offering
+     retry then queues a second grader against the first (double judge
+     spend, a race on the outcome). Outputs has no such hazard and stays
+     available as soon as a trial is retained. */
+  const sourceJobTerminal = ["failed", "cancelled", "succeeded"].includes(
+    run.job?.status ?? "",
+  );
   const trackedJobId = run.job?.id ?? initialJobId;
 
   /**
@@ -362,7 +371,7 @@ export function Workbench({
                     kind="model"
                     value={resources.transcript?.model ?? "unknown model"}
                   />
-                  {retainedTrial ? (
+                  {retainedTrial && sourceJobTerminal ? (
                     <TrialGradingRetryControl
                       trialId={retainedTrial}
                       devUserId={identity.userId}
@@ -478,8 +487,15 @@ export function WorkbenchOutputsTab({
       </div>
     );
   }
+  /* An output-archive row is not itself an output: every member over the
+     archive's cap is dropped server-side (_archive_members), which leaves
+     `members: []` on a row whose `kind` still says "output-archive". Match
+     TrialOutputs's own flattening (`row.members ?? []`) or the tab goes
+     blank instead of naming the empty state. */
   const hasOutputs = traces.data.some(
-    (row) => row.kind === "output-archive" || row.kind === "output-file",
+    (row) =>
+      row.kind === "output-file" ||
+      (row.kind === "output-archive" && (row.members?.length ?? 0) > 0),
   );
   if (!hasOutputs) {
     return (

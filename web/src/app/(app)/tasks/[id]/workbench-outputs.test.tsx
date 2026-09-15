@@ -522,3 +522,71 @@ it("workbench's grading retry chip stops polling once the replacement job lands,
     await screen.findByText("grading retry succeeded", {}, { timeout: 5000 }),
   ).toBeInTheDocument();
 });
+
+it("workbench hides grading retry while the source job is still running, shows it once terminal (round 3 finding 1)", async () => {
+  // A trial can be retained before its own job finishes (the terminal-refetch
+  // fixture above uses exactly this state). retryTrialGrading only refuses
+  // an already-active REPLACEMENT job, not a still-running source job, so
+  // offering retry here would queue a second grader against the first —
+  // duplicate judge spend racing the first grade's own outcome.
+  const { client, fetchJob } = await renderActiveWorkbench({
+    job: { status: "running", trialIds: [TRIAL_ID], liveTrialIds: [] },
+    retryState: {
+      grading_retryable: true,
+      grading_retry_reason: null,
+      grading_retry_job_id: null,
+    },
+  });
+
+  // Outputs has no such hazard: a retained trial's collected files are
+  // readable regardless of whether the source job has finished yet.
+  await screen.findByRole("tab", { name: "Outputs" });
+  // A gated (unmounted) control and one still awaiting its first fetch look
+  // identical (both render nothing) — flush every pending mocked fetch/parse
+  // so an ungated control's "Retry grading" would have had time to commit.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(
+    screen.queryByRole("button", { name: "Retry grading" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByText(/retrying|grading retry/)).not.toBeInTheDocument();
+
+  fetchJob.mockResolvedValue({
+    ...JOB,
+    status: "succeeded",
+    trialIds: [TRIAL_ID],
+    liveTrialIds: [],
+  });
+  await act(async () => {
+    await client.refetchQueries({ queryKey: queryKeys.job(JOB_ID, "dev-contributor") });
+  });
+
+  expect(
+    await screen.findByRole("button", { name: "Retry grading" }),
+  ).toBeInTheDocument();
+});
+
+it("workbench names the empty state for an archive whose members were all capped away (round 3 finding 2)", async () => {
+  const user = userEvent.setup();
+  await renderActiveWorkbench({
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url.endsWith("/artifacts")) {
+        // Real wire shape when every member exceeds MAX_OUTPUT_MEMBER_BYTES:
+        // services/api/tests/test_trial_artifacts_api.py::
+        // test_output_archive_and_member_caps_are_enforced asserts
+        // `archive["members"] == []`; services/api/src/ge_api/services/
+        // trial_artifacts.py::_archive_members is what drops them.
+        return Response.json([archiveRow([])]);
+      }
+      return Response.json(RETRY_STATE_UNAVAILABLE);
+    },
+  });
+
+  await user.click(await screen.findByRole("tab", { name: "Outputs" }));
+
+  expect(
+    await screen.findByText("This run left no retained outputs."),
+  ).toBeInTheDocument();
+});
