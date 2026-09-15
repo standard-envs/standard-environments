@@ -5,16 +5,22 @@ from __future__ import annotations
 import asyncio
 import time
 
+import google.auth
 import google.auth.jwt
+from google.auth import impersonated_credentials
 from google.auth.transport.requests import Request
-from google.oauth2 import id_token
+from google.oauth2 import id_token, service_account
+
+_CLOUD_PLATFORM = "https://www.googleapis.com/auth/cloud-platform"
 
 
 class CloudRunIdentityTokenProvider:
-    """Fetch and cache an audience-bound token from application credentials."""
+    """Fetch and cache an audience-bound token. With `credentials_file` (an
+    impersonated or service-account ADC file) ambient ADC is never consulted."""
 
-    def __init__(self, audience: str) -> None:
+    def __init__(self, audience: str, credentials_file: str | None = None) -> None:
         self._audience = audience
+        self._credentials_file = credentials_file
         self._token: str | None = None
         self._expires_at = 0.0
         self._lock = asyncio.Lock()
@@ -27,9 +33,7 @@ class CloudRunIdentityTokenProvider:
             if self._fresh():
                 assert self._token is not None
                 return self._token
-            token = await asyncio.to_thread(
-                id_token.fetch_id_token, Request(), self._audience
-            )
+            token = await asyncio.to_thread(self._fetch)
             claims = google.auth.jwt.decode(token, verify=False)
             expires_at = claims.get("exp")
             if not isinstance(expires_at, (int, float)):
@@ -37,6 +41,30 @@ class CloudRunIdentityTokenProvider:
             self._token = token
             self._expires_at = float(expires_at)
             return token
+
+    def _fetch(self) -> str:
+        if self._credentials_file is None:
+            return id_token.fetch_id_token(Request(), self._audience)
+        if isinstance(self._credentials_file, str) and self._credentials_file.endswith(
+            ".json"
+        ):
+            source, _ = google.auth.load_credentials_from_file(
+                self._credentials_file, scopes=[_CLOUD_PLATFORM]
+            )
+        else:
+            raise RuntimeError("identity credentials file must be a .json ADC file")
+        if isinstance(source, service_account.Credentials):
+            creds = service_account.IDTokenCredentials.from_service_account_file(
+                self._credentials_file, target_audience=self._audience
+            )
+        else:
+            creds = impersonated_credentials.IDTokenCredentials(
+                source, target_audience=self._audience, include_email=True
+            )
+        creds.refresh(Request())
+        if not creds.token:
+            raise RuntimeError("identity credentials file produced no token")
+        return str(creds.token)
 
     def _fresh(self) -> bool:
         return self._token is not None and time.time() < self._expires_at - 60

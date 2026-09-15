@@ -220,7 +220,8 @@ async def run_gateway_smoke(
         runtime_base_url=settings.meter.litellm_runtime_base_url,
         identity_token_provider=(
             CloudRunIdentityTokenProvider(
-                settings.meter.litellm_identity_token_audience
+                settings.meter.litellm_identity_token_audience,
+                credentials_file=settings.meter.litellm_identity_credentials_file,
             )
             if settings.meter.litellm_identity_token_audience
             else None
