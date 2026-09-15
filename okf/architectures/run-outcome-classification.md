@@ -14,7 +14,6 @@ status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
   - resource: "services/api/src/ge_api/settings.py"
-  - resource: "infra/control-plane/dev/protected_evidence.tf"
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
@@ -25,7 +24,7 @@ sources:
 verified:
   by: "controller"
   at: "2026-09-15T16:40:00Z"
-  method: "judge_model_unsupported classification (provider refused the judge model; not retryable as submitted) and batch attestation carrying verifier stdout detail; core and ingest suites green; then as before: ticket 415: workbench passes the boot-disk pick through unchanged; then as before; then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: PR 387 r4: run_groups digest normalisation rule; outcome classification unchanged; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
+  method: "Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: judge_model_unsupported classification (provider refused the judge model; not retryable as submitted) and batch attestation carrying verifier stdout detail; core and ingest suites green; then as before: ticket 415: workbench passes the boot-disk pick through unchanged; then as before; then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: PR 387 r4: run_groups digest normalisation rule; outcome classification unchanged; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -35,6 +34,7 @@ related:
 depends_on:
   - "okf/adrs/adr-0004-two-vm-isolated-execution.md"
 covers:
+  - "infra/control-plane/dev/protected_evidence.tf"
   - "web/src/components/job-logs.tsx"
   - "web/src/modules/host.tsx"
   - "web/src/app/(app)/tasks/[[]id]/job-logs.tsx"
@@ -462,6 +462,6 @@ with a required AGY_MODEL_EFFORT error despite producing zero trials.
 Completed evidence requires a finite primary `reward` and must pass ordinary
 agent/verifier attempt classifiers before sanitization. A no-model-calls or
 incomplete grader attempt cannot become scored by dropping execution diagnostics.
-Protected originals use a separate private store; immutable provenance includes
-its namespace SHA. Missing isolation provenance requires explicit historical
-repair, not a silent replay upgrade. Ordinary full ingestion stays unchanged.
+Retained originals use existing storage by default, with an optional storage
+override. Immutable provenance includes the store namespace SHA; that identity
+is not an assertion about sandbox access. Ordinary full ingestion stays unchanged.

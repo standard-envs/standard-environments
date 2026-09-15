@@ -12,9 +12,10 @@ tags:
   - worker-queue
   - gcp-batch
 status: stable
+covers:
+  - "infra/control-plane/dev/protected_evidence.tf"
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
-  - resource: "infra/control-plane/dev/protected_evidence.tf"
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
@@ -50,7 +51,7 @@ generated:
 verified:
   by: "controller"
   at: "2026-09-15T16:40:00Z"
-  method: "trials router and results loader changed for trial-level regrade and batch grader diagnosis; dataset loading paths unchanged, focused suites green; then as before: Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
+  method: "Existing-storage compatibility: 213 focused API tests passed, including default-store imports, legacy namespace-free replay, original retention and unchanged display filtering. No cloud deployment, infrastructure apply or database migration performed. Prior attestation: trials router and results loader changed for trial-level regrade and batch grader diagnosis; dataset loading paths unchanged, focused suites green; then as before: Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -554,25 +555,14 @@ projection. Source job and selected analysis report JSON reads are capped at
 32 MiB (or the smaller snapshot cap), reject special files/symlinks, and verify
 frozen source SHA identities before any upload.
 
-Protected originals use an explicitly configured, separately ACLed object
-store, never the task CAS. `GE_API_PROTECTED_EVIDENCE_STORAGE__BACKEND=gcs`
-requires its own bucket, project, and signing service account settings. The
-reviewable `infra/control-plane/dev/protected_evidence.tf` bucket grants only
-API runtime access, with public access prevention and no Batch identity grant.
-Deployers must also audit inherited project IAM and ensure workload identities
-cannot impersonate the API identity. Local private roots must be explicit,
-owner-only (0700), and outside the public storage tree. Missing configuration,
-aliased/overlapping stores, or changed private-store provenance fails closed.
-Only the public derivative is attached to ordinary run routes; original digest
-provenance is not an access capability in the separate store.
-
-Deployment and historical repair remain pending: configure/apply the private
-bucket through the normal deployment process, audit its effective IAM, then
-migrate prior protected originals from the shared task CAS with exact-byte
-verification and controlled provenance repair. Existing shared-CAS originals
-are potentially readable by workload identities until that repair completes.
-This change neither deletes evidence nor silently rewrites imported rows;
-old protected rows without isolated-store provenance require explicit repair.
+Retained originals use the existing object store by default. Optional
+`GE_API_PROTECTED_EVIDENCE_STORAGE__*` settings select an existing alternative
+store; neither a distinct bucket nor a new deployment is required. Store identity
+is hashed for provenance, independently of sandbox access. Ordinary run routes
+continue to expose the selected display projection, while exact original bytes
+remain retained. Agent access depends on task configuration, container mounts,
+and injected credentials; worker-level object access alone proves no leakage.
+This change does not delete originals or rewrite existing imported rows.
 Ordinary unscoped/full imports retain their existing behavior. Explicit
 existing-publication evidence defaults to numeric projection; `full` remains
 an intentional override.
