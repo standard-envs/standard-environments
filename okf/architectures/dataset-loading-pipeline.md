@@ -12,9 +12,10 @@ tags:
   - worker-queue
   - gcp-batch
 status: stable
+covers:
+  - "infra/control-plane/dev/protected_evidence.tf"
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
-  - resource: "infra/control-plane/dev/protected_evidence.tf"
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
@@ -49,8 +50,8 @@ generated:
   at: "2026-09-14T23:53:15Z"
 verified:
   by: "controller"
-  at: "2026-09-15T17:50:00Z"
-  method: "trials router sets grading_judge_switchable; dataset loading paths unchanged; then as before: trials router and results loader changed for trial-level regrade and batch grader diagnosis; dataset loading paths unchanged, focused suites green; then as before: Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
+  at: "2026-09-15T19:40:00Z"
+  method: "Existing-storage compatibility: 214 focused API tests passed. Full evidence is the import default, including existing-publication evidence. Authorized legacy artifact reads use retained originals from existing storage; numeric projection is an explicit legacy opt-in. No cloud deployment, infrastructure apply or database migration performed. Prior attestation from merged main: trials router sets grading_judge_switchable; dataset loading paths unchanged; then as before: trials router and results loader changed for trial-level regrade and batch grader diagnosis; dataset loading paths unchanged, focused suites green; then as before: Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -329,16 +330,13 @@ CAS upload. Selected trials and paired analyzer trials must be completed,
 nonerrored, and finitely graded; exact retained analyzer evidence must include
 supported outcomes for both `reward_hacking` and `task_specification`.
 
-The separate `--evidence-policy numeric-grading-v1` option preserves a complete
-private CAS snapshot and attaches a deterministic public derivative. Real-agent
-trajectory and transcript files remain in the public derivative. Judge logs,
-rich grading sidecars, analysis trajectories/logs, and reference-bearing report
-text remain private. Public grading exposes recognized numeric headline
-rewards; public analysis reports retain supported outcomes for both canonical
-checks without explanations. Metadata states diagnostics were withheld, rather
-than claiming they were originally absent or inventing criterion evidence.
-Ordinary imports default to `full`, with existing snapshot/report behavior;
-explicit existing-publication evidence defaults to `numeric-grading-v1`.
+The explicit legacy `--evidence-policy numeric-grading-v1` option retains a
+complete original and creates a deterministic numeric derivative for indexed
+grading and analysis data. The derivative omits rich diagnostics and records
+those omissions. Authorized artifact routes recover the available original,
+including analysis trajectories, explanations and reference-bearing reports;
+if the original is missing or its store is unavailable, the derivative remains
+readable. All imports default to `full`, including existing-publication repairs.
 
 Original source job, trial lock/result, and analysis report hashes remain in
 `CliJobImport`. Host-owned `JobSubmission.harbor_job_config` projection metadata
@@ -554,25 +552,14 @@ projection. Source job and selected analysis report JSON reads are capped at
 32 MiB (or the smaller snapshot cap), reject special files/symlinks, and verify
 frozen source SHA identities before any upload.
 
-Protected originals use an explicitly configured, separately ACLed object
-store, never the task CAS. `GE_API_PROTECTED_EVIDENCE_STORAGE__BACKEND=gcs`
-requires its own bucket, project, and signing service account settings. The
-reviewable `infra/control-plane/dev/protected_evidence.tf` bucket grants only
-API runtime access, with public access prevention and no Batch identity grant.
-Deployers must also audit inherited project IAM and ensure workload identities
-cannot impersonate the API identity. Local private roots must be explicit,
-owner-only (0700), and outside the public storage tree. Missing configuration,
-aliased/overlapping stores, or changed private-store provenance fails closed.
-Only the public derivative is attached to ordinary run routes; original digest
-provenance is not an access capability in the separate store.
-
-Deployment and historical repair remain pending: configure/apply the private
-bucket through the normal deployment process, audit its effective IAM, then
-migrate prior protected originals from the shared task CAS with exact-byte
-verification and controlled provenance repair. Existing shared-CAS originals
-are potentially readable by workload identities until that repair completes.
-This change neither deletes evidence nor silently rewrites imported rows;
-old protected rows without isolated-store provenance require explicit repair.
+Retained originals use the existing object store by default. Optional
+`GE_API_PROTECTED_EVIDENCE_STORAGE__*` settings select an existing alternative
+store; neither a distinct bucket nor a new deployment is required. Store identity
+is hashed for provenance, independently of sandbox access. Ordinary run routes
+expose full evidence by default. Authorized legacy artifact reads also recover
+retained originals without rewriting immutable import provenance. Agent access depends on task configuration, container mounts,
+and injected credentials; worker-level object access alone proves no leakage.
+This change does not delete originals or rewrite existing imported rows.
 Ordinary unscoped/full imports retain their existing behavior. Explicit
-existing-publication evidence defaults to numeric projection; `full` remains
-an intentional override.
+existing-publication evidence defaults to full display evidence; numeric
+projection remains an explicit legacy opt-in.

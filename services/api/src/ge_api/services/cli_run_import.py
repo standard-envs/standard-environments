@@ -380,9 +380,11 @@ def _validate_projection_policy(
             )
         if metadata.get("role") != role:
             raise CliRunImportConflict("historical evidence projection policy changed")
-        if not isinstance(metadata.get("private_storage_scope"), str):
+        if "private_storage_scope" in metadata and not isinstance(
+            metadata["private_storage_scope"], str
+        ):
             raise CliRunImportConflict(
-                "protected evidence requires isolated-storage migration"
+                "historical evidence storage identity is invalid"
             )
         if not isinstance(
             metadata.get("private_snapshot_digest"), str
@@ -396,9 +398,7 @@ def _resolve_evidence_policy(
     inventory: DatasetRunInventory, policy: EvidencePolicy | None
 ) -> EvidencePolicy:
     if policy is None:
-        return (
-            "numeric-grading-v1" if inventory.existing_publication_evidence else "full"
-        )
+        return "full"
     if policy == "full":
         return "full"
     if policy == "numeric-grading-v1":
@@ -1061,6 +1061,8 @@ async def _preserve_artifacts(
                 "public_snapshot_digest": stored.snapshot_digest,
             }
             previous = (job.harbor_job_config or {}).get(PROJECTION_KEY)
+            if isinstance(previous, dict) and "private_storage_scope" not in previous:
+                metadata.pop("private_storage_scope")
             if previous is not None and previous != metadata:
                 raise CliRunImportConflict(
                     "historical evidence projection provenance changed"

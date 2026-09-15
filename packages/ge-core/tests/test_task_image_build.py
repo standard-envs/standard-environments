@@ -663,3 +663,43 @@ def test_missing_build_network_fails_before_allocating_resources(tmp_path):
             inspect_image_sources(root), "environment", tmp_path / "log", state
         )
     assert not state.exists()
+
+
+async def test_native_no_cache_and_frontend_forward_approved_digest(
+    tmp_path, monkeypatch
+):
+    from test_source_approval import BASE, approve
+
+    root = source_task(tmp_path / "task", approved=False)
+    recipe = root / "environment/Dockerfile"
+    recipe.write_text("# syntax=docker/dockerfile:1.6\nFROM alpine:3.22\n")
+    original = recipe.read_bytes()
+    (root / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    build:\n      context: .\n      no_cache: true\n"
+    )
+    frontend = "docker.io/docker/dockerfile@sha256:" + "b" * 64
+    mirror = "us-east1-docker.pkg.dev/project/ge/frontend@sha256:" + "b" * 64
+    approve(root, {"alpine:3.22": BASE, "docker/dockerfile:1.6": frontend})
+    builder = TaskImageBuilder(
+        inspect_image_sources(root),
+        "environment",
+        tmp_path / "receipt",
+        registry_images={"alpine:3.22": BASE, "docker/dockerfile:1.6": mirror},
+    )
+    calls = []
+
+    async def command(*args, **kwargs):
+        calls.append(args)
+        return network_command_result(args)
+
+    monkeypatch.setattr(builder, "command", command)
+    try:
+        await builder.build(10)
+        call = next(c for c in calls if c[:2] == ("buildx", "build"))
+        assert "--no-cache" in call
+        assert f"BUILDKIT_SYNTAX={mirror}" in call
+        assert "BUILDKIT_SYNTAX=docker/dockerfile:1.6" not in call
+        assert f"alpine:3.22=docker-image://{BASE}" in call
+        assert recipe.read_bytes() == original
+    finally:
+        await builder.close()

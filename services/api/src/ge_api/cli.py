@@ -406,7 +406,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "Public evidence policy (existing-publication evidence defaults to "
-            "numeric-grading-v1; ordinary imports default to full); "
+            "full; numeric-grading-v1 is an explicit legacy opt-in); "
             "complete originals remain privately retained."
         ),
     )
@@ -1907,9 +1907,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         args, "existing_publication_evidence", False
     )
     raw_evidence_policy = getattr(args, "evidence_policy", None)
-    selected_policy = raw_evidence_policy or (
-        "numeric-grading-v1" if existing_publication_evidence else "full"
-    )
+    selected_policy = raw_evidence_policy or "full"
     evidence_policy: EvidencePolicy
     if selected_policy == "full":
         evidence_policy = "full"
