@@ -272,6 +272,11 @@ async def update_user_endpoint(
             resolver=getattr(request.app.state, "endpoint_resolver", None),
         )
     except EndpointRefused:
+        # The gateway refused the re-registration of the rows now hidden; their
+        # deployments still point at the pre-edit api_base/api_key.
+        await detach_stale_deployments(
+            session, services.litellm_proxy, endpoint, hidden_only=True
+        )
         await _persist_partial(session)
         return _read(endpoint)
     if not result.ok:

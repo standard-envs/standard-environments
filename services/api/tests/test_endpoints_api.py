@@ -1035,6 +1035,149 @@ async def test_refresh_reads_the_routing_fields_committed_by_a_newer_edit(
         assert held.public_url == "https://new.example.com"
 
 
+def _proxy_answering(api_app, respond):
+    """Swap the fake LiteLLM control plane; returns the services to restore."""
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        services,
+        litellm_proxy=LiteLlmProxyClient(
+            base_url="http://localhost:4000",
+            master_key="sk-master",
+            http=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        ),
+    )
+    return services
+
+
+async def _registered_studio_alias(client, api_app, headers) -> tuple[str, str]:
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "upstream_api_key": "lm-studio-token-abcdef",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    first = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert first.status_code == 200, first.text
+    (model,) = first.json()["models"]
+    return endpoint_id, model["gateway_alias"]
+
+
+async def test_a_refused_re_registration_after_an_edit_detaches_the_old_deployment(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """PR 401 r2: the probe passes but the gateway refuses the new api_base."""
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+    deleted: list[str] = []
+
+    def refusing(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        if request.url.path in ("/model/update", "/model/new"):
+            return httpx.Response(500, json={"error": "db"})
+        if request.url.path == "/model/delete":
+            deleted.append(body["id"])
+        return httpx.Response(200, json={})
+
+    api_app.state.endpoint_resolver = FakeResolver(
+        {"models.example.com": ("1.1.1.1",), "moved.example.com": ("1.1.1.2",)}
+    )
+    services = _proxy_answering(api_app, refusing)
+    try:
+        edited = await client.patch(
+            f"/settings/endpoints/{endpoint_id}",
+            json={"public_url": "https://moved.example.com"},
+            headers=headers,
+        )
+    finally:
+        api_app.state.services = services
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["public_url"] == "https://moved.example.com"
+    assert edited.json()["probe_reason"] is None, "the probe itself succeeded"
+    assert deleted == [alias]
+
+
+async def test_a_failed_detach_after_an_edit_is_retried_by_the_sweep(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """PR 401 r2: the sweep covered revoked endpoints only, never an edited one."""
+    headers = as_user(users["contributor"])
+    endpoint_id, alias = await _registered_studio_alias(client, api_app, headers)
+
+    def delete_down(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/model/delete":
+            return httpx.Response(500, json={"error": "db"})
+        return httpx.Response(200, json={})
+
+    api_app.state.endpoint_transport = FakeServer(
+        {("GET", "/api/v1/models"): (401, {})}
+    )
+    services = _proxy_answering(api_app, delete_down)
+    try:
+        edited = await client.patch(
+            f"/settings/endpoints/{endpoint_id}",
+            json={"upstream_api_key": "lm-studio-token-zyxwvu"},
+            headers=headers,
+        )
+        assert edited.status_code == 200, edited.text
+    finally:
+        api_app.state.services = services
+
+    deleted: list[str] = []
+
+    def delete_up(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        if request.url.path == "/model/delete":
+            deleted.append(body["id"])
+        return httpx.Response(200, json={})
+
+    services = _proxy_answering(api_app, delete_up)
+    try:
+        # The user's next mutation runs the sweep.
+        again = await client.post(
+            "/settings/endpoints",
+            json={"access": "public_url", "public_url": "https://other.example.com"},
+            headers=headers,
+        )
+        assert again.status_code == 201, again.text
+    finally:
+        api_app.state.services = services
+    assert alias in deleted
+
+
+async def test_a_whitespace_only_label_is_refused_on_edit(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """PR 401 r2: min_length=1 let "   " through and persisted a blank label."""
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "label": "Studio",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refused = await client.patch(
+        f"/settings/endpoints/{endpoint_id}", json={"label": "   "}, headers=headers
+    )
+    assert refused.status_code == 409, refused.text
+    again = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert again.json()["label"] == "Studio"
+    trimmed = await client.patch(
+        f"/settings/endpoints/{endpoint_id}", json={"label": "  Mac  "}, headers=headers
+    )
+    assert trimmed.status_code == 200 and trimmed.json()["label"] == "Mac"
+
+
 async def test_endpoint_and_judge_catalogs_are_private_reads(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:

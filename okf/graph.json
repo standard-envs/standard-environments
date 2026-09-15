@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T20:04:41.158268+00:00",
+    "extracted_at": "2026-09-15T20:18:15.951469+00:00",
     "root_path": ".",
     "node_count": 358,
     "edge_count": 890,
@@ -812,13 +812,13 @@
       ],
       "description": "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it.",
       "resource": "services/api/src/ge_api/services/endpoints.py",
-      "timestamp": "2026-09-15T19:57:34Z",
+      "timestamp": "2026-09-15T20:18:15Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "113a4e8922d9ceedc76e70fe9154f8907ca511524cb01b65a954e0778a037435",
-        "word_count": 2486,
+        "sha256": "75f76f19b0fc7ee1b46db5533e5b4ccb6dc4931364192919511a7c79b3c5e2ff",
+        "word_count": 2540,
         "verified_count": 1
       }
     },
@@ -1532,12 +1532,12 @@
       ],
       "description": "User-facing steps to register LM Studio, Ollama, vLLM, or a LiteLLM proxy with the platform through the relay connector or a public HTTPS URL, refresh its models, and certify one as a judge.",
       "resource": "web/src/modules/self-hosted-servers/module.tsx",
-      "timestamp": "2026-09-15T19:57:34Z",
+      "timestamp": "2026-09-15T20:18:15Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "c78f45446a7d4202563f4e059ba936b9e1afb7f00edbfd79e7ff1c7658527241",
+        "sha256": "5c78ca2f3eea82958fa5650c58ac5ab36dcb1dac5aa2ee0db7b38b2ed8fa68c8",
         "word_count": 1041,
         "verified_count": 1
       }
@@ -13483,7 +13483,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "harness registry contract",
-        "line_number": 283,
+        "line_number": 288,
         "raw_target": "harbor-harness-matrix.md"
       }
     },
@@ -13497,7 +13497,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "threat model",
-        "line_number": 283,
+        "line_number": 288,
         "raw_target": "security-threat-model.md"
       }
     },

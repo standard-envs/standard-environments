@@ -410,7 +410,8 @@ async def sweep_pending_secret_deletions(
 async def sweep_pending_gateway_detaches(
     session: AsyncSession, proxy: LiteLlmProxyClient | None, *, user_id: str
 ) -> int:
-    """Retry the gateway deletes a revocation could not complete."""
+    """Retry the gateway deletes a revocation, a disappearance or an edit
+    could not complete: any undetached row that is revoked or hidden."""
     if proxy is None:
         return 0
     pending = await session.scalars(
@@ -418,7 +419,10 @@ async def sweep_pending_gateway_detaches(
         .join(ModelEndpoint, ModelEndpoint.endpoint_id == EndpointModel.endpoint_id)
         .where(
             ModelEndpoint.user_id == user_id,
-            ModelEndpoint.revoked_at.is_not(None),
+            sa.or_(
+                ModelEndpoint.revoked_at.is_not(None),
+                EndpointModel.disappeared_at.is_not(None),
+            ),
             EndpointModel.gateway_detached_at.is_(None),
         )
         .limit(_SWEEP_BATCH)
@@ -491,6 +495,10 @@ async def update_endpoint(
         raise EndpointRefused("endpoint is revoked")
     if public_url is not None and endpoint.access is EndpointAccess.RELAY:
         raise EndpointRefused("a relay endpoint takes no public URL")
+    if label is not None:
+        label = label.strip()
+        if not label:
+            raise EndpointRefused("label cannot be blank")
     validated_url: str | None = None
     if public_url is not None:
         try:
@@ -530,16 +538,21 @@ async def detach_stale_deployments(
     session: AsyncSession,
     proxy: LiteLlmProxyClient | None,
     endpoint: ModelEndpoint,
+    *,
+    hidden_only: bool = False,
 ) -> None:
-    """Best-effort: drop every listed deployment once a probe stopped dating
-    the catalog, so a stale api_base/api_key is not left registered."""
+    """Drop deployments an edit invalidated (all, or only hidden rows); a failed
+    delete hides the row so `sweep_pending_gateway_detaches` retries it."""
     now = datetime.now(UTC)
     for model in endpoint.models:
         if model.gateway_detached_at is not None:
             continue
+        if hidden_only and model.disappeared_at is None:
+            continue
         try:
             await _detach(proxy, model, now)
         except (LiteLlmProxyError, EndpointRefused):
+            model.disappeared_at = model.disappeared_at or now
             logger.warning(
                 "gateway kept %s after an edit invalidated it; removal pending",
                 model.gateway_alias,
