@@ -21,7 +21,7 @@ sources:
 verified:
   by: "controller"
   at: "2026-09-15T16:25:57Z"
-  method: "workbench Outputs tab and grading-retry control verified against real trial e0500b01's /trials/{id}/artifacts and /trials/{id} shapes, with red-then-green workbench tests; then as before: ticket 415: workbench passes the boot-disk pick through unchanged; then as before; then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: PR 387 r4: run_groups digest normalisation rule; outcome classification unchanged; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
+  method: "workbench Outputs tab and grading-retry control verified against real trial e0500b01's /trials/{id}/artifacts and /trials/{id} shapes, with red-then-green workbench tests; then as before: judge_model_unsupported classification (provider refused the judge model; not retryable as submitted) and batch attestation carrying verifier stdout detail; core and ingest suites green; then as before: ticket 415: workbench passes the boot-disk pick through unchanged; then as before; then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: PR 387 r4: run_groups digest normalisation rule; outcome classification unchanged; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -94,7 +94,7 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | scored | the verifier produced reward dimensions | reward rows `scored` |
 | scored + `no_answer` | the verifier scored **0** without judging because the agent gave no output (every retained detail has an explicit numeric 0, an empty criteria list, and a string note saying "judge not invoked"); mixed graded/unjudged or incomplete details never classify the whole trial as `no_answer` | `score_reason = no_answer`; "no answer" chip |
 | failed attempt (agent) | the agent phase finished without one model call (`agent_no_model_calls`), the VM raised before the run (`agent_environment_error`), or an image could not be pulled (`environment_image_unavailable`) | `_ge_attempt_outcome = failed`; reward rows rewritten to `errored` / `agent_failed` |
-| failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, `judge_credential_unusable`) | same, phase `verifier` |
+| failed attempt (verifier) | the judge could not grade (`verifier_not_scored`, retryable as-is; `judge_credential_unusable` and `judge_model_unsupported`, not retryable as submitted: the credential or the model must change) | same, phase `verifier` |
 | void | Harbor raised and no reward exists | `exception_type` set, reward null |
 
 Rules that keep it honest:
@@ -128,6 +128,11 @@ Rules that keep it honest:
   values stay in the document; the reward rows become `errored` with kind
   `agent_failed`, and an aggregate reward-error sidecar for the same
   dimension is redundant, never a conflict.
+- **A Batch grader attested incomplete still names why.** `batch_grader_incomplete`
+  is invalid evidence, so its sidecars are never scored; the loader reads its
+  `verifier/test-stdout.txt` for diagnosis only, and the attestation carries the
+  judge's own refusal line (for example a provider refusing the judge model for
+  a ChatGPT-plan Codex credential) instead of the generic "batch grader did not score".
 - **Every failure detail is scrubbed** before it is persisted or shown.
 - **The job follows its trials.** A Harbor-succeeded job whose every retained
   trial has an attempt failure or a Harbor exception is demoted to `failed`.

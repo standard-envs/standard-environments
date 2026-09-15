@@ -224,6 +224,9 @@ class ExecutionLane:
     #: False when the lane structurally refuses an unreviewed draft subject
     #: (229d) -- AWS Batch runs `ReviewState.ACCEPTED` tasks only.
     accepts_drafts: bool = True
+    #: False while the lane's runner has no grader-only path over a retained
+    #: `cas:` output (AwsBatchRunner.submit always starts an agent phase).
+    grader_only_regrade: bool = True
     #: True when the lane boots a VM disk a launch may size (`sandbox.disk_gb`, 415).
     sizes_boot_disk: bool = False
 
@@ -257,6 +260,7 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         ),
         slot_ceiling=lambda settings: settings.awsbatch.max_group_slots,
         accepts_drafts=False,
+        grader_only_regrade=False,
     ),
 )
 

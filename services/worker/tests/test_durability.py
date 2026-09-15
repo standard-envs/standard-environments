@@ -54,7 +54,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.jobs import (
-    grading_replacement_allows_retry,
+    grading_replacement_is_active,
     request_job_cancellation,
 )
 from ge_core.adapters.local_runner import EvidenceCleanupIncomplete, LocalHarborRunner
@@ -3982,7 +3982,7 @@ async def test_grading_replacement_without_trial_is_retryable_transport_failure(
     assert job.failure_reason == "grader_transport"
     assert job.failure_retryable is True
     job.status = RunStatus.FAILED
-    assert grading_replacement_allows_retry(job) is True
+    assert grading_replacement_is_active(job) is False
 
 
 @pytest.mark.parametrize(
@@ -4015,8 +4015,9 @@ async def test_grading_replacement_uses_grader_evidence_policy(
     assert job.failure_stage == "grader"
     assert job.failure_reason == "grader_transport"
     assert job.failure_retryable is retryable
+    # A finished replacement never blocks another regrade (2026-09-15).
     job.status = RunStatus.FAILED
-    assert grading_replacement_allows_retry(job) is retryable
+    assert grading_replacement_is_active(job) is False
 
 
 async def test_worker_records_regrade_evidence_digest_at_terminal_ingest(

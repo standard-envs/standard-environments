@@ -448,6 +448,9 @@ def _read_trial_results(
             if model_call_trial is not None:
                 agent_model_calls = collect_agent_model_calls(model_call_trial)
             verifier_stdout = collect_verifier_stdout(result_path.parent)
+        elif evidence.reason == "batch_grader_incomplete":
+            # Diagnosis only: names why the judge did not score; never a score.
+            verifier_stdout = collect_verifier_stdout(result_path.parent)
         candidates.append(
             _TrialCandidate(
                 result=payload,
@@ -1104,7 +1107,12 @@ async def ingest_trial_result(
             scrubbed_trial,
             scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None,
         )
-        or classify_grader_attestation(evidence.reason)
+        or classify_grader_attestation(
+            evidence.reason,
+            verifier_stdout=(
+                scrub(evidence.verifier_stdout) if evidence.verifier_stdout else None
+            ),
+        )
     )
     if attempt_failure is not None and attempt_failure.message:
         attempt_failure = attempt_failure._replace(

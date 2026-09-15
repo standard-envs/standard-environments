@@ -1053,6 +1053,9 @@ class GradingRetryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     judge_credential_id: UUID | None = None
+    #: Reviewed judge selectors (`REWARDKIT_JUDGE`, `REWARDKIT_MODEL`, effort)
+    #: applied over the source job's; validated like a submission's `env`.
+    env: dict[str, str] | None = None
 
 
 class GradingRetryRead(BaseModel):
