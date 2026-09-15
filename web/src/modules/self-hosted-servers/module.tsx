@@ -478,7 +478,10 @@ function EditServerForm({
           autoComplete="off"
           className={FIELD}
           value={token}
-          onChange={(e) => setToken(e.target.value)}
+          onChange={(e) => {
+            setToken(e.target.value);
+            if (e.target.value) setClearToken(false);
+          }}
         />
       </label>
 

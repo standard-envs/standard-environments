@@ -79,6 +79,7 @@ __all__ = [
     "SelfHostedAliasFacts",
     "certify_endpoint_judge",
     "create_endpoint",
+    "detach_stale_deployments",
     "effective_status",
     "endpoint_catalog",
     "list_endpoints",
@@ -484,31 +485,41 @@ async def update_endpoint(
     clear_upstream_api_key: bool = False,
 ) -> tuple[ModelEndpoint, str | None]:
     """Edit label/URL/token in place. Returns the replaced secret ref (if
-    any) for the caller to destroy after the row commits, mirroring revoke."""
+    any) for the caller to destroy after the row commits, mirroring revoke.
+
+    Every input is validated before any row attribute changes, so a later
+    refusal (for example a bad token after a good URL) leaves the row and
+    the secret store exactly as they were.
+    """
     await _lock(session, endpoint)
     if endpoint.revoked_at is not None:
         raise EndpointRefused("endpoint is revoked")
     if public_url is not None and endpoint.access is EndpointAccess.RELAY:
         raise EndpointRefused("a relay endpoint takes no public URL")
+    validated_url: str | None = None
+    if public_url is not None:
+        try:
+            validated_url = validate_public_base_url(public_url)
+        except ValueError as exc:
+            raise EndpointRefused(str(exc)) from exc
+    if upstream_api_key is not None and not clear_upstream_api_key:
+        try:
+            require_credential_shape(upstream_api_key)
+        except Exception as exc:
+            raise EndpointRefused(str(exc)) from exc
+
     if label is not None:
         endpoint.label = label
     reprobe = (
         public_url is not None or clear_upstream_api_key or upstream_api_key is not None
     )
-    if public_url is not None:
-        try:
-            endpoint.public_url = validate_public_base_url(public_url)
-        except ValueError as exc:
-            raise EndpointRefused(str(exc)) from exc
+    if validated_url is not None:
+        endpoint.public_url = validated_url
     old_ref: str | None = None
     if clear_upstream_api_key:
         old_ref = endpoint.upstream_key_secret_ref
         endpoint.upstream_key_secret_ref = None
     elif upstream_api_key is not None:
-        try:
-            require_credential_shape(upstream_api_key)
-        except Exception as exc:
-            raise EndpointRefused(str(exc)) from exc
         await lock_secret_registry(session)
         old_ref = endpoint.upstream_key_secret_ref
         endpoint.upstream_key_secret_ref = await store.put(upstream_api_key)
@@ -518,6 +529,27 @@ async def update_endpoint(
     await session.flush()
     await session.refresh(endpoint, ["slot", "models"])
     return endpoint, old_ref
+
+
+async def detach_stale_deployments(
+    session: AsyncSession,
+    proxy: LiteLlmProxyClient | None,
+    endpoint: ModelEndpoint,
+) -> None:
+    """Best-effort: drop every listed deployment once a probe stopped dating
+    the catalog, so a stale api_base/api_key is not left registered."""
+    now = datetime.now(UTC)
+    for model in endpoint.models:
+        if model.gateway_detached_at is not None:
+            continue
+        try:
+            await _detach(proxy, model, now)
+        except (LiteLlmProxyError, EndpointRefused):
+            logger.warning(
+                "gateway kept %s after an edit invalidated it; removal pending",
+                model.gateway_alias,
+            )
+    await session.flush()
 
 
 class Resolver:
@@ -577,7 +609,17 @@ async def _lock(session: AsyncSession, endpoint: ModelEndpoint) -> None:
         {"key": f"endpoint:{endpoint.endpoint_id}"},
     )
     await session.refresh(
-        endpoint, ["status", "revoked_at", "last_seen_at", "slot", "models"]
+        endpoint,
+        [
+            "status",
+            "revoked_at",
+            "last_seen_at",
+            "slot",
+            "models",
+            "label",
+            "public_url",
+            "upstream_key_secret_ref",
+        ],
     )
 
 

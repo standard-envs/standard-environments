@@ -307,6 +307,21 @@ describe("what the servers panel does", () => {
     ).toBeDisabled();
   });
 
+  it("a typed replacement token wins over a stale clear checkbox", async () => {
+    const user = userEvent.setup();
+    const { update } = renderModule([endpoint()]);
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("checkbox", { name: "clear stored token" }));
+    await user.type(screen.getByLabelText("server token"), "lm-studio-token-fresh");
+    expect(
+      screen.getByRole("checkbox", { name: "clear stored token" }),
+    ).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(update).toHaveBeenCalledWith("1a2b3c4d-0000-4000-8000-000000000001", {
+      upstreamApiKey: "lm-studio-token-fresh",
+    });
+  });
+
   it("refuses a non-https URL locally before calling the action", async () => {
     const user = userEvent.setup();
     const { update } = renderModule([

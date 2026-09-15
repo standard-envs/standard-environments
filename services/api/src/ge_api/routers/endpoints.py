@@ -27,6 +27,7 @@ from ge_api.services.endpoints import (
     certify_endpoint_judge,
     create_endpoint,
     destroy_endpoint_secrets,
+    detach_stale_deployments,
     effective_status,
     list_endpoints,
     read_endpoint,
@@ -251,7 +252,9 @@ async def update_user_endpoint(
             clear_upstream_api_key=clear_token,
         )
     except EndpointRefused as exc:
-        await _persist_partial(session)
+        # Nothing was mutated before this refusal (validated first), so the
+        # only correct move is to drop the transaction, not partial-commit it.
+        await session.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     await _commit(session)
     if old_ref is not None:
@@ -259,7 +262,7 @@ async def update_user_endpoint(
     if "public_url" not in fields and "upstream_api_key" not in fields:
         return _read(endpoint)
     try:
-        refreshed, _ = await refresh_endpoint(
+        refreshed, result = await refresh_endpoint(
             session,
             services.secrets,
             services.settings,
@@ -271,6 +274,10 @@ async def update_user_endpoint(
     except EndpointRefused:
         await _persist_partial(session)
         return _read(endpoint)
+    if not result.ok:
+        # The new api_base/api_key never proved out; the old deployments
+        # must not keep serving traffic under them.
+        await detach_stale_deployments(session, services.litellm_proxy, refreshed)
     return _read(refreshed)
 
 

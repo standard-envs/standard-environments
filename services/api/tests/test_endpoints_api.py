@@ -937,6 +937,104 @@ async def test_edit_with_a_failing_probe_keeps_the_edit(
     assert body["probe_reason"] is not None
 
 
+async def test_edit_refusal_persists_nothing(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services
+) -> None:
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    before_probe_at = created.json()["endpoint"]["last_probe_at"]
+
+    refused = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"public_url": "https://new.example.com", "upstream_api_key": "bad"},
+        headers=headers,
+    )
+    assert refused.status_code == 409, refused.text
+
+    again = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
+    assert again.json()["public_url"] == "https://models.example.com"
+    assert again.json()["last_probe_at"] == before_probe_at
+    updates = [body for path, body in relay_services if path == "/model/update"]
+    assert updates == []
+
+
+async def test_a_failed_reprobe_after_an_edit_detaches_stale_deployments(
+    client: httpx.AsyncClient, users: dict[str, str], relay_services, api_app
+) -> None:
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "upstream_api_key": "lm-studio-token-abcdef",
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    first = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert first.status_code == 200, first.text
+    (model,) = first.json()["models"]
+    alias = model["gateway_alias"]
+    registered = [
+        body for path, body in relay_services if path in ("/model/new", "/model/update")
+    ]
+    assert registered, "expected the model to have been registered once"
+
+    api_app.state.endpoint_transport = FakeServer(
+        {("GET", "/api/v1/models"): (401, {})}
+    )
+    edited = await client.patch(
+        f"/settings/endpoints/{endpoint_id}",
+        json={"upstream_api_key": "lm-studio-token-zyxwvu"},
+        headers=headers,
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["probe_reason"] is not None
+    deletes = [body for path, body in relay_services if path == "/model/delete"]
+    assert any(body.get("id") == alias for body in deletes)
+
+
+async def test_refresh_reads_the_routing_fields_committed_by_a_newer_edit(
+    isolated_engine,
+) -> None:
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import ModelEndpoint, User
+    from ge_api.services.endpoints import _lock
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+    from ge_core.ports.identity import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup, setup.begin():
+        setup.add(User(user_id="editor", role=Role.CONTRIBUTOR, display_name="Editor"))
+        await setup.flush()
+        endpoint = ModelEndpoint(
+            user_id="editor",
+            label="before",
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="https://old.example.com",
+            status=EndpointStatus.PENDING,
+        )
+        setup.add(endpoint)
+
+    async with factory() as session_a, session_a.begin():
+        held = await session_a.get(ModelEndpoint, endpoint.endpoint_id)
+        async with factory() as session_b, session_b.begin():
+            newer = await session_b.get(ModelEndpoint, endpoint.endpoint_id)
+            newer.public_url = "https://new.example.com"
+        await _lock(session_a, held)
+        assert held.public_url == "https://new.example.com"
+
+
 async def test_endpoint_and_judge_catalogs_are_private_reads(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
