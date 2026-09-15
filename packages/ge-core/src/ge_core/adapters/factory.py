@@ -326,7 +326,8 @@ def build_services(
             raise TypeError("LiteLLM routing requires a reserved secret store")
         identity_token_provider = (
             CloudRunIdentityTokenProvider(
-                resolved.meter.litellm_identity_token_audience
+                resolved.meter.litellm_identity_token_audience,
+                credentials_file=resolved.meter.litellm_identity_credentials_file,
             )
             if resolved.meter.litellm_identity_token_audience
             else None
@@ -346,7 +347,12 @@ def build_services(
                     master_key=gateway.master_key,
                     runtime_base_url=gateway.runtime_base_url,
                     identity_token_provider=(
-                        CloudRunIdentityTokenProvider(gateway.identity_token_audience)
+                        CloudRunIdentityTokenProvider(
+                            gateway.identity_token_audience,
+                            credentials_file=(
+                                resolved.meter.litellm_identity_credentials_file
+                            ),
+                        )
                         if gateway.identity_token_audience
                         else None
                     ),

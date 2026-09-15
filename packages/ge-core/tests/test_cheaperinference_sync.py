@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -303,3 +304,42 @@ async def test_sync_treats_deeply_nested_json_as_an_invalid_catalog() -> None:
                 api_key="ci-secret",
                 http=http,
             )
+
+
+@pytest.mark.asyncio
+async def test_the_sync_cli_mints_its_identity_token_from_the_credentials_file(
+    monkeypatch,
+) -> None:
+    """PR 398 review: the documented catalog-sync CLI must honour the same file
+    setting as the API, worker and smoke CLI, not fall back to ambient ADC."""
+    from ge_core.adapters import cheaperinference_sync_cli as cli
+
+    built: list[tuple[tuple, dict]] = []
+
+    class Provider:
+        def __init__(self, *args, **kwargs):
+            built.append((args, kwargs))
+
+    async def fake_sync(**kwargs):
+        return SimpleNamespace()
+
+    monkeypatch.setattr(cli, "CloudRunIdentityTokenProvider", Provider)
+    monkeypatch.setattr(cli, "sync_cheaperinference_catalog", fake_sync)
+    monkeypatch.setattr(cli, "asdict", lambda _result: {})
+    for name, value in {
+        "GE_METER__LITELLM_BASE_URL": "https://management.example",
+        "GE_METER__LITELLM_MASTER_KEY": "sk-master-0123456789abcdef",
+        "GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE": "https://management.example",
+        "GE_METER__LITELLM_IDENTITY_CREDENTIALS_FILE": "/adc/impersonated.json",
+        "CI_API_KEY": "ci-key-0123456789",
+    }.items():
+        monkeypatch.setenv(name, value)
+
+    await cli._main()  # noqa: SLF001
+
+    assert built == [
+        (
+            ("https://management.example",),
+            {"credentials_file": "/adc/impersonated.json"},
+        )
+    ]

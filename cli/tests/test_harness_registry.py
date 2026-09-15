@@ -42,7 +42,7 @@ def test_refresh_harnesses_writes_complete_versioned_snapshot(tmp_path: Path) ->
     expected = _expected_harness_names()
     assert f"refreshed {len(expected)} Harbor harnesses" in result.output
     snapshot = json.loads(output.read_text(encoding="utf-8"))
-    assert snapshot["schema_version"] == 6
+    assert snapshot["schema_version"] == harness_registry.SCHEMA_VERSION
     assert snapshot["source"] == {
         "command": "ge registry refresh-harnesses",
         "harbor_pin": harbor_pin().identity,

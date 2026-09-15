@@ -141,8 +141,11 @@ or restart the tunnel before refreshing the endpoint.
 ## Run against a model
 
 - In the run launcher the model picker lists your models under
-  **Self-hosted servers** for every harness that holds a retained
-  self-hosted proof. A harness without one is shown with its reason.
+  **Self-hosted servers** for a harness with either a retained self-hosted
+  proof or a platform-gateway proof for the same current Harbor pin, harness
+  source hash and protocol. The inherited flag is admission evidence; only
+  `self_hosted_smoke_model` records a real self-hosted proof model. A harness
+  with neither proof is shown with its reason.
 - The run rides the platform gateway; model calls cost `$0` and compute is
   metered as usual.
 

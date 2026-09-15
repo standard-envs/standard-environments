@@ -316,7 +316,7 @@ async def test_submission_routes_a_self_hosted_alias_through_the_gateway(
         headers=headers,
     )
     assert unproven.status_code == 409, unproven.text
-    assert "self-hosted gateway smoke" in unproven.text
+    assert "platform-gateway or self-hosted smoke run" in unproven.text
 
     foreign = await client.post(
         "/jobs",

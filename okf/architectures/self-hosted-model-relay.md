@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-10T19:50:00Z"
-  method: "automated-schema-check; unit and API suites; live keyless Unsloth llama.cpp probe and judge certification on 2026-09-10"
+  at: "2026-09-15T18:30:00Z"
+  method: "harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: automated-schema-check; unit and API suites; live keyless Unsloth llama.cpp probe and judge certification on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -82,7 +82,7 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
 | Probe | `ge_core/adapters/self_hosted_probe.py` | Ordered `KIND_PROBES`; pinned-IP transport, no redirects, 2 MiB cap; `/v1/messages` dialect check; safe llama.cpp build facts from `/v1/models`, `/props`, and `/slots` |
 | Judge certification | `ge_core/adapters/self_hosted_judge.py` | The exact RewardKit-shaped request through the gateway under a scoped, immediately revoked key |
 | LiteLLM client | `ge_core/adapters/litellm_proxy.py` | `add_model` / `delete_model` (`store_model_in_db`), `mint_scoped_key`, `extra_models` on route requests |
-| Harness admission | `ge_core/harbor/harness_registry.py` | `self_hosted_smoke_proven` per harness from retained proofs; `self_hosted_plan(harnesses, alias)` |
+| Harness admission | `ge_core/harbor/harness_registry.py` | `self_hosted_smoke_proven` per harness from a retained self-hosted proof or, since 2026-09-15, a platform-gateway proof of the same protocol; `self_hosted_plan(harnesses, alias)` |
 | Web | `web/src/modules/self-hosted-servers/`, `web/src/lib/harness-routing.ts` | Settings module; launcher grouping; judge picker driven by `credential_required` and `judge_route_prefix` |
 
 ## Tables (migration `144a1b2c3d4e`, judge column `144b1c2d3e4f`)
@@ -266,7 +266,7 @@ Recorded with the principal's direction to document now and fix later.
 | The platform LiteLLM re-resolves a pasted public hostname on every call, after our checks (Devin, PR 201). | The gateway owns the model calls; it has no per-deployment pinned-IP transport. | The gateway host's egress policy is the control (R34 amended, `relay-operations.md`). Longer term: a gateway-less direct route for self-hosted servers, so the platform never fetches a user URL; or a patch to our self-hosted, open-source LiteLLM adding pinned egress per deployment. |
 | Anthropic-dialect agents reach the server through the gateway's translation to OpenAI chat, even when the server answers `/v1/messages` natively (LM Studio, Ollama). | One deployment per model; LiteLLM picks deployments by name, not dialect. | A second deployment per model registered as an Anthropic provider, selected for Anthropic-dialect agents; or the direct route above. |
 | An ambiguous create commit (server committed, client saw an error) keeps the secret material rather than destroying it; a failed post-revoke delete keeps the refs on the revoked row. | Destroying material on an unknown outcome could break a committed endpoint. | Pending deletions are retried on the user's next endpoint mutation (`sweep_pending_secret_deletions`); orphans from an ambiguous create need an operator sweep of refs without rows. |
-| Only goose is proven on a self-hosted model. | Each agent needs its own retained canary. | claude-code, codex, qwen-coder, aider, trae, pi, in that order, with `--record-dir`. |
+| Only goose was proven on a self-hosted model, and that proof was never committed. | Superseded 2026-09-15: a platform-gateway proof now admits self-hosted aliases; every gateway-proven harness is admitted. | Keep `smoke-gateway --judge` as evidence for a harness whose self-hosted run misbehaves; it is no longer the gate. |
 | The Anthropic-dialect chip is inferred from a 400/422 on an empty `POST /v1/messages`, verified for LM Studio only. | Ollama and vLLM statuses unverified. | Verify per server and replace the inference with per-kind facts. |
 | Self-hosted spend provenance is derived from the alias prefix. | No provenance column yet. | A `CostRecord` provenance column (ticket 142 invariant). |
 | Assigned relay ports and the loopback gateway URL are unauthenticated plaintext on the host (frps proxies raw TCP; the master key travels over `http://127.0.0.1`). | frps has no per-port auth; the hosts are platform-owned. | Host obligation in `relay-operations.md`: platform services only, TLS between hosts if split. Longer term, a per-port token at the gateway hop. |
