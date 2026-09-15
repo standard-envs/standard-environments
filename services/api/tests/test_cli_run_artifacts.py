@@ -2244,3 +2244,50 @@ def test_legacy_analysis_report_path_pins_exact_raw_aggregate(tmp_path):
     assert artifact.report_digest == digest_bytes(
         artifact.source_report_path.read_bytes()
     )
+
+
+@pytest.mark.parametrize(
+    "phase", ["zero_usage", "source_exception", "grader_incomplete"]
+)
+def test_completed_repair_rejects_ordinary_failed_attempt_classification(
+    tmp_path, phase
+):
+    from dataclasses import replace
+
+    from ge_api.services.cli_run_artifacts import _validate_completed_grade
+
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    trial = inventory_cli_runs(catalog, jobs).datasets[0].trials[0]
+    payload = dict(trial.trial_candidate.result)
+    evidence = trial.trial_candidate.evidence
+    if phase == "zero_usage":
+        payload["agent_execution"] = {"finished_at": "2026-09-15T12:00:00Z"}
+        payload["agent_result"] = {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        }
+    elif phase == "source_exception":
+        evidence = replace(
+            evidence,
+            agent_record={"exception_info": {"exception_type": "GatewayError"}},
+        )
+    else:
+        evidence = replace(evidence, reason="batch_grader_incomplete")
+    with pytest.raises(ValueError, match="failed attempt"):
+        _validate_completed_grade(
+            replace(trial.trial_candidate, result=payload, evidence=evidence)
+        )
+
+
+@pytest.mark.parametrize("rewards", [{"score": 1}, {"mean_score": 1}])
+def test_completed_repair_rejects_missing_primary_reward(tmp_path, rewards):
+    from dataclasses import replace
+
+    from ge_api.services.cli_run_artifacts import _validate_completed_grade
+
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    candidate = inventory_cli_runs(catalog, jobs).datasets[0].trials[0].trial_candidate
+    result = {**candidate.result, "verifier_result": {"rewards": rewards}}
+    with pytest.raises(ValueError, match="primary reward"):
+        _validate_completed_grade(replace(candidate, result=result))

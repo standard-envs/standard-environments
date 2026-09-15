@@ -24,6 +24,12 @@ from ge_api.services.dataset_catalog import (
     parse_catalog_snapshot,
 )
 from ge_api.services.results import _read_trial_results, _TrialCandidate
+from ge_core.harbor.attempt_outcome import (
+    classify_agent_phase,
+    classify_agent_record,
+    classify_grader_attestation,
+    classify_verifier_phase,
+)
 from ge_core.harbor.reward_errors import normalize_reward_error_kind
 
 _MAX_JSON_BYTES = 32 * 1024 * 1024
@@ -1049,10 +1055,28 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         raise ValueError("trial has no valid completion timestamp")
     if candidate.evidence.authority in {"absent", "invalid"}:
         raise ValueError("trial evidence is unavailable or invalid")
+    evidence = candidate.evidence
+    if (
+        classify_agent_record(evidence.agent_record)
+        or classify_agent_phase(
+            evidence.agent_record if evidence.agent_record is not None else payload,
+            final_message=evidence.agent_final_message,
+            trajectory_model_calls=(
+                evidence.agent_model_calls
+                if evidence.agent_model_calls_trusted
+                else None
+            ),
+        )
+        or classify_verifier_phase(payload, evidence.verifier_stdout)
+        or classify_grader_attestation(evidence.reason)
+    ) is not None:
+        raise ValueError("trial is a failed attempt")
     verifier = payload.get("verifier_result")
     rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
     if not isinstance(rewards, Mapping) or not rewards:
         raise ValueError("trial has no graded rewards")
+    if "reward" not in rewards:
+        raise ValueError("trial lacks the primary reward dimension")
     for key, value in rewards.items():
         if (
             not isinstance(key, str)

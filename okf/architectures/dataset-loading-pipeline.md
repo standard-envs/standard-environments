@@ -13,6 +13,8 @@ tags:
   - gcp-batch
 status: stable
 sources:
+  - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
+  - resource: "infra/control-plane/dev/protected_evidence.tf"
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
@@ -335,7 +337,8 @@ text remain private. Public grading exposes recognized numeric headline
 rewards; public analysis reports retain supported outcomes for both canonical
 checks without explanations. Metadata states diagnostics were withheld, rather
 than claiming they were originally absent or inventing criterion evidence.
-The default policy is `full`, with its existing snapshot/report behavior.
+Ordinary imports default to `full`, with existing snapshot/report behavior;
+explicit existing-publication evidence defaults to `numeric-grading-v1`.
 
 Original source job, trial lock/result, and analysis report hashes remain in
 `CliJobImport`. Host-owned `JobSubmission.harbor_job_config` projection metadata
@@ -541,3 +544,35 @@ backfill promote the marker into nullable `tasks.runtime_image_policy`.
 excludes those outputs. Image-only services still require registry mappings.
 Terminal Bench 2 verified is the first dataset handoff, followed by Terminal Bench 4.
 Cloud acceptance awaits the packaged bundles and compatible deployed runners.
+
+
+## Protected CLI evidence storage boundary
+
+Completed repair evidence must retain a finite primary `reward` dimension and
+must pass the ordinary agent/verifier attempt classifiers before diagnostic
+projection. Source job and selected analysis report JSON reads are capped at
+32 MiB (or the smaller snapshot cap), reject special files/symlinks, and verify
+frozen source SHA identities before any upload.
+
+Protected originals use an explicitly configured, separately ACLed object
+store, never the task CAS. `GE_API_PROTECTED_EVIDENCE_STORAGE__BACKEND=gcs`
+requires its own bucket, project, and signing service account settings. The
+reviewable `infra/control-plane/dev/protected_evidence.tf` bucket grants only
+API runtime access, with public access prevention and no Batch identity grant.
+Deployers must also audit inherited project IAM and ensure workload identities
+cannot impersonate the API identity. Local private roots must be explicit,
+owner-only (0700), and outside the public storage tree. Missing configuration,
+aliased/overlapping stores, or changed private-store provenance fails closed.
+Only the public derivative is attached to ordinary run routes; original digest
+provenance is not an access capability in the separate store.
+
+Deployment and historical repair remain pending: configure/apply the private
+bucket through the normal deployment process, audit its effective IAM, then
+migrate prior protected originals from the shared task CAS with exact-byte
+verification and controlled provenance repair. Existing shared-CAS originals
+are potentially readable by workload identities until that repair completes.
+This change neither deletes evidence nor silently rewrites imported rows;
+old protected rows without isolated-store provenance require explicit repair.
+Ordinary unscoped/full imports retain their existing behavior. Explicit
+existing-publication evidence defaults to numeric projection; `full` remains
+an intentional override.

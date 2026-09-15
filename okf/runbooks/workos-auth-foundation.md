@@ -11,6 +11,9 @@ verified:
   method: "ticket 415: sandbox.disk_gb per-launch boot disk on jobs and run groups; then as before; then as before: launch-options layer 2: OpenAPI regenerated for agent_options and launch_options; auth surface unchanged; then as before: trial-stream: refold single-step recorded trajectories through the projection route; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Re-attested after additive self-hosted endpoint-model OpenAPI fields; WorkOS authentication contracts and behavior are unchanged. OpenAPI contract and the 5,197-test pre-push gate passed. Prior evidence: Reviewed shared Settings diff for AWS-only schema isolation; IdentitySettings validation and the local-only dev-header boundary are unchanged. Focused config regressions passed. No live WorkOS acceptance claimed. Prior evidence: Re-attested after 233c-2a build-on-demand: runner_image_builds table, executor registry, worker poller, readiness rebuild note; then as before: GE-265 source and diff inspection; required pre-push gate passed 5746 tests and 5 real Docker fixtures passed at 9629666. This update records source-build behavior and its deployment limits; no live Terminal Bench cloud run is claimed."
   status: pass
 sources:
+  - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
+  - resource: "services/api/src/ge_api/settings.py"
+  - resource: "infra/control-plane/dev/protected_evidence.tf"
   - resource: "services/api/src/ge_api/cli.py"
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - resource: "services/api/src/ge_api/services/identity.py"
@@ -348,3 +351,15 @@ is not a capability to read arbitrary objects; the bundle digest lookup still
 requires an indexed visible Task. This CLI change does not establish any new
 live WorkOS-login or deployment evidence, and default CLI admission and full
 snapshot policy remain unchanged.
+
+
+## Protected evidence storage authorization
+
+Protected CLI originals use a separately ACLed bucket with API runtime access,
+not task CAS or Batch staging. `infra/control-plane/dev/protected_evidence.tf`
+grants no Batch runner/worker access; deployment must audit inherited IAM and
+API impersonation. Public run routes still use only the public derivative;
+private namespace/digest provenance is not a capability for the separate store.
+Missing private configuration fails closed. Old shared-CAS originals require
+explicit verified migration; no WorkOS/session or ordinary full-import behavior
+changes, and no cloud deployment or deletion is claimed.

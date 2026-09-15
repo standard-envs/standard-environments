@@ -65,6 +65,7 @@ from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundles import BundleError
 from ge_api.services.cli_evidence_policy import EvidencePolicy
+from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.cli_run_artifacts import (
     CliRunInventory,
     DatasetPublicationTarget,
@@ -189,10 +190,15 @@ from ge_core.ports.identity import IdentityProvider, Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
 
 
 class _EvidencePolicyKwargs(TypedDict, total=False):
     evidence_policy: EvidencePolicy
+
+
+class _PrivateStorageKwargs(TypedDict, total=False):
+    private_storage: ObjectStorage
 
 
 #: Imports are platform actions, not contributions, so they are owned by an
@@ -1987,6 +1993,17 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         settings = get_settings()
         api_settings = get_api_settings()
         artifact_storage = build_object_storage(settings)
+        private_storage_kwargs: _PrivateStorageKwargs = {}
+        if evidence_policy != "full":
+            try:
+                private_storage_kwargs["private_storage"] = (
+                    build_private_evidence_storage(
+                        settings, api_settings, artifact_storage
+                    )
+                )
+            except (OSError, ValueError) as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
         artifact_cache_root = settings.bundle_root / "trial-artifacts"
 
         async def apply_one(
@@ -2016,6 +2033,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                             storage=artifact_storage,
                             artifact_cache_root=artifact_cache_root,
                             **policy_kwargs,
+                            **private_storage_kwargs,
                             max_snapshot_bytes=(
                                 api_settings.trial_artifact_snapshot_max_bytes
                             ),

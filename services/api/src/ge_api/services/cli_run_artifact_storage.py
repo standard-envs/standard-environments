@@ -19,6 +19,7 @@ from ge_api.services.cli_evidence_policy import (
     numeric_analysis_report,
     numeric_rewards,
 )
+from ge_api.services.cli_evidence_storage import private_storage_scope
 from ge_api.services.cli_run_artifacts import _artifact_digest
 from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
@@ -51,6 +52,7 @@ class StoredCliTrialArtifacts:
     snapshot_files: dict[str, str] | None = None
     historical_aggregate_details: frozenset[str] = frozenset()
     private_snapshot_digest: str | None = None
+    private_storage_scope: str | None = None
     evidence_policy: EvidencePolicy = "full"
 
 
@@ -438,6 +440,45 @@ def _protected_projection(
         write(trial / "analysis.json", numeric_analysis_report(report or {}))
 
 
+def _read_bound_json(
+    path: Path, expected_digest: str | None, limit: int, label: str
+) -> bytes:
+    """Freeze bounded ordinary source bytes before any content-store upload."""
+    if any(parent.is_symlink() for parent in path.parents):
+        raise ValueError(f"protected source {label} uses a symlink")
+    limit = min(limit, _MAX_LAYER_MANIFEST_BYTES)
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or before.st_size > limit
+        ):
+            raise ValueError(f"protected source {label} is not a bounded regular file")
+        raw = stream.read(limit + 1)
+        after = os.fstat(stream.fileno())
+    if (
+        any(
+            getattr(before, field) != getattr(after, field)
+            for field in (
+                "st_dev",
+                "st_ino",
+                "st_mode",
+                "st_nlink",
+                "st_size",
+                "st_mtime_ns",
+                "st_ctime_ns",
+            )
+        )
+        or len(raw) != before.st_size
+        or not expected_digest
+        or digest_bytes(raw) != expected_digest
+    ):
+        raise ValueError(f"protected source {label} identity changed")
+    return raw
+
+
 async def store_cli_trial_artifacts(
     storage: ObjectStorage,
     artifact_cache_root: Path,
@@ -447,6 +488,7 @@ async def store_cli_trial_artifacts(
     source_job_dir: Path,
     source_trial_dir: Path,
     evidence_policy: EvidencePolicy = "full",
+    private_storage: ObjectStorage | None = None,
     evidence_role: EvidenceRole | None = None,
     agent_name: str | None = None,
     analysis_report: dict | None = None,
@@ -477,8 +519,15 @@ async def store_cli_trial_artifacts(
     try:
         _copy_regular_tree(source_trial_dir, staging / trial_name, budget)
         private_snapshot_digest = None
+        scope = None
         if evidence_policy != "full":
             copied_trial = staging / trial_name
+            if any(
+                (copied_trial / name).stat().st_size
+                > min(max_snapshot_bytes, _MAX_LAYER_MANIFEST_BYTES)
+                for name in ("result.json", "lock.json")
+            ):
+                raise ValueError("protected source trial JSON exceeds bounded limit")
             if (
                 not expected_trial_digest
                 or _artifact_digest(
@@ -488,11 +537,9 @@ async def store_cli_trial_artifacts(
             ):
                 raise ValueError("protected source trial identity changed")
             source_job_result = Path(source_job_dir) / "result.json"
-            if source_job_result.is_symlink() or not source_job_result.is_file():
-                raise ValueError("protected source job result is unavailable")
-            raw_job = source_job_result.read_bytes()
-            if not expected_job_digest or digest_bytes(raw_job) != expected_job_digest:
-                raise ValueError("protected source job identity changed")
+            raw_job = _read_bound_json(
+                source_job_result, expected_job_digest, max_snapshot_bytes, "job"
+            )
             budget.reserve(size=len(raw_job))
             (staging / "source-job-result.json").write_bytes(raw_job)
             if evidence_role == "analysis":
@@ -501,42 +548,12 @@ async def store_cli_trial_artifacts(
                     or not expected_analysis_report_digest
                 ):
                     raise ValueError("protected analysis source report is unavailable")
-                report_path = Path(source_analysis_report_path)
-                if any(parent.is_symlink() for parent in report_path.parents):
-                    raise ValueError("protected analysis report uses a symlink")
-                report_limit = min(max_snapshot_bytes, _MAX_LAYER_MANIFEST_BYTES)
-                descriptor = os.open(
-                    report_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                raw_report = _read_bound_json(
+                    Path(source_analysis_report_path),
+                    expected_analysis_report_digest,
+                    max_snapshot_bytes,
+                    "analysis report",
                 )
-                with os.fdopen(descriptor, "rb") as stream:
-                    before = os.fstat(stream.fileno())
-                    if (
-                        not stat.S_ISREG(before.st_mode)
-                        or before.st_nlink != 1
-                        or before.st_size > report_limit
-                    ):
-                        raise ValueError(
-                            "protected analysis report is not a bounded regular file"
-                        )
-                    raw_report = stream.read(report_limit + 1)
-                    after = os.fstat(stream.fileno())
-                if (
-                    any(
-                        getattr(before, field) != getattr(after, field)
-                        for field in (
-                            "st_dev",
-                            "st_ino",
-                            "st_mode",
-                            "st_nlink",
-                            "st_size",
-                            "st_mtime_ns",
-                            "st_ctime_ns",
-                        )
-                    )
-                    or len(raw_report) != before.st_size
-                    or digest_bytes(raw_report) != expected_analysis_report_digest
-                ):
-                    raise ValueError("protected analysis source report changed")
                 budget.reserve(size=len(raw_report))
                 (staging / "source-analysis-report.json").write_bytes(raw_report)
             _copy_job_log(source_job_dir, staging / "harbor.log", budget)
@@ -575,8 +592,10 @@ async def store_cli_trial_artifacts(
             _copy_job_log(source_job_dir, staging / "harbor.log", budget)
         trial_digest = strict_tree_digest(staging / trial_name)
         if evidence_policy != "full":
+            scope = private_storage_scope(storage, private_storage)
             public_digest = digest_bytes(encode_layer_manifest(tree_entries(staging)))
             actual_projection = {
+                "private_storage_scope": scope,
                 "policy": evidence_policy,
                 "role": evidence_role,
                 "private_snapshot_digest": private_snapshot_digest,
@@ -591,8 +610,10 @@ async def store_cli_trial_artifacts(
                 )
             if private_staging is None:
                 raise ValueError("protected original staging is unavailable")
-            original = await storage.put_dir_layered(private_staging)
-            original_manifest = await storage.get_prefix(
+            if private_storage is None:
+                raise ValueError("protected original storage is unavailable")
+            original = await private_storage.put_dir_layered(private_staging)
+            original_manifest = await private_storage.get_prefix(
                 original.digest, _MAX_LAYER_MANIFEST_BYTES + 1
             )
             if (
@@ -648,6 +669,7 @@ async def store_cli_trial_artifacts(
     return StoredCliTrialArtifacts(
         snapshot_digest=stored.digest,
         private_snapshot_digest=private_snapshot_digest,
+        private_storage_scope=scope,
         evidence_policy=evidence_policy,
         trial_digest=trial_digest,
         output_dir=output_dir,

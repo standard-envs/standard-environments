@@ -22,6 +22,12 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
 
 
+def _private(root):
+    path = root / "private-objects"
+    path.mkdir(mode=0o700, exist_ok=True)
+    return LocalFileStorage(path)
+
+
 def _source(root):
     job = root / "source"
     trial = job / "trial"
@@ -86,6 +92,7 @@ async def test_originals_private_public_projection_allowlisted(tmp_path, role):
         source_job_dir=job,
         source_trial_dir=trial,
         evidence_policy="numeric-grading-v1",
+        private_storage=_private(tmp_path),
         evidence_role=role,
         agent_name="codex",
         analysis_report=report,
@@ -102,15 +109,23 @@ async def test_originals_private_public_projection_allowlisted(tmp_path, role):
     os.utime(report_path, ns=(0, report_path.stat().st_mtime_ns))
     stored = await store_cli_trial_artifacts(storage, tmp_path / "cache", **kwargs)
     assert stored.private_snapshot_digest != stored.snapshot_digest
-    entries = decode_layer_manifest(
+    with pytest.raises(FileNotFoundError):
         await storage.get_prefix(stored.private_snapshot_digest, 32 * 1024 * 1024)
+    with pytest.raises(FileNotFoundError):
+        await storage.get_prefix(
+            digest_bytes(b"REFERENCE_DIAGNOSTICS"), 32 * 1024 * 1024
+        )
+    entries = decode_layer_manifest(
+        await _private(tmp_path).get_prefix(
+            stored.private_snapshot_digest, 32 * 1024 * 1024
+        )
     )
 
     async def requirements():
         return sum(entry.size or 0 for entry in entries), len(entries)
 
     private = await materialise_retained_bundle(
-        storage,
+        _private(tmp_path),
         stored.private_snapshot_digest,
         tmp_path / "private-cache",
         requirements=requirements,
@@ -155,7 +170,7 @@ async def test_originals_private_public_projection_allowlisted(tmp_path, role):
 async def test_protected_copy_provenance_checked_before_cas(tmp_path, mutation):
     job, trial = _source(tmp_path)
 
-    class NoWrite:
+    class NoWrite(LocalFileStorage):
         async def put_dir_layered(self, *args):
             raise AssertionError("changed source must fail before CAS")
 
@@ -169,13 +184,14 @@ async def test_protected_copy_provenance_checked_before_cas(tmp_path, mutation):
     path.write_text("{}")
     with pytest.raises(ValueError, match="identity changed"):
         await store_cli_trial_artifacts(
-            NoWrite(),
+            NoWrite(tmp_path / "objects"),
             tmp_path / "cache",
             projected_job_id=uuid4(),
             trial_name="trial",
             source_job_dir=job,
             source_trial_dir=trial,
             evidence_policy="numeric-grading-v1",
+            private_storage=_private(tmp_path),
             evidence_role="real_agent",
             agent_name="codex",
             **kwargs,
@@ -240,6 +256,7 @@ def test_policy_replay_fail_closed():
                 "policy": "numeric-grading-v1",
                 "role": "real_agent",
                 "private_snapshot_digest": "sha256:private",
+                "private_storage_scope": "sha256:scope",
                 "public_snapshot_digest": "sha256:public",
             }
         }
@@ -275,6 +292,7 @@ async def test_protected_replay_digest_drift_refused_before_all_uploads(
         source_job_dir=job,
         source_trial_dir=trial,
         evidence_policy="numeric-grading-v1",
+        private_storage=_private(tmp_path),
         evidence_role="real_agent",
         agent_name="codex",
         expected_trial_digest=_artifact_digest(
@@ -287,6 +305,7 @@ async def test_protected_replay_digest_drift_refused_before_all_uploads(
         "policy": "numeric-grading-v1",
         "role": "real_agent",
         "private_snapshot_digest": first.private_snapshot_digest,
+        "private_storage_scope": first.private_storage_scope,
         "public_snapshot_digest": first.snapshot_digest,
     }
     if change == "rich_bytes":
@@ -302,14 +321,14 @@ async def test_protected_replay_digest_drift_refused_before_all_uploads(
     else:
         expected[change] = "full" if change == "policy" else "analysis"
 
-    class NoWrite:
+    class NoWrite(LocalFileStorage):
         writes = 0
 
         async def put_dir_layered(self, *args):
             self.writes += 1
             raise AssertionError("provenance drift must fail before CAS")
 
-    sink = NoWrite()
+    sink = NoWrite(tmp_path / "objects")
     with pytest.raises(ValueError, match="provenance changed before upload"):
         await store_cli_trial_artifacts(
             sink, tmp_path / "cache", expected_projection=expected, **kwargs
@@ -370,6 +389,7 @@ async def test_protected_native_transcript_ascii_names_retained(tmp_path, name):
         source_job_dir=job,
         source_trial_dir=trial,
         evidence_policy="numeric-grading-v1",
+        private_storage=_private(tmp_path),
         evidence_role="real_agent",
         agent_name=name,
         expected_trial_digest=_artifact_digest(
@@ -386,19 +406,20 @@ async def test_protected_native_transcript_ascii_names_retained(tmp_path, name):
 async def test_protected_transcript_unsafe_names_rejected_before_upload(tmp_path, name):
     job, trial = _source(tmp_path)
 
-    class NoWrite:
+    class NoWrite(LocalFileStorage):
         async def put_tree(self, *args, **kwargs):
             pytest.fail("invalid transcript name reached CAS")
 
     with pytest.raises(ValueError, match="safe explicit agent name"):
         await store_cli_trial_artifacts(
-            NoWrite(),
+            NoWrite(tmp_path / "objects"),
             tmp_path / "cache",
             projected_job_id=uuid4(),
             trial_name="trial",
             source_job_dir=job,
             source_trial_dir=trial,
             evidence_policy="numeric-grading-v1",
+            private_storage=_private(tmp_path),
             evidence_role="real_agent",
             agent_name=name,
             expected_trial_digest=_artifact_digest(
@@ -431,19 +452,20 @@ async def test_legacy_raw_analysis_report_change_rejected_before_any_upload(
         if mutation == "symlink":
             raw_path.symlink_to(trial / "result.json")
 
-    class NoWrite:
+    class NoWrite(LocalFileStorage):
         async def put_tree(self, *args, **kwargs):
             pytest.fail("changed source report reached CAS")
 
     with pytest.raises((ValueError, OSError)):
         await store_cli_trial_artifacts(
-            NoWrite(),
+            NoWrite(tmp_path / "objects"),
             tmp_path / "cache",
             projected_job_id=uuid4(),
             trial_name="trial",
             source_job_dir=job,
             source_trial_dir=trial,
             evidence_policy="numeric-grading-v1",
+            private_storage=_private(tmp_path),
             evidence_role="analysis",
             analysis_report=report,
             source_analysis_report_path=raw_path,
@@ -477,3 +499,153 @@ async def test_explicit_service_inventory_requires_publication_before_queries():
     )
     with pytest.raises(CliRunImportConflict, match="pinned publication"):
         await _plan(object(), inventory, evidence_policy="full")
+
+
+@pytest.mark.parametrize("reward", [{"score": 1}, {"mean_score": 1}])
+def test_protected_grade_requires_platform_primary_reward(reward):
+    from ge_api.services.cli_evidence_policy import numeric_rewards
+
+    with pytest.raises(ValueError, match="primary reward"):
+        numeric_rewards({"verifier_result": {"rewards": reward}})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "missing",
+        "same_instance",
+        "same_root",
+        "child_root",
+        "parent_root",
+        "public_permissions",
+    ],
+)
+async def test_private_store_isolation_fails_closed_before_upload(tmp_path, change):
+    job, trial = _source(tmp_path)
+
+    class NoWrite(LocalFileStorage):
+        async def put_dir_layered(self, *args):
+            pytest.fail("storage isolation failure reached CAS")
+
+    public = NoWrite(tmp_path / "public")
+    private = _private(tmp_path)
+    if change == "missing":
+        private = None
+    elif change == "same_instance":
+        private = public
+    elif change == "same_root":
+        private = NoWrite(tmp_path / "public")
+    elif change == "child_root":
+        private = NoWrite(tmp_path / "public/private")
+    elif change == "parent_root":
+        private = NoWrite(tmp_path)
+    else:
+        (tmp_path / "private-objects").chmod(0o755)
+    with pytest.raises(ValueError, match="private storage|overlap|owner-only"):
+        await store_cli_trial_artifacts(
+            public,
+            tmp_path / "cache",
+            projected_job_id=uuid4(),
+            trial_name="trial",
+            source_job_dir=job,
+            source_trial_dir=trial,
+            evidence_policy="numeric-grading-v1",
+            private_storage=private,
+            evidence_role="real_agent",
+            agent_name="codex",
+            expected_trial_digest=_artifact_digest(
+                trial / "result.json", trial / "lock.json"
+            ),
+            expected_job_digest=digest_bytes((job / "result.json").read_bytes()),
+        )
+
+
+@pytest.mark.parametrize("change", ["oversize", "symlink", "fifo"])
+async def test_source_job_json_bounded_regular_read_before_upload(
+    tmp_path, monkeypatch, change
+):
+    import ge_api.services.cli_run_artifact_storage as module
+
+    job, trial = _source(tmp_path)
+    monkeypatch.setattr(module, "_MAX_LAYER_MANIFEST_BYTES", 1024)
+    raw_path = job / "result.json"
+    expected = digest_bytes(raw_path.read_bytes())
+    if change == "oversize":
+        raw_path.write_bytes(b"x" * 1025)
+    else:
+        raw_path.unlink()
+        if change == "symlink":
+            raw_path.symlink_to(trial / "result.json")
+        else:
+            os.mkfifo(raw_path)
+
+    class NoWrite(LocalFileStorage):
+        async def put_dir_layered(self, *args):
+            pytest.fail("invalid source job reached CAS")
+
+    with pytest.raises((ValueError, OSError)):
+        await store_cli_trial_artifacts(
+            NoWrite(tmp_path / "objects"),
+            tmp_path / "cache",
+            projected_job_id=uuid4(),
+            trial_name="trial",
+            source_job_dir=job,
+            source_trial_dir=trial,
+            evidence_policy="numeric-grading-v1",
+            private_storage=_private(tmp_path),
+            evidence_role="real_agent",
+            agent_name="codex",
+            expected_trial_digest=_artifact_digest(
+                trial / "result.json", trial / "lock.json"
+            ),
+            expected_job_digest=expected,
+        )
+
+
+def test_gcs_private_bucket_alias_rejected_without_network():
+    from ge_api.services.cli_evidence_storage import private_storage_scope
+    from ge_core.adapters.gcs_storage import GcsStorage
+
+    public, private = object.__new__(GcsStorage), object.__new__(GcsStorage)
+    public._bucket = SimpleNamespace(name="public-cas")
+    private._bucket = SimpleNamespace(name="public-cas")
+    with pytest.raises(ValueError, match="buckets must differ"):
+        private_storage_scope(public, private)
+    private._bucket = SimpleNamespace(name="operator-private")
+    assert private_storage_scope(public, private).startswith("sha256:")
+
+
+@pytest.mark.parametrize("configured", [None, {"backend": "local"}])
+def test_private_evidence_configuration_has_no_implicit_fallback(tmp_path, configured):
+    from ge_api.services.cli_evidence_storage import build_private_evidence_storage
+    from ge_api.settings import ApiSettings
+    from ge_core.config import Settings
+
+    public = LocalFileStorage(tmp_path / "public")
+    with pytest.raises(ValueError, match="explicit"):
+        build_private_evidence_storage(
+            Settings(),
+            ApiSettings(protected_evidence_storage=configured, _env_file=None),
+            public,
+        )
+
+
+def test_private_evidence_configured_owner_root_remains_separate(tmp_path):
+    from ge_api.services.cli_evidence_storage import (
+        build_private_evidence_storage,
+        private_storage_scope,
+    )
+    from ge_api.settings import ApiSettings
+    from ge_core.config import Settings
+
+    public = LocalFileStorage(tmp_path / "public")
+    api = ApiSettings(
+        protected_evidence_storage={
+            "backend": "local",
+            "root": tmp_path / "operator-originals",
+        },
+        _env_file=None,
+    )
+    private = build_private_evidence_storage(Settings(), api, public)
+    assert private_storage_scope(public, private).startswith("sha256:")
+    assert (tmp_path / "operator-originals").stat().st_mode & 0o777 == 0o700

@@ -45,8 +45,8 @@ def numeric_rewards(payload: Mapping) -> dict:
         if not finite:
             raise ValueError("protected evidence grade is not finite")
         result[key] = value
-    if not result:
-        raise ValueError("protected evidence has no recognized grading dimension")
+    if "reward" not in result:
+        raise ValueError("protected evidence lacks the primary reward dimension")
     return result
 
 

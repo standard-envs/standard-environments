@@ -1543,8 +1543,10 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
     inventory = replace(
         inventory, trials=tuple(frozen), publication_dataset_id=publication
     )
+    (tmp_path / "private-objects").mkdir(mode=0o700)
     kwargs = dict(
         storage=LocalFileStorage(tmp_path / "objects"),
+        private_storage=LocalFileStorage(tmp_path / "private-objects"),
         artifact_cache_root=tmp_path / "cache",
         evidence_policy="numeric-grading-v1",
     )

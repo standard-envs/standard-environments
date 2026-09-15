@@ -12,6 +12,9 @@ tags:
 timestamp: "2026-09-15T17:10:42Z"
 status: stable
 sources:
+  - resource: "services/api/src/ge_api/services/cli_evidence_storage.py"
+  - resource: "services/api/src/ge_api/settings.py"
+  - resource: "infra/control-plane/dev/protected_evidence.tf"
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
   - ".notes/tickets/functional/done/182-infrastructure-failure-retry-policy.md"
@@ -447,3 +450,13 @@ and keeps agent/grader logs separate. The API authorizes submitter/admin access.
 Reading these logs does not synthesize trials, infer scores, or rewrite historical
 results. The GDP-PDF preflight failure reported in PR334 retained an agent log
 with a required AGY_MODEL_EFFORT error despite producing zero trials.
+
+
+## Protected repair outcomes
+
+Completed evidence requires a finite primary `reward` and must pass ordinary
+agent/verifier attempt classifiers before sanitization. A no-model-calls or
+incomplete grader attempt cannot become scored by dropping execution diagnostics.
+Protected originals use a separate private store; immutable provenance includes
+its namespace SHA. Missing isolation provenance requires explicit historical
+repair, not a silent replay upgrade. Ordinary full ingestion stays unchanged.

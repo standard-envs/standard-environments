@@ -380,6 +380,10 @@ def _validate_projection_policy(
             )
         if metadata.get("role") != role:
             raise CliRunImportConflict("historical evidence projection policy changed")
+        if not isinstance(metadata.get("private_storage_scope"), str):
+            raise CliRunImportConflict(
+                "protected evidence requires isolated-storage migration"
+            )
         if not isinstance(
             metadata.get("private_snapshot_digest"), str
         ) or not isinstance(metadata.get("public_snapshot_digest"), str):
@@ -995,6 +999,7 @@ async def _preserve_artifacts(
     source_job_dir: Path,
     source_trial_dir: Path,
     evidence_policy: EvidencePolicy = "full",
+    private_storage: ObjectStorage | None = None,
     evidence_role: EvidenceRole | None = None,
     agent_name: str | None = None,
     analysis_report: dict | None = None,
@@ -1031,6 +1036,7 @@ async def _preserve_artifacts(
             source_job_dir=source_job_dir,
             source_trial_dir=source_trial_dir,
             evidence_policy=evidence_policy,
+            private_storage=private_storage,
             evidence_role=evidence_role,
             agent_name=agent_name,
             analysis_report=analysis_report,
@@ -1051,6 +1057,7 @@ async def _preserve_artifacts(
                 "policy": evidence_policy,
                 "role": evidence_role,
                 "private_snapshot_digest": stored.private_snapshot_digest,
+                "private_storage_scope": stored.private_storage_scope,
                 "public_snapshot_digest": stored.snapshot_digest,
             }
             previous = (job.harbor_job_config or {}).get(PROJECTION_KEY)
@@ -1092,6 +1099,7 @@ async def apply_cli_run_import(
     storage: ObjectStorage,
     artifact_cache_root: Path,
     evidence_policy: EvidencePolicy | None = None,
+    private_storage: ObjectStorage | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
@@ -1131,6 +1139,7 @@ async def apply_cli_run_import(
                     source_job_dir=item.artifact.source_job_dir,
                     source_trial_dir=item.artifact.source_trial_dir,
                     evidence_policy=evidence_policy,
+                    private_storage=private_storage,
                     evidence_role="real_agent",
                     expected_trial_digest=item.artifact.trial_digest,
                     expected_job_digest=item.artifact.job_digest,
@@ -1162,6 +1171,7 @@ async def apply_cli_run_import(
                     source_job_dir=item.artifact.analysis.source_job_dir,
                     source_trial_dir=item.artifact.analysis.source_trial_dir,
                     evidence_policy=evidence_policy,
+                    private_storage=private_storage,
                     evidence_role="analysis",
                     expected_trial_digest=item.artifact.analysis.trial_digest,
                     expected_job_digest=item.artifact.analysis.job_digest,

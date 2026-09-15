@@ -13,6 +13,9 @@ tags:
 timestamp: "2026-09-15T17:10:42Z"
 status: stable
 sources:
+  - "services/api/src/ge_api/services/cli_evidence_storage.py"
+  - "services/api/src/ge_api/settings.py"
+  - "infra/control-plane/dev/protected_evidence.tf"
   - "services/api/src/ge_api/services/sandbox.py"
   - "services/api/src/ge_api/cli.py"
   - "packages/ge-core/src/ge_core/harbor/source_approval.py"
@@ -209,3 +212,15 @@ outcomes, and genuine real-agent traces. Analysis agent traces and reference
 text are withheld. Existing policy or private/public digest drift is refused
 before upload. Without that option, policy remains `full`; neither policy is
 proof that an image is registry-ready or that a new trial can execute.
+
+
+## Protected evidence deployment
+
+Numeric repair imports require `GE_API_PROTECTED_EVIDENCE_STORAGE__*`; there is
+no task-CAS fallback. For GCS, configure backend, private bucket, project, and
+signing service account after provisioning the API-only bucket defined in
+`infra/control-plane/dev/protected_evidence.tf`. Audit effective inherited IAM
+and impersonation before use. Local roots must be explicit, owner-only (0700),
+and outside public storage. Existing shared-CAS originals remain potentially
+workload-readable until exact-byte migration and controlled provenance repair.
+No deployment, deletion, or automatic rewrite is performed by this change.
