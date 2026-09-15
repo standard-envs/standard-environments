@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T13:57:27.296547+00:00",
+    "extracted_at": "2026-09-15T13:59:16.902888+00:00",
     "root_path": ".",
     "node_count": 354,
     "edge_count": 873,
@@ -615,12 +615,12 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-14T20:22:13Z",
+      "timestamp": "2026-09-15T12:51:07Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "4473476ac01d3c066d15ffd26ae55bf0e77d59fc7c8f93b53e6db2422e16ba31",
+        "sha256": "3e9b2bea3670d6dfc56a3317b28dd166e0ba0afe2e9e47d069671904f5a9878c",
         "word_count": 2329,
         "verified_count": 1
       }
@@ -724,12 +724,12 @@
       ],
       "description": "How a trial's outcome is decided at ingest (scored, no_answer, failed attempt, void) and how a run group partitions it along the task and trial axes without double counting.",
       "resource": "packages/ge-core/src/ge_core/harbor/attempt_outcome.py",
-      "timestamp": "2026-09-15T12:50:15Z",
+      "timestamp": "2026-09-15T12:51:07Z",
       "stale_after": "2027-09-04T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "344c7cd6bc999eed24d3bab185e55c08301d4ae45bf5283b3c559a32fe67333e",
+        "sha256": "55f99d0e346c9c6448b9b3194ec06fd00c290904566f4f37743a9aa925ed9cd2",
         "word_count": 3224,
         "verified_count": 1
       }
@@ -749,13 +749,13 @@
       ],
       "description": "Ownership of evaluation submission, frozen selections, leases, and retry lineage.",
       "resource": "services/api/src/ge_api/services/run_groups.py",
-      "timestamp": "2026-09-15T13:57:26Z",
+      "timestamp": "2026-09-15T13:58:43Z",
       "stale_after": null,
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "24e4280f6e9c3aab4a097c84bb1ace14e013087b73e8c2aa9e66e89d6993266e",
-        "word_count": 3283,
+        "sha256": "a2e487838ca02a71459f6fcabc4a13ac6b2c5f7b22542aaaa2f2d14715b62e83",
+        "word_count": 3464,
         "verified_count": 1
       }
     },
@@ -978,12 +978,12 @@
       ],
       "description": "Classification taxonomy, publication lifecycle, and Beast-native ingestion pipeline for benchmark datasets.",
       "resource": "services/api/src/ge_api/routers/datasets.py",
-      "timestamp": "2026-09-14T22:01:15Z",
+      "timestamp": "2026-09-14T22:02:21Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "d90e0eb3c2d7fa7bb2eb1e288fb36dc63481dac4372d00239fab42c9afc5abd3",
+        "sha256": "15b5a56360bb7ba3b89741757115d8754242ac765ad931ee5bb9ac74a616b98f",
         "word_count": 697,
         "verified_count": 1
       }
@@ -1752,13 +1752,13 @@
       ],
       "description": "JSON contract and Pydantic schema for the /agents endpoint response, harness metadata, and model route capabilities.",
       "resource": "packages/ge-core/src/ge_core/models/agent_roster.py",
-      "timestamp": "2026-09-14T21:08:52Z",
+      "timestamp": "2026-09-14T21:10:39Z",
       "stale_after": "2027-08-31T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "5db2a4b66cdb3d6bbe138838fd42ea4e9dcc467c16aa0ad45032d597c3abf089",
-        "word_count": 1558,
+        "sha256": "ef9a46183098ebcd117cad51c10482ef48eb207ccb14e6710868efdc500c3eb6",
+        "word_count": 1580,
         "verified_count": 1
       }
     },
@@ -12580,7 +12580,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Outcome classification",
-        "line_number": 206,
+        "line_number": 224,
         "raw_target": "run-outcome-classification.md"
       }
     },
@@ -12594,7 +12594,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Worker operations",
-        "line_number": 207,
+        "line_number": 225,
         "raw_target": "../runbooks/worker-loop.md",
         "reference_count": 2
       }
@@ -12609,7 +12609,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "Credential vaulting",
-        "line_number": 208,
+        "line_number": 226,
         "raw_target": "oidc-byok-vaulting.md"
       }
     },
@@ -12623,7 +12623,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "gateway routing",
-        "line_number": 208,
+        "line_number": 226,
         "raw_target": "platform-gateway.md"
       }
     },
@@ -12637,7 +12637,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "AWS Batch lane",
-        "line_number": 218,
+        "line_number": 236,
         "raw_target": "aws-batch.md"
       }
     },
@@ -12651,7 +12651,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "source image approval",
-        "line_number": 280,
+        "line_number": 298,
         "raw_target": "../../docs/source-image-approval.md"
       }
     },

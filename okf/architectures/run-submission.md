@@ -4,12 +4,12 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, leases, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-09-15T13:57:26Z"
+timestamp: "2026-09-15T13:58:43Z"
 status: stable
 verified:
   by: "controller"
-  at: "2026-09-15T13:57:26Z"
-  method: "PR 387 r5: one spelled_scalar rule for admission and digests; int options bounded by policy int_range; then as before; then as before: PR 387 r4: digest option normalisation is a fixed JSON rule, not option discovery; then as before: PR 387 r3: exact-target bound options refused, loader failures are 409s, canonical digest coerces values and reads the sole target's harness; then as before: PR 387 r2: launch options admitted on one exact target too (browser walkthrough gap); API suites green; then as before: PR 387 r1: canonical run intent folds the effort alias into the digest; replay test green; then as before: launch-options layer 2: agent_options generic admission, model_effort alias, digest omission; API suites green; then as before: PR 384 CI: run_groups.py digest and snapshot changes reviewed against this architecture; timestamp refreshed for FRS-003; then as before: agent reasoning effort: provider-row kwarg into agents[].kwargs; api/core/web suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
+  at: "2026-09-15T13:58:43Z"
+  method: "launch-options layer 3 restacked on PR 387 r5; then as before; then as before: PR 387 r5: one spelled_scalar rule for admission and digests; int options bounded by policy int_range; then as before; then as before: PR 387 r4: digest option normalisation is a fixed JSON rule, not option discovery; then as before: PR 387 r3: exact-target bound options refused, loader failures are 409s, canonical digest coerces values and reads the sole target's harness; then as before: PR 387 r2: launch options admitted on one exact target too (browser walkthrough gap); API suites green; then as before: PR 387 r1: canonical run intent folds the effort alias into the digest; replay test green; then as before: launch-options layer 2: agent_options generic admission, model_effort alias, digest omission; API suites green; then as before: PR 384 CI: run_groups.py digest and snapshot changes reviewed against this architecture; timestamp refreshed for FRS-003; then as before: agent reasoning effort: provider-row kwarg into agents[].kwargs; api/core/web suites green; then as before: roster offers credential_choices when several usable credentials fit an agent; launcher picks explicitly, BYO gateway routes listed as picks; then as before: PR236: /agents page sends each repeated catalog model list once (shared_models + models_ref), client hydrates; 18.2 MB -> 369 KB measured on the dev DB; roster tests 63, client tests, web suite 1464 green; then as before: Combined PR345 image staging, PR346 native credential choice, PR347 retained log masking, and PR348 price/canonical-result/stale-activation fixes. Focused core/API/worker/web and migration checks passed; no live deployment acceptance is claimed."
   status: pass
 covers:
   - "services/api/src/ge_api/services/job_logs.py"
@@ -135,10 +135,9 @@ names no kwarg, for a level outside the vocabulary, and for a tier the picked
 model does not list. The accepted effort is written into
 `harbor_job_config.agents[].kwargs`, Harbor's own shape, so every lane runs it
 unchanged; the runner compares an admitted model route on `name`/`model_name`
-only and admits only flat scalar kwargs. The launcher offers the tiers of the
-picked model with the model default first, refuses an effort on a
-platform-gateway target, and drops the effort when the model changes. The task
-workbench does not offer it yet.
+only and admits only flat scalar kwargs. Since launch-options layer 3 the web
+sends the effort as `agent_options.reasoning_effort` through the generic
+control described below; `model_effort` remains an API alias for one release.
 
 ## Launch options (2026-09-14, layer 2)
 
@@ -169,6 +168,25 @@ which Harbor agents are importable), a generic effort option folds back into the
 PR 384 `model_effort` digest key, and empty `agent_options` / absent
 `model_effort` stay absent, so a replay in either syntax returns the original
 group and pre-existing groups still match.
+
+Layer 3 (web): `LaunchOptionControls` renders one control per roster
+`launch_options` row for a target (`RunTargetSelection.options`): enum and
+bool as a select with the default first (`model default (x)` for a
+catalog-bound row, taken from the picked model's `efforts`/`default_effort`),
+int as a number input, str as text. Controls are hidden on a gateway route and
+a catalog-bound control until the picked model lists a vocabulary (a
+live-search pick beyond the embedded page keeps its tiers on the option, so
+the bound control still renders). A rebuilt target carries its options across
+credential changes in both the launcher and the workbench (`carryLaunchOptions`,
+`carryOptionsIntoPick`); a model change resets only catalog-bound options. `launchOptionRefusal`
+mirrors the server before launch: undeclared name, gateway route, declared
+enum choice, whole-number int, boolean bool, and a bound value the picked
+model does not offer. The same component sits in `AgentSelector` and the task
+workbench's `EmptyRun`; the request carries `agentOptions` -> `agent_options`
+on jobs and run groups, on the single-agent form and on a single exact target
+alike (an OpenRouter-routed harness submits as one exact target; a
+multi-target order with options is refused before launch). No
+harness-specific code remains in the web launcher.
 
 ## Retry-policy registry (ticket 182)
 

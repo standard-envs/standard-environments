@@ -23,9 +23,11 @@ import {
   agentOffersByokModel,
   agentForCredential,
 } from "@/lib/harness-routing";
+import { LaunchOptionControls } from "@/components/launch-option-controls";
 import { OpenRouterModelCombobox } from "@/components/openrouter-model-combobox";
+import { carryLaunchOptions } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
-import type { OpenRouterModelOption } from "@/lib/model-search";
+import { liveModelFromOption, type OpenRouterModelOption } from "@/lib/model-search";
 import { modelTokenPriceLabel } from "@/lib/model-pricing";
 import { probeReasonLabel } from "@/lib/self-hosted";
 
@@ -296,12 +298,12 @@ function targetForModel(
       (!nativeOffers || target.gateway === "litellm")) ||
     (gatewayModel === providerModelId &&
       (!nativeOffers || target.gateway === "litellm"));
-  return {
+  return carryLaunchOptions(agent, target, {
     harness: agent.name,
     providerModelId,
     ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
     ...nativeCredential(agent, target, gatewayRouted),
-  };
+  });
 }
 
 /** A native target keeps the credential the contributor chose across model
@@ -321,17 +323,6 @@ function nativeCredential(
   };
 }
 
-/** The effort rides on the target; "" clears it so the model's default rules.
- *  A model change builds a fresh target, which drops a stale effort with it. */
-function withModelEffort(
-  target: RunTargetSelection,
-  effort: string,
-): RunTargetSelection {
-  const { modelEffort, ...rest } = target;
-  void modelEffort;
-  return effort ? { ...rest, modelEffort: effort } : rest;
-}
-
 /** The combobox's own routes are the source of truth (ticket 169 §2): a
  *  live-only pick still builds a valid target without re-deriving membership. */
 function targetForSelectedOption(
@@ -347,7 +338,7 @@ function targetForSelectedOption(
     agentOffersSelfHostedModel(agent, providerModelId) ||
     (hasPlatform && (!hasDirect || target.gateway === "litellm")) ||
     (gatewayModel === providerModelId && (!hasDirect || target.gateway === "litellm"));
-  return {
+  return carryLaunchOptions(agent, target, {
     harness: agent.name,
     providerModelId,
     ...(option.credentialId
@@ -364,7 +355,7 @@ function targetForSelectedOption(
       ? nativeCredential(agent, target, gatewayRouted)
       : {}),
     ...(option.sourceFreshness ? { modelFreshness: option.sourceFreshness } : {}),
-  };
+  });
 }
 
 /** Every vault credential of the agent's provider and kinds; unusable rows
@@ -458,7 +449,7 @@ function targetForCredential(
     : catalogMatchesCredential
       ? firstSelectableNativeModel(agent)
       : undefined;
-  return {
+  return carryLaunchOptions(agent, target, {
     harness: agent.name,
     ...(providerModelId ? { providerModelId } : {}),
     credentialId: credential.id,
@@ -466,7 +457,7 @@ function targetForCredential(
     ...(keepCurrentModel && target.modelFreshness
       ? { modelFreshness: target.modelFreshness }
       : {}),
-  };
+  });
 }
 
 /** A BYO gateway route (CheaperInference and kin) picked as a route: the run
@@ -531,6 +522,9 @@ export function AgentSelector({
   credentials?: readonly Credential[];
 }) {
   const [pendingHarness, setPendingHarness] = useState("");
+  const [liveModels, setLiveModels] = useState<Record<string, AgentCatalogModel>>(
+    {},
+  );
   const addable = useMemo(
     () =>
       agents.map((agent) => ({
@@ -699,9 +693,10 @@ export function AgentSelector({
             .some((model) => model.providerModelId === gatewayModel) ||
             agent.modelCatalog.choices.includes(gatewayModel ?? "") ||
             Boolean(agent.gatewayModels?.choices.includes(gatewayModel ?? ""));
-          const selectedModel = [...(models ?? []), ...(gatewayModels ?? [])].find(
-            (model) => model.providerModelId === target.providerModelId,
-          );
+          const selectedModel =
+            [...(models ?? []), ...(gatewayModels ?? [])].find(
+              (model) => model.providerModelId === target.providerModelId,
+            ) ?? liveModels[target.providerModelId ?? ""];
           const selfHostedTarget = agentOffersSelfHostedModel(
             agent,
             target.providerModelId,
@@ -778,15 +773,21 @@ export function AgentSelector({
                       credentialId={target.credentialId}
                       disabled={nothingSelectable}
                       devUserId={devUserId}
-                      onSelect={(option: OpenRouterModelOption) =>
+                      onSelect={(option: OpenRouterModelOption) => {
+                        // A pick beyond the embedded page keeps its tiers here
+                        // so catalog-bound controls still render (Devin, PR 388).
+                        setLiveModels((current) => ({
+                          ...current,
+                          [option.providerModelId]: liveModelFromOption(option),
+                        }));
                         onTargetsChange(
                           targets.map((item, itemIndex) =>
                             itemIndex === index
                               ? targetForSelectedOption(agent, item, option)
                               : item,
                           ),
-                        )
-                      }
+                        );
+                      }}
                     />
                     {selectedModel ? (
                       <details className="font-mono text-[10px] text-faint">
@@ -803,40 +804,18 @@ export function AgentSelector({
                         </span>
                       </details>
                     ) : null}
-                    {selectedModel &&
-                    agent.acceptsModelEffort &&
-                    selectedModel.efforts.length > 0 &&
-                    !target.gateway ? (
-                      <label className="flex items-center gap-2 font-mono text-[10px] text-faint">
-                        reasoning effort
-                        <select
-                          aria-label={`${target.harness} reasoning effort`}
-                          className="h-6 rounded-sm border border-border bg-bg px-1 font-mono text-[10px] text-muted"
-                          value={target.modelEffort ?? ""}
-                          onChange={(event) =>
-                            onTargetsChange(
-                              targets.map((item, itemIndex) =>
-                                itemIndex === index
-                                  ? withModelEffort(item, event.target.value)
-                                  : item,
-                              ),
-                            )
-                          }
-                        >
-                          <option value="">
-                            model default
-                            {selectedModel.defaultEffort
-                              ? ` (${selectedModel.defaultEffort})`
-                              : ""}
-                          </option>
-                          {selectedModel.efforts.map((effort) => (
-                            <option key={effort} value={effort}>
-                              {effort}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    ) : null}
+                    <LaunchOptionControls
+                      agent={agent}
+                      target={target}
+                      model={selectedModel}
+                      onChange={(next) =>
+                        onTargetsChange(
+                          targets.map((item, itemIndex) =>
+                            itemIndex === index ? next : item,
+                          ),
+                        )
+                      }
+                    />
                   </>
                 ) : models || gatewayModels ? (
                   <>
@@ -914,40 +893,18 @@ export function AgentSelector({
                         </span>
                       </details>
                     ) : null}
-                    {selectedModel &&
-                    agent.acceptsModelEffort &&
-                    selectedModel.efforts.length > 0 &&
-                    !target.gateway ? (
-                      <label className="flex items-center gap-2 font-mono text-[10px] text-faint">
-                        reasoning effort
-                        <select
-                          aria-label={`${target.harness} reasoning effort`}
-                          className="h-6 rounded-sm border border-border bg-bg px-1 font-mono text-[10px] text-muted"
-                          value={target.modelEffort ?? ""}
-                          onChange={(event) =>
-                            onTargetsChange(
-                              targets.map((item, itemIndex) =>
-                                itemIndex === index
-                                  ? withModelEffort(item, event.target.value)
-                                  : item,
-                              ),
-                            )
-                          }
-                        >
-                          <option value="">
-                            model default
-                            {selectedModel.defaultEffort
-                              ? ` (${selectedModel.defaultEffort})`
-                              : ""}
-                          </option>
-                          {selectedModel.efforts.map((effort) => (
-                            <option key={effort} value={effort}>
-                              {effort}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    ) : null}
+                    <LaunchOptionControls
+                      agent={agent}
+                      target={target}
+                      model={selectedModel}
+                      onChange={(next) =>
+                        onTargetsChange(
+                          targets.map((item, itemIndex) =>
+                            itemIndex === index ? next : item,
+                          ),
+                        )
+                      }
+                    />
                   </>
                 ) : agent.modelCatalog.choices.length > 0 ||
                   Boolean(gatewayChoices?.length) ||
@@ -997,6 +954,17 @@ export function AgentSelector({
                       ) : null}
                       <SelfHostedOptions agent={agent} />
                     </select>
+                    <LaunchOptionControls
+                      agent={agent}
+                      target={target}
+                      onChange={(next) =>
+                        onTargetsChange(
+                          targets.map((item, itemIndex) =>
+                            itemIndex === index ? next : item,
+                          ),
+                        )
+                      }
+                    />
                   </>
                 ) : null}
               </div>

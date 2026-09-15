@@ -5,6 +5,7 @@ import type { AgentRosterEntry, Credential } from "@/contracts";
 import * as client from "@/data/client";
 
 import {
+  carryOptionsIntoPick,
   resolveRunTargets,
   runTargetRefusal,
   useDelistedTargetConfirmation, selectAvailableTargets } from "./run-setup";
@@ -626,9 +627,18 @@ describe("runTargetRefusal when the roster requires a credential choice (2026-09
   });
 });
 
-describe("runTargetRefusal with a reasoning effort (2026-09-14)", () => {
-  const tiered = agent({
-    acceptsModelEffort: true,
+describe("runTargetRefusal with launch options (layer 3)", () => {
+  const optioned = agent({
+    launchOptions: [
+      {
+        name: "reasoning_effort",
+        kind: "enum",
+        choices: ["low", "medium", "high"],
+        source: "cli_flag",
+        catalogField: "efforts",
+      },
+      { name: "map_tokens", kind: "int", choices: [], source: "cli_flag" },
+    ],
     modelCatalog: {
       state: "credential_derived",
       choices: ["acme/one"],
@@ -637,48 +647,77 @@ describe("runTargetRefusal with a reasoning effort (2026-09-14)", () => {
         {
           providerModelId: "acme/one",
           harborModelName: "openrouter/acme/one",
-          displayName: "acme/one",
-          contextLength: 32_000,
+          displayName: "One",
+          contextLength: 8000,
           inputModalities: ["text"],
           outputModalities: ["text"],
           supportedParameters: [],
           price: null,
-          efforts: ["low", "high"],
-          defaultEffort: "high",
-          isFree: true,
+          efforts: ["low", "medium"],
+          defaultEffort: "medium",
+          isFree: false,
           available: true,
         },
       ],
     },
   });
 
-  it("refuses an effort for an agent whose provider row names no effort kwarg (Codex, PR 384)", () => {
+  it("refuses an option the roster does not declare for the agent", () => {
     expect(
-      runTargetRefusal([{ ...tiered, acceptsModelEffort: false }], [
-        { harness: "aider", providerModelId: "acme/one", credentialId: "cred-1", modelEffort: "low" },
+      runTargetRefusal([agent()], [
+        {
+          harness: "aider",
+          providerModelId: "acme/one",
+          credentialId: "cred-1",
+          options: { reasoning_effort: "low" },
+        },
       ]),
-    ).toBe("aider does not accept a reasoning effort.");
+    ).toBe("aider does not accept launch option reasoning_effort.");
   });
 
-  it("accepts an effort the picked model offers", () => {
+  it("accepts declared options the picked model offers", () => {
     expect(
-      runTargetRefusal([tiered], [
-        { harness: "aider", providerModelId: "acme/one", credentialId: "cred-1", modelEffort: "low" },
+      runTargetRefusal([optioned], [
+        {
+          harness: "aider",
+          providerModelId: "acme/one",
+          credentialId: "cred-1",
+          options: { reasoning_effort: "low", map_tokens: 1024 },
+        },
       ]),
     ).toBeNull();
   });
 
-  it("refuses an effort the picked model does not offer", () => {
+  it("refuses a catalog-bound value the picked model does not offer", () => {
     expect(
-      runTargetRefusal([tiered], [
-        { harness: "aider", providerModelId: "acme/one", credentialId: "cred-1", modelEffort: "ultra" },
+      runTargetRefusal([optioned], [
+        {
+          harness: "aider",
+          providerModelId: "acme/one",
+          credentialId: "cred-1",
+          options: { reasoning_effort: "high" },
+        },
       ]),
-    ).toBe("Effort ultra is not offered for acme/one.");
+    ).toBe("reasoning_effort high is not offered for acme/one.");
   });
 
-  it("refuses an effort on a platform-gateway target", () => {
+  it("refuses options once more than one target is ordered", () => {
+    expect(
+      runTargetRefusal([optioned, { ...optioned, name: "goose" }], [
+        {
+          harness: "aider",
+          providerModelId: "acme/one",
+          credentialId: "cred-1",
+          options: { map_tokens: 1024 },
+        },
+        { harness: "goose", providerModelId: "acme/one", credentialId: "cred-1" },
+      ]),
+    ).toBe("Launch options apply to a single target.");
+  });
+
+  it("refuses options on a platform-gateway target", () => {
     const gatewayAgent = agent({
-      acceptsModelEffort: true,
+      launchOptions: optioned.launchOptions,
       satisfyingCredentialId: undefined,
       satisfyingCredentialSource: undefined,
       modelCatalog: { state: "gateway_proven", choices: [] },
@@ -690,8 +729,56 @@ describe("runTargetRefusal with a reasoning effort (2026-09-14)", () => {
     });
     expect(
       runTargetRefusal([gatewayAgent], [
-        { harness: "aider", providerModelId: "vendor/gw", gateway: "litellm", modelEffort: "high" },
+        {
+          harness: "aider",
+          providerModelId: "vendor/gw",
+          gateway: "litellm",
+          options: { map_tokens: 1024 },
+        },
       ]),
-    ).toBe("Reasoning effort applies to the native route only.");
+    ).toBe("Launch options apply to the native route only.");
+  });
+});
+
+
+describe("carryOptionsIntoPick (Devin / Codex, PR 388 r1)", () => {
+  const optioned = agent({
+    launchOptions: [
+      {
+        name: "reasoning_effort",
+        kind: "enum",
+        choices: ["low", "high"],
+        source: "cli_flag",
+        catalogField: "efforts",
+      },
+      { name: "map_tokens", kind: "int", choices: [], source: "cli_flag" },
+    ],
+  });
+  const previous = {
+    harness: "aider",
+    providerModelId: "acme/one",
+    credentialId: "cred-1",
+    options: { reasoning_effort: "high", map_tokens: 1024 },
+  };
+
+  it("keeps the options when the workbench repicks the same agent with another credential", () => {
+    const next = { harness: "aider", providerModelId: "acme/one", credentialId: "cred-2" };
+    expect(carryOptionsIntoPick(optioned, previous, next)).toEqual({
+      ...next,
+      options: { reasoning_effort: "high", map_tokens: 1024 },
+    });
+  });
+
+  it("resets only the catalog-bound option when the model changes with the credential", () => {
+    const next = { harness: "aider", providerModelId: "acme/two", credentialId: "cred-2" };
+    expect(carryOptionsIntoPick(optioned, previous, next).options).toEqual({
+      map_tokens: 1024,
+    });
+  });
+
+  it("carries nothing onto a different agent or from no previous target", () => {
+    const next = { harness: "goose", providerModelId: "acme/one" };
+    expect(carryOptionsIntoPick(optioned, previous, next)).toEqual(next);
+    expect(carryOptionsIntoPick(optioned, null, next)).toEqual(next);
   });
 });

@@ -274,7 +274,7 @@ export function usePlatformRun(
     async ({
       selection,
       model,
-      modelEffort,
+      agentOptions,
       credentialId,
       judgeCredentialId,
       env,
@@ -299,7 +299,6 @@ export function usePlatformRun(
             ? {
                 agent: selection,
                 ...(model ? { model } : {}),
-                ...(modelEffort ? { modelEffort } : {}),
               }
             : {
                 targets: selection.map((target) => ({
@@ -307,6 +306,7 @@ export function usePlatformRun(
                   providerModelId: target.providerModelId,
                 })),
               }),
+          ...(agentOptions ? { agentOptions } : {}),
           ...(credentialId ? { credentialId } : {}),
           ...(judgeCredentialId ? { judgeCredentialId } : {}),
           ...(env ? { env } : {}),

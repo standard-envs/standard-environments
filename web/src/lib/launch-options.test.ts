@@ -1,0 +1,223 @@
+import { describe, expect, it } from "vitest";
+
+import type {
+  AgentCatalogModel,
+  AgentRosterEntry,
+  LaunchOption,
+  RunTargetSelection,
+} from "@/contracts";
+
+import {
+  carryLaunchOptions,
+  launchOptionChoices,
+  launchOptionDefault,
+  launchOptionRefusal,
+  offeredLaunchOptions,
+  withLaunchOption,
+} from "./launch-options";
+
+const effort: LaunchOption = {
+  name: "reasoning_effort",
+  kind: "enum",
+  choices: ["low", "medium", "high", "xhigh"],
+  source: "cli_flag",
+  catalogField: "efforts",
+};
+const webSearch: LaunchOption = {
+  name: "web_search",
+  kind: "enum",
+  choices: ["disabled", "cached", "live"],
+  source: "cli_flag",
+};
+const maxTurns: LaunchOption = {
+  name: "max_turns",
+  kind: "int",
+  choices: [],
+  source: "cli_flag",
+};
+const stream: LaunchOption = {
+  name: "stream",
+  kind: "bool",
+  choices: [],
+  default: true,
+  source: "env_var",
+};
+
+function catalogModel(providerModelId: string, efforts: string[] = []): AgentCatalogModel {
+  return {
+    providerModelId,
+    harborModelName: `openai/${providerModelId}`,
+    displayName: providerModelId,
+    contextLength: null,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: [],
+    price: null,
+    efforts,
+    ...(efforts.length ? { defaultEffort: efforts[0] } : {}),
+    isFree: false,
+    available: true,
+  };
+}
+
+const astra = catalogModel("gpt-6-astra", ["high", "xhigh"]);
+const plain = catalogModel("gpt-5.5");
+const codex: AgentRosterEntry = {
+  name: "codex",
+  state: "available",
+  credentialProvider: "openai",
+  credentialKinds: ["api_key"],
+  satisfyingCredentialId: "cred-1",
+  satisfyingCredentialSource: "byo_api_key",
+  routing: {
+    classification: "subscription-cli",
+    acceptedProviders: ["openai"],
+    credentialChannel: "model_connection",
+    evidenceFreshness: "fresh",
+  },
+  modelCatalog: {
+    state: "credential_derived",
+    choices: ["gpt-6-astra", "gpt-5.5"],
+    freshness: "fresh",
+    models: [astra, plain],
+  },
+  launchOptions: [effort, webSearch, maxTurns, stream],
+};
+const target: RunTargetSelection = {
+  harness: "codex",
+  providerModelId: "gpt-6-astra",
+  credentialId: "cred-1",
+};
+
+describe("launch option choices and defaults (launch-options layer 3)", () => {
+  it("takes a catalog-bound option's vocabulary and default from the picked model", () => {
+    expect(launchOptionChoices(effort, astra)).toEqual(["high", "xhigh"]);
+    expect(launchOptionDefault(effort, astra)).toBe("high");
+    expect(launchOptionChoices(effort, plain)).toEqual([]);
+    expect(launchOptionChoices(effort)).toEqual([]);
+  });
+
+  it("uses Harbor's declared choices and default for every other option", () => {
+    expect(launchOptionChoices(webSearch, astra)).toEqual(["disabled", "cached", "live"]);
+    expect(launchOptionDefault(webSearch, astra)).toBeUndefined();
+    expect(launchOptionDefault(stream)).toBe(true);
+  });
+});
+
+describe("offeredLaunchOptions", () => {
+  it("hides every option on a gateway route", () => {
+    expect(
+      offeredLaunchOptions(codex, { ...target, gateway: "litellm" }, astra),
+    ).toEqual([]);
+  });
+
+  it("hides a catalog-bound option until the picked model lists a vocabulary", () => {
+    expect(offeredLaunchOptions(codex, target, plain).map((o) => o.name)).toEqual([
+      "web_search",
+      "max_turns",
+      "stream",
+    ]);
+    expect(offeredLaunchOptions(codex, target, astra).map((o) => o.name)).toEqual([
+      "reasoning_effort",
+      "web_search",
+      "max_turns",
+      "stream",
+    ]);
+  });
+
+  it("offers nothing for an agent the roster lists without options", () => {
+    const { launchOptions, ...bare } = codex;
+    void launchOptions;
+    expect(offeredLaunchOptions(bare, target, astra)).toEqual([]);
+  });
+});
+
+describe("withLaunchOption", () => {
+  it("sets, replaces and clears one option, dropping the key when empty", () => {
+    const set = withLaunchOption(target, "reasoning_effort", "xhigh");
+    expect(set.options).toEqual({ reasoning_effort: "xhigh" });
+    const two = withLaunchOption(set, "max_turns", 12);
+    expect(two.options).toEqual({ reasoning_effort: "xhigh", max_turns: 12 });
+    const one = withLaunchOption(two, "reasoning_effort", undefined);
+    expect(one.options).toEqual({ max_turns: 12 });
+    expect(withLaunchOption(one, "max_turns", "")).toEqual(target);
+  });
+});
+
+describe("carryLaunchOptions", () => {
+  const chosen = {
+    ...target,
+    options: { reasoning_effort: "xhigh", web_search: "live", max_turns: 3 },
+  };
+
+  it("keeps every option when the model stays", () => {
+    expect(carryLaunchOptions(codex, chosen, { ...target }).options).toEqual(
+      chosen.options,
+    );
+  });
+
+  it("resets only catalog-bound options on a model change", () => {
+    expect(
+      carryLaunchOptions(codex, chosen, { ...target, providerModelId: "gpt-5.5" })
+        .options,
+    ).toEqual({ web_search: "live", max_turns: 3 });
+  });
+
+  it("drops every option when the target moves to a gateway route", () => {
+    expect(
+      carryLaunchOptions(codex, chosen, { harness: "codex", gateway: "litellm" }),
+    ).toEqual({ harness: "codex", gateway: "litellm" });
+  });
+});
+
+describe("launchOptionRefusal", () => {
+  it("accepts declared options with fitting values", () => {
+    expect(
+      launchOptionRefusal(
+        codex,
+        { ...target, options: { reasoning_effort: "xhigh", max_turns: 3, stream: false } },
+        astra,
+      ),
+    ).toBeNull();
+    expect(launchOptionRefusal(codex, target, astra)).toBeNull();
+  });
+
+  it("refuses an option the agent does not declare", () => {
+    expect(
+      launchOptionRefusal(codex, { ...target, options: { test_cmd: "make" } }, astra),
+    ).toBe("codex does not accept launch option test_cmd.");
+  });
+
+  it("refuses options on a gateway route", () => {
+    expect(
+      launchOptionRefusal(
+        codex,
+        { ...target, gateway: "litellm", options: { web_search: "live" } },
+        astra,
+        true,
+      ),
+    ).toBe("Launch options apply to the native route only.");
+  });
+
+  it("refuses a catalog-bound value the picked model does not offer", () => {
+    expect(
+      launchOptionRefusal(codex, { ...target, options: { reasoning_effort: "low" } }, astra),
+    ).toBe("reasoning_effort low is not offered for gpt-6-astra.");
+    // Without a catalog match the server's vocabulary is the rule.
+    expect(
+      launchOptionRefusal(codex, { ...target, options: { reasoning_effort: "low" } }),
+    ).toBeNull();
+  });
+
+  it("refuses a value outside a declared enum and a non-integer count", () => {
+    expect(
+      launchOptionRefusal(codex, { ...target, options: { web_search: "sometimes" } }),
+    ).toBe("Launch option web_search does not accept sometimes.");
+    expect(
+      launchOptionRefusal(codex, { ...target, options: { max_turns: 2.5 } }),
+    ).toBe("Launch option max_turns needs a whole number.");
+    expect(
+      launchOptionRefusal(codex, { ...target, options: { stream: "yes" } }),
+    ).toBe("Launch option stream is on or off.");
+  });
+});

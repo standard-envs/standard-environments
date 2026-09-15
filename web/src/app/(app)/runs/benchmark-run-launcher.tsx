@@ -239,9 +239,6 @@ function BenchmarkRunLauncherIntent({
         ? {
             agents: [configured.selection],
             ...(configured.model ? { models: [configured.model] } : {}),
-            ...(configured.modelEffort
-              ? { modelEffort: configured.modelEffort }
-              : {}),
           }
         : {
             targets: configured.selection.map((target) => ({
@@ -249,6 +246,9 @@ function BenchmarkRunLauncherIntent({
               providerModelId: target.providerModelId ?? "",
             })),
           }),
+      ...(configured.agentOptions
+        ? { agentOptions: configured.agentOptions }
+        : {}),
       ...(configured.gateway ? { gateway: configured.gateway } : {}),
       ...(configured.credentialId
         ? { credentialId: configured.credentialId }

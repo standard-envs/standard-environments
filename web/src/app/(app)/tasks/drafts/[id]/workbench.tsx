@@ -280,6 +280,7 @@ function DraftRunControls({
     setJudgeCredentialId,
     pickAgent,
     pickModel,
+    pickOptions,
     start,
   } = setup;
   const submit = useMutation({
@@ -358,6 +359,7 @@ function DraftRunControls({
         target={chosenTargets?.[0] ?? null}
         onPickAgent={pickAgent}
         onPickModel={pickModel}
+        onPickOptions={pickOptions}
         sandboxProvider={sandboxProvider}
         onPickSandbox={setSandboxProvider}
         // A draft subject is never ReviewState.ACCEPTED, so a lane that

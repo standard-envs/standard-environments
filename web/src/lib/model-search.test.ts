@@ -4,6 +4,8 @@ import type { AgentRosterEntry } from "@/contracts";
 import {
   directModelOptions,
   byokModelOptions,
+  catalogModelToOption,
+  liveModelFromOption,
   mergeModelOptions,
   platformModelOptions,
   rankAndFilterModelOptions,
@@ -375,5 +377,41 @@ describe("platformModelOptions", () => {
     expect(platformModelOptions(agent)).toEqual([
       expect.objectContaining({ providerModelId: "acme/canary", routes: ["platform"] }),
     ]);
+  });
+});
+
+
+describe("live-search options carry the catalog tiers (PR 388 r1)", () => {
+  const astra = {
+    providerModelId: "gpt-6-astra",
+    harborModelName: "openai/gpt-6-astra",
+    displayName: "GPT-6 Astra",
+    contextLength: 400_000,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: ["reasoning"],
+    price: null,
+    efforts: ["low", "high"],
+    defaultEffort: "high",
+    isFree: false,
+    available: true,
+  } as const;
+
+  it("keeps efforts and the default on the option and rebuilds a catalog model from it", () => {
+    const picked = catalogModelToOption(astra, "direct", "fresh");
+    expect(picked.efforts).toEqual(["low", "high"]);
+    expect(picked.defaultEffort).toBe("high");
+    expect(liveModelFromOption(picked)).toMatchObject({
+      providerModelId: "gpt-6-astra",
+      efforts: ["low", "high"],
+      defaultEffort: "high",
+      available: true,
+    });
+  });
+
+  it("gives an id-only option no tiers, so bound controls stay hidden", () => {
+    const model = liveModelFromOption(option("vendor/unknown"));
+    expect(model.efforts).toEqual([]);
+    expect(model.defaultEffort).toBeUndefined();
   });
 });
