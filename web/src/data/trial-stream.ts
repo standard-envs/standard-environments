@@ -966,6 +966,13 @@ const trialExceptionSchema = z
   })
   .passthrough();
 
+const attemptFailureSchema = z.object({
+  phase: z.enum(["agent", "verifier"]),
+  code: z.string(),
+  message: z.string().nullable(),
+  retryable: z.boolean(),
+});
+
 const trialRetryStateSchema = z.object({
   grading_retryable: z.boolean().default(false),
   grading_retry_reason: z.string().nullable().default(null),
@@ -974,7 +981,30 @@ const trialRetryStateSchema = z.object({
     .enum(["pending", "running", "succeeded", "failed", "cancelled"])
     .nullable()
     .default(null),
+  attempt_failure: attemptFailureSchema.nullable().default(null),
+  /** False when the source judge is a self-hosted route a regrade can only
+   *  clone, never replace (absent on older servers: assume switchable). */
+  grading_judge_switchable: z.boolean().default(true),
+  /** The source job's judge selector; null when it ran without a judge.
+   *  Absent on older servers: unknown, and no hint is shown. */
+  grading_source_judge: z.string().nullable().optional(),
 });
+
+/** Verifier failure codes that name the judge itself (attempt_outcome.py):
+ *  another judge can score; any other non-retryable code repeats regardless. */
+export const JUDGE_FAILURE_CODES: ReadonlySet<string> = new Set([
+  "judge_model_unsupported",
+  "judge_credential_unusable",
+]);
+
+export interface TrialAttemptFailure {
+  readonly phase: "agent" | "verifier";
+  readonly code: string;
+  readonly message: string | null;
+  /** False when the same inputs fail again (a refused judge model or
+   *  credential); the judge must change before a regrade can score. */
+  readonly retryable: boolean;
+}
 
 export interface TrialRetryState {
   readonly retryable: boolean;
@@ -987,6 +1017,17 @@ export interface TrialRetryState {
     | "failed"
     | "cancelled"
     | null;
+  readonly attemptFailure: TrialAttemptFailure | null;
+  readonly judgeSwitchable: boolean;
+  /** undefined: server did not say; null: the source ran with no judge. */
+  readonly sourceJudge: string | null | undefined;
+}
+
+/** What a regrade may change: the judge credential and the reviewed judge
+ *  selectors. Empty keeps the source job's judge. */
+export interface GradingRetryRequest {
+  readonly judgeCredentialId?: string;
+  readonly env?: Record<string, string>;
 }
 
 export async function fetchTrialRetryState(
@@ -1000,15 +1041,31 @@ export async function fetchTrialRetryState(
     reason: wire.grading_retry_reason,
     replacementJobId: wire.grading_retry_job_id,
     replacementStatus: wire.grading_retry_job_status,
+    attemptFailure: wire.attempt_failure,
+    judgeSwitchable: wire.grading_judge_switchable,
+    sourceJudge: wire.grading_source_judge,
   };
 }
 
 export async function retryTrialGrading(
   trialId: string,
+  request: GradingRetryRequest = {},
 ): Promise<string> {
+  const body = {
+    ...(request.judgeCredentialId
+      ? { judge_credential_id: request.judgeCredentialId }
+      : {}),
+    ...(request.env ? { env: request.env } : {}),
+  };
   const response = await fetch(
     `${API_BASE_URL}/trials/${encodeURIComponent(trialId)}/retry-grading`,
-    { method: "POST" },
+    Object.keys(body).length
+      ? {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        }
+      : { method: "POST" },
   );
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {

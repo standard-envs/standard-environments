@@ -1,0 +1,90 @@
+"""Codex PR 397 security review: tree digests stream and are bounded on stat."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from ge_core.harbor.batch_evidence import strict_tree_digest
+from ge_core.layer_manifest import (
+    LayerManifestError,
+    encode_layer_manifest,
+    tree_entries,
+)
+
+
+def _tree(root: Path) -> None:
+    (root / "agent").mkdir()
+    (root / "agent" / "trajectory.json").write_bytes(b"[" + b"0," * 4000 + b"0]")
+    (root / "result.json").write_bytes(b"{}")
+
+
+def test_tree_entries_stream_the_same_digest_as_a_whole_read(tmp_path: Path) -> None:
+    _tree(tmp_path)
+    entries = {entry.path: entry for entry in tree_entries(tmp_path)}
+    payload = (tmp_path / "agent" / "trajectory.json").read_bytes()
+
+    assert entries["agent/trajectory.json"].digest == (
+        "sha256:" + hashlib.sha256(payload).hexdigest()
+    )
+    assert entries["agent/trajectory.json"].size == len(payload)
+
+
+def test_tree_entries_refuse_an_oversized_tree_before_reading(tmp_path: Path) -> None:
+    _tree(tmp_path)
+    total = sum(p.stat().st_size for p in tmp_path.rglob("*") if p.is_file())
+
+    with pytest.raises(LayerManifestError, match="exceeds"):
+        tree_entries(tmp_path, max_bytes=total - 1)
+    assert tree_entries(tmp_path, max_bytes=total)
+    assert strict_tree_digest(tmp_path, max_bytes=total) == strict_tree_digest(tmp_path)
+
+
+def test_tree_entries_refuse_too_many_entries_even_when_empty(tmp_path: Path) -> None:
+    # Codex PR 397 r2: zero-length files pass any byte bound; the entry bound
+    # must refuse before the path list is materialised.
+    for index in range(8):
+        (tmp_path / f"empty-{index}").write_bytes(b"")
+
+    assert tree_entries(tmp_path, max_bytes=0)
+    with pytest.raises(LayerManifestError, match="exceeds 7 entries"):
+        tree_entries(tmp_path, max_bytes=0, max_entries=7)
+    assert len(tree_entries(tmp_path, max_entries=8)) == 8
+    assert strict_tree_digest(tmp_path, max_entries=8) == strict_tree_digest(tmp_path)
+
+
+def test_tree_entries_refuse_a_tree_whose_manifest_would_be_too_large(
+    tmp_path: Path,
+) -> None:
+    # Codex PR 397 r3: path metadata is unbounded by file size or count; the
+    # encoded manifest is charged per entry before any path is listed.
+    deep = tmp_path / ("n" * 200) / ("m" * 200)
+    deep.mkdir(parents=True)
+    for index in range(4):
+        (deep / f"empty-{index}").write_bytes(b"")
+
+    assert tree_entries(tmp_path, max_bytes=0, max_entries=6)
+    with pytest.raises(LayerManifestError, match="manifest exceeds"):
+        tree_entries(tmp_path, max_bytes=0, max_entries=6, max_manifest_bytes=2000)
+    entries = tree_entries(tmp_path, max_manifest_bytes=8 * 1024)
+    assert len(encode_layer_manifest(entries)) <= 8 * 1024
+    assert strict_tree_digest(tmp_path, max_manifest_bytes=8 * 1024) == (
+        strict_tree_digest(tmp_path)
+    )
+
+
+def test_manifest_bound_charges_json_escaped_paths(tmp_path: Path) -> None:
+    # Codex PR 397 r4: `_encode` escapes non-ASCII and control characters, so
+    # a path is charged at its JSON length, not its UTF-8 length.
+    name = "\u00e9" * 60  # 120 UTF-8 bytes, 360 escaped bytes plus quotes
+    (tmp_path / name).write_bytes(b"")
+    raw_estimate = len(name.encode()) + 160
+
+    with pytest.raises(LayerManifestError, match="manifest exceeds"):
+        tree_entries(tmp_path, max_manifest_bytes=raw_estimate + 80)
+    charged = len(json.dumps(name)) + 160
+    entries = tree_entries(tmp_path, max_manifest_bytes=charged)
+    assert len(encode_layer_manifest(entries)) <= charged

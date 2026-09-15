@@ -49,6 +49,7 @@ from ge_api.services.credentials import register_credential
 from ge_api.services.endpoints import SelfHostedAliasFacts
 from ge_api.services.gate import GATE_KIND
 from ge_api.services.jobs import (
+    GRADING_OUTPUTS_UNAVAILABLE,
     JobSubmissionRefused,
     estimate_task_job_usd,
     prepare_grading_retry,
@@ -3186,6 +3187,432 @@ async def test_an_awsbatch_source_is_refused_because_its_lane_has_no_regrade(
     assert detail.json()["grading_retry_reason"] == expected
     assert response.status_code == 409
     assert response.json()["detail"] == expected
+
+
+async def test_a_gke_source_regrades_like_docker_and_an_unknown_lane_is_refused(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 394 (late P1): a gke deployment records environment=\"gke\",
+    which EXECUTION_LANES does not list; the trial page must not 500."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="gke"
+    )
+    source.environment = "gke"
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retryable"] is True
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, response.json()["job_id"])
+    assert replacement is not None
+    assert replacement.environment == "gke"
+    assert replacement.harbor_job_config["source_jobs"] == [
+        {"action": "regrade", "type": "local", "path": None}
+    ]
+
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.finished_at = datetime.now(UTC)
+    await session.flush()
+    other, other_trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="modal"
+    )
+    other.environment = "modal"
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{other_trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    refused = await client.post(
+        f"/trials/{other_trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    expected = "the modal lane has no grader-only regrade"
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == expected
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == expected
+
+
+async def test_regrading_a_replacement_trial_links_to_the_lineage_root(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 397 r1: a regrade of a replacement trial must attach to the
+    original attempt, or two successful regrades could both count."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="lineage"
+    )
+    first = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    assert first.status_code == 202, first.text
+    replacement = await session.get(JobSubmission, first.json()["job_id"])
+    assert replacement is not None
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.finished_at = datetime.now(UTC)
+    session.add(Job(job_id=replacement.job_id, harbor_payload={}, n_total_trials=1))
+    regraded = Trial(
+        trial_id=uuid4(),
+        job_id=replacement.job_id,
+        trial_name=trial.trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+    )
+    session.add(regraded)
+    await session.flush()
+
+    second = await client.post(
+        f"/trials/{regraded.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    detail = await client.get(
+        f"/trials/{regraded.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert second.status_code == 202, second.text
+    # Codex PR 397 r4: the response reports the stored edge, not the URL.
+    assert second.json()["retry_of_trial_id"] == str(trial.trial_id)
+    lineage = await session.get(JobSubmission, second.json()["job_id"])
+    assert lineage is not None
+    assert lineage.retry_of_trial_id == trial.trial_id
+    assert detail.json()["grading_retry_job_id"] == second.json()["job_id"]
+    assert detail.json()["grading_retry_reason"] == "grading replacement is active"
+
+
+async def test_a_regrade_refuses_retained_outputs_over_the_evidence_bound(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 397 security review: the API digests a worker-local tree;
+    it must bound the bytes on stat before reading any of them."""
+    _, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="oversized"
+    )
+    (trial_dir / "agent" / "big.bin").write_bytes(b"x" * 64)
+    monkeypatch.setattr("ge_api.services.jobs.REGRADE_EVIDENCE_MAX_BYTES", 32)
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "retained agent outputs exceed the regrade evidence bound"
+    )
+
+
+async def test_a_regrade_refuses_retained_outputs_with_too_many_entries(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 397 r2: empty files pass the byte bound, so the entry count
+    is bounded too, before the API sorts or lists the tree."""
+    _, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="many-entries"
+    )
+    for index in range(4):
+        (trial_dir / "agent" / f"empty-{index}").write_bytes(b"")
+    monkeypatch.setattr("ge_api.services.jobs.REGRADE_EVIDENCE_MAX_ENTRIES", 8)
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "retained agent outputs exceed the regrade evidence bound"
+    )
+
+
+async def test_a_regrade_refuses_retained_outputs_with_an_oversized_manifest(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 397 r3: long names on empty files pass the byte and entry
+    bounds; the manifest the API would encode is bounded as well."""
+    _, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="long-names"
+    )
+    (trial_dir / "agent" / ("n" * 200)).write_bytes(b"")
+    monkeypatch.setattr(
+        "ge_api.services.jobs.REGRADE_EVIDENCE_MAX_MANIFEST_BYTES", 1024
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "retained agent outputs exceed the regrade evidence bound"
+    )
+
+
+def _replacement_trial(task, job_id, trial_name):
+    return Trial(
+        trial_id=uuid4(),
+        job_id=job_id,
+        trial_name=trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+    )
+
+
+async def test_a_long_regrade_lineage_still_resolves_to_its_root(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 397 r5: the root walk must not truncate; a chain of forty
+    finished replacements regrades the original attempt, not hop 32."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="long-lineage"
+    )
+    parent = trial
+    shape = (source.kind, source.environment, source.harbor_job_config)
+    for hop in range(40):
+        job = JobSubmission(
+            job_id=uuid4(),
+            kind=shape[0],
+            submitted_by="dev-contributor",
+            task_id=task.task_id,
+            retry_of_trial_id=parent.trial_id,
+            status=RunStatus.SUCCEEDED,
+            finished_at=datetime.now(UTC),
+            environment=shape[1],
+            harbor_job_config=shape[2],
+            estimated_usd=0.0,
+            max_attempts=1,
+            credential_source=CredentialSource.UNKNOWN,
+            credentials=[],
+            env=[],
+            sandbox_images=[],
+            gateway_route=None,
+        )
+        session.add(job)
+        await session.flush()
+        session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+        parent = _replacement_trial(task, job.job_id, f"{trial.trial_name}-{hop}")
+        session.add(parent)
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{parent.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    assert response.json()["retry_of_trial_id"] == str(trial.trial_id)
+
+
+async def test_a_cyclic_regrade_lineage_is_refused(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 397 r5: two jobs that regrade each other's trials must be
+    refused, on the retry and on the detail, rather than walked forever."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="cycle"
+    )
+    other = JobSubmission(
+        job_id=uuid4(),
+        kind=source.kind,
+        submitted_by="dev-contributor",
+        task_id=task.task_id,
+        retry_of_trial_id=trial.trial_id,
+        status=RunStatus.SUCCEEDED,
+        finished_at=datetime.now(UTC),
+        environment=source.environment,
+        harbor_job_config=source.harbor_job_config,
+        estimated_usd=0.0,
+        max_attempts=1,
+        credential_source=source.credential_source,
+        credentials=[],
+        env=[],
+        sandbox_images=[],
+        gateway_route=None,
+    )
+    session.add(other)
+    await session.flush()
+    session.add(Job(job_id=other.job_id, harbor_payload={}, n_total_trials=1))
+    looped = _replacement_trial(task, other.job_id, f"{trial.trial_name}-loop")
+    session.add(looped)
+    source.retry_of_trial_id = looped.trial_id
+    await session.flush()
+
+    response = await client.post(
+        f"/trials/{looped.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    detail = await client.get(
+        f"/trials/{looped.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "regrade lineage is cyclic; this trial cannot be regraded"
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == (
+        "regrade lineage is cyclic; this trial cannot be regraded"
+    )
+
+
+async def test_a_legacy_gke_trial_without_a_digest_is_not_reported_retryable(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 397 r7: a gke row whose tree this host cannot see and whose
+    worker never retained a digest must say so up front, not 409 on POST."""
+    source, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="legacy-gke"
+    )
+    source.environment = "gke"
+    source.output_dir = str(tmp_path / "on-the-worker-only")
+    await session.flush()
+    assert trial.artifacts_digest is None
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == GRADING_OUTPUTS_UNAVAILABLE
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == GRADING_OUTPUTS_UNAVAILABLE
+
+    trial.artifacts_digest = tree_digest(trial_dir)
+    await session.flush()
+    with_digest = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    assert with_digest.json()["grading_retryable"] is True
+
+
+async def test_prepare_grading_retry_applies_the_evidence_bounds(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex PR 397 r7: the worker's pre-launch rehash walks the same tree
+    under the same bounds as admission."""
+    _, trial, trial_dir = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="prepare-bounds"
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    assert response.status_code == 202, response.text
+    retry = await session.get(JobSubmission, response.json()["job_id"])
+    assert retry is not None
+    (trial_dir / "agent" / "big.bin").write_bytes(b"x" * 64)
+    monkeypatch.setattr("ge_api.services.jobs.REGRADE_EVIDENCE_MAX_BYTES", 32)
+
+    with pytest.raises(JobSubmissionRefused, match="exceed the regrade evidence bound"):
+        await prepare_grading_retry(
+            session, retry, bundle_root=api_app.state.services.settings.bundle_root
+        )
+
+
+async def test_regrading_a_replacement_keeps_its_own_judge(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 397 r2: a replacement graded by another judge, regraded with
+    no override, keeps that judge; only evidence and lineage come from the root."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="own-judge"
+    )
+    credential = await _openai_key(client, "own-judge-key")
+    first = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={
+            "env": {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.4"},
+            "judge_credential_id": credential,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert first.status_code == 202, first.text
+    replacement = await session.get(JobSubmission, first.json()["job_id"])
+    assert replacement is not None
+    replacement.status = RunStatus.SUCCEEDED
+    replacement.finished_at = datetime.now(UTC)
+    session.add(Job(job_id=replacement.job_id, harbor_payload={}, n_total_trials=1))
+    regraded = Trial(
+        trial_id=uuid4(),
+        job_id=replacement.job_id,
+        trial_name=trial.trial_name,
+        task_id=task.task_id,
+        task_name=task.name,
+        task_digest=task.digest,
+        agent_name="nop",
+        credential_source=CredentialSource.UNKNOWN,
+        harbor_payload={"agent_result": {"completed": True}},
+        submitted_by="dev-contributor",
+    )
+    session.add(regraded)
+    await session.flush()
+    assert {row.name for row in source.env} == set()
+
+    detail = await client.get(
+        f"/trials/{regraded.trial_id}", headers=as_user("dev-contributor")
+    )
+    second = await client.post(
+        f"/trials/{regraded.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+
+    assert detail.json()["grading_source_judge"] == "codex"
+    assert second.status_code == 202, second.text
+    again = await session.get(JobSubmission, second.json()["job_id"])
+    assert again is not None
+    assert again.retry_of_trial_id == trial.trial_id
+    assert {row.name: row.value for row in again.env} == {
+        "REWARDKIT_JUDGE": "codex",
+        "REWARDKIT_MODEL": "gpt-5.4",
+    }
+    assert again.credential_for(CredentialRole.JUDGE) == UUID(credential)
+    assert again.source_evidence_digest == replacement.source_evidence_digest
+
+
+async def test_trial_detail_reports_whether_the_judge_can_be_switched(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 395 r3: a self-hosted source judge rides a gateway route a
+    regrade only clones, so the picker must know not to offer a switch."""
+    from ge_api.db.tables import JobEnv
+
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="switchable"
+    )
+
+    before = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    source.env = [JobEnv(name="REWARDKIT_JUDGE", value="openai/sh-0123abcd-judge-7b")]
+    await session.flush()
+    after = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert before.json()["grading_judge_switchable"] is True
+    assert before.json()["grading_source_judge"] is None
+    assert after.json()["grading_judge_switchable"] is False
+    assert after.json()["grading_source_judge"] == "openai/sh-0123abcd-judge-7b"
+    listed = await client.get(
+        f"/trials?task_id={task.task_id}", headers=as_user("dev-contributor")
+    )
+    assert listed.status_code == 200, listed.text
+    assert all("grading_judge_switchable" not in row for row in listed.json()["items"])
 
 
 def _remote_ref(job_id: UUID) -> str:
