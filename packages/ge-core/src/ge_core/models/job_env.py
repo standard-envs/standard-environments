@@ -46,6 +46,7 @@ __all__ = [
     "SHAPED_JUDGE_MODELS",
     "is_claude_judge_model",
     "is_codex_judge_model",
+    "judge_provider_for_selector",
     "is_openrouter_judge_route",
     "safe_job_env_selectors",
     "is_approved_job_env_selector",
@@ -63,6 +64,26 @@ def _judges(selector: JudgeSelector) -> tuple[ModelProvider, ...]:
 
 _CLI_JUDGES = _judges(JudgeSelector.CLI_NAME)
 _ROUTED_JUDGES = _judges(JudgeSelector.PROVIDER_ROUTE)
+
+
+def judge_provider_for_selector(selector: str | None) -> ModelProvider | None:
+    """The provider row a `REWARDKIT_JUDGE` value names: a CLI judge by id, a
+    routed judge by its `<prefix>/<model>` shape. None for an unknown value."""
+    if not selector:
+        return None
+    row = MODEL_PROVIDERS.get(selector)
+    if row is not None and row.serves(ModelSurface.JUDGE):
+        return row
+    prefix = selector.partition("/")[0]
+    matches = [
+        provider
+        for provider in _ROUTED_JUDGES
+        if provider.harbor_model_prefix == prefix
+        and provider.admits is not None
+        and provider.admits(selector)
+    ]
+    return matches[0] if len(matches) == 1 else None
+
 
 #: Providers whose slugs carry a measured reasoning effort, by selector name.
 _EFFORT_JUDGES: Mapping[str, ModelProvider] = MappingProxyType(

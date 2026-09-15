@@ -41,6 +41,7 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
+    ImageLivenessDep,
 )
 from ge_api.schemas import (
     GradingRetryRead,
@@ -62,11 +63,11 @@ from ge_api.services.credentials import (
     unusable_reason,
 )
 from ge_api.services.jobs import (
-    GRADING_REPLACEMENT_REFUSAL,
-    GRADING_SOURCE_KIND_REFUSAL,
+    GRADING_ACTIVE_REPLACEMENT,
     JobSubmissionRefused,
-    grading_replacement_allows_retry,
+    grading_replacement_is_active,
     grading_replacement_order,
+    grading_source_refusal,
     retry_grading_job,
 )
 from ge_api.services.regrade import (
@@ -74,7 +75,6 @@ from ge_api.services.regrade import (
     stored_task_regrade_reasons,
     task_regrade_refusal_reason,
 )
-from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import pick_reward, trial_reward_summaries
 from ge_api.services.trial_analysis import (
     TrialAnalysisRefused,
@@ -112,8 +112,6 @@ from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
 from ge_core.models.credential import RUNNABLE_HEALTH, credential_source_for
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
-from ge_core.ports.runner import RunStatus
-from ge_core.retry_policy import grading_failure_is_retryable
 
 router = APIRouter(prefix="/trials", tags=["trials"])
 logger = logging.getLogger(__name__)
@@ -582,78 +580,48 @@ async def get_trial(
         if retry_job is not None:
             detail.grading_retry_job_id = retry_job.job_id
             detail.grading_retry_job_status = str(retry_job.status)
-            if not grading_replacement_allows_retry(retry_job):
-                detail.grading_retry_reason = (
-                    GRADING_REPLACEMENT_REFUSAL
-                    if retry_job.status is RunStatus.FAILED
-                    else (
-                        "grading replacement is active"
-                        if retry_job.status in {RunStatus.PENDING, RunStatus.RUNNING}
-                        else f"grading replacement {retry_job.status.value}"
-                    )
-                )
+            if grading_replacement_is_active(retry_job):
+                detail.grading_retry_reason = GRADING_ACTIVE_REPLACEMENT
         if detail.grading_retry_reason is None:
+            # Any retained trial is regradable (principal, 2026-09-15); what
+            # went wrong last time is on `attempt_failure`, not a gate here.
             if trial.harbor_payload.get("agent_result") is None:
                 detail.grading_retry_reason = "agent execution did not complete"
-            elif not grading_failure_is_retryable(
-                trial.exception_type,
-                reward_error=any(
-                    reward.status == "errored" and reward.kind in {"llm", "agent"}
-                    for reward in detail.rewards
-                ),
-            ):
-                detail.grading_retry_reason = "trial has no retryable grading failure"
+            elif (refusal := grading_source_refusal(source_job)) is not None:
+                detail.grading_retry_reason = refusal
             else:
-                source = source_job
-                if source is None:
-                    detail.grading_retry_reason = (
-                        "retained agent outputs are unavailable"
-                    )
-                elif source.kind != HARBOR_RUN_KIND:
-                    detail.grading_retry_reason = GRADING_SOURCE_KIND_REFUSAL
-                elif source.output_dir is None:
-                    detail.grading_retry_reason = (
-                        "retained agent outputs are unavailable"
-                    )
-                elif source.environment != "docker":
-                    detail.grading_retry_reason = (
-                        "remote evidence cannot be regraded here"
-                    )
-                else:
-                    task = (
-                        await session.scalar(
-                            sa.select(Task).where(
-                                Task.task_id == trial.task_id, visible_to(principal)
-                            )
+                task = (
+                    await session.scalar(
+                        sa.select(Task).where(
+                            Task.task_id == trial.task_id, visible_to(principal)
                         )
-                        if trial.task_id is not None
-                        else None
                     )
-                    if task is None or trial.task_digest != task.digest:
-                        detail.grading_retry_reason = "task evidence is unavailable"
+                    if trial.task_id is not None
+                    else None
+                )
+                if task is None or trial.task_digest != task.digest:
+                    detail.grading_retry_reason = "task evidence is unavailable"
+                else:
+                    try:
+                        reasons = await stored_task_regrade_reasons(
+                            task,
+                            storage=services.storage,
+                            bundle_root=services.settings.bundle_root,
+                        )
+                    except RegradeEligibilityUnavailable:
+                        logger.warning(
+                            "grading retry eligibility unavailable for trial %s",
+                            trial.trial_id,
+                            exc_info=True,
+                        )
+                        detail.grading_retry_reason = (
+                            "grading retry eligibility is temporarily unavailable"
+                        )
                     else:
-                        try:
-                            reasons = await stored_task_regrade_reasons(
-                                task,
-                                storage=services.storage,
-                                bundle_root=services.settings.bundle_root,
-                            )
-                        except RegradeEligibilityUnavailable:
-                            logger.warning(
-                                "grading retry eligibility unavailable for trial %s",
-                                trial.trial_id,
-                                exc_info=True,
-                            )
-                            detail.grading_retry_reason = (
-                                "grading retry eligibility is temporarily unavailable"
-                            )
-                        else:
-                            detail.grading_retry_reason = task_regrade_refusal_reason(
-                                reasons
-                            )
-                            detail.grading_retryable = (
-                                detail.grading_retry_reason is None
-                            )
+                        detail.grading_retry_reason = task_regrade_refusal_reason(
+                            reasons
+                        )
+                        detail.grading_retryable = detail.grading_retry_reason is None
     if not detail.redacted:
         detail.harbor_payload = trial.harbor_payload
     return detail
@@ -670,6 +638,7 @@ async def retry_trial_grading(
     session: DbSession,
     services: CoreServices,
     trial_id: UUID,
+    image_liveness: ImageLivenessDep,
     body: GradingRetryRequest | None = None,
 ) -> GradingRetryRead:
     request = body or GradingRetryRequest()
@@ -682,7 +651,9 @@ async def retry_trial_grading(
             storage=services.storage,
             bundle_root=services.settings.bundle_root,
             judge_credential_id=request.judge_credential_id,
+            env=request.env,
             gateway_route_lifecycle=services.gateway_route_lifecycle,
+            image_liveness=image_liveness,
         )
     except SpendRefused as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from exc

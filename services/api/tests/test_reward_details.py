@@ -766,3 +766,39 @@ async def test_a_resolved_model_name_matching_a_run_secret_is_not_persisted(
         await client.get(f"/trials/{TRIAL_ID}", headers=as_user("dev-contributor"))
     ).json()
     assert body["resolved_model_name"] is None
+
+
+def test_batch_grader_incomplete_reader_keeps_verifier_stdout_for_diagnosis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An attested-incomplete grader allows no sidecars, but its stdout names
+    why the judge did not score; the loader reads it for diagnosis only."""
+    grader = tmp_path / "grader"
+    payload = _trial_payload(reward=None)
+    _write_terminal_trial(grader, payload, details={"mean_score": {"score": 1.0}})
+    stdout = grader / str(payload["trial_name"]) / "verifier" / "test-stdout.txt"
+    stdout.write_text(
+        "[verifier] grading\n"
+        "    | ValueError: Agent CLI 'codex' exited with code 1: model: gpt-5.4-mini\n"
+        '    | ERROR: {"type":"error","status":400,"error":{"message":"The '
+        "'gpt-5.4-mini' model is not supported when using Codex with a ChatGPT "
+        'account."}}\n'
+        "[verifier] NOT SCORED: rewardkit exited 1\n"
+    )
+    monkeypatch.setattr(results, "batch_job_dir", lambda _: tmp_path)
+    monkeypatch.setattr(results, "agent_phase_window", lambda _: None)
+    monkeypatch.setattr(results, "agent_phase_result", lambda _: None)
+    monkeypatch.setattr(
+        results,
+        "inspect_batch_runs",
+        lambda *args, **kwargs: {
+            TRIAL_ID: FilesystemEvidence("invalid", "batch_grader_incomplete", False)
+        },
+    )
+
+    candidate = _terminal_candidate(grader)
+
+    assert candidate.evidence.reward_details is None
+    assert candidate.evidence.reward_details_present is False
+    assert candidate.evidence.reward_errors is None
+    assert "model is not supported" in (candidate.evidence.verifier_stdout or "")

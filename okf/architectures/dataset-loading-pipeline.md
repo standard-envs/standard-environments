@@ -48,9 +48,9 @@ generated:
   by: "controller"
   at: "2026-09-14T23:53:15Z"
 verified:
-  by: "codex/pr381-merge-review"
-  at: "2026-09-14T23:53:15Z"
-  method: "Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
+  by: "controller"
+  at: "2026-09-15T16:40:00Z"
+  method: "trials router and results loader changed for trial-level regrade and batch grader diagnosis; dataset loading paths unchanged, focused suites green; then as before: Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:

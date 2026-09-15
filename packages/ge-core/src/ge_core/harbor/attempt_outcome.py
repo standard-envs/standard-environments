@@ -23,6 +23,7 @@ ATTEMPT_FAILURE_KEY = "_ge_attempt_failure"
 AGENT_NO_MODEL_CALLS = "agent_no_model_calls"
 VERIFIER_NOT_SCORED = "verifier_not_scored"
 JUDGE_CREDENTIAL_UNUSABLE = "judge_credential_unusable"
+JUDGE_MODEL_UNSUPPORTED = "judge_model_unsupported"
 ENVIRONMENT_IMAGE_UNAVAILABLE = "environment_image_unavailable"
 AGENT_ENVIRONMENT_ERROR = "agent_environment_error"
 TASK_IMAGE_BUILD_FAILED = "task_image_build_failed"
@@ -106,6 +107,16 @@ _JUDGE_AUTH_MARKS = (
 )
 
 
+#: The provider refused the judge model for this credential; same inputs refuse again.
+_JUDGE_MODEL_MARKS = (
+    "model is not supported",
+    "is not supported when using",
+    "model_not_found",
+    "does not exist or you do not have access",
+    "unsupported model",
+)
+
+
 _IMAGE_PULL_MARKS = (
     "pull access denied",
     "manifest unknown",
@@ -166,10 +177,18 @@ def classify_verifier_phase(
         return None
     if trial_result.get("verifier_result") is not None:
         return None
+    return _not_scored_failure(verifier_stdout)
+
+
+def _not_scored_failure(verifier_stdout: str) -> AttemptFailure:
+    """Name why the judge did not score: a bad credential and a refused model
+    both fail the same way again, so neither is retryable as submitted."""
     lowered = verifier_stdout.lower()
     judge_cli = "agent cli '" in lowered and "exited with code" in lowered
     if judge_cli and any(mark in lowered for mark in _JUDGE_AUTH_MARKS):
         code, retryable = JUDGE_CREDENTIAL_UNUSABLE, False
+    elif judge_cli and any(mark in lowered for mark in _JUDGE_MODEL_MARKS):
+        code, retryable = JUDGE_MODEL_UNSUPPORTED, False
     else:
         code, retryable = VERIFIER_NOT_SCORED, True
     return AttemptFailure(
@@ -177,11 +196,15 @@ def classify_verifier_phase(
     )
 
 
-def classify_grader_attestation(reason: str | None) -> AttemptFailure | None:
+def classify_grader_attestation(
+    reason: str | None, *, verifier_stdout: str | None = None
+) -> AttemptFailure | None:
     """A Batch grader attested incomplete never scored: the attempt failed in
-    the verifier phase, even when sidecars are not allowed to prove it."""
+    the verifier phase. Its retained stdout, when readable, names why."""
     if reason != "batch_grader_incomplete":
         return None
+    if verifier_stdout and NOT_SCORED_MARK in verifier_stdout:
+        return _not_scored_failure(verifier_stdout)
     return AttemptFailure(
         "verifier", VERIFIER_NOT_SCORED, "batch grader did not score", True
     )
