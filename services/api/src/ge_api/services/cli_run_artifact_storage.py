@@ -30,6 +30,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.layer_manifest import (
+    MAX_LAYER_MANIFEST_BYTES,
     decode_layer_manifest,
     digest_bytes,
     encode_layer_manifest,
@@ -71,7 +72,7 @@ _READ_EVIDENCE_PATHS = (
 )
 _STEP_READ_EVIDENCE_NAMES = frozenset({"reward-details.json", "reward-errors.json"})
 _SAFE_AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
-_MAX_LAYER_MANIFEST_BYTES = 32 * 1024 * 1024
+_MAX_LAYER_MANIFEST_BYTES = MAX_LAYER_MANIFEST_BYTES
 
 
 def _is_historical_aggregate_details(path: Path) -> bool:
