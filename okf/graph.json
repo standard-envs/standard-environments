@@ -4,11 +4,11 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-14T22:58:42.531632+00:00",
+    "extracted_at": "2026-09-14T23:53:32.860665+00:00",
     "root_path": ".",
-    "node_count": 352,
-    "edge_count": 870,
-    "density": 0.007042,
+    "node_count": 353,
+    "edge_count": 872,
+    "density": 0.007018,
     "is_dag": true,
     "connected_components_count": 1,
     "domains": [
@@ -473,8 +473,8 @@
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "1c8f5f5077edfd37ae6dd4ee9aeaf8d6bab69200fff83b73a77b6200197ceea9",
-        "word_count": 2297,
+        "sha256": "c8f9ebf8480941365d3bacef3bd9f0630f0f65d0e4f1bbe6ce17eee0896aee3d",
+        "word_count": 2368,
         "verified_count": 1
       }
     },
@@ -553,17 +553,17 @@
       ],
       "description": "End-to-end path a converted Harbor bundle takes from the conversion lanes' completion feed through admission, the app-facing catalog, and the Temporal publish workflow into the platform and its trial workers.",
       "resource": "services/orchestrator/src/ge_orchestrator/dataset_workflow.py",
-      "timestamp": "2026-09-14T22:58:22Z",
+      "timestamp": "2026-09-14T23:53:15Z",
       "stale_after": "2027-03-02T00:00:00Z",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "aaec169862e63eb2777534b163ef39ce072c2bf3d452c2b01a916633c6068668",
-        "word_count": 5178,
+        "sha256": "ecc5889706ed3380a566b2093a0bd7ba9cfb74a86249bebfbab240897d4721e5",
+        "word_count": 5528,
         "verified_count": 1,
         "generated": {
           "by": "controller",
-          "at": "2026-09-14T22:58:22Z",
+          "at": "2026-09-14T23:53:15Z",
           "tool": null,
           "metadata": {}
         }
@@ -3450,6 +3450,44 @@
       "metadata": {}
     },
     {
+      "id": "services/api/src/ge_api/services/cli_run_artifacts.py",
+      "label": "Cli Run Artifacts",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/cli_run_artifacts.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/cli_run_artifacts.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "services/api/src/ge_api/services/results.py",
+      "label": "Results",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "services/api/src/ge_api/services/results.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: services/api/src/ge_api/services/results.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
       "id": "services/api/src/ge_api/services/cli_run_artifact_storage.py",
       "label": "Cli Run Artifact Storage",
       "concept_type": "SourceCode",
@@ -4012,25 +4050,6 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/gcp_batch/manifest.py",
-      "resource": null,
-      "timestamp": null,
-      "stale_after": null,
-      "is_stale": false,
-      "trust_tier": "unverified",
-      "metadata": {}
-    },
-    {
-      "id": "services/api/src/ge_api/services/results.py",
-      "label": "Results",
-      "concept_type": "SourceCode",
-      "file_type": "source_code",
-      "domain": "codebase",
-      "source_file": "services/api/src/ge_api/services/results.py",
-      "status": "unverified",
-      "tags": [
-        "codebase"
-      ],
-      "description": "Referenced target: services/api/src/ge_api/services/results.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -11151,6 +11170,30 @@
     },
     {
       "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/api/src/ge_api/services/cli_run_artifacts.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/cli_run_artifacts.py"
+      }
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
+      "target": "services/api/src/ge_api/services/results.py",
+      "relation": "sources_from",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.9,
+      "provenance": "frontmatter:sources",
+      "weight": 0.9,
+      "metadata": {
+        "raw_target": "services/api/src/ge_api/services/results.py"
+      }
+    },
+    {
+      "source": "okf/architectures/dataset-loading-pipeline.md",
       "target": "services/api/src/ge_api/services/cli_run_artifact_storage.py",
       "relation": "sources_from",
       "confidence": "EXTRACTED",
@@ -11471,7 +11514,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "conversion-import-boundary.md",
-        "line_number": 291,
+        "line_number": 293,
         "raw_target": "conversion-import-boundary.md"
       }
     },
@@ -11485,7 +11528,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "temporal-orchestration.md",
-        "line_number": 291,
+        "line_number": 293,
         "raw_target": "temporal-orchestration.md"
       }
     },
@@ -11499,7 +11542,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "two-vm-gcp-batch.md",
-        "line_number": 310,
+        "line_number": 312,
         "raw_target": "two-vm-gcp-batch.md"
       }
     },
@@ -11513,7 +11556,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "content-addressed-storage.md",
-        "line_number": 310,
+        "line_number": 312,
         "raw_target": "content-addressed-storage.md"
       }
     },
@@ -11527,7 +11570,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "image readiness runbook",
-        "line_number": 447,
+        "line_number": 482,
         "raw_target": "../runbooks/dataset-image-readiness.md"
       }
     },

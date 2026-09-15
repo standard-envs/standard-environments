@@ -20,6 +20,8 @@ sources:
   - resource: "services/api/src/ge_api/services/dataset_admission.py"
   - resource: "services/api/src/ge_api/services/dataset_pipelines.py"
   - resource: "services/api/src/ge_api/services/cli_run_import.py"
+  - resource: "services/api/src/ge_api/services/cli_run_artifacts.py"
+  - resource: "services/api/src/ge_api/services/results.py"
   - resource: "services/api/src/ge_api/services/cli_run_artifact_storage.py"
   - resource: "services/api/src/ge_api/services/trial_artifacts.py"
   - resource: "services/api/src/ge_api/services/trial_stream.py"
@@ -41,11 +43,11 @@ sources:
   - resource: "https://github.com/davidbzyk/harbor-workspace/blob/main/docs/specs/loader-interface.md"
 generated:
   by: "controller"
-  at: "2026-09-14T22:58:22Z"
+  at: "2026-09-14T23:53:15Z"
 verified:
-  by: "codex/pr380-review"
-  at: "2026-09-14T22:58:22Z"
-  method: "Imported trial snapshots preserve leases through cancelled reads, synchronize cross-thread reservations, and bound repair, warm-cache, and retained-tar evidence; 68 focused checks pass."
+  by: "codex/pr381-merge-review"
+  at: "2026-09-14T23:53:15Z"
+  method: "Imported snapshot storage retains bounded, lease-protected evidence, while explicit CLI-run selection requires directory-bound selected source and analyzer evidence and preserves usable identity evidence from excluded attempts without making malformed excluded attempts fatal; focused CLI artifact and reward-reader regression suites pass."
   status: pass
 stale_after: "2027-03-02T00:00:00Z"
 related:
@@ -62,7 +64,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-14T22:58:22Z"
+timestamp: "2026-09-14T23:53:15Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -354,22 +356,55 @@ reservation registry uses one thread lock because capacity scans run in worker
 threads while event-loop code updates reservations. Complete snapshots are
 immutable and never evicted from beneath an active reader; a cancelled request
 shields and drains its filesystem worker before closing the resolved lease.
-During CLI projection,
-copied live metadata and its sealed authoritative trajectory are rebound to the
-projected job UUID before upload, allowing UUID-based stream playback after a
-cross-host restore. Before evaluating the one permitted legacy repair that adds
-reconstructed aggregate reward details, the importer recovers and leases the
-old digest-backed snapshot, hashes its file inventory, and then compares the new
-snapshot's immutable uploaded manifest against that baseline. The upload also
-records which reward-details documents passed the declared aggregate-only shape,
-so concurrent cache eviction cannot change the repair decision. A restore that
-cannot fit retains the existing unavailable-artifact response. Warm cache reads
-do not depend on object storage availability, but they are measured under the
-cache lock and refused under newly lowered byte or entry limits; an unleased
-over-limit entry is removed without consulting object storage. Retained tar
-listings bound compressed bytes, every member before type filtering, cumulative
-decompressed header bytes, regular-file expansion, and individual member size,
-so directory, symlink, and extended-header floods cannot bypass the scan budget.
+During CLI projection, copied live metadata and its sealed authoritative
+trajectory are rebound to the projected job UUID before upload, allowing
+UUID-based stream playback after a cross-host restore. Before evaluating the
+one permitted legacy repair that adds reconstructed aggregate reward details,
+the importer recovers and leases the old digest-backed snapshot, hashes its file
+inventory, and then compares the new snapshot's immutable uploaded manifest
+against that baseline. The upload also records which reward-details documents
+passed the declared aggregate-only shape, so concurrent cache eviction cannot
+change the repair decision. A restore that cannot fit retains the existing
+unavailable-artifact response. Warm cache reads do not depend on object storage
+availability, but they are measured under the cache lock and refused under newly
+lowered byte or entry limits; an unleased over-limit entry is removed without
+consulting object storage. Retained tar listings bound compressed bytes, every
+member before type filtering, cumulative decompressed header bytes, regular-file
+expansion, and individual member size, so directory, symlink, and
+extended-header floods cannot bypass the scan budget.
+
+An accepted run may retain an explicit non-empty `selected_trials` set and a
+disjoint `excluded_trials` set whose union exactly covers its lock-backed
+source trial directories. Only selected trials are projected. Analyzer
+evidence applies the same target selection, while preflight still requires
+every lock-backed analyzer attempt to have a readable result, a valid target,
+and a UUID unique across selected and excluded directories. Analyzer targets
+must belong to the declared selected/excluded source set. Source UUIDs are also
+checked across that full set before the shared result reader loads rewards and
+trajectory sidecars only for selected directories. Malformed files inside a
+proven excluded analyzer directory do not quarantine selected trials; unreadable
+identity evidence cannot silently turn an attempt into an exclusion. A source
+trial's raw UUID is recorded before recursive payload sanitization, so an
+otherwise excessive excluded payload cannot hide a collision, while any selected
+source-result symlink or analyzer result that the shared reader cannot sanitize
+invalidates the run. Without explicit selection, an unreadable abandoned analyzer
+attempt remains skippable when the aggregate has complete matching evidence. Source
+coverage is checked before selected names construct reader paths, and analyzer
+UUID uniqueness spans every job named by `analyze_jobs`, not only each job in
+isolation. A symlinked analyzer-attempt directory is rejected before filtering
+because its target identity cannot be proven to belong only to an excluded trial.
+Analyzer targets are classified before UUID enforcement: every selected attempt
+needs a valid UUID and directory-bound trial name, while a valid excluded UUID is
+still recorded for collision detection and a malformed excluded UUID is ignored.
+Without explicit selection, directory binding is enforced after an analyzer result
+is shown to match the retained aggregate, so a parseable abandoned attempt with a
+stale embedded name and a different report cannot invalidate complete evidence.
+Shared result reads retain deterministic path ordering with or without an explicit
+directory subset. Selected source trial directories must themselves be regular
+directories with symlink-free retained evidence so inventory cannot accept paths
+that artifact preservation will later reject. Without explicit selection, a
+misbound source result is omitted with an advisory issue while other valid trials
+remain importable.
 
 ## Configuration Reference
 
