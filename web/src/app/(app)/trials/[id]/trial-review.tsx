@@ -41,6 +41,7 @@ import {
   fetchTrialTrace,
   fetchTrialRetryState,
   type GradingRetryRequest,
+  JUDGE_FAILURE_CODES,
   fetchTrialTraceDownload,
   fetchTrialTraces,
   fetchTrialVerifier,
@@ -97,6 +98,9 @@ export function TrialGradingRetryControl({
       retryTrialGrading(trialId, request),
     onSuccess: async () => {
       setPickingJudge(false);
+      // A replacement was just queued: whatever terminal state is observed
+      // next finished it, even if the pending/running window was missed.
+      wasActive.current = true;
       await queryClient.invalidateQueries({
         queryKey: ["trial", trialId, "grading-retry", devUserId],
       });
@@ -147,7 +151,12 @@ export function TrialGradingRetryControl({
       </>
     );
   }
-  const repeats = attemptFailure?.phase === "verifier" && !attemptFailure.retryable;
+  // Only a judge-named failure is cured by another judge; a non-retryable
+  // verifier failure of any other kind (a task image that will not build)
+  // repeats under every judge, so it is shown but does not steer to the picker.
+  const verifierFailed =
+    attemptFailure?.phase === "verifier" && !attemptFailure.retryable;
+  const repeats = verifierFailed && JUDGE_FAILURE_CODES.has(attemptFailure.code);
   return (
     <>
       {replacement}
@@ -158,6 +167,14 @@ export function TrialGradingRetryControl({
         >
           {attemptFailure.message ?? attemptFailure.code} · retrying with the
           same judge will fail again
+        </span>
+      ) : verifierFailed ? (
+        <span
+          className="font-mono text-[10.5px] text-warn"
+          title={attemptFailure.message ?? attemptFailure.code}
+        >
+          {attemptFailure.message ?? attemptFailure.code} · not a judge problem;
+          a regrade repeats it until the task is fixed
         </span>
       ) : null}
       {repeats ? null : (

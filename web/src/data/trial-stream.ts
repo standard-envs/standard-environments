@@ -987,6 +987,13 @@ const trialRetryStateSchema = z.object({
   grading_judge_switchable: z.boolean().default(true),
 });
 
+/** Verifier failure codes that name the judge itself (attempt_outcome.py):
+ *  another judge can score; any other non-retryable code repeats regardless. */
+export const JUDGE_FAILURE_CODES: ReadonlySet<string> = new Set([
+  "judge_model_unsupported",
+  "judge_credential_unusable",
+]);
+
 export interface TrialAttemptFailure {
   readonly phase: "agent" | "verifier";
   readonly code: string;

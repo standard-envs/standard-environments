@@ -329,6 +329,86 @@ it("polls an active replacement to its terminal state without a remount", async 
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["trial", TRIAL] });
 });
 
+it("keeps the ordinary retry for a non-judge verifier failure", async () => {
+  // Codex PR 395 r4: a task image that will not build fails under every
+  // judge; steering to the picker would be wrong, and the retry stays.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        grading_retryable: true,
+        grading_retry_reason: null,
+        grading_retry_job_id: null,
+        attempt_failure: {
+          phase: "verifier",
+          code: "task_image_build_failed",
+          message: "tests: Dockerfile step 4 failed",
+          retryable: false,
+        },
+      }),
+    ),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  expect(
+    await screen.findByRole("button", { name: "Retry grading" }),
+  ).toBeEnabled();
+  expect(screen.getByText(/not a judge problem/)).toBeInTheDocument();
+  expect(screen.queryByText(/same judge will fail again/)).not.toBeInTheDocument();
+});
+
+it("refreshes the trial when the first state seen after a retry is already terminal", async () => {
+  // Codex PR 395 r4: a replacement can finish between the POST and the next
+  // read; the trial-wide refresh must not depend on having seen it active.
+  let posted = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        posted = true;
+        return Response.json({
+          job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
+          status: "pending",
+          retry_of_trial_id: TRIAL,
+        });
+      }
+      return Response.json({
+        grading_retryable: true,
+        grading_retry_reason: null,
+        grading_retry_job_id: posted ? "26af7554-ad7d-4141-b9bb-d31b12933aa0" : null,
+        grading_retry_job_status: posted ? "succeeded" : null,
+      });
+    }),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Retry grading" }),
+  );
+
+  expect(
+    await screen.findByRole("link", { name: "grading retry succeeded" }),
+  ).toBeInTheDocument();
+  await waitFor(() =>
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["trial", TRIAL] }),
+  );
+});
+
 it("offers another regrade beside a finished replacement", async () => {
   vi.stubGlobal(
     "fetch",
