@@ -12,6 +12,8 @@ tags:
 timestamp: "2026-09-10T22:26:00Z"
 status: draft
 sources:
+  - resource: "infra/control-plane/dev/protected_evidence.tf"
+  - resource: "infra/control-plane/dev/tests/protected_evidence.tftest.hcl"
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
   - resource: "infra/control-plane/dev/github_migrations.tf"
   - resource: ".github/workflows/migrate-database.yml"
@@ -136,3 +138,16 @@ Database hosting is the foundation, not the whole Ticket 173 workload. Gateway,
 worker, API, Temporal/orchestrator, web identity, and laptop decommissioning
 land separately and consume the database outputs without changing its ownership
 boundary.
+
+
+## Protected CLI evidence bucket
+
+The dev control-plane configuration additionally defines a durable private
+bucket for protected CLI evidence originals. Its authoritative bucket IAM grants
+only the API runtime identity; no Batch runner/worker identity is granted access.
+This is separate from task CAS and Batch staging, with public access prevention.
+The change does not alter database ownership, migrations, or cutover sequencing.
+Deployment remains pending: audit effective inherited IAM and API impersonation,
+configure `GE_API_PROTECTED_EVIDENCE_STORAGE__*`, and explicitly migrate historical
+shared-CAS originals with exact-byte/provenance verification before treating them
+as isolated. No cloud apply or historical evidence deletion is claimed here.

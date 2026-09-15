@@ -6,21 +6,31 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, cast
 from uuid import UUID
 
+from ge_api.services.cli_evidence_policy import numeric_analysis_report
 from ge_api.services.dataset_catalog import (
     CatalogPipelineEntry,
     load_catalog_snapshot,
     maintenance_blockers,
+    parse_catalog_snapshot,
 )
 from ge_api.services.results import _read_trial_results, _TrialCandidate
+from ge_core.harbor.attempt_outcome import (
+    classify_agent_phase,
+    classify_agent_record,
+    classify_grader_attestation,
+    classify_verifier_phase,
+)
+from ge_core.harbor.reward_errors import normalize_reward_error_kind
 
 _MAX_JSON_BYTES = 32 * 1024 * 1024
 
@@ -42,6 +52,7 @@ class CliAnalysisArtifact:
     trial_candidate: _TrialCandidate
     source_job_dir: Path
     source_trial_dir: Path
+    source_report_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +82,7 @@ class DatasetRunInventory:
     verification_run_id: str
     trials: tuple[CliTrialArtifact, ...]
     publication_dataset_id: UUID | None = None
+    existing_publication_evidence: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -799,6 +811,11 @@ def _analysis_for_trial(
         job_digest=index.job_digest,
         trial_digest=_artifact_digest(result_path, lock_path),
         report_digest=_digest(report_raw),
+        source_report_path=(
+            sidecar_path
+            if sidecar_path.is_file()
+            else index.directory / "analysis.json"
+        ),
         report=report,
         agent=agent,
         model=model,
@@ -1029,6 +1046,81 @@ def _inventory_dataset(
     )
 
 
+def _validate_completed_grade(candidate: _TrialCandidate) -> None:
+    """The explicit repair path accepts sealed, successful graded snapshots only."""
+    payload = candidate.result
+    if not isinstance(payload, Mapping) or payload.get("exception_info"):
+        raise ValueError("trial failed or has no result")
+    if _analysis_finished_at(candidate) is None:
+        raise ValueError("trial has no valid completion timestamp")
+    if candidate.evidence.authority in {"absent", "invalid"}:
+        raise ValueError("trial evidence is unavailable or invalid")
+    evidence = candidate.evidence
+    if (
+        classify_agent_record(evidence.agent_record)
+        or classify_agent_phase(
+            evidence.agent_record if evidence.agent_record is not None else payload,
+            final_message=evidence.agent_final_message,
+            trajectory_model_calls=(
+                evidence.agent_model_calls
+                if evidence.agent_model_calls_trusted
+                else None
+            ),
+        )
+        or classify_verifier_phase(payload, evidence.verifier_stdout)
+        or classify_grader_attestation(evidence.reason)
+    ) is not None:
+        raise ValueError("trial is a failed attempt")
+    verifier = payload.get("verifier_result")
+    rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
+    if not isinstance(rewards, Mapping) or not rewards:
+        raise ValueError("trial has no graded rewards")
+    if "reward" not in rewards:
+        raise ValueError("trial lacks the primary reward dimension")
+    for key, value in rewards.items():
+        if (
+            not isinstance(key, str)
+            or not key
+            or isinstance(value, bool)
+            or not isinstance(value, (int, float))
+        ):
+            raise ValueError("trial reward is not numeric")
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            finite = False
+        if not finite:
+            raise ValueError("trial reward is not finite")
+
+    errors = candidate.evidence.reward_errors
+    if errors is not None and not isinstance(errors, Mapping):
+        raise ValueError("reward error outcomes must be an object")
+    for dimension, outcome in (errors or {}).items():
+        if not isinstance(dimension, str) or not isinstance(outcome, dict):
+            raise ValueError("reward error outcomes must use string object entries")
+        error = outcome.get("error")
+        attempts = outcome.get("attempts")
+        if (
+            outcome.get("status") != "errored"
+            or not isinstance(error, str)
+            or not error.strip()
+            or attempts is not None
+            and (
+                isinstance(attempts, bool)
+                or not isinstance(attempts, int)
+                or attempts < 0
+            )
+        ):
+            raise ValueError("trial reward error outcome is invalid")
+        # Ordinary ingestion ignores only aggregate errors superseded by a
+        # scored value for that exact dimension. Other errors remain errored.
+        if (
+            normalize_reward_error_kind(outcome.get("kind")) != "aggregate"
+            or dimension not in rewards
+        ):
+            raise ValueError("trial has an errored reward dimension")
+
+
 def inventory_cli_runs(
     catalog_root: Path,
     jobs_root: Path,
@@ -1036,11 +1128,23 @@ def inventory_cli_runs(
     dataset_ids: tuple[str, ...] = (),
     run_ids: Mapping[str, str] | None = None,
     publication_targets: tuple[DatasetPublicationTarget, ...] = (),
+    existing_publication_evidence: bool = False,
 ) -> CliRunInventory:
     """Inventory accepted real-run evidence without writing or invoking Git."""
     if dataset_ids and publication_targets:
         raise ValueError("dataset ids and publication targets are mutually exclusive")
-    snapshot = load_catalog_snapshot(catalog_root)
+    if existing_publication_evidence and (not publication_targets or dataset_ids):
+        raise ValueError(
+            "existing-publication evidence requires explicit publication targets"
+        )
+    # Evidence repair does not certify or re-admit the mutable Task source.
+    # The importer must still resolve every frozen executed digest against the
+    # explicitly pinned canonical publication before writing rows or CAS bytes.
+    snapshot = (
+        parse_catalog_snapshot((catalog_root / "catalog.json").read_bytes())
+        if existing_publication_evidence
+        else load_catalog_snapshot(catalog_root)
+    )
     requested = set(dataset_ids) or {
         target.catalog_dataset_id for target in publication_targets
     }
@@ -1089,7 +1193,12 @@ def inventory_cli_runs(
             raise ValueError(
                 f"multiple run selectors select catalog entry {dataset_id}"
             )
-        blockers = maintenance_blockers(entry)
+        if existing_publication_evidence and len(selected_run_ids) != 1:
+            raise ValueError(
+                "existing-publication evidence requires exact run selector: "
+                f"{dataset_id}"
+            )
+        blockers = () if existing_publication_evidence else maintenance_blockers(entry)
         if blockers:
             issues.append(
                 InventoryIssue(
@@ -1112,6 +1221,30 @@ def inventory_cli_runs(
                 selected_run_id=next(iter(selected_run_ids), None),
                 publication_dataset_id=publication_dataset_id,
             )
+            if existing_publication_evidence and dataset is not None:
+                dataset = replace(dataset, existing_publication_evidence=True)
+                if not dataset.trials:
+                    dataset_issues.append(
+                        InventoryIssue(
+                            dataset_id,
+                            "publication_evidence_incomplete",
+                            "selected run has no paired graded trials",
+                        )
+                    )
+                for trial in dataset.trials:
+                    try:
+                        _validate_completed_grade(trial.trial_candidate)
+                        _validate_completed_grade(trial.analysis.trial_candidate)
+                        numeric_analysis_report(trial.analysis.report)
+                    except ValueError as exc:
+                        dataset_issues.append(
+                            InventoryIssue(
+                                dataset_id,
+                                "publication_evidence_incomplete",
+                                str(exc),
+                                trial.trial_ref,
+                            )
+                        )
             issues.extend(dataset_issues)
             if dataset is not None:
                 datasets.append(dataset)
