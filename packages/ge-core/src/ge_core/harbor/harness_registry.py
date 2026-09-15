@@ -606,7 +606,7 @@ def gateway_smoke_proof_from_trial_result(
         or configured.get("name") != harness
         or configured.get("model_name") != expected_harbor_model
         or not isinstance(model_info, dict)
-        or model_info.get("provider") != channel.harbor_provider
+        or model_info.get("provider") not in channel.reported_providers(gateway_model)
         or model_info.get("name") != channel.reported_model(gateway_model)
     ):
         raise ValueError("gateway smoke trial model identity does not match")

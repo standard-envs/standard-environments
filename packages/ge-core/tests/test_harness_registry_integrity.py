@@ -791,6 +791,36 @@ def test_claude_trial_result_preserves_exact_gateway_identity() -> None:
     assert proof.trial_id == "1424e193-46c1-4d22-9722-90176ee07ae8"
 
 
+def test_a_verbatim_model_harness_reports_no_provider_for_a_self_hosted_alias() -> None:
+    """Recorded from the live kimi-code smoke (2026-09-15): the CLI receives the
+    slash-free alias verbatim and Harbor records `provider: null`."""
+    alias = "sh-a08ef901-unsloth-qwen3.8-flash-next-gguf-bf0e9c66"
+    payload = json.dumps(
+        {
+            "id": "b4f9d2c1-6b1e-4d64-9f0a-1d2e3f4a5b6c",
+            "finished_at": "2026-09-15T21:20:11Z",
+            "exception_info": None,
+            "verifier_result": {"rewards": {"reward": 1.0}},
+            "agent_info": {
+                "name": "kimi-code",
+                "version": "0.43.1",
+                "model_info": {"name": alias, "provider": None},
+            },
+            "agent_result": {"n_input_tokens": None, "n_output_tokens": None},
+            "config": {"agent": {"name": "kimi-code", "model_name": alias}},
+        }
+    ).encode()
+
+    proof = gateway_smoke_proof_from_trial_result(
+        payload,
+        harness="kimi-code",
+        gateway_model=alias,
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+    )
+
+    assert proof.harbor_model == alias and proof.provider == "self-hosted"
+
+
 def test_refresh_reloads_proofs_after_acquiring_registry_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
