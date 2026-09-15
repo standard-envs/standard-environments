@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T20:09:41.478962+00:00",
+    "extracted_at": "2026-09-15T20:21:19.868929+00:00",
     "root_path": ".",
     "node_count": 358,
     "edge_count": 890,
@@ -812,12 +812,12 @@
       ],
       "description": "How a user's own model server becomes a platform gateway deployment: the frp relay with allocated ports, the endpoint lifecycle (create, probe, register, certify, revoke), the run path for agent and judge, and the tables behind it.",
       "resource": "services/api/src/ge_api/services/endpoints.py",
-      "timestamp": "2026-09-15T20:09:41Z",
+      "timestamp": "2026-09-15T20:21:19Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "a4e5bc688de137847a5f633e09bbd6efe973129ae875a150e4ed03a41229c735",
+        "sha256": "30da0b581a39dcf3a8a61d68c92b732f94c1dd4ad895017463d7772edb29146b",
         "word_count": 2542,
         "verified_count": 1
       }
@@ -1530,14 +1530,14 @@
         "relay",
         "frpc"
       ],
-      "description": "User-facing steps to register LM Studio, Ollama, vLLM, or a LiteLLM proxy with the platform through the relay connector or a public HTTPS URL, refresh its models, and certify one as a judge.",
+      "description": "User-facing steps to register LM Studio, Ollama, vLLM, llama.cpp, Unsloth Studio, or a LiteLLM proxy with the platform through the relay connector or a public HTTPS URL, refresh its models, and certify one as a judge.",
       "resource": "web/src/modules/self-hosted-servers/module.tsx",
-      "timestamp": "2026-09-15T18:43:30Z",
+      "timestamp": "2026-09-15T20:21:19Z",
       "stale_after": "2027-09-10T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "35805fa07901b6efb6138982dea4b22918f9e48b7062442f54c3270e532213bd",
+        "sha256": "4b4c225b199f5b47a3a49623ebd785f98b7a025a2b541a932d369cdd68a271b2",
         "word_count": 1001,
         "verified_count": 1
       }

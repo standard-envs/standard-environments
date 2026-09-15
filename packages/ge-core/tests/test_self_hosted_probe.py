@@ -875,3 +875,20 @@ async def test_a_generic_server_keeps_models_that_carry_a_vendor_task_value() ->
     result = await probe_endpoint(TARGET, server)
     assert result.ok and result.server_kind is ServerKind.OPENAI_COMPATIBLE
     assert {model.model_id for model in result.models} == {"served-chat", "served-conv"}
+
+
+def test_a_null_name_falls_back_to_display_name() -> None:
+    """PR 400 r3: `name: null` beside a display_name must not show the id."""
+    payload = {
+        "data": [
+            {
+                "id": "unsloth/Qwen3.5-4B-GGUF",
+                "object": "model",
+                "name": None,
+                "display_name": "Qwen3.5-4B-GGUF",
+                "quant": "UD-Q4_K_XL",
+            }
+        ]
+    }
+    (model,) = parse_openai_models(json.dumps(payload).encode())
+    assert model.display_name == "Qwen3.5-4B-GGUF"

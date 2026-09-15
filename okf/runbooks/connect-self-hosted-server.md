@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Connect a Self-Hosted Model Server"
-description: "User-facing steps to register LM Studio, Ollama, vLLM, or a LiteLLM proxy with the platform through the relay connector or a public HTTPS URL, refresh its models, and certify one as a judge."
+description: "User-facing steps to register LM Studio, Ollama, vLLM, llama.cpp, Unsloth Studio, or a LiteLLM proxy with the platform through the relay connector or a public HTTPS URL, refresh its models, and certify one as a judge."
 resource: "web/src/modules/self-hosted-servers/module.tsx"
 tags:
   - runbook
@@ -10,7 +10,7 @@ tags:
   - ollama
   - relay
   - frpc
-timestamp: "2026-09-15T18:43:30Z"
+timestamp: "2026-09-15T20:21:19Z"
 status: stable
 sources:
   - "web/src/modules/self-hosted-servers/module.tsx"
@@ -18,7 +18,7 @@ sources:
   - "packages/ge-core/src/ge_core/relay/connector_config.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-15T18:43:30Z"
+  at: "2026-09-15T20:21:19Z"
   method: "Studio registration path rewritten for the Studio API probe (2026-09-15); then as before: automated-schema-check; steps exercised against the local API and a keyless Unsloth llama.cpp runtime through public HTTPS on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"

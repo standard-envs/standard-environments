@@ -307,7 +307,7 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
             ProbedModel(
                 model_id=model_id,
                 display_name=_display_name(
-                    item.get("name", item.get("display_name")), model_id
+                    item.get("name") or item.get("display_name"), model_id
                 ),
                 context_length=_positive_int(
                     meta.get("n_ctx"), maximum=_PG_INTEGER_MAX

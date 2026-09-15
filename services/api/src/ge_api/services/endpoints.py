@@ -840,12 +840,17 @@ NON_GGUF_FORMATS = ("mlx", "safetensors")
 
 
 def gguf_format(model: EndpointModel) -> bool | None:
-    """True for GGUF, False for a known other format, None when nothing says."""
+    """The probed format decides; the model id is only a hint when it is absent.
+    True for GGUF, False for a known other format, None when nothing says."""
     fmt = (model.model_format or "").casefold()
-    name = model.model_id.casefold()
-    if fmt == "gguf" or "gguf" in name:
+    if fmt == "gguf":
         return True
-    if fmt in NON_GGUF_FORMATS or any(hint in name for hint in NON_GGUF_FORMATS):
+    if fmt in NON_GGUF_FORMATS:
+        return False
+    name = model.model_id.casefold()
+    if "gguf" in name:
+        return True
+    if any(hint in name for hint in NON_GGUF_FORMATS):
         return False
     return None
 

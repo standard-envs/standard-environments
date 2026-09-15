@@ -790,6 +790,26 @@ async def test_a_gguf_quantization_cannot_be_declared_on_a_known_non_gguf_model(
     assert kept["quantization"] is None and kept["quantization_source"] is None
 
 
+def test_an_explicit_non_gguf_format_beats_a_gguf_hint_in_the_model_id() -> None:
+    """PR 400 r3: the probe's format is the fact; the id is only a hint."""
+    from ge_api.db.tables import EndpointModel
+    from ge_api.services.endpoints import gguf_format
+
+    row = EndpointModel(
+        endpoint_id=UUID("1a2b3c4d-0000-4000-8000-000000000001"),
+        model_id="team/Qwen3-GGUF-Reupload",
+        display_name="x",
+        gateway_alias="sh-1a2b3c4d-team-qwen3-gguf-reupload-00000000",
+        model_format="safetensors",
+    )
+    assert gguf_format(row) is False
+    row.model_format = None
+    assert gguf_format(row) is True
+    row.model_format = "gguf"
+    row.model_id = "team/Qwen3-MLX-4bit"
+    assert gguf_format(row) is True
+
+
 async def test_endpoint_and_judge_catalogs_are_private_reads(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
