@@ -145,6 +145,11 @@ export interface ActionMap {
   "endpoints.revoke": (endpointId: string) => Promise<void>;
   "endpoints.refresh": (endpointId: string) => Promise<void>;
   "endpoints.certifyJudge": (endpointId: string, gatewayAlias: string) => Promise<void>;
+  "endpoints.declareQuantization": (
+    endpointId: string,
+    gatewayAlias: string,
+    declaredQuantization: string | null,
+  ) => Promise<void>;
   "draft.runGate": () => Promise<void>;
   "task.runGate": () => Promise<void>;
   "ui.openDraft": (draftId: string) => void;
@@ -202,6 +207,7 @@ export const ACTION_CAPABILITY: Readonly<
   "endpoints.revoke": null,
   "endpoints.refresh": null,
   "endpoints.certifyJudge": null,
+  "endpoints.declareQuantization": null,
   "draft.runGate": "canWrite",
   "task.runGate": "canWrite",
   "ui.openDraft": null,

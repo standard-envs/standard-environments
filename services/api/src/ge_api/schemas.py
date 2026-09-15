@@ -1887,7 +1887,11 @@ class EndpointModelRead(BaseModel):
     context_length: int | None
     loaded: bool | None
     model_format: str | None
+    #: The quantization runs are pinned to: probed when the server said, else
+    #: the owner's declaration.
     quantization: str | None
+    declared_quantization: str | None = None
+    quantization_source: Literal["probed", "declared"] | None = None
     training_context_length: int | None
     parameter_count: int | None
     size_bytes: int | None
@@ -1899,6 +1903,15 @@ class EndpointModelRead(BaseModel):
     judge_certification_reason: str | None
     seen_at: datetime
     disappeared_at: datetime | None
+
+
+class EndpointModelDeclare(BaseModel):
+    """Owner-declared GGUF quantization for a model the server did not describe."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Null clears the declaration; a probed value always takes precedence.
+    declared_quantization: str | None = Field(default=None, max_length=100)
 
 
 class EndpointRead(BaseModel):

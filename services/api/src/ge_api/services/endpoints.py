@@ -42,6 +42,7 @@ from ge_core.adapters.self_hosted_probe import (
     EndpointTransport,
     ProbeResult,
     ProbeTarget,
+    parse_quantization,
     probe_endpoint,
 )
 from ge_core.config import Settings
@@ -836,9 +837,50 @@ class SelfHostedAliasFacts:
 def model_reproducibility_refusal(model: EndpointModel) -> str | None:
     """Require exact quantization for GGUF models before execution."""
     is_gguf = model.model_format == "gguf" or "gguf" in model.model_id.casefold()
-    if is_gguf and not model.quantization:
-        return "GGUF model quantization is unknown; refresh the endpoint before running"
+    if is_gguf and not model.effective_quantization:
+        return (
+            "GGUF model quantization is unknown; refresh the endpoint or declare "
+            "it before running"
+        )
     return None
+
+
+async def declare_model_quantization(
+    session: AsyncSession,
+    endpoint: ModelEndpoint,
+    *,
+    gateway_alias: str,
+    value: str | None,
+) -> EndpointModel:
+    """Record the owner's quantization for a model the server did not describe."""
+    await _lock(session, endpoint)
+    if endpoint.revoked_at is not None:
+        raise EndpointRefused("endpoint is revoked")
+    row = next(
+        (
+            model
+            for model in endpoint.models
+            if model.gateway_alias == gateway_alias and model.disappeared_at is None
+        ),
+        None,
+    )
+    if row is None:
+        raise EndpointNotFound(gateway_alias)
+    declared = None
+    if value is not None:
+        declared = parse_quantization(value)
+        if declared is None:
+            raise EndpointRefused(
+                f"{value!r} is not a recognized GGUF quantization (for example "
+                "UD-IQ1_M, Q4_K_M, BF16)"
+            )
+    before = row.effective_quantization
+    row.declared_quantization = declared
+    if row.judge_certified_at is not None and row.effective_quantization != before:
+        row.judge_certified_at = None
+        row.judge_certification_reason = "the served model changed; certify again"
+    await session.flush()
+    return row
 
 
 async def owned_alias_facts(
@@ -865,7 +907,7 @@ async def owned_alias_facts(
             alias=model.gateway_alias,
             endpoint_id=endpoint.endpoint_id,
             judge_certified=model.judge_certified_at is not None,
-            quantization=model.quantization,
+            quantization=model.effective_quantization,
             requires_quantization=model_reproducibility_refusal(model) is not None,
         )
         for model, endpoint in rows.all()
@@ -955,7 +997,7 @@ async def endpoint_catalog(
                         part
                         for part in (
                             model.display_name,
-                            model.quantization,
+                            model.effective_quantization,
                             endpoint.label,
                         )
                         if part

@@ -24,6 +24,8 @@ function model(overrides: Partial<EndpointModel> = {}): EndpointModel {
     loaded: null,
     modelFormat: null,
     quantization: null,
+    declaredQuantization: null,
+    quantizationSource: null,
     trainingContextLength: null,
     parameterCount: null,
     sizeBytes: null,

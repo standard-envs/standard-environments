@@ -169,6 +169,8 @@ class EndpointModel(Base):
     #: Reproducibility facts advertised by the server; paths are never retained.
     model_format: Mapped[str | None] = mapped_column(sa.Text)
     quantization: Mapped[str | None] = mapped_column(sa.Text)
+    #: Typed by the owner when the server advertises none; a probe still wins.
+    declared_quantization: Mapped[str | None] = mapped_column(sa.Text)
     training_context_length: Mapped[int | None] = mapped_column(sa.Integer)
     parameter_count: Mapped[int | None] = mapped_column(sa.BigInteger)
     size_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
@@ -188,3 +190,7 @@ class EndpointModel(Base):
     @property
     def is_listed(self) -> bool:
         return self.disappeared_at is None
+
+    @property
+    def effective_quantization(self) -> str | None:
+        return self.quantization or self.declared_quantization

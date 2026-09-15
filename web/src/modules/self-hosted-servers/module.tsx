@@ -21,6 +21,7 @@ import {
   ACCESS_LABEL,
   LOCAL_PORT_PRESETS,
   SERVER_KIND_LABEL,
+  needsQuantization,
   capabilityChips,
   copyText,
   lastSeenNote,
@@ -40,6 +41,7 @@ type Props = ModuleProps<
   | "endpoints.revoke"
   | "endpoints.refresh"
   | "endpoints.certifyJudge"
+  | "endpoints.declareQuantization"
 >;
 
 const FIELD =
@@ -163,6 +165,11 @@ export default function SelfHostedServers({
               actions["endpoints.certifyJudge"](endpoint.id, alias),
             )
           }
+          onDeclare={(alias, value) =>
+            void act(`declare:${alias}`, () =>
+              actions["endpoints.declareQuantization"](endpoint.id, alias, value),
+            )
+          }
         />
       ))}
 
@@ -213,6 +220,7 @@ function EndpointRow({
   onRefresh,
   onRevoke,
   onCertify,
+  onDeclare,
 }: {
   endpoint: ModelEndpoint;
   allowRevoke: boolean;
@@ -220,6 +228,7 @@ function EndpointRow({
   onRefresh: () => void;
   onRevoke: () => void;
   onCertify: (alias: string) => void;
+  onDeclare: (alias: string, value: string | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   const revoked = Boolean(endpoint.revokedAt);
@@ -306,7 +315,9 @@ function EndpointRow({
               model={model}
               revoked={revoked}
               busy={busy.has(`certify:${model.gatewayAlias}`)}
+              declaring={busy.has(`declare:${model.gatewayAlias}`)}
               onCertify={() => onCertify(model.gatewayAlias)}
+              onDeclare={(value) => onDeclare(model.gatewayAlias, value)}
             />
           ))}
         </ul>
@@ -319,13 +330,20 @@ function ModelRow({
   model,
   revoked,
   busy,
+  declaring,
   onCertify,
+  onDeclare,
 }: {
   model: EndpointModel;
   revoked: boolean;
   busy: boolean;
+  declaring: boolean;
   onCertify: () => void;
+  onDeclare: (value: string | null) => void;
 }) {
+  const [declared, setDeclared] = useState("");
+  const canDeclare = !revoked && needsQuantization(model);
+  const wasDeclared = !revoked && model.quantizationSource === "declared";
   return (
     <li className="flex items-center gap-2 rounded-[var(--radius)] bg-elev px-2 py-1.5">
       <div className="min-w-0 flex-1">
@@ -353,6 +371,45 @@ function ModelRow({
           <p className="mt-1 font-mono text-[10.5px] text-warn">
             {model.judgeCertificationReason}
           </p>
+        ) : null}
+        {canDeclare ? (
+          <form
+            className="mt-1 flex items-center gap-1.5"
+            aria-label={`Declare quantization for ${model.displayName}`}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const value = declared.trim();
+              if (value) onDeclare(value);
+            }}
+          >
+            <input
+              aria-label="Quantization"
+              className="h-6 w-36 rounded-sm border border-border bg-bg px-1.5 font-mono text-[10.5px]"
+              placeholder="e.g. UD-IQ1_M"
+              value={declared}
+              onChange={(event) => setDeclared(event.target.value)}
+              disabled={declaring}
+            />
+            <Button
+              type="submit"
+              variant="ghost"
+              size="sm"
+              disabled={declaring || !declared.trim()}
+            >
+              {declaring ? "Saving…" : "Declare"}
+            </Button>
+          </form>
+        ) : null}
+        {wasDeclared ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mt-1"
+            onClick={() => onDeclare(null)}
+            disabled={declaring}
+          >
+            {declaring ? "Clearing…" : "Clear declared quantization"}
+          </Button>
         ) : null}
       </div>
       {!revoked && !model.judgeCertified ? (

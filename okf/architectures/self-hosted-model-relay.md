@@ -23,8 +23,8 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/harness_registry.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-10T19:50:00Z"
-  method: "automated-schema-check; unit and API suites; live keyless Unsloth llama.cpp probe and judge certification on 2026-09-10"
+  at: "2026-09-15T19:10:00Z"
+  method: "Unsloth Studio kind from /v1/status with quant/loaded per model, llamacpp kind on /props, declared quantization (recorded Studio bodies 2026-09-15; probe, API and web suites green); then as before: automated-schema-check; unit and API suites; live keyless Unsloth llama.cpp probe and judge certification on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -79,7 +79,7 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
 | Plugin route | `ge_api/routers/relay_plugin.py` → `services/relay_plugin.py` | `POST /relay/plugin/<token>`; constant-time token checks; decides every login and proxy |
 | Slot allocator | `ge_api/services/relay_slots.py` | `SELECT … FOR UPDATE SKIP LOCKED` on the lowest free port in the configured range; release on revoke |
 | Endpoint service | `ge_api/services/endpoints.py` | create, list, read, revoke, refresh (probe + register), certify judge, catalog projection |
-| Probe | `ge_core/adapters/self_hosted_probe.py` | Ordered `KIND_PROBES`; pinned-IP transport, no redirects, 2 MiB cap; `/v1/messages` dialect check; safe llama.cpp build facts from `/v1/models`, `/props`, and `/slots` |
+| Probe | `ge_core/adapters/self_hosted_probe.py` | Ordered `KIND_PROBES` (LM Studio, Ollama, Unsloth Studio via `/v1/status`, vLLM, LiteLLM, generic); pinned-IP transport, no redirects, 2 MiB cap; `/v1/messages` dialect check; safe llama.cpp build facts from `/v1/models` (`meta.ftype`, Studio's `quant` and `loaded`), `/props`, `/slots`, and Studio's `/v1/status`; a generic server that answers `/props` is reported as `llamacpp` |
 | Judge certification | `ge_core/adapters/self_hosted_judge.py` | The exact RewardKit-shaped request through the gateway under a scoped, immediately revoked key |
 | LiteLLM client | `ge_core/adapters/litellm_proxy.py` | `add_model` / `delete_model` (`store_model_in_db`), `mint_scoped_key`, `extra_models` on route requests |
 | Harness admission | `ge_core/harbor/harness_registry.py` | `self_hosted_smoke_proven` per harness from retained proofs; `self_hosted_plan(harnesses, alias)` |
@@ -106,7 +106,9 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
 - `endpoint_models` — `(endpoint_id, model_id)`, `display_name`,
   `gateway_alias` (unique, regex-checked), tri-state `supports_tools` /
   `supports_vision` / `supports_reasoning`, `context_length`, `loaded`,
-  `model_format`, `quantization`, `training_context_length`,
+  `model_format`, `quantization`, `declared_quantization` (owner-typed when
+  the server advertises none; a probed value wins; runs pin the effective
+  one), `training_context_length`,
   `parameter_count`, `size_bytes`, `parallel_slots`, `speculative_decoding`,
   `server_build`,
   `judge_certified_at`, `judge_certification_reason`, `seen_at`,
@@ -149,7 +151,15 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
    also supplies chat-template capabilities, parallel slots, and the llama.cpp
    build; `/slots` reports whether speculative decoding is active. A GGUF row
    without an exact quantization remains visible in settings but is excluded
-   from run catalogs and rejected by submission.
+   from run catalogs and rejected by submission. Unsloth Studio's own
+   `/v1/models` carries `quant`, `loaded`, and a `task` for speech models
+   (excluded), so a Studio tunnel with its token needs no runtime-port tunnel;
+   `/v1/status` enriches the loaded row (slots, context, build, speculative).
+   **Declare** (`PATCH …/models/{alias}`, `declared_quantization`) records the
+   owner's quantization for a row the server did not describe; it must fit
+   the same GGUF vocabulary the probe accepts, a later probed value replaces
+   it, and changing the effective quantization revokes the judge
+   certification like any served-model change.
 4. **Certify judge** — mint a key scoped to the alias, send the
    RewardKit-shaped request (strict `{verdict, reason}` schema,
    `reasoning_effort: "medium"`, no `max_tokens`), revoke the key, record

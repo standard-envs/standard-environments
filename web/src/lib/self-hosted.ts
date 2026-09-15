@@ -21,8 +21,10 @@ export function isSelfHostedAlias(providerModelId: string): boolean {
 export const SERVER_KIND_LABEL: Record<KnownServerKind, string> = {
   lmstudio: "LM Studio",
   ollama: "Ollama",
+  unsloth_studio: "Unsloth Studio",
   vllm: "vLLM",
   litellm: "LiteLLM",
+  llamacpp: "llama.cpp",
   openai_compatible: "OpenAI-compatible",
 };
 
@@ -46,7 +48,9 @@ export const LOCAL_PORT_PRESETS: readonly {
 }[] = [
   { kind: "lmstudio", port: 1234 },
   { kind: "ollama", port: 11434 },
+  { kind: "unsloth_studio", port: 8888 },
   { kind: "vllm", port: 8000 },
+  { kind: "llamacpp", port: 8080 },
   { kind: "litellm", port: 4000 },
 ];
 
@@ -125,8 +129,14 @@ export function capabilityChips(model: EndpointModel): readonly CapabilityChip[]
     chips.push({ label: model.modelFormat.toUpperCase(), tone: "neutral" });
   }
   if (model.quantization) {
-    chips.push({ label: model.quantization, tone: "model" });
-  } else if (model.modelFormat === "gguf" || model.modelId.toLowerCase().includes("gguf")) {
+    chips.push({
+      label:
+        model.quantizationSource === "declared"
+          ? `${model.quantization} (declared)`
+          : model.quantization,
+      tone: "model",
+    });
+  } else if (needsQuantization(model)) {
     chips.push({ label: "quantization required to run", tone: "warn" });
   }
   if (model.parameterCount) {
@@ -159,6 +169,14 @@ export function capabilityChips(model: EndpointModel): readonly CapabilityChip[]
   if (model.loaded === true) chips.push({ label: "loaded", tone: "ok" });
   if (model.loaded === false) chips.push({ label: "not loaded", tone: "warn" });
   return chips;
+}
+
+/** A GGUF build the platform will not run until its quantization is known. */
+export function needsQuantization(model: EndpointModel): boolean {
+  return (
+    !model.quantization &&
+    (model.modelFormat === "gguf" || model.modelId.toLowerCase().includes("gguf"))
+  );
 }
 
 function formatCompact(value: number): string {

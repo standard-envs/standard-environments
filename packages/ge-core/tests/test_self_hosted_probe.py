@@ -190,7 +190,8 @@ async def test_llama_cpp_records_loaded_gguf_build_metadata() -> None:
         }
     )
     result = await probe_endpoint(TARGET, server)
-    assert result.server_kind is ServerKind.OPENAI_COMPATIBLE
+    # A generic floor that answers /props is llama-server (principal, 2026-09-15).
+    assert result.server_kind is ServerKind.LLAMACPP
     (model,) = result.models
     assert model.model_format == "gguf"
     assert model.quantization == "UD-IQ1_M"
@@ -228,7 +229,7 @@ async def test_unsloth_vllm_enriches_loaded_model_in_cached_catalog() -> None:
 
     result = await probe_endpoint(TARGET, server)
 
-    assert result.server_kind is ServerKind.VLLM
+    assert result.server_kind is ServerKind.LLAMACPP
     by_id = {model.model_id: model for model in result.models}
     loaded = by_id["unsloth/Qwen3.8-Flash-Next-GGUF"]
     cached = by_id["unsloth/Other-Cached-GGUF"]
@@ -720,3 +721,138 @@ def test_missing_model_matching_follows_the_two_observed_refusals() -> None:
     assert not check(
         httpx.Response(500, json={"error": {"message": "model not found"}})
     )
+
+
+# Recorded from a live Unsloth Studio 2026.9.4 tunnel on 2026-09-15 (nothing
+# loaded); the bearer token is the only thing removed.
+UNSLOTH_STUDIO_MODELS = {
+    "data": [
+        {
+            "id": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "object": "model",
+            "created": 1789496797,
+            "owned_by": "unsloth-studio",
+            "loaded": False,
+            "quant": "UD-IQ1_M",
+            "display_name": "Qwen3.8-Flash-Next-GGUF",
+        },
+        {
+            "id": "lmstudio-community/Qwen3.8-27B-MLX-4bit",
+            "object": "model",
+            "created": 1789496797,
+            "owned_by": "unsloth-studio",
+            "loaded": False,
+            "display_name": "Qwen3.8-27B-MLX-4bit",
+        },
+        {
+            "id": "openai/whisper-base",
+            "object": "model",
+            "created": 1789496797,
+            "owned_by": "unsloth-studio",
+            "task": "automatic-speech-recognition",
+            "loaded": False,
+        },
+    ]
+}
+UNSLOTH_STUDIO_STATUS_IDLE = {
+    "active_model": None,
+    "model_identifier": None,
+    "loaded": [],
+    "loading": [],
+    "is_gguf": False,
+    "gguf_variant": None,
+    "parallel_slots": None,
+    "context_length": None,
+    "native_context_length": None,
+    "supports_tools": False,
+    "supports_reasoning": False,
+    "speculative_type": None,
+    "llama_cpp_installed_tag": "b10909",
+}
+# The loaded shape follows the schema Studio publishes at /openapi.json
+# (InferenceStatusResponse); a recorded loaded body replaces it when captured.
+UNSLOTH_STUDIO_STATUS_LOADED = {
+    **UNSLOTH_STUDIO_STATUS_IDLE,
+    "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+    "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+    "loaded": ["unsloth/Qwen3.8-Flash-Next-GGUF"],
+    "is_gguf": True,
+    "gguf_variant": "UD-IQ1_M",
+    "parallel_slots": 4,
+    "context_length": 128512,
+    "native_context_length": 262144,
+    "supports_tools": True,
+    "supports_reasoning": True,
+    "speculative_type": "dflash",
+}
+
+
+async def test_unsloth_studio_is_detected_and_reads_quant_and_loaded_per_model() -> (
+    None
+):
+    server = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    result = await probe_endpoint(TARGET, server)
+    assert result.ok and result.server_kind is ServerKind.UNSLOTH_STUDIO
+    by_id = {model.model_id: model for model in result.models}
+    # Speech models cannot chat and are not listed.
+    assert set(by_id) == {
+        "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "lmstudio-community/Qwen3.8-27B-MLX-4bit",
+    }
+    gguf = by_id["unsloth/Qwen3.8-Flash-Next-GGUF"]
+    assert gguf.quantization == "UD-IQ1_M"
+    assert gguf.loaded is False
+    assert gguf.display_name == "Qwen3.8-Flash-Next-GGUF"
+    assert by_id["lmstudio-community/Qwen3.8-27B-MLX-4bit"].quantization is None
+    # Studio answers /version like vLLM; the status route must win.
+    assert ("GET", "/version", {}) not in [(m, p, {}) for m, p, _ in server.calls]
+
+
+async def test_unsloth_studio_status_enriches_only_the_loaded_model() -> None:
+    server = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_LOADED),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    result = await probe_endpoint(TARGET, server)
+    by_id = {model.model_id: model for model in result.models}
+    gguf = by_id["unsloth/Qwen3.8-Flash-Next-GGUF"]
+    assert gguf.loaded is True
+    assert gguf.parallel_slots == 4
+    assert gguf.context_length == 128512
+    assert gguf.training_context_length == 262144
+    assert gguf.supports_tools is True and gguf.supports_reasoning is True
+    assert gguf.speculative_decoding is True
+    assert gguf.server_build == "b10909"
+    other = by_id["lmstudio-community/Qwen3.8-27B-MLX-4bit"]
+    assert other.loaded is False and other.parallel_slots is None
+
+
+async def test_a_bare_llama_server_is_named_llamacpp_once_props_answers() -> None:
+    server = FakeServer(
+        {
+            ("GET", "/v1/models"): (200, LLAMA_CPP_MODELS),
+            ("GET", "/props"): (200, LLAMA_CPP_PROPS),
+            ("GET", "/slots"): (200, LLAMA_CPP_SLOTS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    result = await probe_endpoint(TARGET, server)
+    assert result.ok and result.server_kind is ServerKind.LLAMACPP
+    assert result.models[0].quantization == "UD-IQ1_M"
+
+
+def test_declared_quantization_follows_the_probe_vocabulary() -> None:
+    assert self_hosted_probe.parse_quantization("ud-iq1_m") == "UD-IQ1_M"
+    assert self_hosted_probe.parse_quantization("Q4_K_M") == "Q4_K_M"
+    assert self_hosted_probe.parse_quantization("4bit") is None
+    assert self_hosted_probe.parse_quantization("") is None

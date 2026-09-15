@@ -21,8 +21,8 @@ sources:
   - "okf/research/ticket-144-local-endpoint-hf-probes.md"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-10T19:50:00Z"
-  method: "docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
+  at: "2026-09-15T19:10:00Z"
+  method: "Studio API section added from recorded 2026-09-15 bodies; then as before: docs review and parser fixtures plus live LM Studio and keyless Unsloth llama.cpp probes"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -75,6 +75,23 @@ the complete local path. Unsloth Studio may identify as vLLM and return several
 cached models; `/props.model_alias` still identifies the loaded row. GGUF runs
 are admitted only after that row has an exact quantization, and the selected
 quantization is frozen on the job gateway route.
+
+### Studio's own API (recorded 2026-09-15, Studio 2026.9.4)
+
+Studio's UI backend publishes `/openapi.json` without a token and serves the
+routes below under `Authorization: Bearer <Studio token>`. It answers
+`/version` like vLLM, so the probe tries `/v1/status` first and reports the
+kind `unsloth_studio`.
+
+| Route | Safe facts observed | Platform use |
+|------|---------------------|--------------|
+| `GET /v1/models` | Every cached model with `loaded`, `quant` (`UD-IQ1_M`, `Q4_K_M`, absent for MLX builds), `display_name`, and `task` for speech models | Primary catalog; `quant` fills `quantization`, speech rows are dropped |
+| `GET /v1/status` | `active_model`, `model_identifier`, `loaded`, `is_gguf`, `gguf_variant`, `parallel_slots`, `context_length`, `native_context_length`, `supports_tools`, `supports_reasoning`, `speculative_type`, `llama_cpp_installed_tag` | Enriches the loaded row only; empty when nothing is loaded |
+| `GET /api/hub/cached-gguf` | `repo_id`, `format_variant`, `runtime`, `size_bytes` (with local cache paths) | Not read; the probe never retains paths |
+| `GET /props`, `/slots` | Not served by the Studio backend (401/404) | llama.cpp enrichment applies to the runtime port only |
+
+A Studio tunnel with its token is therefore sufficient; the runtime-port tunnel
+remains an option when the Studio token must not leave the machine.
 
 ## LM Studio
 

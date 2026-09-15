@@ -68,6 +68,8 @@ function endpoint(overrides: Partial<ModelEndpoint> = {}): ModelEndpoint {
         loaded: true,
         modelFormat: null,
         quantization: null,
+        declaredQuantization: null,
+        quantizationSource: null,
         trainingContextLength: null,
         parameterCount: null,
         sizeBytes: null,
@@ -118,6 +120,7 @@ function renderModule(
   const revoke = actions["endpoints.revoke"] ?? vi.fn(async () => {});
   const refresh = actions["endpoints.refresh"] ?? vi.fn(async () => {});
   const certify = actions["endpoints.certifyJudge"] ?? vi.fn(async () => {});
+  const declare = actions["endpoints.declareQuantization"] ?? vi.fn(async () => {});
   const result = render(
     <SelfHostedServers
       instanceId="sh"
@@ -128,11 +131,12 @@ function renderModule(
         "endpoints.revoke": revoke,
         "endpoints.refresh": refresh,
         "endpoints.certifyJudge": certify,
+        "endpoints.declareQuantization": declare,
       }}
       capabilities={CAPS}
     />,
   );
-  return { ...result, create, revoke, refresh, certify };
+  return { ...result, create, revoke, refresh, certify, declare };
 }
 
 describe("what the servers panel shows", () => {
@@ -390,5 +394,70 @@ describe("adding a public server", () => {
     });
     expect(await screen.findByText(/registered/)).toBeInTheDocument();
     expect(refresh).toHaveBeenCalledWith("pub");
+  });
+});
+
+
+describe("declared quantization and server kinds", () => {
+  function ggufModel(overrides: Partial<ModelEndpoint["models"][number]> = {}) {
+    return {
+      ...endpoint().models[0],
+      modelId: "lmstudio-community/Muse-Glimmer-30B-GGUF",
+      displayName: "Muse-Glimmer-30B-GGUF",
+      modelFormat: "gguf",
+      ...overrides,
+    };
+  }
+
+  it("declares a quantization for a bare GGUF model through the declared action", async () => {
+    const user = userEvent.setup();
+    const { declare } = renderModule([endpoint({ models: [ggufModel()] })]);
+    await user.click(screen.getByRole("button", { name: "Models" }));
+    expect(screen.getByText("quantization required to run")).toBeInTheDocument();
+    const form = screen.getByRole("form", {
+      name: "Declare quantization for Muse-Glimmer-30B-GGUF",
+    });
+    const save = within(form).getByRole("button", { name: "Declare" });
+    expect(save).toBeDisabled();
+    await user.type(within(form).getByLabelText("Quantization"), "ud-iq1_m");
+    await user.click(save);
+    expect(declare).toHaveBeenCalledWith(
+      "1a2b3c4d-0000-4000-8000-000000000001",
+      ALIAS,
+      "ud-iq1_m",
+    );
+  });
+
+  it("shows a declared quantization as such and offers to clear it", async () => {
+    const user = userEvent.setup();
+    const { declare } = renderModule([
+      endpoint({
+        models: [
+          ggufModel({
+            quantization: "Q4_K_M",
+            declaredQuantization: "Q4_K_M",
+            quantizationSource: "declared",
+          }),
+        ],
+      }),
+    ]);
+    await user.click(screen.getByRole("button", { name: "Models" }));
+    expect(screen.getByText("Q4_K_M (declared)")).toBeInTheDocument();
+    expect(screen.queryByRole("form")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear declared quantization" }));
+    expect(declare).toHaveBeenCalledWith(
+      "1a2b3c4d-0000-4000-8000-000000000001",
+      ALIAS,
+      null,
+    );
+  });
+
+  it("labels Unsloth Studio and llama.cpp servers by name", () => {
+    renderModule([
+      endpoint({ serverKind: "unsloth_studio" }),
+      endpoint({ id: "1a2b3c4d-0000-4000-8000-000000000002", serverKind: "llamacpp" }),
+    ]);
+    expect(screen.getByText("Unsloth Studio")).toBeInTheDocument();
+    expect(screen.getByText("llama.cpp")).toBeInTheDocument();
   });
 });

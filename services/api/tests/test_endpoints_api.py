@@ -1362,3 +1362,222 @@ async def test_a_failed_secret_delete_is_retried_on_the_next_mutation(
     await session.refresh(row)
     assert row.connector_secret_ref is None and row.upstream_key_secret_ref is None
     assert _stored_secret_files(tmp_path) == 1
+
+
+# Recorded from a live Unsloth Studio 2026.9.4 tunnel on 2026-09-15 (nothing
+# loaded); ``quant`` and ``loaded`` are Studio's own keys. The second GGUF row
+# is a server that advertises nothing, the case a declaration exists for.
+UNSLOTH_STUDIO_STATUS_IDLE = {
+    "active_model": None,
+    "model_identifier": None,
+    "loaded": [],
+    "is_gguf": False,
+    "gguf_variant": None,
+    "llama_cpp_installed_tag": "b10909",
+}
+UNSLOTH_STUDIO_MODELS = {
+    "data": [
+        {
+            "id": "unsloth/Qwen3.8-Flash-Next-GGUF",
+            "object": "model",
+            "owned_by": "unsloth-studio",
+            "loaded": False,
+            "quant": "UD-IQ1_M",
+            "display_name": "Qwen3.8-Flash-Next-GGUF",
+        },
+        {
+            "id": "lmstudio-community/Muse-Glimmer-30B-GGUF",
+            "object": "model",
+            "owned_by": "unsloth-studio",
+            "loaded": False,
+            "display_name": "Muse-Glimmer-30B-GGUF",
+        },
+        {
+            "id": "openai/whisper-base",
+            "object": "model",
+            "owned_by": "unsloth-studio",
+            "task": "automatic-speech-recognition",
+            "loaded": False,
+        },
+    ]
+}
+
+
+async def test_a_studio_endpoint_reads_quant_and_a_declaration_fills_the_rest(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    from ge_api.services.endpoints import endpoint_catalog
+
+    async def offered() -> set[str]:
+        catalog = await endpoint_catalog(session, user_id=users["contributor"])
+        return {model.provider_model_id for model in catalog.models}
+
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={
+            "label": "Unsloth Studio",
+            "access": "public_url",
+            "public_url": "https://models.example.com",
+            "upstream_api_key": "sk-unsloth-" + "0" * 32,
+        },
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    assert refreshed.status_code == 200, refreshed.text
+    body = refreshed.json()
+    assert body["server_kind"] == "unsloth_studio"
+    by_id = {model["model_id"]: model for model in body["models"]}
+    # Speech models cannot chat and are not registered.
+    assert set(by_id) == {
+        "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "lmstudio-community/Muse-Glimmer-30B-GGUF",
+    }
+    described = by_id["unsloth/Qwen3.8-Flash-Next-GGUF"]
+    assert described["quantization"] == "UD-IQ1_M"
+    assert described["quantization_source"] == "probed"
+    assert described["loaded"] is False
+    bare = by_id["lmstudio-community/Muse-Glimmer-30B-GGUF"]
+    assert bare["quantization"] is None and bare["quantization_source"] is None
+
+    # A bare GGUF row is not offered for runs until its quantization is known.
+    assert described["gateway_alias"] in await offered()
+    assert bare["gateway_alias"] not in await offered()
+
+    alias = bare["gateway_alias"]
+    refused = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "4bit"},
+        headers=headers,
+    )
+    assert refused.status_code == 409
+    assert "not a recognized GGUF quantization" in refused.json()["detail"]
+
+    declared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "q4_k_m"},
+        headers=headers,
+    )
+    assert declared.status_code == 200, declared.text
+    assert declared.json()["quantization"] == "Q4_K_M"
+    assert declared.json()["declared_quantization"] == "Q4_K_M"
+    assert declared.json()["quantization_source"] == "declared"
+    assert alias in await offered()
+
+    # A later probe that still says nothing keeps the declaration.
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    kept = next(m for m in refreshed.json()["models"] if m["gateway_alias"] == alias)
+    assert (
+        kept["quantization"] == "Q4_K_M" and kept["quantization_source"] == "declared"
+    )
+
+    # A probe that does describe the build wins over the declaration.
+    described_now = json.loads(json.dumps(UNSLOTH_STUDIO_MODELS))
+    described_now["data"][1]["quant"] = "Q5_K_M"
+    api_app.state.endpoint_transport.routes[("GET", "/v1/models")] = (
+        200,
+        described_now,
+    )
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    probed = next(m for m in refreshed.json()["models"] if m["gateway_alias"] == alias)
+    assert (
+        probed["quantization"] == "Q5_K_M" and probed["quantization_source"] == "probed"
+    )
+
+    # Another user cannot declare on this endpoint; an unknown alias is 404.
+    foreign = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=as_user(users["admin"]),
+    )
+    assert foreign.status_code == 403
+    missing = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/sh-00000000-nope",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+    assert missing.status_code == 404
+
+    cleared = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": None},
+        headers=headers,
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["declared_quantization"] is None
+    assert cleared.json()["quantization"] == "Q5_K_M"
+
+
+async def test_a_changed_declaration_revokes_the_judge_certification(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
+    bare_only = {"data": [UNSLOTH_STUDIO_MODELS["data"][1]]}
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/v1/models"): (200, bare_only),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    headers = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/endpoints",
+        json={"access": "public_url", "public_url": "https://models.example.com"},
+        headers=headers,
+    )
+    endpoint_id = created.json()["endpoint"]["endpoint_id"]
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh", headers=headers
+    )
+    (model,) = refreshed.json()["models"]
+    alias = model["gateway_alias"]
+    await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+
+    class Judge:
+        async def post(self, url, *, headers, json_body):
+            content = '{"verdict": "pass", "reason": "READY"}'
+            return 200, json.dumps(
+                {"choices": [{"message": {"content": content}}]}
+            ).encode()
+
+    api_app.state.judge_transport = Judge()
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/certify-judge",
+        headers=headers,
+    )
+    assert certified.json()["judge_certified"] is True
+
+    same = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "Q4_K_M"},
+        headers=headers,
+    )
+    assert same.json()["judge_certified"] is True
+    changed = await client.patch(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}",
+        json={"declared_quantization": "Q8_0"},
+        headers=headers,
+    )
+    assert changed.json()["judge_certified"] is False
+    assert "certify again" in changed.json()["judge_certification_reason"]
