@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import stat
 from collections.abc import Mapping
@@ -15,10 +16,12 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Literal, cast
 from uuid import UUID
 
+from ge_api.services.cli_evidence_policy import numeric_analysis_report
 from ge_api.services.dataset_catalog import (
     CatalogPipelineEntry,
     load_catalog_snapshot,
     maintenance_blockers,
+    parse_catalog_snapshot,
 )
 from ge_api.services.results import _read_trial_results, _TrialCandidate
 
@@ -1029,6 +1032,35 @@ def _inventory_dataset(
     )
 
 
+def _validate_completed_grade(candidate: _TrialCandidate) -> None:
+    """The explicit repair path accepts sealed, successful graded snapshots only."""
+    payload = candidate.result
+    if not isinstance(payload, Mapping) or payload.get("exception_info"):
+        raise ValueError("trial failed or has no result")
+    if _analysis_finished_at(candidate) is None:
+        raise ValueError("trial has no valid completion timestamp")
+    if candidate.evidence.authority in {"absent", "invalid"}:
+        raise ValueError("trial evidence is unavailable or invalid")
+    verifier = payload.get("verifier_result")
+    rewards = verifier.get("rewards") if isinstance(verifier, Mapping) else None
+    if not isinstance(rewards, Mapping) or not rewards:
+        raise ValueError("trial has no graded rewards")
+    for key, value in rewards.items():
+        if (
+            not isinstance(key, str)
+            or not key
+            or isinstance(value, bool)
+            or not isinstance(value, (int, float))
+        ):
+            raise ValueError("trial reward is not numeric")
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            finite = False
+        if not finite:
+            raise ValueError("trial reward is not finite")
+
+
 def inventory_cli_runs(
     catalog_root: Path,
     jobs_root: Path,
@@ -1036,11 +1068,23 @@ def inventory_cli_runs(
     dataset_ids: tuple[str, ...] = (),
     run_ids: Mapping[str, str] | None = None,
     publication_targets: tuple[DatasetPublicationTarget, ...] = (),
+    existing_publication_evidence: bool = False,
 ) -> CliRunInventory:
     """Inventory accepted real-run evidence without writing or invoking Git."""
     if dataset_ids and publication_targets:
         raise ValueError("dataset ids and publication targets are mutually exclusive")
-    snapshot = load_catalog_snapshot(catalog_root)
+    if existing_publication_evidence and (not publication_targets or dataset_ids):
+        raise ValueError(
+            "existing-publication evidence requires explicit publication targets"
+        )
+    # Evidence repair does not certify or re-admit the mutable Task source.
+    # The importer must still resolve every frozen executed digest against the
+    # explicitly pinned canonical publication before writing rows or CAS bytes.
+    snapshot = (
+        parse_catalog_snapshot((catalog_root / "catalog.json").read_bytes())
+        if existing_publication_evidence
+        else load_catalog_snapshot(catalog_root)
+    )
     requested = set(dataset_ids) or {
         target.catalog_dataset_id for target in publication_targets
     }
@@ -1089,7 +1133,12 @@ def inventory_cli_runs(
             raise ValueError(
                 f"multiple run selectors select catalog entry {dataset_id}"
             )
-        blockers = maintenance_blockers(entry)
+        if existing_publication_evidence and len(selected_run_ids) != 1:
+            raise ValueError(
+                "existing-publication evidence requires exact run selector: "
+                f"{dataset_id}"
+            )
+        blockers = () if existing_publication_evidence else maintenance_blockers(entry)
         if blockers:
             issues.append(
                 InventoryIssue(
@@ -1112,6 +1161,29 @@ def inventory_cli_runs(
                 selected_run_id=next(iter(selected_run_ids), None),
                 publication_dataset_id=publication_dataset_id,
             )
+            if existing_publication_evidence and dataset is not None:
+                if not dataset.trials:
+                    dataset_issues.append(
+                        InventoryIssue(
+                            dataset_id,
+                            "publication_evidence_incomplete",
+                            "selected run has no paired graded trials",
+                        )
+                    )
+                for trial in dataset.trials:
+                    try:
+                        _validate_completed_grade(trial.trial_candidate)
+                        _validate_completed_grade(trial.analysis.trial_candidate)
+                        numeric_analysis_report(trial.analysis.report)
+                    except ValueError as exc:
+                        dataset_issues.append(
+                            InventoryIssue(
+                                dataset_id,
+                                "publication_evidence_incomplete",
+                                str(exc),
+                                trial.trial_ref,
+                            )
+                        )
             issues.extend(dataset_issues)
             if dataset is not None:
                 datasets.append(dataset)

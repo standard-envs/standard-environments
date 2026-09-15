@@ -378,6 +378,24 @@ def build_parser() -> argparse.ArgumentParser:
             "cannot be combined with --dataset or --follow-up."
         ),
     )
+    cli_runs.add_argument(
+        "--existing-publication-evidence",
+        action="store_true",
+        help=(
+            "Import exact completed evidence to --publication-id without "
+            "re-admitting mutable Task source; requires --run-id. "
+            "Default admission checks remain unchanged."
+        ),
+    )
+    cli_runs.add_argument(
+        "--evidence-policy",
+        choices=("full", "numeric-grading-v1"),
+        default="full",
+        help=(
+            "Explicit public evidence projection policy; "
+            "complete originals remain privately retained."
+        ),
+    )
     cli_runs.add_argument("--as-user", default=DEFAULT_OWNER)
     cli_runs.add_argument("--report", type=Path, required=True)
     cli_runs.add_argument(
@@ -1871,6 +1889,22 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         )
         return 2
 
+    evidence_policy = getattr(args, "evidence_policy", "full")
+    policy_kwargs = (
+        {"evidence_policy": evidence_policy} if evidence_policy != "full" else {}
+    )
+    existing_publication_evidence = getattr(
+        args, "existing_publication_evidence", False
+    )
+    if existing_publication_evidence and (
+        not args.publication_id or args.follow_up or args.dataset
+    ):
+        print(
+            "error: --existing-publication-evidence requires --publication-id "
+            "and cannot use --dataset or --follow-up",
+            file=sys.stderr,
+        )
+        return 2
     follow_up_candidates: tuple[DatasetPublicationTarget, ...] = ()
     try:
         run_ids = _parse_run_ids(args.run_id)
@@ -1889,6 +1923,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                 dataset_ids=tuple(args.dataset),
                 run_ids=run_ids,
                 publication_targets=follow_up_candidates or publication_targets,
+                existing_publication_evidence=existing_publication_evidence,
             )
     except (CatalogCheckoutRefused, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -1913,7 +1948,9 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                     continue
                 try:
                     reports.append(
-                        await plan_cli_run_import(session, dataset, principal)
+                        await plan_cli_run_import(
+                            session, dataset, principal, **policy_kwargs
+                        )
                     )
                 except CliRunImportConflict as exc:
                     conflict_issue = CliRunImportIssue("import_conflict", str(exc))
@@ -1955,6 +1992,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                             persisted,
                             storage=artifact_storage,
                             artifact_cache_root=artifact_cache_root,
+                            **policy_kwargs,
                             max_snapshot_bytes=(
                                 api_settings.trial_artifact_snapshot_max_bytes
                             ),
@@ -1992,6 +2030,7 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
                                 verification_session,
                                 dataset,
                                 principal,
+                                **policy_kwargs,
                             )
                     except Exception as verification_error:
                         raise integrity_error from verification_error
@@ -2024,6 +2063,8 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         "catalog_root": str(args.catalog_root.resolve()),
         "jobs_root": str(args.jobs_root.resolve()),
         "follow_up": args.follow_up,
+        "existing_publication_evidence": existing_publication_evidence,
+        "evidence_policy": evidence_policy,
         "follow_up_candidates": [
             {
                 "catalog_dataset_id": candidate.catalog_dataset_id,

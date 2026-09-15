@@ -1467,3 +1467,173 @@ async def test_cli_grade_admission_preserves_grade_and_provenance_guards(
     )
     assert total == 2
     assert trial.job_id not in {row.job.job_id for row in rows}
+
+
+async def test_protected_import_retains_private_provenance_and_sanitizes_db(
+    session, users, tmp_path
+):
+    from ge_api.services.cli_evidence_policy import PROJECTION_KEY
+    from ge_api.services.cli_run_artifacts import _artifact_digest
+    from ge_core.layer_manifest import digest_bytes
+
+    publication, _ = await _publication(session)
+    inventory = _inventory(tmp_path)
+    frozen = []
+    for trial in inventory.trials:
+        analysis = trial.analysis
+        report = {
+            "summary": "REFERENCE_DIAGNOSTICS",
+            "checks": {
+                "reward_hacking": {
+                    "outcome": "pass",
+                    "explanation": "REFERENCE_DIAGNOSTICS",
+                },
+                "task_specification": {
+                    "outcome": "fail",
+                    "explanation": "REFERENCE_DIAGNOSTICS",
+                },
+            },
+        }
+        for artifact in (trial, analysis):
+            root = artifact.source_trial_dir
+            (root / "result.json").write_text(
+                json.dumps(artifact.trial_candidate.result)
+            )
+            (root / "lock.json").write_text(
+                json.dumps(
+                    {
+                        "task": {
+                            "digest": artifact.trial_candidate.result[
+                                "_lock_task_digest"
+                            ]
+                        }
+                    }
+                )
+            )
+            (artifact.source_job_dir / "result.json").write_text(
+                json.dumps(artifact.job_payload)
+            )
+        (analysis.source_trial_dir / "analysis.json").write_text(json.dumps(report))
+        frozen_analysis = replace(
+            analysis,
+            report=report,
+            report_digest=digest_bytes(json.dumps(report).encode()),
+            job_digest=digest_bytes(
+                (analysis.source_job_dir / "result.json").read_bytes()
+            ),
+            trial_digest=_artifact_digest(
+                analysis.source_trial_dir / "result.json",
+                analysis.source_trial_dir / "lock.json",
+            ),
+        )
+        frozen.append(
+            replace(
+                trial,
+                analysis=frozen_analysis,
+                job_digest=digest_bytes(
+                    (trial.source_job_dir / "result.json").read_bytes()
+                ),
+                trial_digest=_artifact_digest(
+                    trial.source_trial_dir / "result.json",
+                    trial.source_trial_dir / "lock.json",
+                ),
+            )
+        )
+    inventory = replace(
+        inventory, trials=tuple(frozen), publication_dataset_id=publication
+    )
+    kwargs = dict(
+        storage=LocalFileStorage(tmp_path / "objects"),
+        artifact_cache_root=tmp_path / "cache",
+        evidence_policy="numeric-grading-v1",
+    )
+    first = await apply_cli_run_import(session, inventory, ADMIN, **kwargs)
+    assert first.created_runs == first.created_analyses == 3
+    analyses = list((await session.scalars(sa.select(TrialAnalysis))).all())
+    assert len(analyses) == 3
+    for analysis in analyses:
+        assert analysis.report["checks"] == {
+            "reward_hacking": {"outcome": "pass"},
+            "task_specification": {"outcome": "fail"},
+        }
+        assert "REFERENCE_DIAGNOSTICS" not in json.dumps(analysis.report)
+        job = await session.get(JobSubmission, analysis.job_id)
+        metadata = job.harbor_job_config[PROJECTION_KEY]
+        assert metadata["role"] == "analysis"
+        assert metadata["private_snapshot_digest"] != metadata["public_snapshot_digest"]
+        assert not (
+            Path(job.output_dir)
+            / next(
+                a.analysis.trial_candidate.result["trial_name"]
+                for a in inventory.trials
+                if cli_run_import.projected_job_id(
+                    CLI_TRIAL_ANALYSIS,
+                    a.analysis.source_harbor_job_id,
+                    a.analysis.source_analysis_trial_id,
+                )
+                == analysis.job_id
+            )
+            / "agent"
+        ).exists()
+    again = await apply_cli_run_import(session, inventory, ADMIN, **kwargs)
+    assert again.created_runs == again.created_analyses == 0
+
+    class NoWriteStorage(LocalFileStorage):
+        writes = 0
+
+        async def put_dir_layered(self, source):
+            self.writes += 1
+            raise AssertionError("replay drift must fail before CAS")
+
+    no_write = NoWriteStorage(tmp_path / "objects")
+    rich = inventory.trials[0].source_trial_dir / "rich-diagnostics.txt"
+    rich.write_text("CHANGED_REFERENCE_DIAGNOSTICS")
+    with pytest.raises(CliRunArtifactError, match="provenance changed before upload"):
+        await apply_cli_run_import(
+            session, inventory, ADMIN, **{**kwargs, "storage": no_write}
+        )
+    assert no_write.writes == 0
+    rich.unlink()
+    for key in ("private_snapshot_digest", "public_snapshot_digest"):
+        first_job_id = cli_run_import.projected_job_id(
+            CLI_TASK_RUN,
+            inventory.trials[0].source_harbor_job_id,
+            inventory.trials[0].source_trial_id,
+        )
+        imported = await session.get(JobSubmission, first_job_id)
+        original_config = dict(imported.harbor_job_config)
+        imported.harbor_job_config = {
+            **original_config,
+            PROJECTION_KEY: {
+                **original_config[PROJECTION_KEY],
+                key: "sha256:" + "a" * 64,
+            },
+        }
+        await session.flush()
+        with pytest.raises(
+            CliRunArtifactError, match="provenance changed before upload"
+        ):
+            await apply_cli_run_import(
+                session, inventory, ADMIN, **{**kwargs, "storage": no_write}
+            )
+        assert no_write.writes == 0
+        imported = await session.get(JobSubmission, first_job_id)
+        imported.harbor_job_config = original_config
+        await session.flush()
+    with pytest.raises(CliRunImportConflict, match="policy changed"):
+        await plan_cli_run_import(session, inventory, ADMIN)
+    assert all(
+        record.source_report_digest
+        == next(
+            a.analysis.report_digest
+            for a in inventory.trials
+            if a.analysis.source_analysis_trial_id == record.source_trial_id
+        )
+        for record in (
+            await session.scalars(
+                sa.select(CliJobImport).where(
+                    CliJobImport.projection_kind == CLI_TRIAL_ANALYSIS
+                )
+            )
+        ).all()
+    )

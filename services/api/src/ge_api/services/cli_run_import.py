@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import tarfile
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -27,6 +28,13 @@ from ge_api.db.tables import (
     Task,
     Trial,
     TrialAnalysis,
+)
+from ge_api.services.cli_evidence_policy import (
+    PROJECTION_KEY,
+    EvidencePolicy,
+    EvidenceRole,
+    numeric_analysis_report,
+    numeric_rewards,
 )
 from ge_api.services.cli_run_artifact_storage import (
     StoredCliTrialArtifacts,
@@ -330,6 +338,7 @@ class _PlannedTrial:
     analysis_job_id: UUID
     run_exists: bool
     analysis_exists: bool
+    evidence_policy: EvidencePolicy = "full"
 
 
 async def _existing_projection(
@@ -356,9 +365,28 @@ async def _existing_projection(
     return True
 
 
+def _validate_projection_policy(
+    submission, policy: EvidencePolicy, role: EvidenceRole
+) -> None:
+    metadata = (submission.harbor_job_config or {}).get(PROJECTION_KEY)
+    actual = metadata.get("policy") if isinstance(metadata, dict) else "full"
+    if actual != policy or (policy != "full" and metadata.get("role") != role):
+        raise CliRunImportConflict("historical evidence projection policy changed")
+    if policy != "full" and (
+        not isinstance(metadata.get("private_snapshot_digest"), str)
+        or not isinstance(metadata.get("public_snapshot_digest"), str)
+    ):
+        raise CliRunImportConflict("historical evidence projection provenance missing")
+
+
 async def _plan(
-    session: AsyncSession, inventory: DatasetRunInventory
+    session: AsyncSession,
+    inventory: DatasetRunInventory,
+    *,
+    evidence_policy: EvidencePolicy = "full",
 ) -> tuple[list[_PlannedTrial], int, UUID | None]:
+    if evidence_policy not in {"full", "numeric-grading-v1"}:
+        raise CliRunImportConflict("unknown evidence policy")
     source_ids = [artifact.source_trial_id for artifact in inventory.trials]
     analysis_ids = [
         artifact.analysis.source_analysis_trial_id for artifact in inventory.trials
@@ -427,6 +455,22 @@ async def _plan(
             expected=_expected_analysis_record(artifact.analysis, target),
             changed_message="source analysis changed",
         )
+        for exists, job_id, role in (
+            (run_exists, run_job_id, "real_agent"),
+            (analysis_exists, analysis_job_id, "analysis"),
+        ):
+            if exists:
+                submission = await session.get(JobSubmission, job_id)
+                _validate_projection_policy(submission, evidence_policy, role)
+        if evidence_policy != "full":
+            try:
+                numeric_rewards(payload)
+                numeric_rewards(analysis_payload)
+                numeric_analysis_report(artifact.analysis.report)
+            except ValueError as exc:
+                raise CliRunImportConflict(
+                    "protected evidence grading is invalid"
+                ) from exc
         already_present += int(run_exists) + int(analysis_exists)
         planned.append(
             _PlannedTrial(
@@ -436,6 +480,7 @@ async def _plan(
                 analysis_job_id,
                 run_exists,
                 analysis_exists,
+                evidence_policy,
             )
         )
     return planned, already_present, publication_dataset_id
@@ -491,12 +536,16 @@ async def plan_cli_run_import(
     session: AsyncSession,
     inventory: DatasetRunInventory,
     principal: Principal,
+    *,
+    evidence_policy: EvidencePolicy = "full",
 ) -> CliRunImportReport:
     """Validate and report the exact writes without mutating the database."""
     del (
         principal
     )  # authorization happens at the CLI/API boundary; planning is read-only.
-    planned, already_present, publication_dataset_id = await _plan(session, inventory)
+    planned, already_present, publication_dataset_id = await _plan(
+        session, inventory, evidence_policy=evidence_policy
+    )
     observed = (
         await _observed_count(session, publication_dataset_id)
         if publication_dataset_id
@@ -594,6 +643,68 @@ async def _create_run(
     await session.flush()
 
 
+def _projection_candidate(candidate, policy: EvidencePolicy, role: EvidenceRole):
+    if policy == "full":
+        return candidate
+    payload = candidate.result
+    projected = {
+        key: payload[key]
+        for key in (
+            "id",
+            "task_name",
+            "trial_name",
+            "started_at",
+            "finished_at",
+            "_lock_task_digest",
+        )
+        if key in payload
+    }
+    agent = payload.get("agent_info") or {}
+    model = agent.get("model_info") or {}
+    projected["agent_info"] = {
+        key: agent[key] for key in ("name", "version") if key in agent
+    }
+    projected["agent_info"]["model_info"] = {
+        key: model[key] for key in ("name", "provider") if key in model
+    }
+    raw_metrics = payload.get("agent_result") or {}
+    if isinstance(raw_metrics, dict):
+        metrics = {}
+        for key in ("n_input_tokens", "n_cache_tokens", "n_output_tokens", "cost_usd"):
+            value = raw_metrics.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                try:
+                    if math.isfinite(value) and value >= 0:
+                        metrics[key] = value
+                except OverflowError:
+                    pass
+        if metrics:
+            projected["agent_result"] = metrics
+    projected["verifier_result"] = {"rewards": numeric_rewards(payload)}
+    projected["exception_info"] = None
+    evidence = replace(
+        candidate.evidence,
+        reward_details={},
+        reward_details_present=False,
+        reward_errors=None,
+        verifier_stdout=None,
+        agent_record=None,
+        resolved_model_name=None
+        if role == "analysis"
+        else candidate.evidence.resolved_model_name,
+        agent_final_message=None
+        if role == "analysis"
+        else candidate.evidence.agent_final_message,
+        agent_model_calls=None
+        if role == "analysis"
+        else candidate.evidence.agent_model_calls,
+        atif_final_metrics=None
+        if role == "analysis"
+        else candidate.evidence.atif_final_metrics,
+    )
+    return replace(candidate, result=projected, evidence=evidence)
+
+
 async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
     artifact = item.artifact
     payload = _candidate_payload(artifact)
@@ -605,17 +716,23 @@ async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
     # trial, task digest, publication, and durable CliJobImport provenance.
     # That explicit operator boundary is what authorizes historical
     # subscription-CLI trajectory evidence; ordinary filesystem ingest does not.
+    projected_candidate = _projection_candidate(
+        artifact.trial_candidate, item.evidence_policy, "real_agent"
+    )
     candidate = replace(
-        artifact.trial_candidate,
+        projected_candidate,
         evidence=replace(
-            artifact.trial_candidate.evidence,
+            projected_candidate.evidence,
             agent_model_calls_trusted=True,
         ),
     )
     summary = await ingest_job_result(
         session,
         item.run_job_id,
-        _one_trial_job_payload(artifact.job_payload, status=status),
+        _one_trial_job_payload(
+            artifact.job_payload if item.evidence_policy == "full" else {},
+            status=status,
+        ),
         submitted_by=submission.submitted_by,
         credential_source=CredentialSource.UNKNOWN,
         resolve_task_by_digest=False,
@@ -681,11 +798,18 @@ async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
     summary = await ingest_job_result(
         session,
         item.analysis_job_id,
-        _one_trial_job_payload(artifact.job_payload, status=status),
+        _one_trial_job_payload(
+            artifact.job_payload if item.evidence_policy == "full" else {},
+            status=status,
+        ),
         submitted_by=submission.submitted_by,
         credential_source=CredentialSource.UNKNOWN,
         resolve_task_by_digest=False,
-        _trial_candidates=[artifact.trial_candidate],
+        _trial_candidates=[
+            _projection_candidate(
+                artifact.trial_candidate, item.evidence_policy, "analysis"
+            )
+        ],
         _record_harbor_job_id=False,
     )
     if summary.n_trials != 1 or summary.n_quarantined:
@@ -697,7 +821,11 @@ async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
         artifact.source_analysis_trial_id,
     )
     analysis.analysis_trial_id = artifact.source_analysis_trial_id
-    analysis.report = _scrubbed_report(artifact.report)
+    analysis.report = (
+        _scrubbed_report(artifact.report)
+        if item.evidence_policy == "full"
+        else numeric_analysis_report(artifact.report)
+    )
     analysis.result_recorded_at = (
         recorded_at or _timestamp(payload.get("finished_at")) or datetime.now(UTC)
     )
@@ -831,6 +959,12 @@ async def _preserve_artifacts(
     trial_name: str,
     source_job_dir: Path,
     source_trial_dir: Path,
+    evidence_policy: EvidencePolicy = "full",
+    evidence_role: EvidenceRole | None = None,
+    agent_name: str | None = None,
+    analysis_report: dict | None = None,
+    expected_trial_digest: str | None = None,
+    expected_job_digest: str | None = None,
     storage: ObjectStorage,
     artifact_cache_root: Path,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
@@ -859,17 +993,41 @@ async def _preserve_artifacts(
             trial_name=trial_name,
             source_job_dir=source_job_dir,
             source_trial_dir=source_trial_dir,
+            evidence_policy=evidence_policy,
+            evidence_role=evidence_role,
+            agent_name=agent_name,
+            analysis_report=analysis_report,
+            expected_trial_digest=expected_trial_digest,
+            expected_job_digest=expected_job_digest,
+            expected_projection=(job.harbor_job_config or {}).get(PROJECTION_KEY)
+            if evidence_policy != "full"
+            else None,
             max_snapshot_bytes=max_snapshot_bytes,
             max_cache_bytes=max_cache_bytes,
             max_snapshot_files=max_snapshot_files,
             max_cache_files=max_cache_files,
         )
+        if evidence_policy != "full":
+            metadata = {
+                "policy": evidence_policy,
+                "role": evidence_role,
+                "private_snapshot_digest": stored.private_snapshot_digest,
+                "public_snapshot_digest": stored.snapshot_digest,
+            }
+            previous = (job.harbor_job_config or {}).get(PROJECTION_KEY)
+            if previous is not None and previous != metadata:
+                raise CliRunImportConflict(
+                    "historical evidence projection provenance changed"
+                )
         changed = attach_stored_cli_artifacts(
             job,
             trial,
             stored,
             previous_snapshot_files=previous_snapshot_files,
         )
+        if evidence_policy != "full" and previous is None:
+            job.harbor_job_config = {**job.harbor_job_config, PROJECTION_KEY: metadata}
+            changed = True
     except CliRunImportConflict:
         raise
     except (
@@ -894,13 +1052,16 @@ async def apply_cli_run_import(
     *,
     storage: ObjectStorage,
     artifact_cache_root: Path,
+    evidence_policy: EvidencePolicy = "full",
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
     max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> CliRunImportReport:
     """Apply one dataset atomically inside a caller-owned transaction."""
-    planned, already_present, publication_dataset_id = await _plan(session, inventory)
+    planned, already_present, publication_dataset_id = await _plan(
+        session, inventory, evidence_policy=evidence_policy
+    )
     created_runs = 0
     created_analyses = 0
     artifact_snapshots_attached = 0
@@ -929,6 +1090,16 @@ async def apply_cli_run_import(
                     trial_name=item.artifact.trial_name,
                     source_job_dir=item.artifact.source_job_dir,
                     source_trial_dir=item.artifact.source_trial_dir,
+                    evidence_policy=evidence_policy,
+                    evidence_role="real_agent",
+                    expected_trial_digest=item.artifact.trial_digest,
+                    expected_job_digest=item.artifact.job_digest,
+                    agent_name=str(
+                        _candidate_payload(item.artifact)
+                        .get("agent_info", {})
+                        .get("name")
+                        or "unknown"
+                    ),
                     storage=storage,
                     artifact_cache_root=artifact_cache_root,
                     max_snapshot_bytes=max_snapshot_bytes,
@@ -953,6 +1124,11 @@ async def apply_cli_run_import(
                     ),
                     source_job_dir=item.artifact.analysis.source_job_dir,
                     source_trial_dir=item.artifact.analysis.source_trial_dir,
+                    evidence_policy=evidence_policy,
+                    evidence_role="analysis",
+                    expected_trial_digest=item.artifact.analysis.trial_digest,
+                    expected_job_digest=item.artifact.analysis.job_digest,
+                    analysis_report=item.artifact.analysis.report,
                     storage=storage,
                     artifact_cache_root=artifact_cache_root,
                     max_snapshot_bytes=max_snapshot_bytes,

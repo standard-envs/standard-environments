@@ -12,6 +12,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
+from ge_api.services.cli_evidence_policy import (
+    EvidencePolicy,
+    EvidenceRole,
+    numeric_analysis_report,
+    numeric_rewards,
+)
+from ge_api.services.cli_run_artifacts import _artifact_digest
 from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     DEFAULT_ARTIFACT_CACHE_MAX_FILES,
@@ -20,7 +27,12 @@ from ge_api.services.trial_artifacts import (
     materialise_retained_bundle,
 )
 from ge_core.harbor.batch_evidence import strict_tree_digest
-from ge_core.layer_manifest import decode_layer_manifest, digest_bytes
+from ge_core.layer_manifest import (
+    decode_layer_manifest,
+    digest_bytes,
+    encode_layer_manifest,
+    tree_entries,
+)
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     make_stream_ref,
@@ -37,6 +49,8 @@ class StoredCliTrialArtifacts:
     output_dir: Path
     snapshot_files: dict[str, str] | None = None
     historical_aggregate_details: frozenset[str] = frozenset()
+    private_snapshot_digest: str | None = None
+    evidence_policy: EvidencePolicy = "full"
 
 
 _RETAINED_SYMLINKS_NAME = ".ge-retained-symlinks.json"
@@ -365,6 +379,60 @@ def _reconstruct_missing_reward_details(
     details_path.chmod(0o644)
 
 
+def _protected_projection(
+    staging: Path,
+    trial_name: str,
+    role: EvidenceRole,
+    agent_name: str | None,
+    report: dict | None,
+    source_staging: Path,
+) -> None:
+    trial = staging / trial_name
+    source_trial = source_staging / trial_name
+    trial.mkdir()
+    payload = _json_object(source_trial / "result.json")
+    if payload is None:
+        raise ValueError("protected evidence result is absent")
+    rewards = numeric_rewards(payload)
+    keep = set()
+    if role == "real_agent":
+        if not agent_name or not all(c.isalnum() or c in "_-" for c in agent_name):
+            raise ValueError(
+                "protected real-agent evidence requires safe explicit agent name"
+            )
+        keep = {"agent/trajectory.json", f"agent/{agent_name}.txt"}
+    for relative in sorted(keep):
+        source = source_trial / relative
+        if source.is_file():
+            destination = trial / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination, follow_symlinks=False)
+    verifier = trial / "verifier"
+    verifier.mkdir(exist_ok=True)
+
+    def write(path, value):
+        path.write_text(json.dumps(value, sort_keys=True, indent=2) + "\n")
+
+    write(
+        trial / "result.json",
+        {"verifier_result": {"rewards": rewards}, "reference_diagnostics": "withheld"},
+    )
+    write(verifier / "reward.json", rewards)
+    write(
+        verifier / "reward-details.json",
+        {
+            key: {
+                "score": value,
+                "kind": "protected-numeric",
+                "reference_diagnostics": "withheld",
+            }
+            for key, value in rewards.items()
+        },
+    )
+    if role == "analysis":
+        write(trial / "analysis.json", numeric_analysis_report(report or {}))
+
+
 async def store_cli_trial_artifacts(
     storage: ObjectStorage,
     artifact_cache_root: Path,
@@ -373,12 +441,23 @@ async def store_cli_trial_artifacts(
     trial_name: str,
     source_job_dir: Path,
     source_trial_dir: Path,
+    evidence_policy: EvidencePolicy = "full",
+    evidence_role: EvidenceRole | None = None,
+    agent_name: str | None = None,
+    analysis_report: dict | None = None,
+    expected_trial_digest: str | None = None,
+    expected_job_digest: str | None = None,
+    expected_projection: dict | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
     max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> StoredCliTrialArtifacts:
     """Upload and cache the complete artifact tree for one projected job."""
+    if evidence_policy not in {"full", "numeric-grading-v1"}:
+        raise ValueError("unknown evidence policy")
+    if evidence_policy != "full" and evidence_role not in {"real_agent", "analysis"}:
+        raise ValueError("protected evidence requires explicit projection role")
     artifact_cache_root = Path(artifact_cache_root)
     artifact_cache_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     staging_root = artifact_cache_root.parent / f".{artifact_cache_root.name}-staging"
@@ -387,18 +466,90 @@ async def store_cli_trial_artifacts(
         tempfile.mkdtemp(prefix=f"cli-run-{projected_job_id}-", dir=staging_root)
     )
     budget = _SnapshotBudget(max_snapshot_bytes, max_snapshot_files)
+    private_staging = None
     try:
         _copy_regular_tree(source_trial_dir, staging / trial_name, budget)
+        private_snapshot_digest = None
+        if evidence_policy != "full":
+            copied_trial = staging / trial_name
+            if (
+                not expected_trial_digest
+                or _artifact_digest(
+                    copied_trial / "result.json", copied_trial / "lock.json"
+                )
+                != expected_trial_digest
+            ):
+                raise ValueError("protected source trial identity changed")
+            source_job_result = Path(source_job_dir) / "result.json"
+            if source_job_result.is_symlink() or not source_job_result.is_file():
+                raise ValueError("protected source job result is unavailable")
+            raw_job = source_job_result.read_bytes()
+            if not expected_job_digest or digest_bytes(raw_job) != expected_job_digest:
+                raise ValueError("protected source job identity changed")
+            budget.reserve(size=len(raw_job))
+            (staging / "source-job-result.json").write_bytes(raw_job)
+            _copy_job_log(source_job_dir, staging / "harbor.log", budget)
+            private_staging = staging
+            private_snapshot_digest = digest_bytes(
+                encode_layer_manifest(tree_entries(private_staging))
+            )
+            staging = Path(
+                tempfile.mkdtemp(
+                    prefix=f"cli-public-{projected_job_id}-", dir=staging_root
+                )
+            )
+            _protected_projection(
+                staging,
+                trial_name,
+                evidence_role,
+                agent_name,
+                analysis_report,
+                private_staging,
+            )
+            # The public derivative has its own cap; the private original was
+            # already capped while copying. No reread of the mutable source.
+            budget = _SnapshotBudget(max_snapshot_bytes, max_snapshot_files)
+            for path in staging.rglob("*"):
+                budget.reserve(size=path.stat().st_size if path.is_file() else 0)
         _rebind_live_stream_identity(
             staging / trial_name,
             projected_job_id=projected_job_id,
             trial_name=trial_name,
             budget=budget,
         )
-        _reconstruct_missing_reward_details(staging / trial_name, budget)
-        _copy_job_log(source_job_dir, staging / "harbor.log", budget)
+        if evidence_policy == "full":
+            _reconstruct_missing_reward_details(staging / trial_name, budget)
+            _copy_job_log(source_job_dir, staging / "harbor.log", budget)
         trial_digest = strict_tree_digest(staging / trial_name)
+        if evidence_policy != "full":
+            public_digest = digest_bytes(encode_layer_manifest(tree_entries(staging)))
+            actual_projection = {
+                "policy": evidence_policy,
+                "role": evidence_role,
+                "private_snapshot_digest": private_snapshot_digest,
+                "public_snapshot_digest": public_digest,
+            }
+            if (
+                expected_projection is not None
+                and expected_projection != actual_projection
+            ):
+                raise ValueError(
+                    "historical evidence projection provenance changed before upload"
+                )
+            original = await storage.put_dir_layered(private_staging)
+            original_manifest = await storage.get_prefix(
+                original.digest, _MAX_LAYER_MANIFEST_BYTES + 1
+            )
+            if (
+                original.digest != private_snapshot_digest
+                or len(original_manifest) > _MAX_LAYER_MANIFEST_BYTES
+                or digest_bytes(original_manifest) != original.digest
+            ):
+                raise ValueError("private historical artifact manifest is invalid")
+            decode_layer_manifest(original_manifest)
         stored = await storage.put_dir_layered(staging)
+        if evidence_policy != "full" and stored.digest != public_digest:
+            raise ValueError("public historical artifact manifest changed")
         raw_manifest = await storage.get_prefix(
             stored.digest, _MAX_LAYER_MANIFEST_BYTES + 1
         )
@@ -421,6 +572,8 @@ async def store_cli_trial_artifacts(
         )
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+        if private_staging is not None:
+            shutil.rmtree(private_staging, ignore_errors=True)
 
     async def snapshot_requirements() -> tuple[int, int]:
         return budget.logical_bytes, budget.entries
@@ -439,6 +592,8 @@ async def store_cli_trial_artifacts(
         raise ValueError("historical artifact cache exceeds configured limits")
     return StoredCliTrialArtifacts(
         snapshot_digest=stored.digest,
+        private_snapshot_digest=private_snapshot_digest,
+        evidence_policy=evidence_policy,
         trial_digest=trial_digest,
         output_dir=output_dir,
         snapshot_files=snapshot_files,
