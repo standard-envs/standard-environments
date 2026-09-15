@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+import yaml
 
 from ge_core.harbor.image_sources import (
     ImageSourceError,
@@ -636,3 +637,70 @@ def test_frontend_only_at_dockerfile_directive_position(tmp_path, prefix):
     assert sources.recipes[0].frontend == frontend
     assert sources.recipes[0].dependencies == ("alpine:3.22",)
     assert ("docker/dockerfile:1.6" in sources.base_images) is (frontend is not None)
+
+
+@pytest.mark.parametrize(
+    "context,dockerfile",
+    [
+        ("${CONTEXT_DIR}", "side/Dockerfile"),
+        ("${CONTEXT_DIR}/side", "Dockerfile"),
+    ],
+)
+def test_native_compose_context_dir_uses_resolved_role_directory(
+    tmp_path, monkeypatch, context, dockerfile
+):
+    monkeypatch.chdir(tmp_path)
+    root = source_task(Path("task"))
+    (root / "environment/side").mkdir()
+    (root / "environment/side/Dockerfile").write_text("FROM task-base:1\n")
+    (root / "environment/docker-compose.yaml").write_text(
+        f"services:\n  side:\n    build:\n      context: {context}\n"
+        f"      dockerfile: {dockerfile}\n    image: task-side:1\n"
+    )
+    sources = inspect_image_sources(root)
+    recipe = next(r for r in sources.recipes if r.key == "environment/side")
+    expected_context = (
+        root / "environment"
+        if context == "${CONTEXT_DIR}"
+        else root / "environment/side"
+    )
+    assert recipe.context == expected_context.resolve()
+    assert recipe.dockerfile == (root / "environment/side/Dockerfile").resolve()
+
+
+@pytest.mark.parametrize(
+    "context", ["${CONTEXT_DIR}/../../outside", "${CONTEXT_DIR}/escape"]
+)
+def test_native_compose_context_dir_retains_containment(tmp_path, context):
+    root = source_task(tmp_path / "task")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "Dockerfile").write_text("FROM alpine:3.22\n")
+    (root / "environment/escape").symlink_to(outside, target_is_directory=True)
+    (root / "environment/docker-compose.yaml").write_text(
+        yaml.safe_dump({"services": {"side": {"build": {"context": context}}}})
+    )
+    with pytest.raises(ImageSourceError, match="escapes task bundle"):
+        inspect_image_sources(root)
+
+
+def test_native_context_dir_does_not_interpolate_host_environment(
+    tmp_path, monkeypatch
+):
+    root = source_task(tmp_path / "task")
+    monkeypatch.setenv("ARBITRARY_CONTEXT", str((root / "environment").resolve()))
+    (root / "environment/docker-compose.yaml").write_text(
+        yaml.safe_dump({"services": {"side": {"build": "${ARBITRARY_CONTEXT}"}}})
+    )
+    with pytest.raises(ImageSourceError, match="missing Dockerfile or build context"):
+        inspect_image_sources(root)
+
+
+def test_native_context_dir_does_not_change_prebuilt_policy(tmp_path):
+    root = tmp_path / "task"
+    (root / "environment").mkdir(parents=True)
+    (root / "task.toml").write_text('[environment]\ndocker_image = "shared:1"\n')
+    (root / "environment/docker-compose.yaml").write_text(
+        yaml.safe_dump({"services": {"side": {"build": "${CONTEXT_DIR}/../outside"}}})
+    )
+    assert inspect_image_sources(root) is None

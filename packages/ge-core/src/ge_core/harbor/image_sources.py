@@ -443,7 +443,12 @@ def _inspect_image_sources(root: Path) -> ImageSources | None:
             no_cache = build.get("no_cache", False)
             if not isinstance(no_cache, bool):
                 raise ImageSourceError("Compose no_cache must be a boolean")
-            context = contained(directory, directory / build.get("context", "."))
+            context_value = build.get("context", ".")
+            if isinstance(context_value, str):
+                context_value = context_value.replace(
+                    "${CONTEXT_DIR}", str(directory.resolve())
+                )
+            context = contained(directory, directory / context_value)
             dockerfile = contained(
                 directory, context / build.get("dockerfile", "Dockerfile")
             )
