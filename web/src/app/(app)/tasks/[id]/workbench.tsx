@@ -10,9 +10,11 @@
  */
 
 import { JobLogs } from "@/components/job-logs";
+import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
+import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 
 import { useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
@@ -26,6 +28,7 @@ import type { AuthorRunStatus, GateCheck } from "@/contracts";
 import type { PlatformJob } from "@/data/client";
 import { queryKeys, useWorkspace } from "@/data/hooks";
 import { workbenchLayout } from "@/data/layouts";
+import { fetchTrialTraces } from "@/data/trial-stream";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
@@ -34,6 +37,11 @@ export function showAuthorRunStatus(
   status: AuthorRunStatus | null | undefined,
 ): status is Exclude<AuthorRunStatus, "not_applicable"> {
   return status != null && status !== "not_applicable";
+}
+
+/** Shared with the terminal-status refetch below: one key, one cache entry. */
+function tracesQueryKey(trialId: string | undefined, devUserId: string) {
+  return ["trial", trialId, "traces", devUserId] as const;
 }
 
 export function Workbench({
@@ -82,6 +90,20 @@ export function Workbench({
     start,
   } = setup;
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
+  /* A live reference (`<job uuid>:<trial name>`, jobs.py's stream_ref) is not
+     a trial UUID: the artifacts and trial-detail routes both 422 on it. Only
+     a retained trial id (trialIds[0]) can back Outputs or grading retry;
+     the transcript module keeps reading activeTrial for its live preview. */
+  const retainedTrial = run.job?.trialIds[0];
+  /* retryTrialGrading only refuses an *already-retrying* replacement, not a
+     still-running source job (server-side: retry_grading_job) — a retained
+     trial can exist before the job it belongs to finishes, and offering
+     retry then queues a second grader against the first (double judge
+     spend, a race on the outcome). Outputs has no such hazard and stays
+     available as soon as a trial is retained. */
+  const sourceJobTerminal = ["failed", "cancelled", "succeeded"].includes(
+    run.job?.status ?? "",
+  );
   const trackedJobId = run.job?.id ?? initialJobId;
 
   /**
@@ -134,7 +156,14 @@ export function Workbench({
     void queryClient.invalidateQueries({
       queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
     });
-  }, [identity.userId, queryClient, run.job, taskId]);
+    /* A retained trial ingested before the job's own status turns terminal
+       can still have a partial archive; re-read once it does. */
+    if (retainedTrial && ["failed", "cancelled", "succeeded"].includes(job.status)) {
+      void queryClient.invalidateQueries({
+        queryKey: tracesQueryKey(retainedTrial, identity.userId),
+      });
+    }
+  }, [retainedTrial, identity.userId, queryClient, run.job, taskId]);
 
   /* The server's `passed`, not a client-side recount of the chips. The
      database defines that column (all five checks, canary and schema
@@ -308,12 +337,24 @@ export function Workbench({
               layout={workbenchLayout}
               slot="run"
               resources={resources}
-              additionalTabs={run.job ? [{
-                id: "wb-logs",
-                title: "Logs",
-                content: <div className="p-3"><JobLogs jobId={run.job.id}
-                  terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)} /></div>,
-              }] : []}
+              additionalTabs={run.job ? [
+                ...(retainedTrial ? [{
+                  id: "wb-outputs",
+                  title: "Outputs",
+                  content: (
+                    <WorkbenchOutputsTab
+                      trialId={retainedTrial}
+                      devUserId={identity.userId}
+                    />
+                  ),
+                }] : []),
+                {
+                  id: "wb-logs",
+                  title: "Logs",
+                  content: <div className="p-3"><JobLogs jobId={run.job.id}
+                    terminal={["failed", "cancelled", "succeeded"].includes(run.job.status)} /></div>,
+                },
+              ] : []}
               actions={actions}
               capabilities={capabilities}
               className="min-h-0 flex-1"
@@ -330,6 +371,12 @@ export function Workbench({
                     kind="model"
                     value={resources.transcript?.model ?? "unknown model"}
                   />
+                  {retainedTrial && sourceJobTerminal ? (
+                    <TrialGradingRetryControl
+                      trialId={retainedTrial}
+                      devUserId={identity.userId}
+                    />
+                  ) : null}
                 </div>
               }
             />
@@ -398,6 +445,69 @@ export function Workbench({
         </p>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The Outputs tab's own fetch, not the host's: mounted only while this tab
+ * is selected (`ModuleHost` renders inactive `additionalTabs` content lazily),
+ * so a trial view does not fetch artifacts by default. Reads the same
+ * `/trials/{id}/artifacts` listing the trial page's `TrialOutputs` does.
+ */
+export function WorkbenchOutputsTab({
+  trialId,
+  devUserId,
+}: {
+  trialId: string;
+  devUserId: string;
+}) {
+  const traces = useQuery({
+    queryKey: tracesQueryKey(trialId, devUserId),
+    queryFn: () => fetchTrialTraces(trialId),
+  });
+
+  if (traces.isPending) {
+    return (
+      <p className="p-3 font-mono text-[11.5px] text-faint">loading outputs…</p>
+    );
+  }
+  if (traces.isError) {
+    return (
+      <div className="p-3">
+        <p role="alert" className="font-mono text-[11.5px] text-err">
+          Failed to load outputs: {(traces.error as Error).message}
+        </p>
+        <button
+          type="button"
+          onClick={() => void traces.refetch()}
+          className="mt-2 font-mono text-[10.5px] uppercase tracking-wide text-faint hover:text-muted"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+  /* An output-archive row is not itself an output: every member over the
+     archive's cap is dropped server-side (_archive_members), which leaves
+     `members: []` on a row whose `kind` still says "output-archive". Match
+     TrialOutputs's own flattening (`row.members ?? []`) or the tab goes
+     blank instead of naming the empty state. */
+  const hasOutputs = traces.data.some(
+    (row) =>
+      row.kind === "output-file" ||
+      (row.kind === "output-archive" && (row.members?.length ?? 0) > 0),
+  );
+  if (!hasOutputs) {
+    return (
+      <p className="p-3 text-[12px] text-faint">
+        This run left no retained outputs.
+      </p>
+    );
+  }
+  return (
+    <OutputLinkBoundary rows={traces.data}>
+      <TrialOutputs trialId={trialId} devUserId={devUserId} rows={traces.data} />
+    </OutputLinkBoundary>
   );
 }
 
