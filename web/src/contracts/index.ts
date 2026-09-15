@@ -177,8 +177,10 @@ export type EndpointAccess = "relay" | "public_url";
 export type KnownServerKind =
   | "lmstudio"
   | "ollama"
+  | "unsloth_studio"
   | "vllm"
   | "litellm"
+  | "llamacpp"
   | "openai_compatible";
 export type ServerKind = KnownServerKind | (string & {});
 
@@ -205,7 +207,10 @@ export interface EndpointModel {
   readonly contextLength: number | null;
   readonly loaded: boolean | null;
   readonly modelFormat: string | null;
+  /** The build runs pin to: probed when the server said, else declared. */
   readonly quantization: string | null;
+  readonly declaredQuantization: string | null;
+  readonly quantizationSource: "probed" | "declared" | null;
   readonly trainingContextLength: number | null;
   readonly parameterCount: number | null;
   readonly sizeBytes: number | null;

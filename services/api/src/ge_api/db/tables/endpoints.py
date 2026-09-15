@@ -149,6 +149,11 @@ class EndpointModel(Base):
             "parallel_slots IS NULL OR parallel_slots > 0",
             name="parallel_slots_positive",
         ),
+        sa.CheckConstraint(
+            "declared_quantization IS NULL OR "
+            "length(declared_quantization) BETWEEN 1 AND 100",
+            name="declared_quantization_bounded",
+        ),
     )
 
     endpoint_id: Mapped[UUID] = mapped_column(
@@ -169,6 +174,8 @@ class EndpointModel(Base):
     #: Reproducibility facts advertised by the server; paths are never retained.
     model_format: Mapped[str | None] = mapped_column(sa.Text)
     quantization: Mapped[str | None] = mapped_column(sa.Text)
+    #: Typed by the owner when the server advertises none; a probe still wins.
+    declared_quantization: Mapped[str | None] = mapped_column(sa.Text)
     training_context_length: Mapped[int | None] = mapped_column(sa.Integer)
     parameter_count: Mapped[int | None] = mapped_column(sa.BigInteger)
     size_bytes: Mapped[int | None] = mapped_column(sa.BigInteger)
@@ -188,3 +195,7 @@ class EndpointModel(Base):
     @property
     def is_listed(self) -> bool:
         return self.disappeared_at is None
+
+    @property
+    def effective_quantization(self) -> str | None:
+        return self.quantization or self.declared_quantization

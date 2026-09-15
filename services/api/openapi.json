@@ -5007,6 +5007,29 @@
         "title": "EndpointCreated",
         "type": "object"
       },
+      "EndpointModelDeclare": {
+        "additionalProperties": false,
+        "description": "Owner-declared GGUF quantization for a model the server did not describe.",
+        "properties": {
+          "declared_quantization": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared Quantization"
+          }
+        },
+        "required": [
+          "declared_quantization"
+        ],
+        "title": "EndpointModelDeclare",
+        "type": "object"
+      },
       "EndpointModelRead": {
         "properties": {
           "context_length": {
@@ -5019,6 +5042,17 @@
               }
             ],
             "title": "Context Length"
+          },
+          "declared_quantization": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declared Quantization"
           },
           "disappeared_at": {
             "anyOf": [
@@ -5129,6 +5163,21 @@
               }
             ],
             "title": "Quantization"
+          },
+          "quantization_source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "probed",
+                  "declared"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quantization Source"
           },
           "seen_at": {
             "format": "date-time",
@@ -10187,8 +10236,10 @@
         "enum": [
           "lmstudio",
           "ollama",
+          "unsloth_studio",
           "vllm",
           "litellm",
+          "llamacpp",
           "openai_compatible"
         ],
         "title": "ServerKind",
@@ -18532,6 +18583,68 @@
           }
         },
         "summary": "Edit an endpoint",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/endpoints/{endpoint_id}/models/{gateway_alias}": {
+      "patch": {
+        "operationId": "declareUserEndpointModel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "endpoint_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Endpoint Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "gateway_alias",
+            "required": true,
+            "schema": {
+              "title": "Gateway Alias",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndpointModelDeclare"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndpointModelRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Declare a model's quantization when the server advertises none",
         "tags": [
           "settings"
         ]

@@ -25,6 +25,7 @@ export const selfHostedServersManifest = defineModule({
     "endpoints.update",
     "endpoints.refresh",
     "endpoints.certifyJudge",
+    "endpoints.declareQuantization",
   ],
   load: () => import("./module"),
 });

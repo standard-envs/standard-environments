@@ -1502,6 +1502,8 @@ const endpointModelWireSchema = z.object({
   loaded: z.boolean().nullable(),
   model_format: z.string().nullable().default(null),
   quantization: z.string().nullable().default(null),
+  declared_quantization: z.string().nullable().default(null),
+  quantization_source: z.enum(["probed", "declared"]).nullable().default(null),
   training_context_length: z.number().int().positive().nullable().default(null),
   parameter_count: z.number().int().positive().nullable().default(null),
   size_bytes: z.number().int().positive().nullable().default(null),
@@ -1592,6 +1594,8 @@ function endpointFromWire(
         loaded: model.loaded,
         modelFormat: model.model_format,
         quantization: model.quantization,
+        declaredQuantization: model.declared_quantization,
+        quantizationSource: model.quantization_source,
         trainingContextLength: model.training_context_length,
         parameterCount: model.parameter_count,
         sizeBytes: model.size_bytes,
@@ -1707,6 +1711,23 @@ export async function updateEndpoint(
   return endpointFromWire(
     endpointWireSchema.parse(await endpointResponse(response)),
   );
+
+/** Declare (or clear, with null) the GGUF quantization of a model the server
+    did not describe; a probed value keeps precedence on the next refresh. */
+export async function declareEndpointModelQuantization(
+  endpointId: string,
+  gatewayAlias: string,
+  declaredQuantization: string | null,
+): Promise<void> {
+  const response = await fetch(
+    `${API_BASE_URL}/settings/endpoints/${endpointId}/models/${encodeURIComponent(gatewayAlias)}`,
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ declared_quantization: declaredQuantization }),
+    },
+  );
+  await endpointResponse(response);
 }
 
 /** Probe the server, refresh its model list, and register the models on the

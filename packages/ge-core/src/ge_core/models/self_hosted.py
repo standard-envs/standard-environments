@@ -40,8 +40,12 @@ class ServerKind(StrEnum):
 
     LMSTUDIO = "lmstudio"
     OLLAMA = "ollama"
+    #: Unsloth Studio's UI backend: ``/v1/status`` plus ``quant`` per model.
+    UNSLOTH_STUDIO = "unsloth_studio"
     VLLM = "vllm"
     LITELLM = "litellm"
+    #: A bare ``llama-server``: generic ``/v1/models`` plus ``/props``.
+    LLAMACPP = "llamacpp"
     #: Answers ``/v1/models`` and nothing more specific.
     OPENAI_COMPATIBLE = "openai_compatible"
 
@@ -58,8 +62,10 @@ DEFAULT_LOCAL_PORTS = MappingProxyType(
     {
         ServerKind.LMSTUDIO: 1234,
         ServerKind.OLLAMA: 11434,
+        ServerKind.UNSLOTH_STUDIO: 8888,
         ServerKind.VLLM: 8000,
         ServerKind.LITELLM: 4000,
+        ServerKind.LLAMACPP: 8080,
     }
 )
 

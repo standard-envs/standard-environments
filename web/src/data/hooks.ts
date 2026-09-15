@@ -1982,6 +1982,18 @@ export function useVault(
         await api.certifyEndpointJudge(endpointId, gatewayAlias);
         await invalidatePrivateMetadata();
       },
+      "endpoints.declareQuantization": async (
+        endpointId: string,
+        gatewayAlias: string,
+        declaredQuantization: string | null,
+      ) => {
+        await api.declareEndpointModelQuantization(
+          endpointId,
+          gatewayAlias,
+          declaredQuantization,
+        );
+        await invalidatePrivateMetadata();
+      },
     }),
     [invalidatePrivateMetadata],
   );

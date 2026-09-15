@@ -16,6 +16,7 @@ from ge_api.schemas import (
     ConnectorRead,
     EndpointCreate,
     EndpointCreated,
+    EndpointModelDeclare,
     EndpointModelRead,
     EndpointRead,
     EndpointUpdate,
@@ -26,6 +27,7 @@ from ge_api.services.endpoints import (
     EndpointRefused,
     certify_endpoint_judge,
     create_endpoint,
+    declare_model_quantization,
     destroy_endpoint_secrets,
     detach_stale_deployments,
     edit_still_current,
@@ -56,7 +58,15 @@ def _model_read(model: EndpointModel) -> EndpointModelRead:
         context_length=model.context_length,
         loaded=model.loaded,
         model_format=model.model_format,
-        quantization=model.quantization,
+        quantization=model.effective_quantization,
+        declared_quantization=model.declared_quantization,
+        quantization_source=(
+            "probed"
+            if model.quantization
+            else "declared"
+            if model.declared_quantization
+            else None
+        ),
         training_context_length=model.training_context_length,
         parameter_count=model.parameter_count,
         size_bytes=model.size_bytes,
@@ -341,6 +351,35 @@ async def refresh_user_endpoint(
         await _persist_partial(session)
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     return _read(refreshed)
+
+
+@router.patch(
+    "/{endpoint_id}/models/{gateway_alias}",
+    response_model=EndpointModelRead,
+    summary="Declare a model's quantization when the server advertises none",
+)
+async def declare_user_endpoint_model(
+    endpoint_id: UUID,
+    gateway_alias: str,
+    body: EndpointModelDeclare,
+    principal: CurrentUser,
+    session: DbSession,
+) -> EndpointModelRead:
+    endpoint = await _owned(session, endpoint_id, principal.user_id)
+    try:
+        row = await declare_model_quantization(
+            session,
+            endpoint,
+            gateway_alias=gateway_alias,
+            value=body.declared_quantization,
+        )
+    except EndpointNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc
+    except EndpointRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    read = _model_read(row)
+    await _commit(session)
+    return read
 
 
 @router.post(

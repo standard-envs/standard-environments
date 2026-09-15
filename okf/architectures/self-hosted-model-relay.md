@@ -24,7 +24,7 @@ sources:
 verified:
   by: "tool:ge-okf-validator"
   at: "2026-09-15T23:38:03Z"
-  method: "PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
+  method: "PR 401 security review: a route change revokes judge certifications (API test red then green); then as before: PR 400 r3: probed model_format outranks a GGUF hint in the id; then as before: PR 401 r3: no-op edits do not reprobe, superseded edits skip cleanup, sweep locks and rechecks, null label 422 (four API tests red then green); then as before: harness admission row and shortcomings table updated for proof inheritance (2026-09-15); then as before: PR 401 r2: refused re-registration detaches, failed detaches enter the sweep, blank labels refused (three API tests red then green); then as before: automated-schema-check; unit and API suites; review-round fixes (validate-before-mutate, stale-deployment detach, lock refresh scope) added 2026-09-15, no new live probe run"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -106,7 +106,9 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
 - `endpoint_models` — `(endpoint_id, model_id)`, `display_name`,
   `gateway_alias` (unique, regex-checked), tri-state `supports_tools` /
   `supports_vision` / `supports_reasoning`, `context_length`, `loaded`,
-  `model_format`, `quantization`, `training_context_length`,
+  `model_format`, `quantization`, `declared_quantization` (owner-typed when
+  the server advertises none; a probed value wins; runs pin the effective
+  one), `training_context_length`,
   `parameter_count`, `size_bytes`, `parallel_slots`, `speculative_decoding`,
   `server_build`,
   `judge_certified_at`, `judge_certification_reason`, `seen_at`,
@@ -149,7 +151,16 @@ user data becomes a fetch target, and it carries the public-HTTPS-only rule.
    also supplies chat-template capabilities, parallel slots, and the llama.cpp
    build; `/slots` reports whether speculative decoding is active. A GGUF row
    without an exact quantization remains visible in settings but is excluded
-   from run catalogs and rejected by submission.
+   from run catalogs and rejected by submission. Unsloth Studio's own
+   `/v1/models` carries `quant`, `loaded`, and a `task` for speech models
+   (excluded), so a Studio tunnel with its token needs no runtime-port tunnel;
+   `/v1/status` enriches the loaded row (slots, context, build, speculative).
+   **Declare** (`PATCH …/models/{alias}`, `declared_quantization`) records the
+   owner's quantization for a row the server did not describe; it must fit
+   the same GGUF vocabulary the probe accepts, is refused (409) when the row
+   is positively non-GGUF (`mlx`/`safetensors` format or id), a later probed
+   value replaces it, and changing the effective quantization revokes the
+   judge certification like any served-model change.
 4. **Certify judge** — mint a key scoped to the alias, send the
    RewardKit-shaped request (strict `{verdict, reason}` schema,
    `reasoning_effort: "medium"`, no `max_tokens`), revoke the key, record
