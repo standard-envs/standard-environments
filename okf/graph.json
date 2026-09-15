@@ -1673,7 +1673,7 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-11T17:38:19Z",
+      "timestamp": "2026-09-14T21:30:40Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
@@ -3898,6 +3898,25 @@
         "codebase"
       ],
       "description": "Referenced target: packages/ge-core/src/ge_core/harbor/provider_support.py",
+      "resource": null,
+      "timestamp": null,
+      "stale_after": null,
+      "is_stale": false,
+      "trust_tier": "unverified",
+      "metadata": {}
+    },
+    {
+      "id": "packages/ge-core/src/ge_core/harbor/launch_options.py",
+      "label": "Launch Options",
+      "concept_type": "SourceCode",
+      "file_type": "source_code",
+      "domain": "codebase",
+      "source_file": "packages/ge-core/src/ge_core/harbor/launch_options.py",
+      "status": "unverified",
+      "tags": [
+        "codebase"
+      ],
+      "description": "Referenced target: packages/ge-core/src/ge_core/harbor/launch_options.py",
       "resource": null,
       "timestamp": null,
       "stale_after": null,
@@ -11828,6 +11847,18 @@
     },
     {
       "source": "okf/architectures/harbor-harness-matrix.md",
+      "target": "packages/ge-core/src/ge_core/harbor/launch_options.py",
+      "relation": "related_to",
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.85,
+      "provenance": "frontmatter:related",
+      "weight": 0.5,
+      "metadata": {
+        "raw_target": "packages/ge-core/src/ge_core/harbor/launch_options.py"
+      }
+    },
+    {
+      "source": "okf/architectures/harbor-harness-matrix.md",
       "target": "okf/research/acceptance-trials.md",
       "relation": "related_to",
       "confidence": "EXTRACTED",
@@ -11848,7 +11879,7 @@
       "weight": 0.6,
       "metadata": {
         "text": "agent catalog",
-        "line_number": 60,
+        "line_number": 61,
         "raw_target": "../agents/README.md"
       }
     },
