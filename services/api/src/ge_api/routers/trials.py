@@ -572,7 +572,9 @@ async def get_trial(
         and source_job.output_dir is not None
     )
     if trial.submitted_by == principal.user_id:
-        detail.grading_judge_switchable = grading_judge_switchable(source_job)
+        detail.grading_judge_switchable = await grading_judge_switchable(
+            session, source_job
+        )
         retry_job = await session.scalar(
             sa.select(JobSubmission)
             .where(JobSubmission.retry_of_trial_id == trial.trial_id)

@@ -1358,13 +1358,17 @@ def _judge_credential_refusal(
     )
 
 
-def grading_judge_switchable(source: JobSubmission | None) -> bool:
+async def grading_judge_switchable(
+    session: AsyncSession, source: JobSubmission | None
+) -> bool:
     """False when the source judge is a self-hosted route: a regrade clones
     the gateway route and cannot rebuild it for another judge."""
     if source is None:
         return True
-    selector = next(
-        (row.value for row in source.env if row.name == "REWARDKIT_JUDGE"), None
+    selector = await session.scalar(
+        sa.select(JobEnv.value).where(
+            JobEnv.job_id == source.job_id, JobEnv.name == "REWARDKIT_JUDGE"
+        )
     )
     return not is_self_hosted_judge_route(selector or "")
 
