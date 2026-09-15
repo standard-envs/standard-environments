@@ -4,7 +4,7 @@
   "graph": {
     "name": "general-environments-okf-graph",
     "version": "0.2.0",
-    "extracted_at": "2026-09-15T20:19:29.241477+00:00",
+    "extracted_at": "2026-09-15T22:00:53.346603+00:00",
     "root_path": ".",
     "node_count": 356,
     "edge_count": 882,
@@ -615,13 +615,13 @@
       ],
       "description": "Registry authority, credential channels, and retained proof for Harbor model routing.",
       "resource": "packages/ge-core/src/ge_core/harbor/provider_support.py",
-      "timestamp": "2026-09-15T20:19:28Z",
+      "timestamp": "2026-09-15T22:00:52Z",
       "stale_after": "2027-03-07T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "ea526999d2a38cd89515f6dab9cb1ffe8afd9b8db71ac16002c4b190421e1715",
-        "word_count": 2404,
+        "sha256": "da3f526fff1ed53f26cb193fb44234edfdcd74e4f3ef5682ee094838e780d92d",
+        "word_count": 2440,
         "verified_count": 1
       }
     },
@@ -697,12 +697,12 @@
       ],
       "description": "How the budgeted LiteLLM gateway separates its IAM-only control plane from the public inference facade used by execution lanes.",
       "resource": "packages/ge-core/src/ge_core/config.py",
-      "timestamp": "2026-09-15T12:52:57Z",
+      "timestamp": "2026-09-15T22:00:52Z",
       "stale_after": "2027-09-03T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "2ffc97466d159f128d053215d6b6cf444347d2aefbd50ec855ccbb7cb077dd82",
+        "sha256": "d621b97ce976a4ad3deba03def50c372db80f48e620f8cde5f66c2df6d72f9aa",
         "word_count": 2485,
         "verified_count": 1
       }
@@ -1673,12 +1673,12 @@
       ],
       "description": "Operational workflow for executing tasks through the platform worker queue, monitoring lease acquisition, and ingesting trial evidence.",
       "resource": "services/worker/src/ge_worker/main.py",
-      "timestamp": "2026-09-14T21:30:40Z",
+      "timestamp": "2026-09-15T22:00:52Z",
       "stale_after": "2027-08-29T00:00:00",
       "is_stale": false,
       "trust_tier": "machine_confirmed",
       "metadata": {
-        "sha256": "fec0dfd97b64f6734811d9484a20aa2eb95a7f7bc01e9343e8710d5e52c761f2",
+        "sha256": "d84fbace26d57ac81218354dfe72c79913bc31187b9e2bd5d0e3dc51b887e071",
         "word_count": 2542,
         "verified_count": 1
       }
