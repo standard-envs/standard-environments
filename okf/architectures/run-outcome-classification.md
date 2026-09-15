@@ -121,6 +121,9 @@ Rules that keep it honest:
   existing-publication inventory uses that same admin import rule during its
   completed-grade preflight, before uploads; typed calls can refute zero usage,
   while absent/tool-only steps and interrupted trials still fail their gates.
+  Paired analyzer imports use the same authorization. Numeric public projections
+  withhold analysis diagnostics while retaining typed call counts internally for
+  this classification.
 - **Gateway evidence is job-scoped; gateway cost is owned by one trial.** The
   gateway meters a job key. Every trial of the job reads the job's request
   count as evidence that a model was reached (so a multi-round job with

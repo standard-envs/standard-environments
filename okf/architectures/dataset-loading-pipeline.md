@@ -341,6 +341,8 @@ The explicit admin evidence inventory and final import both recognize retained
 typed ATIF agent/model steps when subscription harness usage counters remain zero.
 This does not promote filesystem evidence authority or rewrite recorded usage;
 ordinary filesystem ingestion continues to require its existing trust boundary.
+The same admin authorization applies to paired analyzers, including numeric
+projections that keep typed call counts internally for classification only.
 
 Original source job, trial lock/result, and analysis report hashes remain in
 `CliJobImport`. Host-owned `JobSubmission.harbor_job_config` projection metadata

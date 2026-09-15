@@ -744,6 +744,24 @@ def _projection_candidate(candidate, policy: EvidencePolicy, role: EvidenceRole)
     return replace(candidate, result=projected, evidence=evidence)
 
 
+def _admin_projection_candidate(candidate, policy: EvidencePolicy, role: EvidenceRole):
+    """Authorize retained typed calls at the immutable admin import boundary.
+
+    Keep the count internally for classification even when the public analysis
+    projection withholds trajectory diagnostics. Neither authority nor original
+    recorded usage is promoted or rewritten.
+    """
+    projected = _projection_candidate(candidate, policy, role)
+    return replace(
+        projected,
+        evidence=replace(
+            projected.evidence,
+            agent_model_calls=candidate.evidence.agent_model_calls,
+            agent_model_calls_trusted=True,
+        ),
+    )
+
+
 async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
     artifact = item.artifact
     payload = _candidate_payload(artifact)
@@ -755,15 +773,8 @@ async def _ingest_run(session: AsyncSession, item: _PlannedTrial) -> None:
     # trial, task digest, publication, and durable CliJobImport provenance.
     # That explicit operator boundary is what authorizes historical
     # subscription-CLI trajectory evidence; ordinary filesystem ingest does not.
-    projected_candidate = _projection_candidate(
+    candidate = _admin_projection_candidate(
         artifact.trial_candidate, item.evidence_policy, "real_agent"
-    )
-    candidate = replace(
-        projected_candidate,
-        evidence=replace(
-            projected_candidate.evidence,
-            agent_model_calls_trusted=True,
-        ),
     )
     summary = await ingest_job_result(
         session,
@@ -845,7 +856,7 @@ async def _ingest_analysis(session: AsyncSession, item: _PlannedTrial) -> None:
         credential_source=CredentialSource.UNKNOWN,
         resolve_task_by_digest=False,
         _trial_candidates=[
-            _projection_candidate(
+            _admin_projection_candidate(
                 artifact.trial_candidate, item.evidence_policy, "analysis"
             )
         ],

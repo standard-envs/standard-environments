@@ -1673,3 +1673,109 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
             )
         finally:
             resolved.close()
+
+
+@pytest.mark.parametrize("policy", ["full", "numeric-grading-v1"])
+async def test_admin_analysis_typed_calls_survive_zero_usage_projection(
+    session, users, tmp_path, policy
+):
+    from ge_api.services.cli_run_artifacts import _artifact_digest
+    from ge_core.layer_manifest import digest_bytes
+
+    publication, _ = await _publication(session)
+    inventory = _inventory(tmp_path)
+    frozen = []
+    for trial in inventory.trials:
+        analysis = trial.analysis
+        payload = {
+            **analysis.trial_candidate.result,
+            "agent_result": {
+                "n_input_tokens": 0,
+                "n_cache_tokens": 0,
+                "n_output_tokens": 0,
+            },
+            "agent_execution": {"finished_at": "2026-08-25T22:03:16Z"},
+        }
+        analysis = replace(
+            analysis,
+            trial_candidate=replace(
+                analysis.trial_candidate,
+                result=payload,
+                evidence=_TrialEvidence(agent_model_calls=3),
+            ),
+        )
+        for artifact in (trial, analysis):
+            root = artifact.source_trial_dir
+            (root / "result.json").write_text(
+                json.dumps(artifact.trial_candidate.result)
+            )
+            (root / "lock.json").write_text(
+                json.dumps(
+                    {
+                        "task": {
+                            "digest": artifact.trial_candidate.result[
+                                "_lock_task_digest"
+                            ]
+                        }
+                    }
+                )
+            )
+            (artifact.source_job_dir / "result.json").write_text(
+                json.dumps(artifact.job_payload)
+            )
+        report_path = analysis.source_trial_dir / "analysis.json"
+        report_path.write_text(json.dumps(analysis.report))
+        analysis = replace(
+            analysis,
+            source_report_path=report_path,
+            report_digest=digest_bytes(report_path.read_bytes()),
+            job_digest=digest_bytes(
+                (analysis.source_job_dir / "result.json").read_bytes()
+            ),
+            trial_digest=_artifact_digest(
+                analysis.source_trial_dir / "result.json",
+                analysis.source_trial_dir / "lock.json",
+            ),
+        )
+        frozen.append(
+            replace(
+                trial,
+                analysis=analysis,
+                job_digest=digest_bytes(
+                    (trial.source_job_dir / "result.json").read_bytes()
+                ),
+                trial_digest=_artifact_digest(
+                    trial.source_trial_dir / "result.json",
+                    trial.source_trial_dir / "lock.json",
+                ),
+            )
+        )
+    inventory = replace(
+        inventory, trials=tuple(frozen), publication_dataset_id=publication
+    )
+    await apply_cli_run_import(
+        session,
+        inventory,
+        ADMIN,
+        evidence_policy=policy,
+        storage=LocalFileStorage(tmp_path / "objects"),
+        artifact_cache_root=tmp_path / "cache",
+    )
+    for artifact in inventory.trials:
+        analysis_trial = await session.get(
+            Trial, artifact.analysis.source_analysis_trial_id
+        )
+        reward = await session.scalar(
+            sa.select(TrialReward).where(
+                TrialReward.trial_id == artifact.analysis.source_analysis_trial_id,
+                TrialReward.dimension == "reward",
+            )
+        )
+        assert analysis_trial is not None
+        assert "_ge_attempt_outcome" not in analysis_trial.harbor_payload
+        assert analysis_trial.harbor_payload["agent_result"]["n_input_tokens"] == 0
+        assert (
+            analysis_trial.harbor_payload["_ge_evidence_authority"]
+            == "legacy_unverified"
+        )
+        assert reward is not None and reward.status == "scored" and reward.value == 1.0
