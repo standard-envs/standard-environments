@@ -83,7 +83,11 @@ from ge_api.services.job_log_redaction import (
     purge_revoked_job_log_contexts,
     record_job_log_redaction_context,
 )
-from ge_api.services.jobs import prepare_grading_retry, prepare_task_job
+from ge_api.services.jobs import (
+    WORKER_LOCAL_ENVIRONMENTS,
+    prepare_grading_retry,
+    prepare_task_job,
+)
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.run_groups import fail_fast_queued_run_group_siblings
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
@@ -2483,9 +2487,11 @@ class JobService:
     async def _record_retained_evidence_digests(
         self, session: AsyncSession, job: JobSubmission
     ) -> None:
+        # Every worker-local lane retains its tree here (Codex PR 397 r6: gke
+        # regrades read this digest when the API cannot see the worker's path).
         if (
             job.kind != HARBOR_RUN_KIND
-            or job.environment != "docker"
+            or job.environment not in WORKER_LOCAL_ENVIRONMENTS
             or not job.output_dir
         ):
             return
