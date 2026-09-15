@@ -235,8 +235,8 @@ selected source analysis report, are retained.
 The public grading derivative contains recognized numeric headline rewards and
 an explicit diagnostics-withheld marker, with no invented clause-level results.
 The durable public `TrialAnalysis.report` contains the two supported check
-outcomes without summary, explanations, or rich reference diagnostics. Analysis
-agent traces and final messages remain private; genuine real-agent traces remain
+outcomes without summary, explanations, or rich reference diagnostics. Authorized artifact routes recover available original analysis traces and final
+messages; the derivative alone omits them. Genuine real-agent traces remain
 available with the ordinary credential scrubber. Replay must retain the same
 policy, role, and actual private/public layered-manifest digests; drift is
 rejected before upload rather than silently rewriting existing projection data.

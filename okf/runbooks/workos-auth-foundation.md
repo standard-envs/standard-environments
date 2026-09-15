@@ -337,15 +337,16 @@ check, not additional evidence for the outstanding hosted authentication gates.
 ## Existing-publication evidence CLI authorization
 
 The shared `ge-ingest cli-runs` CLI adds explicit existing-publication evidence
-repair, defaulting that mode to `numeric-grading-v1` public projection; ordinary
-imports retain their `full` default, and explicit policy selection is supported. Apply
+repair. All imports default to `full`; explicit legacy numeric policy selection
+remains supported. Apply
 continues to require a persisted GE administrator identity. Publication/run
 selectors and projection options do not grant a role, adopt another account,
 or replace WorkOS/API-key authentication or GE permission resolution.
 
-Protected imports retain complete original evidence privately, attach numeric
-grading and canonical analysis outcomes publicly, and preserve genuine
-real-agent traces while withholding rich judge and analysis diagnostics.
+Imports retain complete original evidence in existing object storage by default.
+Authorized artifact routes expose available originals, including rich judge and
+analysis diagnostics, even for older explicit numeric projections. Missing or
+unavailable originals leave the retained projection readable.
 Trial-artifact access continues to use the existing trial visibility predicate
 and credential scrubber. A private CAS digest in host-owned import provenance
 is not a capability to read arbitrary objects; the bundle digest lookup still
@@ -357,7 +358,9 @@ snapshot policy remain unchanged.
 ## Retained evidence authorization
 
 Retained originals use existing object storage by default; an optional storage
-override remains available. Public run routes keep the selected display
-projection. Agent access is determined by sandbox mounts and injected credentials,
+override remains available. Authorized public run routes resolve available
+retained originals, including for legacy numeric imports, and fall back to their
+projection when the original is unavailable. Agent access is determined by sandbox
+mounts and injected credentials,
 not by worker-level bucket access. No new bucket, WorkOS/session change, or
 historical evidence migration is required solely to enable numeric repair imports.

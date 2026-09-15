@@ -330,16 +330,13 @@ CAS upload. Selected trials and paired analyzer trials must be completed,
 nonerrored, and finitely graded; exact retained analyzer evidence must include
 supported outcomes for both `reward_hacking` and `task_specification`.
 
-The separate `--evidence-policy numeric-grading-v1` option preserves a complete
-private CAS snapshot and attaches a deterministic public derivative. Real-agent
-trajectory and transcript files remain in the public derivative. Judge logs,
-rich grading sidecars, analysis trajectories/logs, and reference-bearing report
-text remain private. Public grading exposes recognized numeric headline
-rewards; public analysis reports retain supported outcomes for both canonical
-checks without explanations. Metadata states diagnostics were withheld, rather
-than claiming they were originally absent or inventing criterion evidence.
-Ordinary imports default to `full`, with existing snapshot/report behavior;
-explicit existing-publication evidence defaults to `numeric-grading-v1`.
+The explicit legacy `--evidence-policy numeric-grading-v1` option retains a
+complete original and creates a deterministic numeric derivative for indexed
+grading and analysis data. The derivative omits rich diagnostics and records
+those omissions. Authorized artifact routes recover the available original,
+including analysis trajectories, explanations and reference-bearing reports;
+if the original is missing or its store is unavailable, the derivative remains
+readable. All imports default to `full`, including existing-publication repairs.
 
 Original source job, trial lock/result, and analysis report hashes remain in
 `CliJobImport`. Host-owned `JobSubmission.harbor_job_config` projection metadata

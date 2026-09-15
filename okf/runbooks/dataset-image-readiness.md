@@ -205,14 +205,13 @@ Task membership and source/analyzer provenance still fail closed before CAS
 writes; normal image plan/verify, source-build approval, submission, and
 unscoped maintenance gates remain unchanged.
 
-Existing-publication evidence defaults to `numeric-grading-v1`; ordinary imports
-retain their `full` default. An administrator can explicitly select a policy.
-The numeric policy privately retains complete
-original evidence and attaches only numeric grading, canonical analysis check
-outcomes, and genuine real-agent traces. Analysis agent traces and reference
-text are withheld. Existing policy or private/public digest drift is refused
-before upload. Without that option, policy remains `full`; neither policy is
-proof that an image is registry-ready or that a new trial can execute.
+All imports default to `full`, including existing-publication evidence. An
+administrator can explicitly select the legacy numeric policy, which retains
+complete originals and creates a numeric derivative for indexed results.
+Authorized artifact routes recover available originals, including analysis
+traces and reference text; missing or unavailable originals leave the derivative
+readable. Existing policy or digest drift is refused before upload. Neither
+policy proves image readiness or that a new trial can execute.
 
 
 ## Retained evidence storage

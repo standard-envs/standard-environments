@@ -1002,7 +1002,12 @@ async def resolve_trial_artifacts(
                     continue
                 # Missing legacy scope does not identify the original's store.
                 # Keep the valid projection unless the original is actually present.
-                if await candidate.exists(original):
+                try:
+                    original_exists = await candidate.exists(original)
+                except Exception:  # noqa: BLE001 -- keep available projected evidence
+                    logger.warning("retained original lookup failed")
+                    continue
+                if original_exists:
                     output_reference = str(bundle_path(artifact_cache_root, original))
                     output_storage = candidate
                     break

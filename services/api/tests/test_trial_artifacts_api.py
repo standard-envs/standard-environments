@@ -923,6 +923,7 @@ async def test_imported_trial_rematerialises_snapshot_from_object_storage(
 
 @pytest.mark.parametrize("separate_store", [False, True])
 @pytest.mark.parametrize("original_present", [False, True])
+@pytest.mark.parametrize("probe_failure", [False, True])
 async def test_legacy_numeric_projection_reads_available_original(
     client,
     session,
@@ -932,6 +933,7 @@ async def test_legacy_numeric_projection_reads_available_original(
     monkeypatch,
     separate_store: bool,
     original_present: bool,
+    probe_failure: bool,
 ) -> None:
     from ge_core.adapters.local_storage import LocalFileStorage
 
@@ -943,6 +945,7 @@ async def test_legacy_numeric_projection_reads_available_original(
     assert job is not None and job.output_dir is not None
     source = Path(job.output_dir)
     public = api_app.state.services.storage
+    monkeypatch.setattr(api_app.state, "artifact_storage", public, raising=False)
     original_store = (
         LocalFileStorage(tmp_path / "original-objects") if separate_store else public
     )
@@ -968,13 +971,21 @@ async def test_legacy_numeric_projection_reads_available_original(
         }
     }
     await session.flush()
+    if probe_failure:
+        from unittest.mock import AsyncMock
+
+        monkeypatch.setattr(
+            original_store,
+            "exists",
+            AsyncMock(side_effect=ConnectionError("store unavailable")),
+        )
     response = await client.get(
         f"/trials/{trial.trial_id}/artifacts/agent/antigravity-cli.txt",
         headers=as_user(RUNNER),
     )
     assert response.status_code == 200, response.text
     text = response.json()["text"]
-    if original_present:
+    if original_present and not probe_failure:
         assert text != "projection only\n"
         assert LEAKED not in text
     else:
