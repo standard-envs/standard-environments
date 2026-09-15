@@ -41,6 +41,7 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
+    ImageLivenessDep,
 )
 from ge_api.schemas import (
     GradingRetryRead,
@@ -637,6 +638,7 @@ async def retry_trial_grading(
     session: DbSession,
     services: CoreServices,
     trial_id: UUID,
+    image_liveness: ImageLivenessDep,
     body: GradingRetryRequest | None = None,
 ) -> GradingRetryRead:
     request = body or GradingRetryRequest()
@@ -651,6 +653,7 @@ async def retry_trial_grading(
             judge_credential_id=request.judge_credential_id,
             env=request.env,
             gateway_route_lifecycle=services.gateway_route_lifecycle,
+            image_liveness=image_liveness,
         )
     except SpendRefused as exc:
         raise HTTPException(status_code=402, detail=str(exc)) from exc

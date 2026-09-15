@@ -36,6 +36,7 @@ from ge_api.db.tables import (
     Job,
     JobCredential,
     JobGatewayRoute,
+    JobSandboxImage,
     JobSubmission,
     Task,
     Trial,
@@ -2859,10 +2860,14 @@ async def test_grading_retry_applies_requested_judge_selectors(
 
     source.env = [JobEnv(name="REWARDKIT_JUDGE", value="codex")]
     await session.flush()
+    credential = await _openai_key(client)
 
     response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
-        json={"env": {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.4"}},
+        json={
+            "env": {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.4"},
+            "judge_credential_id": credential,
+        },
         headers=as_user("dev-contributor"),
     )
 
@@ -2874,6 +2879,7 @@ async def test_grading_retry_applies_requested_judge_selectors(
         "REWARDKIT_MODEL": "gpt-5.4",
     }
     assert {row.name: row.value for row in source.env} == {"REWARDKIT_JUDGE": "codex"}
+    assert replacement.credential_for(CredentialRole.JUDGE) == UUID(credential)
 
     refused = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
@@ -2943,6 +2949,188 @@ async def test_grading_retry_refuses_a_judge_credential_from_another_provider(
         "judge credential provider openrouter cannot serve REWARDKIT_JUDGE=codex "
         "(openai required)"
     )
+
+
+async def _openai_key(client, label: str = "openai-key") -> str:
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": label,
+            "secret": "sk-proj-" + "R7mQ4xZ" * 7,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    return str(created.json()["credential_id"])
+
+
+async def test_a_cli_judge_without_any_credential_is_refused_before_enqueue(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 394 r1: a credentialless source plus REWARDKIT_JUDGE=codex with
+    no judge_credential_id would enqueue a grader that cannot authenticate."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="cli-judge-nocred"
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": "codex"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"] == (
+        "REWARDKIT_JUDGE=codex needs a judge credential (openai)"
+    )
+
+
+async def test_a_provider_route_judge_is_paired_with_its_provider_credential(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 394 r1: `openrouter/<model>` resolves to the openrouter row by
+    its route prefix, so an OpenAI key is refused and no key at all is refused."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="route-judge"
+    )
+    openai_key = await _openai_key(client, "route-openai")
+
+    mismatched = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={
+            "env": {"REWARDKIT_JUDGE": "openrouter/x-ai/grok-4"},
+            "judge_credential_id": openai_key,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    missing = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": "openrouter/x-ai/grok-4"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert mismatched.status_code == 409, mismatched.text
+    assert mismatched.json()["detail"] == (
+        "judge credential provider openai cannot serve "
+        "REWARDKIT_JUDGE=openrouter/x-ai/grok-4 (openrouter required)"
+    )
+    assert missing.status_code == 409, missing.text
+    assert missing.json()["detail"] == (
+        "REWARDKIT_JUDGE=openrouter/x-ai/grok-4 needs a judge credential (openrouter)"
+    )
+
+
+async def test_the_latest_finished_grading_replacement_is_the_one_reported(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 394 r1: once every finished replacement allows another, an
+    older success must not outrank a newer failure in the trial's projection."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="latest-replacement"
+    )
+    first = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    assert first.status_code == 202, first.text
+    succeeded = await session.get(JobSubmission, first.json()["job_id"])
+    assert succeeded is not None
+    succeeded.status = RunStatus.SUCCEEDED
+    succeeded.finished_at = datetime.now(UTC) - timedelta(hours=1)
+    await session.flush()
+    second = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading", headers=as_user("dev-contributor")
+    )
+    assert second.status_code == 202, second.text
+    failed = await session.get(JobSubmission, second.json()["job_id"])
+    assert failed is not None
+    failed.status = RunStatus.FAILED
+    failed.failure_stage = "grader"
+    failed.failure_reason = "grader_transport"
+    failed.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+
+    assert detail.json()["grading_retry_job_id"] == second.json()["job_id"]
+    assert detail.json()["grading_retry_job_status"] == "failed"
+    assert detail.json()["grading_retryable"] is True
+
+
+async def test_a_remote_regrade_rechecks_the_copied_sandbox_images(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 394 r1: a frozen registry image deleted since the source ran
+    is refused at requeue, as the agent and run-group retries already do."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="remote-dead-image"
+    )
+    source.environment = "gcpbatch"
+    source.output_dir = None
+    source.retained_output_ref = _remote_ref(source.job_id)
+    source.harbor_job_config = {
+        **source.harbor_job_config,
+        "agents": [{"name": "nop"}],
+        "n_attempts": 1,
+    }
+    gone = "us-east1-docker.pkg.dev/p/ge/ds-env@sha256:" + "e" * 64
+    await session.refresh(source, ["sandbox_images"])
+    source.sandbox_images.append(
+        JobSandboxImage(reference="ds-env:1", registry_reference=gone)
+    )
+    await session.flush()
+
+    async def liveness(_refs: set[str]) -> set[str]:
+        return {gone}
+
+    previous = getattr(api_app.state, "image_liveness", None)
+    api_app.state.image_liveness = liveness
+    try:
+        response = await client.post(
+            f"/trials/{trial.trial_id}/retry-grading",
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.state.image_liveness = previous
+
+    assert response.status_code == 409, response.text
+    assert "no longer live in the registry" in response.json()["detail"]
+    assert "ds-env:1" in response.json()["detail"]
+
+
+async def test_an_awsbatch_source_is_refused_because_its_lane_has_no_regrade(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """Codex PR 394 r1: AwsBatchRunner has no foreign-CAS grading-only path and
+    the replacement would fail `aws_resources_complete`; the lane row says no."""
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="awsbatch"
+    )
+    source.environment = "awsbatch"
+    source.output_dir = None
+    source.retained_output_ref = _remote_ref(source.job_id)
+    # `aws_resources_complete` (20260905_0100): an AWS row carries its sizing.
+    source.sandbox_vcpus = 2
+    source.sandbox_memory_mib = 4096
+    source.sandbox_disk_gib = 100
+    await session.flush()
+
+    detail = await client.get(
+        f"/trials/{trial.trial_id}", headers=as_user("dev-contributor")
+    )
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        headers=as_user("dev-contributor"),
+    )
+
+    expected = "the awsbatch lane has no grader-only regrade"
+    assert detail.json()["grading_retryable"] is False
+    assert detail.json()["grading_retry_reason"] == expected
+    assert response.status_code == 409
+    assert response.json()["detail"] == expected
 
 
 def _remote_ref(job_id: UUID) -> str:

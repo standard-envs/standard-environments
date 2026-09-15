@@ -224,6 +224,9 @@ class ExecutionLane:
     #: False when the lane structurally refuses an unreviewed draft subject
     #: (229d) -- AWS Batch runs `ReviewState.ACCEPTED` tasks only.
     accepts_drafts: bool = True
+    #: False while the lane's runner has no grader-only path over a retained
+    #: `cas:` output (AwsBatchRunner.submit always starts an agent phase).
+    grader_only_regrade: bool = True
 
 
 EXECUTION_LANES: tuple[ExecutionLane, ...] = (
@@ -254,6 +257,7 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         ),
         slot_ceiling=lambda settings: settings.awsbatch.max_group_slots,
         accepts_drafts=False,
+        grader_only_regrade=False,
     ),
 )
 

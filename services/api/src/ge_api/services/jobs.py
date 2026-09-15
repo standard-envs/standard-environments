@@ -116,11 +116,8 @@ from ge_core.models.credential import (
     CredentialRole,
     credential_source_for,
 )
-from ge_core.models.model_providers import (
-    MODEL_PROVIDERS,
-    ModelProvider,
-    ModelSurface,
-)
+from ge_core.models.job_env import judge_provider_for_selector
+from ge_core.models.model_providers import ModelProvider, ModelSurface
 from ge_core.models.model_shapes import (
     is_self_hosted_alias,
     is_self_hosted_judge_route,
@@ -1075,6 +1072,7 @@ async def retry_grading_job(
     judge_credential_id: UUID | None = None,
     env: Mapping[str, str] | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
+    image_liveness: ImageLiveness | None = None,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. Any
     retained trial qualifies; *env* may pick another reviewed judge."""
@@ -1149,6 +1147,16 @@ async def retry_grading_job(
             "it cannot be combined with a judge credential"
         )
     selected_judge_id = judge_credential_id or source_judge
+    judge_row = judge_provider_for_selector(judge_selector)
+    if (
+        judge_row is not None
+        and judge_row.credential_kinds
+        and selected_judge_id is None
+    ):
+        raise JobSubmissionRefused(
+            f"REWARDKIT_JUDGE={judge_selector} needs a judge credential "
+            f"({judge_row.credential_provider.value})"
+        )
     credentials: list[JobCredential] = []
     if selected_judge_id is not None:
         try:
@@ -1180,6 +1188,8 @@ async def retry_grading_job(
     )
     grading_estimate = source.estimated_usd or 0.0
     await enforce_ceiling(meter, user_id=submitted_by, estimated_usd=grading_estimate)
+    if reason := await dead_sandbox_image_reason(session, source, image_liveness):
+        raise JobSubmissionRefused(reason)
     replacement_job_id = uuid4()
     gateway_route = await _retry_gateway_route(
         session,
@@ -1260,6 +1270,10 @@ def grading_source_refusal(source: JobSubmission | None) -> str | None:
         return GRADING_SOURCE_KIND_REFUSAL
     if source.environment == "docker":
         return None if source.output_dir is not None else GRADING_OUTPUTS_UNAVAILABLE
+    from ge_api.services.run_group_lanes import lane_for  # lanes import jobs
+
+    if not lane_for(source.environment).grader_only_regrade:
+        return f"the {source.environment} lane has no grader-only regrade"
     if source.retained_output_ref is None:
         return GRADING_OUTPUTS_UNAVAILABLE
     if not single_slot_config(source.harbor_job_config):
@@ -1310,10 +1324,10 @@ def _regrade_env(
 def _judge_credential_refusal(
     judge_selector: str | None, credential: UserCredential
 ) -> str | None:
-    """A CLI judge only runs on its own provider's credential (registry row)."""
-    row = MODEL_PROVIDERS.get(judge_selector or "")
+    """A judge only runs on its own provider's credential (registry row)."""
+    row = judge_provider_for_selector(judge_selector)
     if row is None:
-        return None  # routed judges (`openai/<alias>`) carry no CLI row
+        return None
     if (
         row.credential_provider is credential.provider
         and credential.kind in row.credential_kinds
@@ -1326,13 +1340,11 @@ def _judge_credential_refusal(
 
 
 def grading_replacement_order() -> tuple[sa.ColumnElement[Any], ...]:
+    """The active replacement first; otherwise the most recently finished,
+    whatever its outcome (Codex PR 394 r1: a new failure outranks an old success)."""
     priority = sa.case(
-        (
-            JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
-            0,
-        ),
-        (JobSubmission.status == RunStatus.SUCCEEDED, 1),
-        else_=2,
+        (JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)), 0),
+        else_=1,
     )
     return (
         priority.asc(),
