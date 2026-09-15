@@ -18,7 +18,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
@@ -85,6 +85,12 @@ export function TrialGradingRetryControl({
   const state = useQuery({
     queryKey: ["trial", trialId, "grading-retry", devUserId],
     queryFn: () => fetchTrialRetryState(trialId),
+    // Refetch-on-focus is off app-wide; poll while a replacement is queued or
+    // running so the chip, score and actions move without a remount.
+    refetchInterval: (query) => {
+      const status = query.state.data?.replacementStatus;
+      return status === "pending" || status === "running" ? 1500 : false;
+    },
   });
   const retry = useMutation({
     mutationFn: (request: GradingRetryRequest) =>
@@ -96,6 +102,18 @@ export function TrialGradingRetryControl({
       });
     },
   });
+  const replacementStatusNow = state.data?.replacementStatus ?? null;
+  const wasActive = useRef(false);
+  useEffect(() => {
+    const isActive =
+      replacementStatusNow === "pending" || replacementStatusNow === "running";
+    if (wasActive.current && !isActive) {
+      // The replacement just finished: the verifier, traces and outputs it
+      // rewrote are stale until re-read.
+      void queryClient.invalidateQueries({ queryKey: ["trial", trialId] });
+    }
+    wasActive.current = isActive;
+  }, [queryClient, replacementStatusNow, trialId]);
 
   if (state.isError) {
     return (
@@ -105,7 +123,8 @@ export function TrialGradingRetryControl({
     );
   }
   if (!state.data) return null;
-  const { replacementJobId, replacementStatus, attemptFailure } = state.data;
+  const { replacementJobId, replacementStatus, attemptFailure, judgeSwitchable } =
+    state.data;
   const active = replacementStatus === "pending" || replacementStatus === "running";
   const replacement = replacementJobId ? (
     <Link href={`/runs?q=${encodeURIComponent(replacementJobId)}`} className="inline-flex">
@@ -141,27 +160,35 @@ export function TrialGradingRetryControl({
           same judge will fail again
         </span>
       ) : null}
-      {pickingJudge ? (
-        <JudgeRegradePicker
-          devUserId={devUserId}
-          pending={retry.isPending}
-          onSubmit={(request) => retry.mutate(request)}
-          onCancel={() => setPickingJudge(false)}
-        />
-      ) : (
-        <>
-          <Button disabled={retry.isPending} onClick={() => retry.mutate({})}>
-            {retry.isPending ? "Retrying…" : "Retry grading"}
-          </Button>
+      {repeats ? null : (
+        <Button disabled={retry.isPending} onClick={() => retry.mutate({})}>
+          {retry.isPending ? "Retrying…" : "Retry grading"}
+        </Button>
+      )}
+      {judgeSwitchable ? (
+        <span className="relative inline-flex">
           <Button
             variant="ghost"
             disabled={retry.isPending}
-            onClick={() => setPickingJudge(true)}
+            aria-expanded={pickingJudge}
+            onClick={() => setPickingJudge((open) => !open)}
           >
             Change judge
           </Button>
-        </>
-      )}
+          {pickingJudge ? (
+            <JudgeRegradePicker
+              devUserId={devUserId}
+              pending={retry.isPending}
+              onSubmit={(request) => retry.mutate(request)}
+              onCancel={() => setPickingJudge(false)}
+            />
+          ) : null}
+        </span>
+      ) : repeats ? (
+        <span className="font-mono text-[10.5px] text-faint">
+          the self-hosted judge of this run cannot be switched on a regrade; launch a new run
+        </span>
+      ) : null}
       {retry.error ? (
         <span className="font-mono text-[10.5px] text-err">
           {retry.error.message}
@@ -206,9 +233,11 @@ function JudgeRegradePicker({
       judge.judgeEffort,
       judge.judgeCredentialId,
     );
+  // Anchored below the header row: the trial header is a fixed 45px strip
+  // inside an overflow-hidden grid, so an inline picker would be clipped.
   return (
     <div
-      className="flex flex-wrap items-end gap-2"
+      className="absolute right-0 top-full z-20 mt-1 grid w-[min(92vw,560px)] gap-2 rounded-[var(--radius)] border border-border bg-panel p-3 shadow-lg"
       role="group"
       aria-label="Regrade judge"
     >

@@ -228,6 +228,107 @@ it("hides credentialless self-hosted judges from the regrade picker", async () =
   vi.restoreAllMocks();
 });
 
+it("does not offer the same-judge retry when the failure would repeat", async () => {
+  // Codex PR 395 r3: a non-retryable verifier failure retried as-is only
+  // spends compute on a predictable failure; the judge has to change.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        grading_retryable: true,
+        grading_retry_reason: null,
+        grading_retry_job_id: null,
+        attempt_failure: {
+          phase: "verifier",
+          code: "judge_credential_unusable",
+          message: "401 unauthorized",
+          retryable: false,
+        },
+      }),
+    ),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  expect(
+    await screen.findByRole("button", { name: "Change judge" }),
+  ).toBeEnabled();
+  expect(
+    screen.queryByRole("button", { name: "Retry grading" }),
+  ).not.toBeInTheDocument();
+});
+
+it("hides judge switching when the server says the source judge cannot change", async () => {
+  // Codex PR 395 r3: a self-hosted source judge grades through a gateway
+  // route a regrade only clones; the API reports it as not switchable.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        grading_retryable: true,
+        grading_retry_reason: null,
+        grading_retry_job_id: null,
+        grading_judge_switchable: false,
+      }),
+    ),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  expect(
+    await screen.findByRole("button", { name: "Retry grading" }),
+  ).toBeEnabled();
+  expect(
+    screen.queryByRole("button", { name: "Change judge" }),
+  ).not.toBeInTheDocument();
+});
+
+it("polls an active replacement to its terminal state without a remount", async () => {
+  // Codex PR 395 r3: refetch-on-focus is off app-wide, so the chip must poll.
+  let reads = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      reads += 1;
+      return Response.json({
+        grading_retryable: reads >= 2,
+        grading_retry_reason: reads >= 2 ? null : "grading replacement is active",
+        grading_retry_job_id: "26af7554-ad7d-4141-b9bb-d31b12933aa0",
+        grading_retry_job_status: reads >= 2 ? "succeeded" : "pending",
+      });
+    }),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  expect(
+    await screen.findByRole("link", { name: "retrying grading" }),
+  ).toBeInTheDocument();
+  expect(
+    await screen.findByRole("link", { name: "grading retry succeeded" }, { timeout: 5000 }),
+  ).toBeInTheDocument();
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["trial", TRIAL] });
+});
+
 it("offers another regrade beside a finished replacement", async () => {
   vi.stubGlobal(
     "fetch",

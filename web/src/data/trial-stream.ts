@@ -982,6 +982,9 @@ const trialRetryStateSchema = z.object({
     .nullable()
     .default(null),
   attempt_failure: attemptFailureSchema.nullable().default(null),
+  /** False when the source judge is a self-hosted route a regrade can only
+   *  clone, never replace (absent on older servers: assume switchable). */
+  grading_judge_switchable: z.boolean().default(true),
 });
 
 export interface TrialAttemptFailure {
@@ -1005,6 +1008,7 @@ export interface TrialRetryState {
     | "cancelled"
     | null;
   readonly attemptFailure: TrialAttemptFailure | null;
+  readonly judgeSwitchable: boolean;
 }
 
 /** What a regrade may change: the judge credential and the reviewed judge
@@ -1026,6 +1030,7 @@ export async function fetchTrialRetryState(
     replacementJobId: wire.grading_retry_job_id,
     replacementStatus: wire.grading_retry_job_status,
     attemptFailure: wire.attempt_failure,
+    judgeSwitchable: wire.grading_judge_switchable,
   };
 }
 
