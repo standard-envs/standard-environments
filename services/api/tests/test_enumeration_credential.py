@@ -13,16 +13,21 @@ from ge_core.models.model_providers import MODEL_PROVIDERS
 
 API = CredentialKind.API_KEY
 OAUTH = CredentialKind.OAUTH_SUBSCRIPTION
+API_KEY = CredentialKind.API_KEY
 
 
 def _cred(
-    kind: CredentialKind, *, default: bool = False, label: str = ""
+    kind: CredentialKind,
+    *,
+    default: bool = False,
+    label: str = "",
+    provider: CredentialProvider = CredentialProvider.ANTHROPIC,
 ) -> UserCredential:
     """Row shape per `ge_api.services.credentials.register_credential`, no DB."""
     return UserCredential(
         credential_id=uuid4(),
         user_id="dev-contributor",
-        provider=CredentialProvider.ANTHROPIC,
+        provider=provider,
         kind=kind,
         label=label or kind.value,
         secret_ref=f"vault/{uuid4()}",
@@ -73,6 +78,21 @@ def test_enumeration_credential_rule(held, selected_index, expected) -> None:
 def test_a_row_with_no_catalog_kinds_never_enumerates_by_credential() -> None:
     creds = [_cred(OAUTH, default=True)]
     assert (
-        enumeration_credential(MODEL_PROVIDERS["codex"], creds, selected=creds[0])
+        enumeration_credential(MODEL_PROVIDERS["agy"], creds, selected=creds[0]) is None
+    )
+
+
+def test_codex_enumerates_with_the_api_key_even_when_oauth_is_selected() -> None:
+    """Codex catalog from the OpenAI API (2026-09-14): the subscription launches,
+    the key lists the models; without a key nothing enumerates (CLI fallback)."""
+    openai = CredentialProvider.OPENAI
+    oauth = _cred(OAUTH, default=True, provider=openai)
+    key = _cred(API_KEY, default=False, provider=openai)
+    chosen = enumeration_credential(
+        MODEL_PROVIDERS["codex"], [oauth, key], selected=oauth
+    )
+    assert chosen is not None and chosen.credential_id == key.credential_id
+    assert (
+        enumeration_credential(MODEL_PROVIDERS["codex"], [oauth], selected=oauth)
         is None
     )

@@ -11,7 +11,7 @@ tags:
   - model-gateway
   - ssrf
   - litellm
-timestamp: "2026-09-08T14:00:00Z"
+timestamp: "2026-09-15T12:52:57Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/models/self_hosted.py"
@@ -20,9 +20,9 @@ sources:
   - "services/api/src/ge_api/services/relay_plugin.py"
   - "infra/relay/frps.toml"
 verified:
-  by: "claude/lane-193"
-  at: "2026-09-08T14:00:00Z"
-  method: "source review; re-attested for ticket 193, which added a catalog_public declarative field to model_providers.py (set only on the openrouter row) alongside the self-hosted row this ADR governs, without changing the self-hosted relay decision, its row, or its credential-derived catalog"
+  by: "controller"
+  at: "2026-09-15T12:52:57Z"
+  method: "PR 391 r2: codex catalog composite rules; CLI readers share a bounded reaper; then as before: PR 391 r1: codex catalog composite filter + CLI reader cancellation cleanup; then as before: codex catalog from the OpenAI API: CodexModelsCatalog composite + codex row enumerating kind; core and roster suites green; then as before: source review; re-attested for ticket 193, which added a catalog_public declarative field to model_providers.py (set only on the openrouter row) alongside the self-hosted row this ADR governs, without changing the self-hosted relay decision, its row, or its credential-derived catalog"
   status: pass
 stale_after: "2027-09-02"
 related:

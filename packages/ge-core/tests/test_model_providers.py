@@ -185,3 +185,13 @@ async def test_adding_a_provider_is_one_row_served_by_both_surfaces() -> None:
         "fakeai/fake-1"
     ]
     assert service.provider_for_harness("fakeai-cli") is providers["fakeai"]
+
+
+def test_codex_enumerates_its_catalog_with_the_account_api_key() -> None:
+    """Codex catalog from the OpenAI API (2026-09-14): the row names the API key as
+    the only enumerating kind, so an OAuth launch credential still lists API models."""
+    from ge_core.models.credential import CredentialKind
+
+    assert MODEL_PROVIDERS["codex"].catalog_credential_kinds == (
+        CredentialKind.API_KEY,
+    )

@@ -3867,3 +3867,98 @@ async def test_roster_says_which_agents_accept_a_model_effort(
     assert by_name["codex"]["accepts_model_effort"] is True
     assert by_name["aider"]["accepts_model_effort"] is False
     assert by_name["claude-code"]["accepts_model_effort"] is False
+
+
+async def test_an_oauth_choice_keeps_its_cli_catalog_when_a_sibling_key_is_rejected(
+    api_app,
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+) -> None:
+    """Codex (PR 391 r3): the account API key enumerates for codex, but when the
+    provider rejects it the OAuth choice falls back to its own CLI list; the
+    API-key choice keeps showing the rejection."""
+    from ge_api.deps import get_model_catalogs
+    from ge_core.adapters.model_catalogs import CodexModelsCatalog
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
+
+    row = MODEL_PROVIDERS["codex"]
+
+    class _FakeCli:
+        async def list_models(self, credential, freshness) -> ModelCatalog:
+            del credential, freshness
+            return ModelCatalog(
+                provider=row.credential_provider,
+                credential_id=None,
+                endpoint="codex debug models",
+                freshness=CatalogFreshness.FRESH,
+                models=(
+                    CatalogModel(
+                        provider_model_id="gpt-5.5",
+                        harbor_model_name=row.harbor_model_name("gpt-5.5"),
+                        display_name="gpt-5.5",
+                    ),
+                ),
+                observed_at=None,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=1,
+            )
+
+    def codex(provider, secret_store, *, refresh_seconds, platform_key):
+        return CodexModelsCatalog(
+            provider,
+            secret_store,
+            refresh_seconds=refresh_seconds,
+            transport=httpx.AsyncClient(
+                transport=httpx.MockTransport(
+                    lambda r: httpx.Response(401, content=b"{}")
+                )
+            ),
+            platform_key=platform_key,
+            cli_catalog=_FakeCli(),
+        )
+
+    await _register(
+        client,
+        users,
+        provider="openai",
+        kind="api_key",
+        label="dead key",
+        secret="sk-proj-" + "Vx3Kq9m" * 7,
+    )
+    oauth_id = await _register(
+        client,
+        users,
+        provider="openai",
+        kind="oauth_subscription",
+        label="codex subscription",
+        secret=json.dumps(
+            {
+                "tokens": {
+                    "access_token": "eyJhbGciOiJSUzI1NiJ9.payload.signature",
+                    "refresh_token": "rt_" + "E4pLm7q" * 6,
+                }
+            }
+        ),
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        build_model_catalog_service(
+            _NoOpenRouterGateway(),
+            secret_store=api_app.state.services.secrets,
+            http_adapters={"codex": codex},
+        )
+    )
+    try:
+        live = await client.get("/agents", headers=as_user(users["contributor"]))
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+    assert live.status_code == 200, live.text
+    codex_item = next(i for i in live.json()["items"] if i["name"] == "codex")
+    by_kind = {c["kind"]: c for c in codex_item["credential_choices"]}
+    assert by_kind["oauth_subscription"]["credential_id"] == oauth_id
+    assert by_kind["oauth_subscription"]["model_catalog"]["choices"] == [
+        "openai/gpt-5.5"
+    ]
+    assert by_kind["api_key"]["model_catalog"]["choices"] == []
+    assert by_kind["api_key"]["model_catalog"]["reason"] == "credential_unusable"
