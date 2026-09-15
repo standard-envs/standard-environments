@@ -486,6 +486,9 @@ async def test_lane_readiness_lists_every_registered_lane_in_order(
     aws = _lanes(response)["awsbatch"]
     assert aws["label"] == "AWS Batch"
     assert aws["supports_parallelism"] is True
+    # 415: only the VM-booting lane offers a boot disk size.
+    assert _lanes(response)["gcpbatch"]["sizes_boot_disk"] is True
+    assert aws["sizes_boot_disk"] is False
     assert aws["ready"] is False
     assert "GE_AWSBATCH__ENABLED is false" in aws["reason"]
 
@@ -1158,6 +1161,7 @@ async def test_default_retry_authority_accepts_a_legacy_request_digest(
     # A genuine pre-154 row predates `model_effort` (PR 384) and has no key at all.
     legacy_intent["run"].pop("model_effort")
     legacy_intent["run"].pop("agent_options")
+    legacy_intent["run"]["sandbox"].pop("disk_gb")  # 415: absent pre-415
     legacy_intent["selection"]["task_ids"] = sorted(
         legacy_intent["selection"]["task_ids"]
     )
@@ -7618,3 +7622,93 @@ async def test_automatic_grader_retry_inherits_only_verified_log_context(
             await load_job_log_redaction_materials(
                 session, services.secrets, job.job_id
             )
+
+
+def test_sandbox_disk_gb_is_gcpbatch_only_and_bounded() -> None:
+    """Ticket 415: a launch may size the gcpbatch boot disk (30..2000 GB, the
+    stock image is 30); other lanes take no disk, and the kwargs carry it."""
+    import pydantic
+
+    from ge_api.schemas import SandboxSelection
+
+    sized = SandboxSelection(provider="gcpbatch", disk_gb=80)
+    assert sized.kwargs()["disk_gb"] == 80
+    assert "disk_gb" not in SandboxSelection(provider="gcpbatch").kwargs()
+    with pytest.raises(pydantic.ValidationError):
+        SandboxSelection(provider="docker", disk_gb=80)
+    with pytest.raises(pydantic.ValidationError):
+        SandboxSelection(provider="gcpbatch", disk_gb=20)
+
+
+def test_a_job_row_disk_reaches_runner_kwargs_and_the_fingerprint_only_when_set() -> (
+    None
+):
+    """Ticket 415: the stored `sandbox_disk_gib` rides back to the runner as
+    `disk_gb`; the comparison fingerprint names it only when set, so historical
+    groups keep their digests."""
+    from ge_api.db.tables import JobSubmission
+
+    row = JobSubmission(
+        environment="gcpbatch",
+        sandbox_project_id="proj",
+        sandbox_region="us-east1",
+        sandbox_disk_gib=80,
+    )
+    assert row.environment_kwargs["disk_gb"] == 80
+    bare = JobSubmission(
+        environment="gcpbatch", sandbox_project_id="proj", sandbox_region="us-east1"
+    )
+    assert "disk_gb" not in bare.environment_kwargs
+
+    def snapshot(disk: int | None) -> run_groups_service.ExecutionSnapshot:
+        return run_groups_service.ExecutionSnapshot(
+            targets=(("codex", "openai/gpt-5.5"),),
+            credentials=(),
+            env=(),
+            gateway=None,
+            n_attempts=1,
+            environment="gcpbatch",
+            sandbox_project_id="proj",
+            sandbox_region="us-east1",
+            sandbox_machine_type=None,
+            sandbox_provisioning_model=None,
+            sandbox_disk_gb=disk,
+        )
+
+    sized = run_groups_service._canonical_environment(snapshot(80), [], [])
+    plain = run_groups_service._canonical_environment(snapshot(None), [], [])
+    assert sized["disk_gb"] == 80
+    assert "disk_gb" not in plain
+    assert set(plain) == {
+        "provider",
+        "project_id",
+        "region",
+        "machine_type",
+        "provisioning_model",
+        "task_images",
+        "dataset_images",
+    }
+
+
+def test_canonical_intent_drops_an_unset_disk_and_keeps_a_named_one() -> None:
+    """Ticket 415: `sandbox.disk_gb: null` never enters the request digest, so a
+    replay of a pre-415 group still matches; a named disk is intent."""
+    dataset_id = str(uuid4())
+
+    def request(sandbox: dict) -> RunGroupSubmitRequest:
+        return RunGroupSubmitRequest.model_validate(
+            {
+                "dataset_id": dataset_id,
+                "selection": {"mode": "all"},
+                "idempotency_key": "k",
+                "run": {"agents": ["codex"], "sandbox": sandbox},
+            }
+        )
+
+    plain = run_groups_service._canonical_run_intent(request({"provider": "gcpbatch"}))
+    assert plain["run"]["sandbox"]["provider"] == "gcpbatch"
+    assert "disk_gb" not in plain["run"]["sandbox"]
+    sized = run_groups_service._canonical_run_intent(
+        request({"provider": "gcpbatch", "disk_gb": 80})
+    )
+    assert sized["run"]["sandbox"]["disk_gb"] == 80

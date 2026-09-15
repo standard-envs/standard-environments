@@ -1711,6 +1711,65 @@ describe("platform jobs", () => {
     });
   });
 
+  it("uses UUID-shaped fixture identity so the API can verify it without guessing", () => {
+    expect(z.string().uuid().safeParse(fixtures.TASK_ID).success).toBe(true);
+  });
+
+  it("names the gcpbatch boot disk on the sandbox (ticket 415)", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            job_id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+            task_id: fixtures.TASK_ID,
+            submitted_at: "2026-08-19T09:00:00Z",
+            kind: "harbor_run",
+            status: "pending",
+            estimated_usd: 1.5,
+            trial_ids: [],
+          }),
+          { status: 202, headers: { "content-type": "application/json" } },
+        ),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    const job = await client.startRun({
+      taskId: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      agent: "codex",
+      model: "openai/gpt-5.4",
+      credentialId: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+      sandbox: "gcpbatch",
+      sandboxDiskGb: 80,
+    });
+
+    expect(job).toMatchObject({
+      id: "7db115b0-5575-4d8a-a6f1-dd2481988ceb",
+      submittedAt: "2026-08-19T09:00:00Z",
+      status: "pending",
+      estimatedUsd: 1.5,
+      trialIds: [],
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const [url, init] = fetch.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe(apiUrl("/jobs"));
+    expect(init.method).toBe("POST");
+    expect(init.headers).toMatchObject({ "content-type": "application/json" });
+    expect(JSON.parse(init.body as string)).toEqual({
+      task_id: "138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
+      agents: ["codex"],
+      models: ["openai/gpt-5.4"],
+      credential_id: "9a9e3327-38ae-451e-a486-cebc7ce60ff5",
+      sandbox: { provider: "gcpbatch", disk_gb: 80 },
+    });
+  });
+
   it("sends launch options as agent_options on a single-agent run (layer 3)", async () => {
     const fetch = vi
       .fn()

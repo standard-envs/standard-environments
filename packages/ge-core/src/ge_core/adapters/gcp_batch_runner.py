@@ -917,6 +917,7 @@ class GcpBatchRunner:
         subnetwork: str | None = None,
         skip_quota_check: bool = False,
         runner_image: str | None = None,
+        boot_disk_gb: int | None = None,
     ) -> BatchJobRequest:
         s = self._settings
         assert s.project and s.region and s.bucket and s.runner_image
@@ -949,7 +950,7 @@ class GcpBatchRunner:
             secret_env={SECRET_ENV_NAME: secret_version},
             plain_env={"GE_RUNNER_IMAGE": runner_image},
             boot_image=boot_image,
-            boot_disk_gb=s.boot_disk_gb,
+            boot_disk_gb=boot_disk_gb or s.boot_disk_gb,
             provisioning_model=provisioning_model,
             service_account=s.runner_service_account,
             machine_type=machine_type,
@@ -1036,6 +1037,7 @@ class GcpBatchRunner:
         machine_types: Iterable[str],
         *,
         provisioning_model: str = "STANDARD",
+        boot_disk_gb: int | None = None,
     ) -> dict[str, dict[int, EligibleCandidate]]:
         s = self._settings
         out: dict[str, dict[int, EligibleCandidate]] = {}
@@ -1052,6 +1054,7 @@ class GcpBatchRunner:
                 machine_type=machine_type,
                 vm_count=1,
                 provisioning_model=provisioning_model,
+                boot_disk_gb=boot_disk_gb,
             )
             out[machine_type] = {e.index: e for e in found}
         return out
@@ -1072,6 +1075,7 @@ class GcpBatchRunner:
             clients,
             [requested, *(m for c in s.placements for m in c.machine_types)],
             provisioning_model=self._provisioning_of(typed),
+            boot_disk_gb=self._boot_disk_of(typed),
         )
         out: list[_Position] = []
         for index, candidate in enumerate(s.placements):
@@ -1395,6 +1399,7 @@ class GcpBatchRunner:
                 if typed.machine_type_requested
                 else None,
                 provisioning_model=self._provisioning_of(typed),
+                boot_disk_gb=self._boot_disk_of(typed),
             )
             if clients.capacity is not None
             else None
@@ -1559,6 +1564,7 @@ class GcpBatchRunner:
             machine_type=hold.machine_type if hold else position.machine_type,
             boot_image=self._boot_image_of(typed),
             provisioning_model=self._provisioning_of(typed),
+            boot_disk_gb=self._boot_disk_of(typed),
             attempt=attempt,
             region=position.region,
             subnetwork=position.subnetwork,
@@ -1832,6 +1838,7 @@ class GcpBatchRunner:
         provisioning_model = str(
             kwargs.get("provisioning_model") or s.provisioning_model
         ).upper()
+        boot_disk_gb = int(kwargs.get("disk_gb") or s.boot_disk_gb)
         # Deciding (KTD5): no Compute or Batch call yet; `status()` places it.
         typed = GcpBatchHandle(
             job_id=spec.job_id,
@@ -1841,6 +1848,7 @@ class GcpBatchRunner:
             machine_type=machine_type,
             machine_type_requested=machine_type_requested,
             boot_image=boot_image,
+            boot_disk_gb=boot_disk_gb,
             provisioning_model=provisioning_model,
             phase=BatchPhase.AGENT,
             secret_id=secret_id,
@@ -1940,6 +1948,7 @@ class GcpBatchRunner:
         provisioning_model = str(
             kwargs.get("provisioning_model") or s.provisioning_model
         ).upper()
+        boot_disk_gb = int(kwargs.get("disk_gb") or s.boot_disk_gb)
         typed = GcpBatchHandle(
             job_id=spec.job_id,
             project=s.project,
@@ -1948,6 +1957,7 @@ class GcpBatchRunner:
             machine_type=machine_type,
             machine_type_requested=machine_type_requested,
             boot_image=boot_image,
+            boot_disk_gb=boot_disk_gb,
             provisioning_model=provisioning_model,
             phase=BatchPhase.GRADER,
             secret_id=secret_id,
@@ -2023,6 +2033,9 @@ class GcpBatchRunner:
 
     def _boot_image_of(self, typed: GcpBatchHandle) -> str:
         return typed.boot_image or self._settings.boot_image
+
+    def _boot_disk_of(self, typed: GcpBatchHandle) -> int:
+        return typed.boot_disk_gb or self._settings.boot_disk_gb
 
     def _provisioning_of(self, typed: GcpBatchHandle) -> str:
         return typed.provisioning_model or self._settings.provisioning_model

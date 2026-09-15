@@ -5407,3 +5407,19 @@ async def test_two_concurrent_terminal_polls_of_a_regrade_keep_the_source_layout
     assert first.error is None and second.error is None
     agent_tree = h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(source_job_id)
     assert json.loads((agent_tree / "result.json").read_text())["phase"] == "agent"
+
+
+async def test_a_launch_names_its_boot_disk_and_the_default_is_fifty(
+    tmp_path: Path,
+) -> None:
+    """Ticket 415: `disk_gb` in the sandbox kwargs sizes the VM boot disk and is
+    kept on the handle; absent, the settings default (50 GB, not 100) applies."""
+    sized = Harness(tmp_path / "sized")
+    handle = await sized.launch(sized.spec(disk_gb="80"))
+    assert sized.batch.requests[0].boot_disk_gb == 80
+    assert _typed(handle).boot_disk_gb == 80
+
+    plain = Harness(tmp_path / "plain")
+    assert plain.settings.boot_disk_gb == 50
+    await plain.launch(plain.spec())
+    assert plain.batch.requests[0].boot_disk_gb == 50

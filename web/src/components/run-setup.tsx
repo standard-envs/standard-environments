@@ -497,6 +497,7 @@ export function useRunSetupController(
   >(null);
   const [sandboxProvider, setSandboxProvider] =
     useState<SandboxProvider>("docker");
+  const [sandboxDiskGb, setSandboxDiskGb] = useState<number | undefined>();
   const judge = useJudgeSetup(devUserId);
   const {
     judgeSources,
@@ -685,6 +686,7 @@ export function useRunSetupController(
       judgeCredentialId,
       judgeCatalogRefusal,
       sandboxProvider,
+      sandboxDiskGb,
       start: run.start,
     });
     void request?.catch(() => undefined);
@@ -697,6 +699,7 @@ export function useRunSetupController(
     judgeSources,
     roster,
     run.start,
+    sandboxDiskGb,
     sandboxProvider,
     selectedTargets,
   ]);
@@ -710,6 +713,8 @@ export function useRunSetupController(
     targetRefusal,
     sandboxProvider,
     setSandboxProvider,
+    sandboxDiskGb,
+    setSandboxDiskGb,
     pickAgent,
     pickModel,
     pickOptions,
@@ -1055,6 +1060,8 @@ export interface ExecutionLaneOption {
   readonly description: string;
   readonly ready: boolean;
   readonly reason?: string | null;
+  /** True when the lane boots a VM disk a launch may size (415). */
+  readonly sizesBootDisk?: boolean;
 }
 
 /** How a discovery option lands on an agent: a BYO gateway route funds LiteLLM
@@ -1109,6 +1116,8 @@ export function EmptyRun({
   onPickOptions,
   sandboxProvider,
   onPickSandbox,
+  sandboxDiskGb,
+  onPickSandboxDiskGb,
   lanes,
   lanesLoading,
   lanesError,
@@ -1151,6 +1160,9 @@ export function EmptyRun({
   onPickOptions?: (options: LaunchOptions | undefined) => void;
   sandboxProvider: SandboxProvider;
   onPickSandbox: (provider: SandboxProvider) => void;
+  /** GCP Batch boot disk (GB); the input shows only with a handler (415). */
+  sandboxDiskGb?: number;
+  onPickSandboxDiskGb?: (gb: number | undefined) => void;
   /** The server's lane registry; the select offers exactly these. */
   lanes: readonly ExecutionLaneOption[];
   /** True while the readiness query is still in flight -- `lanes` reads
@@ -1519,6 +1531,24 @@ export function EmptyRun({
               ))}
             </select>
           </label>
+          {selectedLane?.sizesBootDisk && onPickSandboxDiskGb ? (
+            <label className="grid gap-1 font-mono text-[10.5px] text-faint">
+              boot disk (GB)
+              <input
+                className="input"
+                type="number"
+                min={30}
+                max={2000}
+                step={10}
+                placeholder="50"
+                value={sandboxDiskGb ?? ""}
+                onChange={(event) => {
+                  const next = Number.parseInt(event.target.value, 10);
+                  onPickSandboxDiskGb(Number.isNaN(next) ? undefined : next);
+                }}
+              />
+            </label>
+          ) : null}
           {unavailableReason ?? selectedLaneReason ? (
             <p className="font-mono text-[10.5px] text-warn">{unavailableReason ?? selectedLaneReason}</p>
           ) : null}

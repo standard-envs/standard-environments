@@ -136,6 +136,7 @@ export interface RunLaunchRequest {
   judgeCredentialId?: string;
   env?: Record<string, string>;
   sandbox?: SandboxProvider;
+  sandboxDiskGb?: number;
   gateway?: "litellm";
 }
 
@@ -152,6 +153,7 @@ export function startConfiguredRun({
   judgeCredentialId,
   judgeCatalogRefusal,
   sandboxProvider,
+  sandboxDiskGb,
   start,
 }: {
   roster: readonly AgentRosterEntry[];
@@ -163,6 +165,7 @@ export function startConfiguredRun({
   judgeCredentialId: string;
   judgeCatalogRefusal?: string | null;
   sandboxProvider: SandboxProvider;
+  sandboxDiskGb?: number;
   start: RunStarter;
 }): Promise<PlatformJob> | null {
   const request = configuredRunRequest({
@@ -175,6 +178,7 @@ export function startConfiguredRun({
     judgeCredentialId,
     judgeCatalogRefusal,
     sandboxProvider,
+    sandboxDiskGb,
   });
   return request ? start(request) : null;
 }
@@ -190,6 +194,7 @@ export function configuredRunRequest({
   judgeCredentialId,
   judgeCatalogRefusal,
   sandboxProvider,
+  sandboxDiskGb,
 }: {
   roster: readonly AgentRosterEntry[];
   selectedTargets: readonly RunTargetSelection[];
@@ -200,6 +205,7 @@ export function configuredRunRequest({
   judgeCredentialId: string;
   judgeCatalogRefusal?: string | null;
   sandboxProvider: SandboxProvider;
+  sandboxDiskGb?: number;
 }): RunLaunchRequest | null {
   const first = selectedTargets[0];
   if (!first) return null;
@@ -256,6 +262,7 @@ export function configuredRunRequest({
         judgeCredentialId: judgeCredentialId || undefined,
         env: judgeEnv,
         sandbox: sandboxProvider,
+        ...(sandboxDiskGb ? { sandboxDiskGb } : {}),
         gateway: "litellm",
       }
     : routed
@@ -270,6 +277,7 @@ export function configuredRunRequest({
           judgeCredentialId: judgeCredentialId || undefined,
           env: judgeEnv,
           sandbox: sandboxProvider,
+          ...(sandboxDiskGb ? { sandboxDiskGb } : {}),
         }
       : {
           selection: first.harness,
@@ -279,5 +287,6 @@ export function configuredRunRequest({
           judgeCredentialId: judgeCredentialId || undefined,
           env: judgeEnv,
           sandbox: sandboxProvider,
+          ...(sandboxDiskGb ? { sandboxDiskGb } : {}),
         };
 }
