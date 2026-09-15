@@ -182,3 +182,43 @@ def test_a_self_hosted_alias_fits_the_agents_gateway_channel(tmp_path: Path) -> 
     assert channel is not None and gateway_model == ALIAS
     agent_env, _ = runner._credential_channels(spec, runner.job_dir(spec.job_id))
     assert agent_env.env["OPENAI_BASE_URL"] == "http://localhost:4000/v1"
+
+
+def _platform_proof(harness: str = "goose") -> GatewaySmokeProof:
+    support = harness_registry.PINNED_HARNESS_PROVIDER_SUPPORT[harness]
+    model = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+    return GatewaySmokeProof(
+        recorded_at=datetime.now(UTC),
+        harness=harness,
+        harness_source_sha256=support.source_sha256,
+        provider="openrouter",
+        gateway_model=model,
+        harbor_model=f"openai/{model}",
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+        harbor_source=harness_registry._current_source(),
+        trial_id=str(uuid4()),
+        trial_result_sha256="sha256:" + "b" * 64,
+    )
+
+
+def test_a_platform_gateway_proof_admits_self_hosted_aliases_for_that_harness(
+    tmp_path: Path,
+) -> None:
+    """Principal ruling 2026-09-15: same gateway and protocol, no second canary."""
+    path = tmp_path / "harnesses.json"
+    proof_path = tmp_path / "gateway-smokes.json"
+    record_gateway_smoke_proof(proof_path, _platform_proof())
+
+    result = refresh_harness_registry(path, smoke_proof_path=proof_path, force=True)
+    goose = next(row for row in result.snapshot["harnesses"] if row["name"] == "goose")
+    assert goose["gateway_smoke_proven"] is True
+    assert goose["self_hosted_smoke_proven"] is True
+    assert goose.get("self_hosted_smoke_model") is None
+
+    view = HarnessRegistryView.from_snapshot(result.snapshot)
+    plan = view.self_hosted_plan(("goose",), ALIAS)
+    assert plan.gateway_model == ALIAS
+    assert plan.protocol is GatewayProtocol.OPENAI_COMPATIBLE
+    # An unproven harness still waits for its own gateway proof.
+    with pytest.raises(ValueError, match="awaiting a retained self-hosted"):
+        view.self_hosted_plan(("claude-code",), ALIAS)

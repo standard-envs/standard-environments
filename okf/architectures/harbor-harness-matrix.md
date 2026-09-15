@@ -17,8 +17,8 @@ sources:
   - "docs/harbor-harness-provider-matrix.md"
 verified:
   by: "controller"
-  at: "2026-09-15T12:53:00Z"
-  method: "codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: API dependency wiring gives imported-trial artifact and live-trajectory recovery a dedicated storage adapter with leased cache admission; current-main agent reasoning-effort selection and launch plumbing are preserved. Focused storage, stream, and startup checks pass; prior roster, BYO gateway, model-price, and catalog verification remains unchanged."
+  at: "2026-09-15T18:30:00Z"
+  method: "self-hosted admission inherits a platform gateway proof of the same protocol (test_a_platform_gateway_proof_admits_self_hosted_aliases_for_that_harness; core, roster and CLI registry suites green); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: codex catalog layer restacked on PR 388 (stack rebased onto main); then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: API dependency wiring gives imported-trial artifact and live-trajectory recovery a dedicated storage adapter with leased cache admission; current-main agent reasoning-effort selection and launch plumbing are preserved. Focused storage, stream, and startup checks pass; prior roster, BYO gateway, model-price, and catalog verification remains unchanged."
   status: pass
 stale_after: "2027-03-07"
 related:
@@ -175,8 +175,15 @@ current registry for admission rather than treating this prose as a live roster.
 
 ## Self-Hosted Route (ticket 144, ADR-0006)
 
-A second gateway route, proven per harness exactly like the OpenRouter one
-and never inherited from it. A user's own server (LM Studio, Ollama, vLLM,
+A second gateway route. Since 2026-09-15 (principal ruling) a harness that
+holds a retained platform-gateway proof at the current pin is admitted for
+self-hosted aliases of the same wire protocol without a second canary: the
+gateway and the protocol are the same, and the alias shape already sidesteps
+Codex's model-name truncation. `_apply_gateway_smoke_proofs` sets
+`self_hosted_smoke_proven` from either a self-hosted proof or a platform proof;
+`self_hosted_smoke_model` is set only by a retained self-hosted proof. A harness
+with no proof of any kind still waits. Historically the route was proven per
+harness and never inherited. A user's own server (LM Studio, Ollama, vLLM,
 LiteLLM) is registered as platform-LiteLLM deployments under slash-free
 aliases `sh-<endpoint8hex>-<slug>-<8hex>`, where the trailing digest is
 `sha256(model_id)[:8]` and is present whenever the slug differs from the

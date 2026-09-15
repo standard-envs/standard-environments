@@ -681,6 +681,10 @@ def _apply_gateway_smoke_proofs(
             newest = max(self_hosted, key=lambda proof: proof.recorded_at)
             row["self_hosted_smoke_proven"] = True
             row["self_hosted_smoke_model"] = newest.gateway_model
+        elif matches:
+            # Same gateway, same wire protocol: a platform proof admits
+            # self-hosted aliases too (principal ruling, 2026-09-15).
+            row["self_hosted_smoke_proven"] = True
 
 
 def discover_harness_registry(
