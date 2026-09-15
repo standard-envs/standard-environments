@@ -11,7 +11,7 @@
 
 import { JobLogs } from "@/components/job-logs";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
-import { TrialOutputs } from "@/components/trial-outputs";
+import { OutputLinkBoundary, TrialOutputs } from "@/components/trial-outputs";
 
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -37,6 +37,11 @@ export function showAuthorRunStatus(
   status: AuthorRunStatus | null | undefined,
 ): status is Exclude<AuthorRunStatus, "not_applicable"> {
   return status != null && status !== "not_applicable";
+}
+
+/** Shared with the terminal-status refetch below: one key, one cache entry. */
+function tracesQueryKey(trialId: string | undefined, devUserId: string) {
+  return ["trial", trialId, "traces", devUserId] as const;
 }
 
 export function Workbench({
@@ -84,14 +89,6 @@ export function Workbench({
   } = setup;
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
   const trackedJobId = run.job?.id ?? initialJobId;
-  /* Retained outputs (SPEC §6.4 screen 1 gap): the agent's collected files
-     never showed here, only on the dedicated trial page, which read as "no
-     answer" for a trial that wrote one. Same source the trial page reads. */
-  const traces = useQuery({
-    queryKey: ["trial", activeTrial, "traces", identity.userId],
-    queryFn: () => fetchTrialTraces(activeTrial as string),
-    enabled: Boolean(activeTrial),
-  });
 
   /**
    * Navigation intents. Modules express "open this" and the host decides it
@@ -143,7 +140,15 @@ export function Workbench({
     void queryClient.invalidateQueries({
       queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
     });
-  }, [identity.userId, queryClient, run.job, taskId]);
+    /* Outputs fetched while the run was still executing (activeTrial from
+       liveTrialIds) can cache an empty or partial archive; a terminal status
+       is when the retained listing is finally worth re-reading. */
+    if (activeTrial && ["failed", "cancelled", "succeeded"].includes(job.status)) {
+      void queryClient.invalidateQueries({
+        queryKey: tracesQueryKey(activeTrial, identity.userId),
+      });
+    }
+  }, [activeTrial, identity.userId, queryClient, run.job, taskId]);
 
   /* The server's `passed`, not a client-side recount of the chips. The
      database defines that column (all five checks, canary and schema
@@ -321,10 +326,9 @@ export function Workbench({
                 id: "wb-outputs",
                 title: "Outputs",
                 content: (
-                  <TrialOutputs
+                  <WorkbenchOutputsTab
                     trialId={activeTrial}
                     devUserId={identity.userId}
-                    rows={traces.data}
                   />
                 ),
               }, {
@@ -419,6 +423,62 @@ export function Workbench({
         </p>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The Outputs tab's own fetch, not the host's: mounted only while this tab
+ * is selected (`ModuleHost` renders inactive `additionalTabs` content lazily),
+ * so a trial view does not fetch artifacts by default. Reads the same
+ * `/trials/{id}/artifacts` listing the trial page's `TrialOutputs` does.
+ */
+export function WorkbenchOutputsTab({
+  trialId,
+  devUserId,
+}: {
+  trialId: string;
+  devUserId: string;
+}) {
+  const traces = useQuery({
+    queryKey: tracesQueryKey(trialId, devUserId),
+    queryFn: () => fetchTrialTraces(trialId),
+  });
+
+  if (traces.isPending) {
+    return (
+      <p className="p-3 font-mono text-[11.5px] text-faint">loading outputs…</p>
+    );
+  }
+  if (traces.isError) {
+    return (
+      <div className="p-3">
+        <p role="alert" className="font-mono text-[11.5px] text-err">
+          Failed to load outputs: {(traces.error as Error).message}
+        </p>
+        <button
+          type="button"
+          onClick={() => void traces.refetch()}
+          className="mt-2 font-mono text-[10.5px] uppercase tracking-wide text-faint hover:text-muted"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+  const hasOutputs = traces.data.some(
+    (row) => row.kind === "output-archive" || row.kind === "output-file",
+  );
+  if (!hasOutputs) {
+    return (
+      <p className="p-3 text-[12px] text-faint">
+        This run left no retained outputs.
+      </p>
+    );
+  }
+  return (
+    <OutputLinkBoundary rows={traces.data}>
+      <TrialOutputs trialId={trialId} devUserId={devUserId} rows={traces.data} />
+    </OutputLinkBoundary>
   );
 }
 
