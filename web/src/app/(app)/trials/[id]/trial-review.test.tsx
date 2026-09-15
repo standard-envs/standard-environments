@@ -181,6 +181,53 @@ it("names a judge failure that will repeat and regrades with a picked judge", as
   vi.restoreAllMocks();
 });
 
+it("hides credentialless self-hosted judges from the regrade picker", async () => {
+  // Codex PR 395 r2: a regrade clones the source's gateway route, so a
+  // self-hosted judge (provider_route, no credential) can never be reached.
+  vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([
+    ...JUDGE_SOURCES,
+    {
+      id: "self-hosted",
+      state: "live",
+      models: [{ slug: "sh-0123abcd-judge-7b", efforts: [] }],
+      label: "self-hosted — your servers",
+      credentialProvider: "self_hosted",
+      judgeSelector: "provider_route",
+      credentialRequired: false,
+      judgeRoutePrefix: "openai",
+    },
+  ]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([JUDGE_CREDENTIAL]);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json({
+        grading_retryable: true,
+        grading_retry_reason: null,
+        grading_retry_job_id: null,
+      }),
+    ),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Change judge" }),
+  );
+  await screen.findByRole("option", { name: "codex — Codex CLI" });
+
+  expect(
+    screen.queryByRole("option", { name: "self-hosted — your servers" }),
+  ).not.toBeInTheDocument();
+  vi.restoreAllMocks();
+});
+
 it("offers another regrade beside a finished replacement", async () => {
   vi.stubGlobal(
     "fetch",

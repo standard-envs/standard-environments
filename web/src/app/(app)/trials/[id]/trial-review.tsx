@@ -26,7 +26,7 @@ import { EntityChip } from "@/components/ui/entity-chip";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TASK_ID } from "@/data/fixtures";
-import { isApiTrialId } from "@/data/client";
+import { isApiTrialId, type JudgeSourceCatalog } from "@/data/client";
 import {
   transcriptFromAtif,
   useTrialAssociation,
@@ -171,6 +171,12 @@ export function TrialGradingRetryControl({
   );
 }
 
+/** Judges a grader-only regrade can reach: everything but a credentialless
+ *  self-hosted route, which needs a gateway route the regrade only clones. */
+export function regradeCanReachJudge(source: JudgeSourceCatalog): boolean {
+  return source.judgeSelector !== "provider_route" || source.credentialRequired;
+}
+
 /** The launcher's judge picker, mounted only while a regrade is being
  *  configured so a trial view does not fetch the vault and catalog by default. */
 function JudgeRegradePicker({
@@ -185,10 +191,16 @@ function JudgeRegradePicker({
   onCancel: () => void;
 }) {
   const judge = useJudgeSetup(devUserId);
+  // A regrade clones the source's gateway route and cannot build one, so a
+  // credentialless self-hosted judge is never a valid pick here (Codex, PR 395 r2).
+  const regradeSources = useMemo(
+    () => judge.judgeSources.filter(regradeCanReachJudge),
+    [judge.judgeSources],
+  );
   const refusal =
     judge.judgeCatalogRefusal ??
     judgeConfigurationRefusal(
-      judge.judgeSources,
+      regradeSources,
       judge.judgeBackend,
       judge.judgeModel,
       judge.judgeEffort,
@@ -210,7 +222,7 @@ function JudgeRegradePicker({
         judgeEffort={judge.judgeEffort}
         onPickJudgeEffort={judge.setJudgeEffort}
         judgeChoices={judge.judgeChoices}
-        judgeSources={judge.judgeSources}
+        judgeSources={regradeSources}
         judgeCatalogLoading={judge.judgeCatalogLoading}
         judgeCatalogError={judge.judgeCatalogError}
         onRetryJudgeCatalog={() => void judge.retryJudgeCatalog()}
@@ -228,7 +240,7 @@ function JudgeRegradePicker({
           onSubmit({
             judgeCredentialId: judge.judgeCredentialId || undefined,
             env: judgeSelectionEnvironment(
-              judge.judgeSources,
+              regradeSources,
               judge.judgeBackend,
               judge.judgeModel,
               judge.judgeEffort,
