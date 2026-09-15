@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-15T12:51:07Z"
+timestamp: "2026-09-15T16:25:57Z"
 status: stable
 sources:
   - ".notes/tickets/functional/done/166-run-group-outcome-truth-and-drilldown.md"
@@ -20,8 +20,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
 verified:
   by: "controller"
-  at: "2026-09-15T12:51:07Z"
-  method: "launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: PR 387 r4: run_groups digest normalisation rule; outcome classification unchanged; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
+  at: "2026-09-15T16:25:57Z"
+  method: "workbench Outputs tab and grading-retry control verified against real trial e0500b01's /trials/{id}/artifacts and /trials/{id} shapes, with red-then-green workbench tests; then as before: launch-options layer 3 restacked on PR 387 r4 (stack rebased onto main); then as before: PR 387 r4: run_groups digest normalisation rule; outcome classification unchanged; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: launch-options layer 2 rebased onto main after PR 385 squashed; then as before: Imported-trial artifact, analysis, and live-stream readers now retain one cache lease from admission through evidence consumption; current-main model-effort launch plumbing and projected-transcript behavior are preserved. Cross-host recovery, eviction-race, lease cleanup, exact-limit, and authorization checks pass. Trial outcome authority is unchanged."
   status: pass
 stale_after: "2027-09-04"
 related:
@@ -70,11 +70,17 @@ as "the agent answered and the grader judged it". Ticket 166 introduced one
 classification, decided once at ingest and read everywhere else, so the run
 list, the run-group panel, the trial page and the persisted rows all agree.
 
-The task workbench has a Logs tab alongside Transcript and Grades. It selects
+The task workbench has Transcript, Grades, Logs, and Outputs tabs. It selects
 Logs when either the job failed or the transcript reports an error, showing
 retained stdout/stderr or its availability explanation without needing an agent
-trajectory. Readers mount only while the tab is selected; credential-redaction
-protections still apply.
+trajectory. Outputs lists every retained file and archive member the agent's
+run left behind, previewing Markdown inline — the trial page's own component
+(`TrialOutputs`), shared rather than duplicated, so a workbench reader sees the
+same collected answer a reviewer sees on the trial page. Readers mount only
+while their tab is selected; credential-redaction protections still apply. A
+grading-retry control sits in the run toolbar beside the agent and model
+chips, offering "Retry grading" when the server marks the trial's grading
+failure retryable and naming why not otherwise.
 
 The published task file preview is catalog inspection only. Reading a bundle
 file creates no execution, trial evidence, grading event, or outcome projection.

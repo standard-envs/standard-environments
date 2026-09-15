@@ -10,9 +10,11 @@
  */
 
 import { JobLogs } from "@/components/job-logs";
+import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
+import { TrialOutputs } from "@/components/trial-outputs";
 
 import { useRouter } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { StateChip } from "@/components/state-chip";
@@ -26,6 +28,7 @@ import type { AuthorRunStatus, GateCheck } from "@/contracts";
 import type { PlatformJob } from "@/data/client";
 import { queryKeys, useWorkspace } from "@/data/hooks";
 import { workbenchLayout } from "@/data/layouts";
+import { fetchTrialTraces } from "@/data/trial-stream";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
@@ -81,6 +84,14 @@ export function Workbench({
   } = setup;
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
   const trackedJobId = run.job?.id ?? initialJobId;
+  /* Retained outputs (SPEC §6.4 screen 1 gap): the agent's collected files
+     never showed here, only on the dedicated trial page, which read as "no
+     answer" for a trial that wrote one. Same source the trial page reads. */
+  const traces = useQuery({
+    queryKey: ["trial", activeTrial, "traces", identity.userId],
+    queryFn: () => fetchTrialTraces(activeTrial as string),
+    enabled: Boolean(activeTrial),
+  });
 
   /**
    * Navigation intents. Modules express "open this" and the host decides it
@@ -307,6 +318,16 @@ export function Workbench({
               slot="run"
               resources={resources}
               additionalTabs={run.job ? [{
+                id: "wb-outputs",
+                title: "Outputs",
+                content: (
+                  <TrialOutputs
+                    trialId={activeTrial}
+                    devUserId={identity.userId}
+                    rows={traces.data}
+                  />
+                ),
+              }, {
                 id: "wb-logs",
                 title: "Logs",
                 content: <div className="p-3"><JobLogs jobId={run.job.id}
@@ -327,6 +348,10 @@ export function Workbench({
                   <EntityChip
                     kind="model"
                     value={resources.transcript?.model ?? "unknown model"}
+                  />
+                  <TrialGradingRetryControl
+                    trialId={activeTrial}
+                    devUserId={identity.userId}
                   />
                 </div>
               }
