@@ -3,7 +3,7 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-13T16:40:55Z"
+timestamp: "2026-09-15T16:21:09Z"
 tags: [workos, identity, sessions, security]
 verified:
   by: "controller"
@@ -329,3 +329,21 @@ The changes to the shared `ge-ingest` CLI concern dataset-image plan/verify outp
 source-built task images report `build_on_run`. The user-management commands and
 WorkOS request/session boundary are unchanged by this patch. This is a source-diff
 check, not additional evidence for the outstanding hosted authentication gates.
+
+## Existing-publication evidence CLI authorization
+
+The shared `ge-ingest cli-runs` CLI adds explicit existing-publication evidence
+repair and an optional `numeric-grading-v1` public projection policy. Apply
+continues to require a persisted GE administrator identity. Publication/run
+selectors and projection options do not grant a role, adopt another account,
+or replace WorkOS/API-key authentication or GE permission resolution.
+
+Protected imports retain complete original evidence privately, attach numeric
+grading and canonical analysis outcomes publicly, and preserve genuine
+real-agent traces while withholding rich judge and analysis diagnostics.
+Trial-artifact access continues to use the existing trial visibility predicate
+and credential scrubber. A private CAS digest in host-owned import provenance
+is not a capability to read arbitrary objects; the bundle digest lookup still
+requires an indexed visible Task. This CLI change does not establish any new
+live WorkOS-login or deployment evidence, and default CLI admission and full
+snapshot policy remain unchanged.

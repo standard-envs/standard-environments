@@ -13,6 +13,7 @@ tags:
   - gcp-batch
 status: stable
 sources:
+  - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_workflow.py"
   - resource: "services/orchestrator/src/ge_orchestrator/dataset_activities.py"
   - resource: "services/api/src/ge_api/settings.py"
@@ -64,7 +65,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-14T23:53:15Z"
+timestamp: "2026-09-15T16:21:09Z"
 ---
 
 # Dataset Loading Pipeline Architecture
@@ -312,6 +313,40 @@ submit -> queue -> run via JobRunner -> poll -> ingest -> ack
 GCP estate for project `general-envs-poc-20260824` (buckets confirmed by listing on 2026-09-02): `-cas` (content-addressed `sha256` blobs), `-batch` (job staging and output), `-evidence`, `-quarantine`, `-staging`, and `-tfstate`. Topology detail is in [two-vm-gcp-batch.md](two-vm-gcp-batch.md) and [content-addressed-storage.md](content-addressed-storage.md).
 
 ## Retained CLI Evidence Projection
+
+### Explicit repair of evidence for an existing publication
+
+`--existing-publication-evidence` requires both `--publication-id DATASET=UUID`
+and an exact `--run-id DATASET=RUN_ID`. It parses the catalog's schema and
+identity selectors without re-admitting the mutable Task source. It does not
+change catalog readiness, create an admission receipt, or publish Task bytes.
+The default inventory, unscoped imports, and `--follow-up` retain their source
+admission and maintenance checks. The importer still resolves the canonical
+publication UUID/name and each stored Task UUID/digest membership before any
+CAS upload. Selected trials and paired analyzer trials must be completed,
+nonerrored, and finitely graded; exact retained analyzer evidence must include
+supported outcomes for both `reward_hacking` and `task_specification`.
+
+The separate `--evidence-policy numeric-grading-v1` option preserves a complete
+private CAS snapshot and attaches a deterministic public derivative. Real-agent
+trajectory and transcript files remain in the public derivative. Judge logs,
+rich grading sidecars, analysis trajectories/logs, and reference-bearing report
+text remain private. Public grading exposes recognized numeric headline
+rewards; public analysis reports retain supported outcomes for both canonical
+checks without explanations. Metadata states diagnostics were withheld, rather
+than claiming they were originally absent or inventing criterion evidence.
+The default policy is `full`, with its existing snapshot/report behavior.
+
+Original source job, trial lock/result, and analysis report hashes remain in
+`CliJobImport`. Host-owned `JobSubmission.harbor_job_config` projection metadata
+pins policy, explicit real-agent/analysis role, private snapshot digest, and
+public snapshot digest. Before uploading either snapshot, storage computes
+actual core layered-manifest digests from the staged original and derivative
+and checks any existing projection metadata. Changed rich diagnostics,
+tampered digests, policy changes, or role changes fail closed before CAS writes.
+Readers attach only the public snapshot; its cache path retains the normal
+lease, content verification, and credential-scrubbing protections. A private
+snapshot digest is provenance, not authorization to fetch arbitrary CAS data.
 
 `ge-ingest cli-runs` projects accepted historical Harbor trials into the same
 task-run model without re-executing them. The command is dry-run by default and
