@@ -1,7 +1,7 @@
 ---
 type: runbook
 title: "Runbook: Connect a Self-Hosted Model Server"
-description: "User-facing steps to register LM Studio, Ollama, vLLM, or a LiteLLM proxy with the platform through the relay connector or a public HTTPS URL, refresh its models, and certify one as a judge."
+description: "User-facing steps to register LM Studio, Ollama, vLLM, llama.cpp, Unsloth Studio, or a LiteLLM proxy with the platform through the relay connector or a public HTTPS URL, refresh its models, and certify one as a judge."
 resource: "web/src/modules/self-hosted-servers/module.tsx"
 tags:
   - runbook
@@ -10,7 +10,7 @@ tags:
   - ollama
   - relay
   - frpc
-timestamp: "2026-09-10T19:50:00Z"
+timestamp: "2026-09-15T20:21:19Z"
 status: stable
 sources:
   - "web/src/modules/self-hosted-servers/module.tsx"
@@ -18,8 +18,8 @@ sources:
   - "packages/ge-core/src/ge_core/relay/connector_config.py"
 verified:
   by: "tool:ge-okf-validator"
-  at: "2026-09-10T19:50:00Z"
-  method: "automated-schema-check; steps exercised against the local API and a keyless Unsloth llama.cpp runtime through public HTTPS on 2026-09-10"
+  at: "2026-09-15T20:21:19Z"
+  method: "Studio registration path rewritten for the Studio API probe (2026-09-15); then as before: automated-schema-check; steps exercised against the local API and a keyless Unsloth llama.cpp runtime through public HTTPS on 2026-09-10"
   status: pass
 stale_after: "2027-09-10"
 related:
@@ -64,18 +64,14 @@ token.
 **LiteLLM proxy** — a virtual key with access to the models you want becomes
 the server token.
 
-**Unsloth Studio** — connect the model runtime port shown in the loaded
-`llama-server` process, rather than Studio's UI port `8888`. The UI's
-`/v1/models` route may require Studio authentication even when the loaded
-llama.cpp server needs no token. If you use a tunnel, point it at the runtime
-port and verify the public URL before registration:
-
-```bash
-curl https://your-model-tunnel.example/v1/models
-```
-
-The runtime port changes when Studio restarts or reloads the model, so update
-or restart the tunnel before refreshing the endpoint.
+**Unsloth Studio** — paste Studio's remote-access URL (Settings → Remote &
+LAN) as the public URL and its API token as the server token. Studio lists
+every cached model with its `quant` and `loaded` flag, so quantization fills
+without a second tunnel; speech models are not listed. `/v1/status` adds slots,
+context and build for the model that is loaded, so load it before you press
+**Refresh models** if you want those facts. Alternatively tunnel the loaded
+`llama-server` runtime port (keyless, changes on reload); the row then reads
+`llama.cpp`.
 
 ## Option A: connect through the relay (recommended)
 

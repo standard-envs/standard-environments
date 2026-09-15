@@ -24,6 +24,8 @@ __all__ = [
     "ProbeTarget",
     "ProbeResult",
     "ProbedModel",
+    "parse_quantization",
+    "parse_unsloth_studio_models",
     "probe_endpoint",
 ]
 
@@ -220,6 +222,11 @@ def _quantization(value: object) -> str | None:
     return value.upper() if value and _GGUF_QUANTIZATION.fullmatch(value) else None
 
 
+def parse_quantization(value: object) -> str | None:
+    """The reviewed GGUF quantization vocabulary, upper-cased; else None."""
+    return _quantization(value)
+
+
 def parse_lmstudio(body: bytes) -> tuple[ProbedModel, ...]:
     """LM Studio REST v1 ``GET /api/v1/models`` (docs: 1_developer/2_rest/list)."""
     payload = _json(body)
@@ -295,15 +302,19 @@ def parse_openai_models(body: bytes) -> tuple[ProbedModel, ...]:
         details = item.get("details")
         details = details if isinstance(details, dict) else {}
         ftype = _short_ascii(meta.get("ftype"))
+        quantization = _quantization(ftype.split(" - ", 1)[0]) if ftype else None
         models.append(
             ProbedModel(
                 model_id=model_id,
-                display_name=_display_name(item.get("name"), model_id),
+                display_name=_display_name(
+                    item.get("name") or item.get("display_name"), model_id
+                ),
                 context_length=_positive_int(
                     meta.get("n_ctx"), maximum=_PG_INTEGER_MAX
                 ),
+                loaded=_flag(item.get("loaded")),
                 model_format=_short_ascii(details.get("format"), lower=True),
-                quantization=_quantization(ftype.split(" - ", 1)[0]) if ftype else None,
+                quantization=quantization or _quantization(item.get("quant")),
                 training_context_length=_positive_int(
                     meta.get("n_ctx_train"), maximum=_PG_INTEGER_MAX
                 ),
@@ -387,6 +398,76 @@ def _flag(value: object) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
+def parse_unsloth_studio_models(body: bytes) -> tuple[ProbedModel, ...]:
+    """Studio's ``/v1/models``: OpenAI shape plus a ``task`` on speech models."""
+    payload = _json(body)
+    items = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+    speech = {
+        _clean_id(item.get("id"))
+        for item in items
+        if isinstance(item, dict)
+        and isinstance(item.get("task"), str)
+        and item["task"] != "text-generation"
+    }
+    return tuple(
+        model for model in parse_openai_models(body) if model.model_id not in speech
+    )
+
+
+def _detect_unsloth_status(body: bytes) -> tuple[ProbedModel, ...]:
+    """Unsloth Studio's ``/v1/status`` (fixture recorded 2026-09-15)."""
+    payload = _json(body)
+    if not isinstance(payload, dict) or "llama_cpp_installed_tag" not in payload:
+        raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+    return ()
+
+
+def _enrich_unsloth_status(
+    models: tuple[ProbedModel, ...], body: bytes
+) -> tuple[ProbedModel, ...]:
+    """Loaded-model facts from Studio's ``/v1/status``; other rows are untouched."""
+    payload = _json(body)
+    if not isinstance(payload, dict):
+        return models
+    active = _clean_id(payload.get("model_identifier")) or _clean_id(
+        payload.get("active_model")
+    )
+    if active is None:
+        return models
+    build = payload.get("llama_cpp_installed_tag") if payload.get("is_gguf") else None
+    enriched: list[ProbedModel] = []
+    for model in models:
+        if model.model_id != active:
+            enriched.append(model)
+            continue
+        enriched.append(
+            replace(
+                model,
+                loaded=True,
+                quantization=_quantization(payload.get("gguf_variant"))
+                or model.quantization,
+                context_length=_positive_int(
+                    payload.get("context_length"), maximum=_PG_INTEGER_MAX
+                )
+                or model.context_length,
+                training_context_length=_positive_int(
+                    payload.get("native_context_length"), maximum=_PG_INTEGER_MAX
+                )
+                or model.training_context_length,
+                supports_tools=_flag(payload.get("supports_tools")),
+                supports_reasoning=_flag(payload.get("supports_reasoning")),
+                parallel_slots=_positive_int(
+                    payload.get("parallel_slots"), maximum=_PG_INTEGER_MAX
+                ),
+                speculative_decoding=isinstance(payload.get("speculative_type"), str),
+                server_build=_short_ascii(build),
+            )
+        )
+    return tuple(enriched)
+
+
 def _detect_version(body: bytes) -> tuple[ProbedModel, ...]:
     payload = _json(body)
     if not isinstance(payload, dict) or "version" not in payload:
@@ -404,6 +485,12 @@ def _detect_liveliness(body: bytes) -> tuple[ProbedModel, ...]:
 KIND_PROBES: tuple[KindProbe, ...] = (
     KindProbe(ServerKind.LMSTUDIO, "/api/v1/models", "/api/v1/models", parse_lmstudio),
     KindProbe(ServerKind.OLLAMA, "/api/tags", "/api/tags", parse_ollama),
+    KindProbe(
+        ServerKind.UNSLOTH_STUDIO,
+        "/v1/status",
+        "/v1/models",
+        parse_unsloth_studio_models,
+    ),
     KindProbe(ServerKind.VLLM, "/version", "/v1/models", parse_openai_models),
     KindProbe(
         ServerKind.LITELLM, "/health/liveliness", "/v1/models", parse_openai_models
@@ -414,6 +501,7 @@ KIND_PROBES: tuple[KindProbe, ...] = (
 )
 
 _DETECTORS: dict[str, Parser] = {
+    "/v1/status": _detect_unsloth_status,
     "/version": _detect_version,
     "/health/liveliness": _detect_liveliness,
 }
@@ -472,8 +560,11 @@ async def probe_endpoint(
                         probe.kind, (), False, CatalogUnavailableReason.INVALID_RESPONSE
                     )
                 models = probe.parse(listed.body)
+            kind = probe.kind
+            if kind is ServerKind.UNSLOTH_STUDIO:
+                models = _enrich_unsloth_status(models, detected.body)
             if (
-                probe.kind
+                kind
                 in {
                     ServerKind.OPENAI_COMPATIBLE,
                     ServerKind.VLLM,
@@ -485,6 +576,9 @@ async def probe_endpoint(
                     if props.status_code == 200:
                         models = _enrich_llama_cpp(models, props.body)
                         if any(model.llama_cpp_enriched for model in models):
+                            # ``/props`` is llama-server's own route; the
+                            # generic floor was hiding the real runtime.
+                            kind = ServerKind.LLAMACPP
                             slots = await call("GET", "/slots")
                             if slots.status_code == 200:
                                 models = _enrich_llama_slots(models, slots.body)
@@ -492,7 +586,7 @@ async def probe_endpoint(
                     pass
             dialect = await call("POST", "/v1/messages", {})
             anthropic = dialect.status_code in (400, 422)
-            return ProbeResult(probe.kind, models, anthropic)
+            return ProbeResult(kind, models, anthropic)
     except _Failure as failure:
         return ProbeResult(None, (), False, failure.reason)
     except httpx.TimeoutException:

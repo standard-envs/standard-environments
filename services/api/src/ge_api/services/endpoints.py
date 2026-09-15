@@ -42,6 +42,7 @@ from ge_core.adapters.self_hosted_probe import (
     EndpointTransport,
     ProbeResult,
     ProbeTarget,
+    parse_quantization,
     probe_endpoint,
 )
 from ge_core.config import Settings
@@ -81,6 +82,7 @@ __all__ = [
     "create_endpoint",
     "effective_status",
     "endpoint_catalog",
+    "gguf_format",
     "list_endpoints",
     "owned_alias_facts",
     "read_endpoint",
@@ -833,12 +835,77 @@ class SelfHostedAliasFacts:
     requires_quantization: bool
 
 
+# Formats a probe or model id can name that are never GGUF builds.
+NON_GGUF_FORMATS = ("mlx", "safetensors")
+
+
+def gguf_format(model: EndpointModel) -> bool | None:
+    """The probed format decides; the model id is only a hint when it is absent.
+    True for GGUF, False for a known other format, None when nothing says."""
+    fmt = (model.model_format or "").casefold()
+    if fmt == "gguf":
+        return True
+    if fmt in NON_GGUF_FORMATS:
+        return False
+    name = model.model_id.casefold()
+    if "gguf" in name:
+        return True
+    if any(hint in name for hint in NON_GGUF_FORMATS):
+        return False
+    return None
+
+
 def model_reproducibility_refusal(model: EndpointModel) -> str | None:
     """Require exact quantization for GGUF models before execution."""
-    is_gguf = model.model_format == "gguf" or "gguf" in model.model_id.casefold()
-    if is_gguf and not model.quantization:
-        return "GGUF model quantization is unknown; refresh the endpoint before running"
+    if gguf_format(model) is True and not model.effective_quantization:
+        return (
+            "GGUF model quantization is unknown; refresh the endpoint or declare "
+            "it before running"
+        )
     return None
+
+
+async def declare_model_quantization(
+    session: AsyncSession,
+    endpoint: ModelEndpoint,
+    *,
+    gateway_alias: str,
+    value: str | None,
+) -> EndpointModel:
+    """Record the owner's quantization for a model the server did not describe."""
+    await _lock(session, endpoint)
+    if endpoint.revoked_at is not None:
+        raise EndpointRefused("endpoint is revoked")
+    row = next(
+        (
+            model
+            for model in endpoint.models
+            if model.gateway_alias == gateway_alias and model.disappeared_at is None
+        ),
+        None,
+    )
+    if row is None:
+        raise EndpointNotFound(gateway_alias)
+    declared = None
+    if value is not None:
+        if gguf_format(row) is False:
+            raise EndpointRefused(
+                f"{row.model_id} is not a GGUF model; a GGUF quantization cannot "
+                "be declared for it"
+            )
+        declared = parse_quantization(value)
+        if declared is None:
+            raise EndpointRefused(
+                f"{value!r} is not a recognized GGUF quantization (for example "
+                "UD-IQ1_M, Q4_K_M, BF16)"
+            )
+    before = row.effective_quantization
+    row.declared_quantization = declared
+    if row.judge_certified_at is not None and row.effective_quantization != before:
+        row.judge_certified_at = None
+        row.judge_certification_reason = "the served model changed; certify again"
+    await session.flush()
+    return row
 
 
 async def owned_alias_facts(
@@ -865,7 +932,7 @@ async def owned_alias_facts(
             alias=model.gateway_alias,
             endpoint_id=endpoint.endpoint_id,
             judge_certified=model.judge_certified_at is not None,
-            quantization=model.quantization,
+            quantization=model.effective_quantization,
             requires_quantization=model_reproducibility_refusal(model) is not None,
         )
         for model, endpoint in rows.all()
@@ -955,7 +1022,7 @@ async def endpoint_catalog(
                         part
                         for part in (
                             model.display_name,
-                            model.quantization,
+                            model.effective_quantization,
                             endpoint.label,
                         )
                         if part
