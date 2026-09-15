@@ -953,6 +953,7 @@ async def resolve_trial_artifacts(
     trial_id: UUID,
     *,
     storage: ObjectStorage | None = None,
+    original_storage: ObjectStorage | None = None,
     artifact_cache_root: Path | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
@@ -976,6 +977,7 @@ async def resolve_trial_artifacts(
     if job is None or job.output_dir is None:
         return None
     output_reference = job.output_dir
+    output_storage = storage
     # Previously imported numeric projections retain the complete original.
     # Serve it under the same trial authorization, without rewriting provenance.
     projection = (job.harbor_job_config or {}).get("_cli_evidence_projection")
@@ -989,12 +991,21 @@ async def resolve_trial_artifacts(
 
         original = projection.get("private_snapshot_digest")
         scope = projection.get("private_storage_scope")
-        if (
-            isinstance(original, str)
-            and re.fullmatch(r"sha256:[0-9a-f]{64}", original)
-            and (scope is None or scope == private_storage_scope(storage, None))
-        ):
-            output_reference = str(bundle_path(artifact_cache_root, original))
+        if isinstance(original, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", original):
+            candidates = [original_storage or storage]
+            if candidates[0] is not storage:
+                candidates.append(storage)
+            for candidate in candidates:
+                if scope is not None and scope != private_storage_scope(
+                    candidate, None
+                ):
+                    continue
+                # Missing legacy scope does not identify the original's store.
+                # Keep the valid projection unless the original is actually present.
+                if await candidate.exists(original):
+                    output_reference = str(bundle_path(artifact_cache_root, original))
+                    output_storage = candidate
+                    break
     (
         output_path,
         retained_cache_root,
@@ -1002,7 +1013,7 @@ async def resolve_trial_artifacts(
         snapshot_lease,
     ) = await resolve_retained_output_lease(
         output_reference,
-        storage=storage,
+        storage=output_storage,
         artifact_cache_root=artifact_cache_root,
         before_recovery=session.close,
         max_snapshot_bytes=max_snapshot_bytes,

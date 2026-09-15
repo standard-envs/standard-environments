@@ -921,6 +921,66 @@ async def test_imported_trial_rematerialises_snapshot_from_object_storage(
     assert output.json()["text"] == "portable retained output\n"
 
 
+@pytest.mark.parametrize("separate_store", [False, True])
+@pytest.mark.parametrize("original_present", [False, True])
+async def test_legacy_numeric_projection_reads_available_original(
+    client,
+    session,
+    users,
+    tmp_path,
+    api_app,
+    monkeypatch,
+    separate_store: bool,
+    original_present: bool,
+) -> None:
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    task = await _task(
+        session, name="legacy-original", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    job = await session.get(JobSubmission, trial.job_id)
+    assert job is not None and job.output_dir is not None
+    source = Path(job.output_dir)
+    public = api_app.state.services.storage
+    original_store = (
+        LocalFileStorage(tmp_path / "original-objects") if separate_store else public
+    )
+    monkeypatch.setattr(
+        api_app.state, "original_artifact_storage", original_store, raising=False
+    )
+    projection = tmp_path / "projection"
+    (projection / trial.trial_name / "agent").mkdir(parents=True)
+    (projection / trial.trial_name / "agent" / "antigravity-cli.txt").write_text(
+        "projection only\n"
+    )
+    projected = await public.put_dir_layered(projection)
+    original = (
+        await original_store.put_dir_layered(source) if original_present else None
+    )
+    job.output_dir = f"/other-host/cache/{projected.digest.replace(':', '-')}"
+    job.harbor_job_config = {
+        "_cli_evidence_projection": {
+            "policy": "numeric-grading-v1",
+            "private_snapshot_digest": original.digest
+            if original
+            else "sha256:" + "a" * 64,
+        }
+    }
+    await session.flush()
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/antigravity-cli.txt",
+        headers=as_user(RUNNER),
+    )
+    assert response.status_code == 200, response.text
+    text = response.json()["text"]
+    if original_present:
+        assert text != "projection only\n"
+        assert LEAKED not in text
+    else:
+        assert text == "projection only\n"
+
+
 async def test_artifact_authorization_precedes_retained_snapshot_recovery(
     client, session, users, tmp_path, api_app, monkeypatch
 ) -> None:

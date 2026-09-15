@@ -67,6 +67,7 @@ from ge_api.services.authoring import (
     AuthoringStorageUnavailable,
     AuthoringValidationError,
 )
+from ge_api.services.cli_evidence_storage import build_private_evidence_storage
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.model_catalogs import (
     cancel_platform_catalog_warm,
@@ -165,12 +166,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ),
     )
     artifact_storage = None
+    original_artifact_storage = None
     warm_tasks = []
     listener = None
     try:
         # Cold trace restores must not occupy authoring and execution slots.
         artifact_storage = build_object_storage(core_settings)
         app.state.artifact_storage = artifact_storage
+        original_artifact_storage = build_private_evidence_storage(
+            core_settings, api_settings, artifact_storage
+        )
+        app.state.original_artifact_storage = original_artifact_storage
         app.state.model_catalogs = build_model_catalog_service(
             app.state.services.model_gateway,
             secret_store=app.state.services.secrets,
@@ -202,8 +208,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         finally:
             try:
                 first_error: Exception | None = None
-                storages = (artifact_storage, app.state.services.storage)
+                storages = (
+                    artifact_storage,
+                    original_artifact_storage,
+                    app.state.services.storage,
+                )
+                closed: set[int] = set()
                 for storage in storages:
+                    if storage is None or id(storage) in closed:
+                        continue
+                    closed.add(id(storage))
                     try:
                         if storage is not None and hasattr(storage, "close"):
                             await storage.close()
