@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -73,3 +74,17 @@ def test_tree_entries_refuse_a_tree_whose_manifest_would_be_too_large(
     assert strict_tree_digest(tmp_path, max_manifest_bytes=8 * 1024) == (
         strict_tree_digest(tmp_path)
     )
+
+
+def test_manifest_bound_charges_json_escaped_paths(tmp_path: Path) -> None:
+    # Codex PR 397 r4: `_encode` escapes non-ASCII and control characters, so
+    # a path is charged at its JSON length, not its UTF-8 length.
+    name = "\u00e9" * 60  # 120 UTF-8 bytes, 360 escaped bytes plus quotes
+    (tmp_path / name).write_bytes(b"")
+    raw_estimate = len(name.encode()) + 160
+
+    with pytest.raises(LayerManifestError, match="manifest exceeds"):
+        tree_entries(tmp_path, max_manifest_bytes=raw_estimate + 80)
+    charged = len(json.dumps(name)) + 160
+    entries = tree_entries(tmp_path, max_manifest_bytes=charged)
+    assert len(encode_layer_manifest(entries)) <= charged

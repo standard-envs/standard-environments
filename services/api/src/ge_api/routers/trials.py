@@ -688,10 +688,13 @@ async def retry_trial_grading(
         ) from exc
     except CredentialNotFound as exc:
         raise HTTPException(status_code=404, detail=f"no credential {exc}") from exc
+    # The stored edge, not the URL: a replacement trial regrades its lineage
+    # root (Codex PR 397 r4).
+    assert job.retry_of_trial_id is not None
     return GradingRetryRead(
         job_id=job.job_id,
         status=str(job.status),
-        retry_of_trial_id=trial_id,
+        retry_of_trial_id=job.retry_of_trial_id,
     )
 
 

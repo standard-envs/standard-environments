@@ -3282,6 +3282,8 @@ async def test_regrading_a_replacement_trial_links_to_the_lineage_root(
     )
 
     assert second.status_code == 202, second.text
+    # Codex PR 397 r4: the response reports the stored edge, not the URL.
+    assert second.json()["retry_of_trial_id"] == str(trial.trial_id)
     lineage = await session.get(JobSubmission, second.json()["job_id"])
     assert lineage is not None
     assert lineage.retry_of_trial_id == trial.trial_id

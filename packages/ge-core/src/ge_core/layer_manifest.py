@@ -40,8 +40,9 @@ def digest_bytes(data: bytes) -> str:
 _HASH_CHUNK = 1024 * 1024
 #: Largest encoded layer manifest any reader or writer accepts (32 MiB).
 MAX_LAYER_MANIFEST_BYTES = 32 * 1024 * 1024
-#: Encoded bytes one entry adds beyond its path (digest, size, mode, braces).
-_MANIFEST_ENTRY_OVERHEAD = 128
+#: Upper bound on the encoded bytes one entry adds beyond its quoted path
+#: (digest, mode, size, keys, braces) with the document envelope absorbed.
+_MANIFEST_ENTRY_OVERHEAD = 160
 
 
 def _stream_digest(path: Path) -> tuple[str, int]:
@@ -84,7 +85,9 @@ def tree_entries(
         if max_entries is not None and len(paths) >= max_entries:
             raise LayerManifestError(f"tree exceeds {max_entries} entries")
         if max_manifest_bytes is not None:
-            relative_bytes = len(path.relative_to(root).as_posix().encode())
+            # Charged as `_encode` will write it: JSON-escaped, quotes included
+            # (Codex PR 397 r4: a control character expands sixfold).
+            relative_bytes = len(json.dumps(path.relative_to(root).as_posix()))
             manifest_bytes += relative_bytes + _MANIFEST_ENTRY_OVERHEAD
             if manifest_bytes > max_manifest_bytes:
                 raise LayerManifestError(
