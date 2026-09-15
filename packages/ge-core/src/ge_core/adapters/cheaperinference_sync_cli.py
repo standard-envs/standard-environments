@@ -23,13 +23,18 @@ def _required(name: str) -> str:
 
 async def _main() -> None:
     audience = os.environ.get("GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE")
+    credentials_file = os.environ.get("GE_METER__LITELLM_IDENTITY_CREDENTIALS_FILE")
     async with httpx.AsyncClient(timeout=30.0) as http:
         proxy = LiteLlmProxyClient(
             base_url=_required("GE_METER__LITELLM_BASE_URL"),
             master_key=_required("GE_METER__LITELLM_MASTER_KEY"),
             http=http,
             identity_token_provider=(
-                CloudRunIdentityTokenProvider(audience) if audience else None
+                CloudRunIdentityTokenProvider(
+                    audience, credentials_file=credentials_file
+                )
+                if audience
+                else None
             ),
         )
         result = await sync_cheaperinference_catalog(
