@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -67,6 +68,7 @@ _READ_EVIDENCE_PATHS = (
     Path("exception.txt"),
 )
 _STEP_READ_EVIDENCE_NAMES = frozenset({"reward-details.json", "reward-errors.json"})
+_SAFE_AGENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 _MAX_LAYER_MANIFEST_BYTES = 32 * 1024 * 1024
 
 
@@ -396,7 +398,10 @@ def _protected_projection(
     rewards = numeric_rewards(payload)
     keep = set()
     if role == "real_agent":
-        if not agent_name or not all(c.isalnum() or c in "_-" for c in agent_name):
+        if (
+            not isinstance(agent_name, str)
+            or _SAFE_AGENT_NAME.fullmatch(agent_name) is None
+        ):
             raise ValueError(
                 "protected real-agent evidence requires safe explicit agent name"
             )
@@ -445,6 +450,8 @@ async def store_cli_trial_artifacts(
     evidence_role: EvidenceRole | None = None,
     agent_name: str | None = None,
     analysis_report: dict | None = None,
+    source_analysis_report_path: Path | None = None,
+    expected_analysis_report_digest: str | None = None,
     expected_trial_digest: str | None = None,
     expected_job_digest: str | None = None,
     expected_projection: dict | None = None,
@@ -488,6 +495,50 @@ async def store_cli_trial_artifacts(
                 raise ValueError("protected source job identity changed")
             budget.reserve(size=len(raw_job))
             (staging / "source-job-result.json").write_bytes(raw_job)
+            if evidence_role == "analysis":
+                if (
+                    source_analysis_report_path is None
+                    or not expected_analysis_report_digest
+                ):
+                    raise ValueError("protected analysis source report is unavailable")
+                report_path = Path(source_analysis_report_path)
+                if any(parent.is_symlink() for parent in report_path.parents):
+                    raise ValueError("protected analysis report uses a symlink")
+                report_limit = min(max_snapshot_bytes, _MAX_LAYER_MANIFEST_BYTES)
+                descriptor = os.open(
+                    report_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                )
+                with os.fdopen(descriptor, "rb") as stream:
+                    before = os.fstat(stream.fileno())
+                    if (
+                        not stat.S_ISREG(before.st_mode)
+                        or before.st_nlink != 1
+                        or before.st_size > report_limit
+                    ):
+                        raise ValueError(
+                            "protected analysis report is not a bounded regular file"
+                        )
+                    raw_report = stream.read(report_limit + 1)
+                    after = os.fstat(stream.fileno())
+                if (
+                    any(
+                        getattr(before, field) != getattr(after, field)
+                        for field in (
+                            "st_dev",
+                            "st_ino",
+                            "st_mode",
+                            "st_nlink",
+                            "st_size",
+                            "st_mtime_ns",
+                            "st_ctime_ns",
+                        )
+                    )
+                    or len(raw_report) != before.st_size
+                    or digest_bytes(raw_report) != expected_analysis_report_digest
+                ):
+                    raise ValueError("protected analysis source report changed")
+                budget.reserve(size=len(raw_report))
+                (staging / "source-analysis-report.json").write_bytes(raw_report)
             _copy_job_log(source_job_dir, staging / "harbor.log", budget)
             private_staging = staging
             private_snapshot_digest = digest_bytes(

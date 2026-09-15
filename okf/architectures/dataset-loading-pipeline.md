@@ -65,7 +65,7 @@ depends_on:
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 supersedes: []
-timestamp: "2026-09-15T16:21:09Z"
+timestamp: "2026-09-15T17:10:42Z"
 ---
 
 # Dataset Loading Pipeline Architecture

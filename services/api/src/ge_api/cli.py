@@ -397,9 +397,10 @@ def build_parser() -> argparse.ArgumentParser:
     cli_runs.add_argument(
         "--evidence-policy",
         choices=("full", "numeric-grading-v1"),
-        default="full",
+        default=None,
         help=(
-            "Explicit public evidence projection policy; "
+            "Public evidence policy (existing-publication evidence defaults to "
+            "numeric-grading-v1; ordinary imports default to full); "
             "complete originals remain privately retained."
         ),
     )
@@ -1896,20 +1897,27 @@ async def _run_cli_runs(args: argparse.Namespace) -> int:
         )
         return 2
 
-    raw_evidence_policy = getattr(args, "evidence_policy", "full")
+    existing_publication_evidence = getattr(
+        args, "existing_publication_evidence", False
+    )
+    raw_evidence_policy = getattr(args, "evidence_policy", None)
+    selected_policy = raw_evidence_policy or (
+        "numeric-grading-v1" if existing_publication_evidence else "full"
+    )
     evidence_policy: EvidencePolicy
-    if raw_evidence_policy == "full":
+    if selected_policy == "full":
         evidence_policy = "full"
-    elif raw_evidence_policy == "numeric-grading-v1":
+    elif selected_policy == "numeric-grading-v1":
         evidence_policy = "numeric-grading-v1"
     else:
         print("error: unknown evidence policy", file=sys.stderr)
         return 2
     policy_kwargs: _EvidencePolicyKwargs = (
-        {"evidence_policy": evidence_policy} if evidence_policy != "full" else {}
-    )
-    existing_publication_evidence = getattr(
-        args, "existing_publication_evidence", False
+        {"evidence_policy": evidence_policy}
+        if evidence_policy != "full"
+        or existing_publication_evidence
+        and raw_evidence_policy is not None
+        else {}
     )
     if existing_publication_evidence and (
         not args.publication_id or args.follow_up or args.dataset

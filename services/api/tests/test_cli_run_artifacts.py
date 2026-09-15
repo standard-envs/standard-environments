@@ -2191,3 +2191,56 @@ def test_explicit_publication_inventory_requires_both_canonical_checks(
         for issue in _publication_inventory(catalog, jobs).issues
     )
     assert not inventory_cli_runs(catalog, jobs).issues
+
+
+@pytest.mark.parametrize(
+    "kind,dimension,accepted",
+    [
+        ("judge", "reward", False),
+        ("unknown", "reward", False),
+        ("aggregate", "missing", False),
+        ("aggregate", "reward", True),
+    ],
+)
+def test_completed_grade_retains_persisted_reward_error_semantics(
+    tmp_path, kind, dimension, accepted
+):
+    from dataclasses import replace
+
+    from ge_api.services.cli_run_artifacts import _validate_completed_grade
+
+    catalog, jobs, _, _ = _publication_evidence(tmp_path)
+    trial = inventory_cli_runs(catalog, jobs).datasets[0].trials[0]
+    candidate = replace(
+        trial.trial_candidate,
+        evidence=replace(
+            trial.trial_candidate.evidence,
+            reward_errors={
+                dimension: {
+                    "status": "errored",
+                    "error": "fixture judge failure",
+                    "kind": kind,
+                    "attempts": 1,
+                }
+            },
+        ),
+    )
+    if accepted:
+        _validate_completed_grade(candidate)
+    else:
+        with pytest.raises(ValueError, match="errored reward dimension"):
+            _validate_completed_grade(candidate)
+
+
+def test_legacy_analysis_report_path_pins_exact_raw_aggregate(tmp_path):
+    from ge_core.layer_manifest import digest_bytes
+
+    catalog, jobs, _, ref = _accepted_evidence(tmp_path)
+    initial = inventory_cli_runs(catalog, jobs).datasets[0].trials[0]
+    source_sidecar = initial.source_trial_dir / "analysis.json"
+    source_sidecar.unlink()
+    artifact = inventory_cli_runs(catalog, jobs).datasets[0].trials[0].analysis
+    assert artifact.source_report_path == artifact.source_job_dir / "analysis.json"
+    assert artifact.report_digest == digest_bytes(
+        artifact.source_report_path.read_bytes()
+    )

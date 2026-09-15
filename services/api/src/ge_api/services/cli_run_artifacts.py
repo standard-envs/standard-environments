@@ -10,7 +10,7 @@ import math
 import os
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, cast
@@ -24,6 +24,7 @@ from ge_api.services.dataset_catalog import (
     parse_catalog_snapshot,
 )
 from ge_api.services.results import _read_trial_results, _TrialCandidate
+from ge_core.harbor.reward_errors import normalize_reward_error_kind
 
 _MAX_JSON_BYTES = 32 * 1024 * 1024
 
@@ -45,6 +46,7 @@ class CliAnalysisArtifact:
     trial_candidate: _TrialCandidate
     source_job_dir: Path
     source_trial_dir: Path
+    source_report_path: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +76,7 @@ class DatasetRunInventory:
     verification_run_id: str
     trials: tuple[CliTrialArtifact, ...]
     publication_dataset_id: UUID | None = None
+    existing_publication_evidence: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -802,6 +805,11 @@ def _analysis_for_trial(
         job_digest=index.job_digest,
         trial_digest=_artifact_digest(result_path, lock_path),
         report_digest=_digest(report_raw),
+        source_report_path=(
+            sidecar_path
+            if sidecar_path.is_file()
+            else index.directory / "analysis.json"
+        ),
         report=report,
         agent=agent,
         model=model,
@@ -1060,6 +1068,34 @@ def _validate_completed_grade(candidate: _TrialCandidate) -> None:
         if not finite:
             raise ValueError("trial reward is not finite")
 
+    errors = candidate.evidence.reward_errors
+    if errors is not None and not isinstance(errors, Mapping):
+        raise ValueError("reward error outcomes must be an object")
+    for dimension, outcome in (errors or {}).items():
+        if not isinstance(dimension, str) or not isinstance(outcome, dict):
+            raise ValueError("reward error outcomes must use string object entries")
+        error = outcome.get("error")
+        attempts = outcome.get("attempts")
+        if (
+            outcome.get("status") != "errored"
+            or not isinstance(error, str)
+            or not error.strip()
+            or attempts is not None
+            and (
+                isinstance(attempts, bool)
+                or not isinstance(attempts, int)
+                or attempts < 0
+            )
+        ):
+            raise ValueError("trial reward error outcome is invalid")
+        # Ordinary ingestion ignores only aggregate errors superseded by a
+        # scored value for that exact dimension. Other errors remain errored.
+        if (
+            normalize_reward_error_kind(outcome.get("kind")) != "aggregate"
+            or dimension not in rewards
+        ):
+            raise ValueError("trial has an errored reward dimension")
+
 
 def inventory_cli_runs(
     catalog_root: Path,
@@ -1162,6 +1198,7 @@ def inventory_cli_runs(
                 publication_dataset_id=publication_dataset_id,
             )
             if existing_publication_evidence and dataset is not None:
+                dataset = replace(dataset, existing_publication_evidence=True)
                 if not dataset.trials:
                     dataset_issues.append(
                         InventoryIssue(

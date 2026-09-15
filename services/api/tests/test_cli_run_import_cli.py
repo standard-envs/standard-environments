@@ -630,14 +630,28 @@ async def test_dataset_and_publication_selection_are_mutually_exclusive(
     assert await cli._run_cli_runs(args) == 2
 
 
+@pytest.mark.parametrize(
+    "policy,expected",
+    [
+        (None, "numeric-grading-v1"),
+        ("full", "full"),
+        ("numeric-grading-v1", "numeric-grading-v1"),
+    ],
+)
 async def test_existing_publication_evidence_option_is_explicit_and_reported(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, policy, expected
 ):
     reached = {}
 
     def inventory(*args, **kwargs):
         reached.update(kwargs)
-        return CliRunInventory((), ())
+        return CliRunInventory((_dataset(),), ())
+
+    async def plan(session, dataset, principal, **kwargs):
+        reached["policy_kwargs"] = kwargs
+        return _report(dataset.catalog_dataset_id, dry_run=True)
+
+    monkeypatch.setattr(cli, "plan_cli_run_import", plan)
 
     @asynccontextmanager
     async def scope():
@@ -662,10 +676,15 @@ async def test_existing_publication_evidence_option_is_explicit_and_reported(
             str(report),
         ]
     )
+    if policy is not None:
+        args.evidence_policy = policy
     assert await cli._run_cli_runs(args) == 0
     assert reached["existing_publication_evidence"] is True
     assert reached["run_ids"] == {"example/benchmark": "accepted-run"}
     assert json.loads(report.read_text())["existing_publication_evidence"] is True
+    assert json.loads(report.read_text())["evidence_policy"] == expected
+
+    assert reached["policy_kwargs"] == {"evidence_policy": expected}
 
 
 async def test_existing_publication_evidence_without_target_stops_before_inventory(

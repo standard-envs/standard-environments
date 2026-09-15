@@ -45,6 +45,7 @@ from ge_api.services.cli_run_artifacts import (
     CliAnalysisArtifact,
     CliTrialArtifact,
     DatasetRunInventory,
+    _validate_completed_grade,
 )
 from ge_api.services.results import ingest_job_result, prelock_trial_identities
 from ge_api.services.runs import HARBOR_RUN_KIND
@@ -387,14 +388,34 @@ def _validate_projection_policy(
             )
 
 
+def _resolve_evidence_policy(
+    inventory: DatasetRunInventory, policy: EvidencePolicy | None
+) -> EvidencePolicy:
+    if policy is None:
+        return (
+            "numeric-grading-v1" if inventory.existing_publication_evidence else "full"
+        )
+    if policy == "full":
+        return "full"
+    if policy == "numeric-grading-v1":
+        return "numeric-grading-v1"
+    raise CliRunImportConflict("unknown evidence policy")
+
+
 async def _plan(
     session: AsyncSession,
     inventory: DatasetRunInventory,
     *,
-    evidence_policy: EvidencePolicy = "full",
+    evidence_policy: EvidencePolicy | None = None,
 ) -> tuple[list[_PlannedTrial], int, UUID | None]:
-    if evidence_policy not in {"full", "numeric-grading-v1"}:
-        raise CliRunImportConflict("unknown evidence policy")
+    evidence_policy = _resolve_evidence_policy(inventory, evidence_policy)
+    if (
+        inventory.existing_publication_evidence
+        and inventory.publication_dataset_id is None
+    ):
+        raise CliRunImportConflict(
+            "existing-publication evidence requires a pinned publication"
+        )
     source_ids = [artifact.source_trial_id for artifact in inventory.trials]
     analysis_ids = [
         artifact.analysis.source_analysis_trial_id for artifact in inventory.trials
@@ -471,11 +492,14 @@ async def _plan(
             if exists:
                 submission = await session.get(JobSubmission, job_id)
                 _validate_projection_policy(submission, evidence_policy, role)
-        if evidence_policy != "full":
+        if inventory.existing_publication_evidence or evidence_policy != "full":
             try:
-                numeric_rewards(payload)
-                numeric_rewards(analysis_payload)
+                _validate_completed_grade(artifact.trial_candidate)
+                _validate_completed_grade(artifact.analysis.trial_candidate)
                 numeric_analysis_report(artifact.analysis.report)
+                if evidence_policy != "full":
+                    numeric_rewards(payload)
+                    numeric_rewards(analysis_payload)
             except ValueError as exc:
                 raise CliRunImportConflict(
                     "protected evidence grading is invalid"
@@ -546,7 +570,7 @@ async def plan_cli_run_import(
     inventory: DatasetRunInventory,
     principal: Principal,
     *,
-    evidence_policy: EvidencePolicy = "full",
+    evidence_policy: EvidencePolicy | None = None,
 ) -> CliRunImportReport:
     """Validate and report the exact writes without mutating the database."""
     del (
@@ -668,8 +692,10 @@ def _projection_candidate(candidate, policy: EvidencePolicy, role: EvidenceRole)
         )
         if key in payload
     }
-    agent = payload.get("agent_info") or {}
-    model = agent.get("model_info") or {}
+    agent = payload.get("agent_info")
+    agent = agent if isinstance(agent, dict) else {}
+    model = agent.get("model_info")
+    model = model if isinstance(model, dict) else {}
     projected["agent_info"] = {
         key: agent[key] for key in ("name", "version") if key in agent
     }
@@ -972,6 +998,8 @@ async def _preserve_artifacts(
     evidence_role: EvidenceRole | None = None,
     agent_name: str | None = None,
     analysis_report: dict | None = None,
+    source_analysis_report_path: Path | None = None,
+    expected_analysis_report_digest: str | None = None,
     expected_trial_digest: str | None = None,
     expected_job_digest: str | None = None,
     storage: ObjectStorage,
@@ -1006,6 +1034,8 @@ async def _preserve_artifacts(
             evidence_role=evidence_role,
             agent_name=agent_name,
             analysis_report=analysis_report,
+            source_analysis_report_path=source_analysis_report_path,
+            expected_analysis_report_digest=expected_analysis_report_digest,
             expected_trial_digest=expected_trial_digest,
             expected_job_digest=expected_job_digest,
             expected_projection=(job.harbor_job_config or {}).get(PROJECTION_KEY)
@@ -1061,13 +1091,14 @@ async def apply_cli_run_import(
     *,
     storage: ObjectStorage,
     artifact_cache_root: Path,
-    evidence_policy: EvidencePolicy = "full",
+    evidence_policy: EvidencePolicy | None = None,
     max_snapshot_bytes: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     max_cache_bytes: int = DEFAULT_ARTIFACT_CACHE_MAX_BYTES,
     max_snapshot_files: int = DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
     max_cache_files: int = DEFAULT_ARTIFACT_CACHE_MAX_FILES,
 ) -> CliRunImportReport:
     """Apply one dataset atomically inside a caller-owned transaction."""
+    evidence_policy = _resolve_evidence_policy(inventory, evidence_policy)
     planned, already_present, publication_dataset_id = await _plan(
         session, inventory, evidence_policy=evidence_policy
     )
@@ -1103,12 +1134,9 @@ async def apply_cli_run_import(
                     evidence_role="real_agent",
                     expected_trial_digest=item.artifact.trial_digest,
                     expected_job_digest=item.artifact.job_digest,
-                    agent_name=str(
-                        _candidate_payload(item.artifact)
-                        .get("agent_info", {})
-                        .get("name")
-                        or "unknown"
-                    ),
+                    agent_name=_safe_job_config(_candidate_payload(item.artifact))[
+                        "agents"
+                    ][0]["name"],
                     storage=storage,
                     artifact_cache_root=artifact_cache_root,
                     max_snapshot_bytes=max_snapshot_bytes,
@@ -1138,6 +1166,8 @@ async def apply_cli_run_import(
                     expected_trial_digest=item.artifact.analysis.trial_digest,
                     expected_job_digest=item.artifact.analysis.job_digest,
                     analysis_report=item.artifact.analysis.report,
+                    source_analysis_report_path=item.artifact.analysis.source_report_path,
+                    expected_analysis_report_digest=item.artifact.analysis.report_digest,
                     storage=storage,
                     artifact_cache_root=artifact_cache_root,
                     max_snapshot_bytes=max_snapshot_bytes,

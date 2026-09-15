@@ -3,7 +3,7 @@ type: runbook
 title: "Runbook: WorkOS Authentication Foundation"
 description: "Configure and verify the WorkOS identity adapter and browser session boundary in an isolated environment."
 status: draft
-timestamp: "2026-09-15T16:21:09Z"
+timestamp: "2026-09-15T17:10:42Z"
 tags: [workos, identity, sessions, security]
 verified:
   by: "controller"
@@ -333,7 +333,8 @@ check, not additional evidence for the outstanding hosted authentication gates.
 ## Existing-publication evidence CLI authorization
 
 The shared `ge-ingest cli-runs` CLI adds explicit existing-publication evidence
-repair and an optional `numeric-grading-v1` public projection policy. Apply
+repair, defaulting that mode to `numeric-grading-v1` public projection; ordinary
+imports retain their `full` default, and explicit policy selection is supported. Apply
 continues to require a persisted GE administrator identity. Publication/run
 selectors and projection options do not grant a role, adopt another account,
 or replace WorkOS/API-key authentication or GE permission resolution.

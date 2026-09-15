@@ -1518,6 +1518,7 @@ async def test_protected_import_retains_private_provenance_and_sanitizes_db(
             analysis,
             report=report,
             report_digest=digest_bytes(json.dumps(report).encode()),
+            source_report_path=analysis.source_trial_dir / "analysis.json",
             job_digest=digest_bytes(
                 (analysis.source_job_dir / "result.json").read_bytes()
             ),

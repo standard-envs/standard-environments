@@ -1,6 +1,8 @@
 """Protected original retention and deterministic safe public projections."""
 
 import json
+import os
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -54,6 +56,8 @@ def _source(root):
 @pytest.mark.parametrize("role", ["real_agent", "analysis"])
 async def test_originals_private_public_projection_allowlisted(tmp_path, role):
     job, trial = _source(tmp_path)
+    if role == "analysis":
+        (trial / "analysis.json").unlink()  # Legacy report exists only at job root.
     originals = {
         path.relative_to(job): path.read_bytes()
         for path in job.rglob("*")
@@ -74,6 +78,8 @@ async def test_originals_private_public_projection_allowlisted(tmp_path, role):
             "REFERENCE_DIAGNOSTICS": {"outcome": "pass"},
         },
     }
+    (job / "analysis.json").write_text(json.dumps({"results": [report]}))
+    originals[Path("analysis.json")] = (job / "analysis.json").read_bytes()
     kwargs = dict(
         projected_job_id=uuid4(),
         trial_name="trial",
@@ -83,11 +89,17 @@ async def test_originals_private_public_projection_allowlisted(tmp_path, role):
         evidence_role=role,
         agent_name="codex",
         analysis_report=report,
+        source_analysis_report_path=job / "analysis.json",
+        expected_analysis_report_digest=digest_bytes(
+            (job / "analysis.json").read_bytes()
+        ),
         expected_trial_digest=_artifact_digest(
             trial / "result.json", trial / "lock.json"
         ),
         expected_job_digest=digest_bytes((job / "result.json").read_bytes()),
     )
+    report_path = job / "analysis.json"
+    os.utime(report_path, ns=(0, report_path.stat().st_mtime_ns))
     stored = await store_cli_trial_artifacts(storage, tmp_path / "cache", **kwargs)
     assert stored.private_snapshot_digest != stored.snapshot_digest
     entries = decode_layer_manifest(
@@ -109,6 +121,10 @@ async def test_originals_private_public_projection_allowlisted(tmp_path, role):
     assert (private / "source-job-result.json").read_bytes() == originals[
         next(path for path in originals if str(path) == "result.json")
     ]
+    if role == "analysis":
+        assert (private / "source-analysis-report.json").read_bytes() == originals[
+            Path("analysis.json")
+        ]
     public = stored.output_dir / "trial"
     assert all(
         b"REFERENCE_DIAGNOSTICS" not in path.read_bytes()
@@ -312,3 +328,152 @@ def test_protected_analysis_rejects_unsupported_canonical_outcomes(outcome):
                 }
             }
         )
+
+
+@pytest.mark.parametrize(
+    "agent_info", [None, [], "codex", 1, {"name": "codex", "model_info": "invalid"}]
+)
+@pytest.mark.parametrize("role", ["real_agent", "analysis"])
+def test_malformed_agent_metadata_normalized_without_changing_full_default(
+    agent_info, role
+):
+    from ge_api.services.cli_run_import import _safe_job_config
+
+    candidate = _TrialCandidate(
+        result={
+            "agent_info": agent_info,
+            "verifier_result": {"rewards": {"reward": 1}},
+        },
+        evidence=_TrialEvidence(),
+    )
+    assert _projection_candidate(candidate, "full", role) is candidate
+    projected = _projection_candidate(candidate, "numeric-grading-v1", role)
+    assert projected.result["agent_info"] == (
+        {"name": "codex", "model_info": {}}
+        if isinstance(agent_info, dict)
+        else {"model_info": {}}
+    )
+    assert _safe_job_config(candidate.result)["agents"][0]["name"] == (
+        "codex" if isinstance(agent_info, dict) else "unknown"
+    )
+
+
+@pytest.mark.parametrize("name", ["codex.v1", "A" * 64, "a_b-c.1"])
+async def test_protected_native_transcript_ascii_names_retained(tmp_path, name):
+    job, trial = _source(tmp_path)
+    (trial / "agent" / f"{name}.txt").write_text("genuine native transcript")
+    stored = await store_cli_trial_artifacts(
+        LocalFileStorage(tmp_path / "objects"),
+        tmp_path / "cache",
+        projected_job_id=uuid4(),
+        trial_name="trial",
+        source_job_dir=job,
+        source_trial_dir=trial,
+        evidence_policy="numeric-grading-v1",
+        evidence_role="real_agent",
+        agent_name=name,
+        expected_trial_digest=_artifact_digest(
+            trial / "result.json", trial / "lock.json"
+        ),
+        expected_job_digest=digest_bytes((job / "result.json").read_bytes()),
+    )
+    assert (
+        stored.output_dir / "trial/agent" / f"{name}.txt"
+    ).read_text() == "genuine native transcript"
+
+
+@pytest.mark.parametrize("name", ["../codex", ".", "..", "é", "a/b", "a" * 65, ""])
+async def test_protected_transcript_unsafe_names_rejected_before_upload(tmp_path, name):
+    job, trial = _source(tmp_path)
+
+    class NoWrite:
+        async def put_tree(self, *args, **kwargs):
+            pytest.fail("invalid transcript name reached CAS")
+
+    with pytest.raises(ValueError, match="safe explicit agent name"):
+        await store_cli_trial_artifacts(
+            NoWrite(),
+            tmp_path / "cache",
+            projected_job_id=uuid4(),
+            trial_name="trial",
+            source_job_dir=job,
+            source_trial_dir=trial,
+            evidence_policy="numeric-grading-v1",
+            evidence_role="real_agent",
+            agent_name=name,
+            expected_trial_digest=_artifact_digest(
+                trial / "result.json", trial / "lock.json"
+            ),
+            expected_job_digest=digest_bytes((job / "result.json").read_bytes()),
+        )
+
+
+@pytest.mark.parametrize("mutation", ["bytes", "symlink", "missing"])
+async def test_legacy_raw_analysis_report_change_rejected_before_any_upload(
+    tmp_path, mutation
+):
+    job, trial = _source(tmp_path)
+    report = {
+        "checks": {
+            "reward_hacking": {"outcome": "pass"},
+            "task_specification": {"outcome": "fail"},
+        }
+    }
+    raw_path = job / "analysis.json"
+    raw_path.write_text(
+        json.dumps({"results": [report], "private": "REFERENCE_DIAGNOSTICS"})
+    )
+    digest = digest_bytes(raw_path.read_bytes())
+    if mutation == "bytes":
+        raw_path.write_text("{}")
+    else:
+        raw_path.unlink()
+        if mutation == "symlink":
+            raw_path.symlink_to(trial / "result.json")
+
+    class NoWrite:
+        async def put_tree(self, *args, **kwargs):
+            pytest.fail("changed source report reached CAS")
+
+    with pytest.raises((ValueError, OSError)):
+        await store_cli_trial_artifacts(
+            NoWrite(),
+            tmp_path / "cache",
+            projected_job_id=uuid4(),
+            trial_name="trial",
+            source_job_dir=job,
+            source_trial_dir=trial,
+            evidence_policy="numeric-grading-v1",
+            evidence_role="analysis",
+            analysis_report=report,
+            source_analysis_report_path=raw_path,
+            expected_analysis_report_digest=digest,
+            expected_trial_digest=_artifact_digest(
+                trial / "result.json", trial / "lock.json"
+            ),
+            expected_job_digest=digest_bytes((job / "result.json").read_bytes()),
+        )
+
+
+def test_service_policy_default_tracks_explicit_inventory_mode():
+    from ge_api.services.cli_run_artifacts import DatasetRunInventory
+    from ge_api.services.cli_run_import import _resolve_evidence_policy
+
+    ordinary = DatasetRunInventory("example", "run", ())
+    explicit = DatasetRunInventory(
+        "example", "run", (), existing_publication_evidence=True
+    )
+    assert _resolve_evidence_policy(ordinary, None) == "full"
+    assert _resolve_evidence_policy(explicit, None) == "numeric-grading-v1"
+    assert _resolve_evidence_policy(explicit, "full") == "full"
+
+
+async def test_explicit_service_inventory_requires_publication_before_queries():
+    from ge_api.services.cli_run_artifacts import DatasetRunInventory
+    from ge_api.services.cli_run_import import _plan
+
+    inventory = DatasetRunInventory(
+        "example", "run", (), existing_publication_evidence=True
+    )
+    with pytest.raises(CliRunImportConflict, match="pinned publication"):
+        await _plan(object(), inventory, evidence_policy="full")

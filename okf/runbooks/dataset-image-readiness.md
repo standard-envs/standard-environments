@@ -10,7 +10,7 @@ tags:
   - registry
   - pre-publish
   - verification
-timestamp: "2026-09-15T16:21:09Z"
+timestamp: "2026-09-15T17:10:42Z"
 status: stable
 sources:
   - "services/api/src/ge_api/services/sandbox.py"
@@ -201,8 +201,9 @@ Task membership and source/analyzer provenance still fail closed before CAS
 writes; normal image plan/verify, source-build approval, submission, and
 unscoped maintenance gates remain unchanged.
 
-Use the separate `--evidence-policy numeric-grading-v1` option when rich judge
-or analysis diagnostics must remain private. It privately retains complete
+Existing-publication evidence defaults to `numeric-grading-v1`; ordinary imports
+retain their `full` default. An administrator can explicitly select a policy.
+The numeric policy privately retains complete
 original evidence and attaches only numeric grading, canonical analysis check
 outcomes, and genuine real-agent traces. Analysis agent traces and reference
 text are withheld. Existing policy or private/public digest drift is refused

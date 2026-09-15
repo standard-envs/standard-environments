@@ -9,7 +9,7 @@ tags:
   - ingest
   - outcome-truth
   - failure-fidelity
-timestamp: "2026-09-15T16:21:09Z"
+timestamp: "2026-09-15T17:10:42Z"
 status: stable
 sources:
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
@@ -221,7 +221,9 @@ keeps its existing admission behavior.
 
 `numeric-grading-v1` separates original evidence from display evidence without
 recomputing the retained headline reward or converting a failed verifier into a
-score. The original source hashes and complete private snapshot are retained.
+score. Non-aggregate reward errors are refused before diagnostic projection.
+The original source hashes and complete private snapshot, including the exact
+selected source analysis report, are retained.
 The public grading derivative contains recognized numeric headline rewards and
 an explicit diagnostics-withheld marker, with no invented clause-level results.
 The durable public `TrialAnalysis.report` contains the two supported check
